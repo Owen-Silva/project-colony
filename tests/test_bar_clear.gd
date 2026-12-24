@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane v031-join: a page opened from the menu bar never lies over the bar. The Government page had grown past it: at
 ## 1280x720 and 1920x1080 a click on any button of the bar landed on the page, so no other menu could be opened by mouse.
-## Every page, in the common window sizes, with a real click on another menu's button while the page is open.
+## Every page of the bar, in the common window sizes and three small ones, opened by a real click on its button, and then a
+## real click on another menu's button while it is open.
 
 const CE = preload("res://sim/econ/commands_econ.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -9,8 +10,10 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Ed = preload("res://tests/test_edminister.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const N3 = preload("res://tests/test_nits_3.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 
-const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440)]
+const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440),
+	Vector2i(1024, 768), Vector2i(393, 852), Vector2i(568, 320)]
 
 var n3 = N3.new()
 
@@ -24,14 +27,21 @@ func _still(m, scr) -> void:
 		n3._lay(scr.root)
 	Rig.settle(m)
 
-## A town with a charter and an Education minister: the Laws page has every row it can have.
+## A town with a charter, an Education minister (the Laws page has every row it can have) and a neighbour (Trade is open).
 func _full_town(t):
 	var s = Ed._town(43)
 	var off = s.colony.econ.officials
 	Ed._fund(s.colony.econ)
 	Ed._send(s, CE.hire_official(s.tick, "education", int(off.candidates(16)[0].cand)))
 	t.check(off.filled(16), "an Education minister sits")
+	t.check(not s.civs.civs.is_empty(), "the world has a neighbour")
+	s.trade.met[s.civs.civs.keys()[0]] = [int(s.tick), "explored"]
 	return s
+
+## A real click on the bar's button of `id`: that menu is open now.
+func _open(t, m, id: String, what: String) -> void:
+	Rig.press(t, m, m.menu_bar.slots[m.menus.slot_of(id)], "%s: the %s button" % [what, id])
+	t.check(m.menus.is_open(m.menus.slot_of(id)), "%s: a click on the %s button opens it (open now: %d)" % [what, id, m.menus.open_slot()])
 
 ## With `scr` open as it is now: it ends above the bar, and a click on `other`'s button opens that menu.
 func _clear(t, m, scr, what: String, other: String) -> void:
@@ -56,22 +66,21 @@ func scene_test_bar_is_clear_of_government(t) -> void:
 		Rig.settle(m)
 		for id: String in g.pages:
 			if not g.is_open():
-				m.press_menu(m.menus.slot_of("economy"))
+				_open(t, m, "economy", str(vp))
 			g.show_tab(id)
 			_clear(t, m, g, "%s Government %s" % [vp, id], "army")
 	# every other button of the bar, over the fullest page
 	for id: String in ["people", "tech", "trade", "more"]:
-		m.press_menu(m.menus.slot_of("economy"))
+		_open(t, m, "economy", "the bar is free")
 		g.show_tab("laws")
 		_still(m, g)
-		Rig.press(t, m, m.menu_bar.slots[m.menus.slot_of(id)], "Government, the %s button" % id)
-		t.check(m.menus.is_open(m.menus.slot_of(id)), "Government: a click on the %s button opens it" % id)
+		_open(t, m, id, "over Government")
 		m.menus.close_all()
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
-## The Laws page with every row: nothing in it lies on the line at the foot of the page or past it, and its last row can be
-## reached and clicked.
+## The Laws page with every row it can have: each one can be scrolled to and stands whole in the list, both school levers show
+## their whole line, and the levers and the last row's button take a click.
 func scene_test_bar_clear_laws_can_all_be_reached(t) -> void:
 	var was: int = GameTheme.ui_scale
 	var m = Rig.main_at(t, "barclear_laws", SIZES[0], _full_town(t))
@@ -81,24 +90,53 @@ func scene_test_bar_clear_laws_can_all_be_reached(t) -> void:
 		m.get_parent().size = vp
 		Rig.settle(m)
 		m.menus.close_all()
-		m.press_menu(m.menus.slot_of("economy"))
+		_open(t, m, "economy", str(vp))
 		g.show_tab("laws")
 		_still(m, g)
 		t.check((g.school_lock.row as Control).visible, "%s: the minister's row shows" % vp)
 		var last: Button = g.law_buttons["immigration"].values()[-1]
-		var rows: Control = last.get_parent().get_parent()
-		print("  laws %s: rows %.0f art px tall, the page has %.0f" % [vp, rows.get_combined_minimum_size().y / GameTheme.ui_scale, g._stack.size.y / GameTheme.ui_scale])
-		var list := rows.get_parent() as ScrollContainer
-		if list != null:
-			list.ensure_control_visible(last)
-			_still(m, g)
-		var box: Rect2 = g._stack.get_global_rect()
-		t.check(box.grow(1.0).encloses(last.get_global_rect()), "%s: Immigration %s stands in the page %s" % [vp, last.get_global_rect(), box])
-		var n: int = Rig.queued(m, "set_immigration_policy").size()
-		Rig.press(t, m, last, "%s: the last Immigration button" % vp)
-		t.check(Rig.queued(m, "set_immigration_policy").size() == n + 1, "%s: one click, one command" % vp)
+		var rows: Control = g.pages.laws.find_child("LawRows", true, false)
+		t.check(rows != null, "%s: the rows stand in a list" % vp)
+		if rows == null:
+			continue
+		var list: ScrollContainer = g.page_scroll if g.phone else rows.get_parent()
+		print("  laws %s: rows %.0f art px tall, the list has %.0f" % [vp, rows.size.y / GameTheme.ui_scale, list.size.y / GameTheme.ui_scale])
+		var n := 0
+		for row: Control in rows.get_children():
+			if row.visible:
+				n += 1
+				_reach(t, m, list, row, "%s: Laws row %d" % [vp, n])
+		t.check(n == 14, "%s: %d rows" % [vp, n])
+		for lever: String in g.school_ctl:
+			var ctl: Dictionary = g.school_ctl[lever]
+			var note: Label = ctl.note
+			_reach(t, m, list, note, "%s: the line of %s" % [vp, lever])
+			t.check(note.text.contains("Today: "), "%s: %s says what it costs: '%s'" % [vp, lever, note.text])
+			if note.autowrap_mode == TextServer.AUTOWRAP_OFF:
+				var w: float = note.get_theme_font("font").get_string_size(note.text, HORIZONTAL_ALIGNMENT_LEFT, -1, note.get_theme_font_size("font_size")).x
+				t.check(w <= note.size.x + 1.0, "%s: '%s' is %.0f px wide, it has %.0f" % [vp, note.text, w, note.size.x])
+			_one_click(t, m, list, ctl.down if (ctl.up as Button).disabled else ctl.up, "econ_set_school", "%s: %s" % [vp, lever])
+		_one_click(t, m, list, last, "set_immigration_policy", "%s: the last Immigration button" % vp)
 	Rig.done(m)
 	GameTheme.ui_scale = was
+
+## Scrolled to, `c` stands whole in the list and is drawn (a row the list's edge cuts is not: ui/whole_rows.gd).
+func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
+	list.ensure_control_visible(c)
+	Rig.settle(m)
+	WholeRows.flush()
+	var box := list.get_global_rect()
+	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
+	var p: Node = c
+	while p is Control:
+		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not)" % [what, p.name])
+		p = p.get_parent()
+
+func _one_click(t, m, list: ScrollContainer, b: Button, type: String, what: String) -> void:
+	_reach(t, m, list, b, what)
+	var n: int = Rig.queued(m, type).size()
+	Rig.press(t, m, b, what)
+	t.check(Rig.queued(m, type).size() == n + 1, "%s: one click, one command" % what)
 
 func scene_test_bar_is_clear_of_the_other_pages(t) -> void:
 	var was: int = GameTheme.ui_scale
@@ -108,9 +146,30 @@ func scene_test_bar_is_clear_of_the_other_pages(t) -> void:
 		m.get_parent().size = vp
 		Rig.settle(m)
 		for row in [["people", m.cit_ui.people], ["tech", m.tech_screen], ["trade", m.trade_screen], ["army", m.army_screen]]:
-			m.press_menu(m.menus.slot_of(row[0]))
+			_open(t, m, row[0], str(vp))
 			_clear(t, m, row[1], "%s %s" % [vp, row[0]], "economy" if row[0] == "army" else "army")
 		m.overview.open(m.sim)
 		_clear(t, m, m.overview, "%s Overview" % vp, "army")
+		m.econ_screen.open(m.sim)
+		_clear(t, m, m.econ_screen, "%s Economy window" % vp, "army")
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## All nine menus: open one by its button, then another by its button, the next one and one across the bar.
+func scene_test_bar_every_menu_opens_from_every_other(t) -> void:
+	var was: int = GameTheme.ui_scale
+	var m = Rig.main_at(t, "barclear_walk", SIZES[0], _full_town(t))
+	m.cit_ui.sync()
+	var ids: Array = m.menus.ORDER
+	for vp: Vector2i in SIZES:
+		m.get_parent().size = vp
+		Rig.settle(m)
+		for i in ids.size():
+			for step: int in [1, 4]:
+				m.menus.close_all()
+				_open(t, m, ids[i], str(vp))
+				_open(t, m, ids[(i + step) % ids.size()], "%s over %s" % [vp, ids[i]])
+				t.check(not m.menus.is_open(i), "%s: %s closed for it" % [vp, ids[i]])
+	m.menus.close_all()
 	Rig.done(m)
 	GameTheme.ui_scale = was
