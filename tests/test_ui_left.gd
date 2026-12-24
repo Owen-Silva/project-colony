@@ -543,7 +543,7 @@ static func _words(n: Control) -> Array:
 	return out
 
 ## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
-## strip for it under the title row, and takes it back when the news ends.
+## strip for it, and takes it back when the news ends.
 func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var stood := 0
@@ -575,6 +575,69 @@ func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 		m.hud.drop_toast(LONG)
 		t.check(not strip.visible, "%s: the news ended: the strip is gone" % vp)
 		desk.close()                     # freed later than the next game starts: an open desk would hold its news and goals
+		m.get_parent().queue_free()
+	t.check(stood > 0, "the news stood on the desk at some size")
+	GameTheme.ui_scale = keep
+
+## The words and buttons of `n` on screen, in their order in the tree, each with its place.
+static func _places(n: Control) -> Array:
+	var out := []
+	for c in n.find_children("*", "Control", true, false):
+		if (c is Label or c is Button) and c.is_visible_in_tree() and String(c.text) != "":
+			out.append([String(c.text).left(24), (c as Control).get_global_rect().position.round()])
+	return out
+
+## A14: news that comes in while the desk is open moves nothing on it: no row under the pointer, no button.
+func scene_test_a14_news_moves_nothing_on_the_desk(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var stood := 0
+	for vp: Vector2i in SIZES + [Vector2i(1024, 768), Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_fill(m.sim.colony)
+		if m.sim.civs != null:
+			for cid in m.sim.civs.civ_ids():
+				m.sim.players[0].trade.meet(m.sim, cid, "test")
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		for pg: String in ["civs", "form"]:
+			if pg == "form":
+				if desk.civs.offer_btn.is_visible_in_tree():
+					desk.civs.offer_btn.pressed.emit()
+				if not desk.civs.form.is_open():
+					print("SAY a14 news %s: no agreement form here" % vp)
+					continue
+			m.hud.clear_news()
+			for i in 5:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				m.hud.clear_news()
+				_sort(desk.root)
+			m.hud._place_toast()
+			_sort(desk.root)
+			var was := _places(desk.panel)
+			m.hud.toast(LONG)
+			for i in 4:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				_sort(desk.root)
+			m.hud._place_toast()
+			var now := _places(desk.panel)
+			var tr: Rect2 = m.hud.toast_box.get_global_rect()
+			var moved := []
+			for i in mini(was.size(), now.size()):
+				if was[i] != now[i]:
+					moved.append("%s -> %s" % [was[i], now[i]])
+			print("SAY a14 news %s %s: %d words, news %s over %s, moved %d %s" % [vp, pg, was.size(), tr, m.hud.toast_over, moved.size(), moved.slice(0, 3)])
+			t.check(was.size() >= 3 and was.size() == now.size(), "%s %s: the same %d words, now %d" % [vp, pg, was.size(), now.size()])
+			t.check(moved.is_empty(), "%s %s: the news moved %d words: %s" % [vp, pg, moved.size(), moved.slice(0, 3)])
+			if m.hud.toast_over:
+				stood += 1
+				t.check(desk.panel.get_global_rect().encloses(tr), "%s %s: the news %s is on the desk" % [vp, pg, tr])
+				for w: Array in _words(desk.panel):
+					t.check(not tr.intersects(w[1]), "%s %s: the news %s covers '%s' %s" % [vp, pg, tr, w[0], w[1]])
+			m.hud.drop_toast(LONG)
+		desk.close()
 		m.get_parent().queue_free()
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
