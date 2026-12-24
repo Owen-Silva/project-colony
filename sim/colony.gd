@@ -4023,9 +4023,32 @@ func _farm_taken(b: Dictionary) -> Dictionary:
 ## Lane farm-levels: farm b takes the fields of its level. "fl" = the level they were taken at (kept and saved), so an old
 ## save's farm above L1 is seen once by refield_old and a joiner never picks again what the host has.
 func refield(b: Dictionary, guard := true) -> void:
+	var was: Array = b.get("field", [])
 	b.field = _pick_field(b, guard)
 	if Levels.lv(b) > 1:
 		b.fl = Levels.lv(b)
+	if Levels.lv(b) >= Levels.FARM_INDOOR:
+		_plough_under(b, was)
+
+## Farm b went indoors: the fields it leaves (`was`) go back to the ground the world was made with there, or to cleared
+## ground (DIRT, as place() leaves it) where that was trees, bushes or rock. The crops on them are lost. Another farm's
+## field stays with it, and a tile with something built, laid or piled on it, or that is no field any more, is left alone.
+func _plough_under(b: Dictionary, was: Array) -> void:
+	var taken := _farm_taken(b)
+	var all: Array = [self] + others
+	for k in was:
+		var tk := int(k)
+		var p := Defs.key_tile(tk)
+		if taken.has(tk) or world.blocked.has(tk) or _dk.has(tk) or not world.tile(p.x, p.y) in [T.FARMLAND, T.CROP, T.RIPE]:
+			continue
+		if all.any(func(o) -> bool: return o.roads.has(tk) or o.ground.has_pile(tk)):
+			continue
+		if reserved.has(tk):
+			_drop_task_on_tile(tk)          # a farmer on the way to till it would make it farmland again
+		for o in all:
+			o.regrow.erase(tk)              # nothing ripens here any more
+		var g: int = world.base_tile(p.x, p.y)
+		world.set_tile(p.x, p.y, g if TILLABLE.has(g) else T.DIRT)
 
 ## A world saved before farms grew by level: every farm above L1 takes its level's fields, once (Sim, everything loaded).
 func refield_old() -> void:

@@ -29,6 +29,10 @@ CASES = [
     ("power_l3", L, "\tif fam == \"farm\" and level < FARM_INDOOR:\n\t\treturn 0", "\tif false:\n\t\treturn 0", F + "day"),
     ("card", P, "if fam == \"farm\" and not firm:", "if false:", F + "words"),
     ("window", H, "\"Grows indoors: no fields, no drought\" if indoor else ", "", F + "words"),
+    ("wheat_ring", C, "\t\t_plough_under(b, was)", "\t\tpass", F + "fields"),
+    ("takes_shared", C, "\t\tif taken.has(tk) or world.blocked", "\t\tif world.blocked", F + "fields"),
+    ("still_ripens", C, "\t\t\to.regrow.erase(tk) ", "\t\t\tpass ", F + "fields"),
+    ("stage_twice", P, "if not out.has(shut):", "if true:", F + "words"),
     ("window_pace", H, "\t\t\t\"crop\":", "\t\t\t\"cropp\":", F + "words"),
 ]
 def run(d, name, only="test_farm_levels"):

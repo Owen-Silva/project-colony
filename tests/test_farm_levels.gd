@@ -114,12 +114,45 @@ func test_farm_levels_fields(t) -> void:
 		print("FARMLV fields L%d lot=%dx%d n=%d far=%d" % [lv, b.w, b.h, b.field.size(), _far(b, b.field)])
 		t.check(Levels.lv(b) == lv and b.field.size() == int(want[lv][0]), "L%d: %d fields (got %d)" % [lv, want[lv][0], b.field.size()])
 		t.check(_far(b, b.field) <= int(want[lv][1]), "L%d: none further than %d" % [lv, want[lv][1]])
-	var tk: int = int(b.field[0])
-	var p := Defs.key_tile(tk)
-	c.world.set_tile(p.x, p.y, T.FARMLAND)
+	# Going indoors: the fields go back to plain ground, but for one a neighbour works too, one under a road, one under
+	# a pile and one where a tree stands by now.
+	var near = _put(c, "farm", h.x + 30, h.y + 14)
+	t.check(near != null, "neighbour placed")
+	if near == null:
+		return
+	var old: Array = b.field.duplicate()
+	for i in old.size():
+		var q := Defs.key_tile(int(old[i]))
+		c.world.set_tile(q.x, q.y, [T.FARMLAND, T.CROP, T.RIPE][i % 3])
+		if i % 3 == 1:
+			c.regrow[int(old[i])] = [c.tick + 5000, T.CROP, T.RIPE]
+	near.field.append(old[0])
+	c.roads[int(old[1])] = 1
+	var under := Defs.key_tile(int(old[2]))
+	c.world.set_tile(under.x, under.y, T.DIRT)     # logs never fall on a field: they lay there before the crop
+	var pile: int = c.ground.drop(c, Defs.Res.LOGS, 1, under)
+	c.world.set_tile(under.x, under.y, T.RIPE)
+	var tree := Defs.key_tile(int(old[3]))
+	c.world.set_tile(tree.x, tree.y, T.FOREST)
+	var farmer: Dictionary = c.agents[0]
+	farmer.task = {"k": "farm", "s": "go", "op": "till", "t": int(old[6]), "b": int(b.id)}
+	c.reserved[int(old[6])] = farmer.id
+	var stay := {int(old[0]): T.FARMLAND, int(old[1]): T.CROP, int(old[2]): T.RIPE, int(old[3]): T.FOREST}
+	t.check(pile == int(old[2]), "the pile lies on the third field")
 	_raise(c, b, 4)
 	t.check(b.field.is_empty(), "L4 grows indoors: no fields (got %d)" % b.field.size())
-	t.check(c.world.tile(p.x, p.y) == T.FARMLAND, "the old field stays farmland")
+	var left := 0
+	for k in old:
+		var q := Defs.key_tile(int(k))
+		var now: int = c.world.tile(q.x, q.y)
+		if stay.has(int(k)):
+			t.check(now == int(stay[int(k)]), "field %d is left as it was (%d, now %d)" % [old.find(k), int(stay[int(k)]), now])
+			continue
+		var made: int = c.world.base_tile(q.x, q.y)
+		left += int(now != (made if Colony.TILLABLE.has(made) else T.DIRT) or c.regrow.has(int(k)))
+	print("FARMLV indoors: %d fields, %d kept, %d not cleared" % [old.size(), stay.size(), left])
+	t.check(left == 0, "the other old fields are plain ground again (%d are not)" % left)
+	t.check(farmer.task.is_empty() and not c.reserved.has(int(old[6])), "nobody goes on to till one")
 	t.check(c.building_status(b) != "no fields", "a greenhouse does not ask for fields")
 	t.check(c.placement_error("farm", h.x + 30, h.y, 4) != "no soil for fields here", "nor does its place")
 
@@ -346,3 +379,10 @@ func test_farm_levels_words(t) -> void:
 	print("FARMLV window L4: %s" % said.replace("\n", " | "))
 	t.check(said.contains("Grows indoors: no fields") and not said.contains("Fields 0"), "window L4: " + said)
 	t.check(said.contains("Each worker: 2 food every 20 s"), "window L4 says the pace: " + said)
+	# Two researches of a stage that is shut: the card asks for the stage once.
+	c.tech.sandbox = false
+	c.tech.chartered = false
+	var asks := []
+	for row in LevelsPanel.checklist(c, b, 4):
+		asks.append(String(row[0]))
+	t.check(Levels.gate_techs("farm", 4).size() == 2 and asks.count("Stage 4 open (sign the town charter)") == 1, "the stage is asked for once: " + ", ".join(asks))
