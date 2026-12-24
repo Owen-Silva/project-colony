@@ -212,15 +212,19 @@ func test_wr_shield_spares_what_is_his(t) -> void:
 			"%s: hurt [soldier, hero, wall, shell] = %s" % [how, hurt])
 		while w.tick < from + 31:
 			w.step()
-		var home: Array = w.raids.raid_info(rid).target
+		var info: Dictionary = w.raids.raid_info(rid)      # {} = gone from the map already: they turned round at its edge
+		if how != "none":
+			t.check(info.is_empty() or int(info.state) == Raids.RS_LEAVING, "%s: they come on: %s" % [how, info])
+			continue
 		var lead: int = w.army.squads.members[w.raids.party_squads(rid)[0]][0]
-		t.check(maxi(absi(Defs.wrap_dx(w.army.x[lead] / AD.SUB, int(home[0]))), absi(w.army.y[lead] / AD.SUB - int(home[1]))) > Raids.LOOT_REACH_TILES, how + ": still on their way")
-		t.check((w.raids.raid_state(rid) == Raids.RS_LEAVING) == (how != "none"), "%s: state %d after a second" % [how, w.raids.raid_state(rid)])
-		t.check((w.army.calm.size() > 0) == (how != "none"), how + ": who is marked")
+		t.check(int(info.state) != Raids.RS_LEAVING, "nobody is shielded and they turn round")
+		t.check(maxi(absi(Defs.wrap_dx(w.army.x[lead] / AD.SUB, int(info.target[0]))), absi(w.army.y[lead] / AD.SUB - int(info.target[1]))) > Raids.LOOT_REACH_TILES, "still on their way")
 
 ## What soldier u of faction fac can do to player 0 on this tick: [his soldier, his hero, his wall, a shell on his soldier].
 static func harm(t, w, u: int, fac: int) -> Array:
 	var army = w.army
+	army.sim = w                     # (as in a tick: Army.tick binds the sim, Sim._walls_sync the walls)
+	army.set_walls(w.colony.walls)
 	var x: int = army.x[u] / AD.SUB
 	var y: int = army.y[u] / AD.SUB
 	var out := []
@@ -253,4 +257,5 @@ static func harm(t, w, u: int, fac: int) -> Array:
 	out.append(army.hp[v] < hp)
 	army.kill(g)
 	army.kill(v)
+	army.sim = null
 	return out

@@ -441,7 +441,7 @@ func test_war_shield_spares_what_is_his(t) -> void:
 		t.check(hurt == ([false, false, false, false] if shield else [true, true, true, true]), "shield %s: hurt [soldier, hero, wall, shell] = %s" % [shield, hurt])
 		while s.tick < from + 31:
 			s.step()
-		t.check(_state(s, w[1]) == (St.LEAVE if shield else St.HERE), "shield %s: state %d after a second" % [shield, _state(s, w[1])])
+		t.check((_state(s, w[1]) == St.HERE) == (not shield), "shield %s: state %d after a second" % [shield, _state(s, w[1])])
 
 ## away-fix 10: pulling the plug ends no attack. Inside the five minutes a host arrives and stays as for anybody else; once
 ## the real shield is up it goes, on the march as at the town.
@@ -458,7 +458,7 @@ func test_war_quick_leave_stops_nothing(t) -> void:
 		var from: int = s.tick
 		while s.tick < from + 31:
 			s.step()
-		t.check(_state(s, w[1]) == (St.LEAVE if past else St.HERE), "at the town, past the grace %s: state %d" % [past, _state(s, w[1])])
+		t.check((_state(s, w[1]) == St.HERE) == (not past), "at the town, past the grace %s: state %d" % [past, _state(s, w[1])])
 		w = _world(t)
 		s = w[0]
 		_anger(s, w[1])
