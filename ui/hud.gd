@@ -699,12 +699,13 @@ func toast_line_end() -> float:
 	return maxf(_bars().x, 0.0) + 4.0 * k + ceilf(h)
 
 ## ui-left 5: the open desk's panel (group "toast_over"), or null. phone-hud: the full pages are in it too (each keeps
-## the desk's strip for news, ui/news_room.gd); of two open ones the upper.
+## the desk's strip for news, ui/news_room.gd); of two open ones the upper. Only pages in this HUD's own viewport:
+## a group spans the whole tree, so a page of another game beside this one (tests) took the news.
 func _desk_panel() -> Control:
 	var best: Control = null
 	if is_inside_tree():
 		for n in get_tree().get_nodes_in_group(&"toast_over"):
-			if n is Control and (n as Control).is_visible_in_tree() and (best == null or _layer_of(n) > _layer_of(best)):
+			if n is Control and n.get_viewport() == get_viewport() and (n as Control).is_visible_in_tree() and (best == null or _layer_of(n) > _layer_of(best)):
 				best = n
 	return best
 
