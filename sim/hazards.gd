@@ -123,16 +123,28 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 		fx(c, "fire_destroyed", b)
 		c._event("The %s burned down." % Levels.name_of(b).to_lower())
 		c._release_all_for(b.id)
+		var burnt := _inside(b)
 		if b.kind == "ranch":
 			c._free_sheep(b, int(b.get("herd", 0)))
 		c._remove_building(b)
+		c.note_away("lost")
+		c.note_away("goods", burnt)
 	elif int(Defs.FIRE_BURNOUT[d]) > 0 and int(b.fire) >= int(Defs.FIRE_BURNOUT[d]):
 		put_out(b)
+		var burned := _inside(b)
 		for r in Defs.RES_COUNT:
 			b.out[r] = 0
 			b.inp[r] = 0
+		c.note_away("goods", burned)
 		fx(c, "fire_burnout", b)
 		c._event("The fire in the %s burned itself out; the goods inside are lost." % Levels.name_of(b).to_lower())
+
+## Goods lying in a building: what it made and what it was going to use.
+static func _inside(b: Dictionary) -> int:
+	var n := 0
+	for r in Defs.RES_COUNT:
+		n += int(b.out[r]) + int(b.inp[r])
+	return n
 
 ## Tiles of open ground between two footprints (0 = touching), wrap-safe.
 static func gap(a: Dictionary, b: Dictionary) -> int:

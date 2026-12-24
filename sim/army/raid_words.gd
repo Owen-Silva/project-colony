@@ -17,3 +17,7 @@ static func way(from: Array, to: Array) -> String:
 ## "Bandits from the camp in the north-east carried off 40 goods."
 static func carried(info: Dictionary, n: int, what: String) -> String:
 	return "Bandits from the camp in the %s carried off %d %s." % [way(info["from"], info["target"]), n, what]
+
+## They stood in a town under a shield (its player is away, or it is new): nothing was taken.
+static func turned_back(info: Dictionary) -> String:
+	return "Bandits from the camp in the %s turned back. They took nothing." % way(info["from"], info["target"])

@@ -2,6 +2,8 @@ extends RefCounted
 ## v0.3.1 away 4a: a colony lost on Hard in a shared world (everybody dead and the hero down) lands again one day later at
 ## a new place, by itself. The old town goes; whoever wiped it out gets nothing; who is away waits; alone nothing changes.
 
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -10,6 +12,8 @@ const Transport = preload("res://sim/transport/transport.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const WR = preload("res://tests/test_army_wire_restart.gd")
 const Away = preload("res://tests/test_away.gd")
+const TB = preload("res://tests/test_bridges.gd")
+const Bridges = preload("res://sim/bridges.gd")
 const DAY := Defs.DAY_TICKS
 const LOST := "The colony is lost: every colonist is dead."
 
@@ -91,6 +95,82 @@ func test_fresh_old_town_is_cleared(t) -> void:
 	t.check(WR._fac_rows(s, 1) == 0 and WR._fac_squads(s, 1) == 0, "its soldiers are still there")
 	t.check(Away._said(s, "from the fallen colony", 0) == 0, "player 0 took goods")
 	t.check(s.players[0].colony.stock_total() <= his + 10, "player 0 has %d goods, had %d" % [s.players[0].colony.stock_total(), his])
+
+## away-fix 1: the lost town's bridge goes while a man of the other colony stands on it. He is on dry land in that same
+## tick: the list of fallen decks is in no save and no hash, so a save (or a joiner) between two ticks must not need it.
+func test_fresh_bridge_falls_under_a_friend(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var p = s.players[1]
+	var old = p.colony
+	var h: Vector2i = old.home
+	TB.paint(s.world, h.x + 16, h.y - 6, h.x + 31, h.y + 6, Defs.Terrain.GRASS)
+	TB.paint(s.world, h.x + 22, h.y - 6, h.x + 25, h.y + 6, Defs.Terrain.WATER)
+	var id: int = Bridges.place(old, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y)
+	t.check(id > 0, "no bridge: " + Bridges.error(old, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y))
+	if id <= 0:
+		return
+	old.debug_complete(id)
+	t.check(s.world.is_deck(h.x + 23, h.y), "the deck lies")
+	_lose(s, 1)
+	_soon(s, 1, 0)
+	var ag = s.players[0].colony.agents[0]
+	for i in 62:
+		if p.colony != old:
+			break
+		ag.x = Defs.wrap_x(h.x + 23) * Defs.SUB + Defs.SUB / 2
+		ag.y = h.y * Defs.SUB + Defs.SUB / 2
+		ag.path.clear()
+		s.step()
+	t.check(p.colony != old and not s.world.is_deck(h.x + 23, h.y), "the old town and its bridge are gone")
+	var dx: int = Defs.wrap_dx(int(ag.x) / Defs.SUB, h.x)
+	t.check(dx <= 21 or dx >= 26, "he stands in the water, %d tiles east" % dx)
+	t.check(s.world.fell.is_empty(), "a fallen deck waits for the next tick, a save would lose it")
+	var copy = WR._copy(s)
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world is another one")
+	Away._steps(s, 30)
+	Away._steps(copy, 30)
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world went another way")
+
+## A bridge pulled down while the game is paused: whoever stood on it steps off with the order itself. The rescue waited
+## for the next step, and the world a friend loads in the pause had lost it: he stood in the water there.
+func test_fresh_bridge_pulled_down_in_a_pause(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var c = s.players[1].colony
+	var h: Vector2i = c.home
+	TB.paint(s.world, h.x + 16, h.y - 6, h.x + 31, h.y + 6, Defs.Terrain.GRASS)
+	TB.paint(s.world, h.x + 22, h.y - 6, h.x + 25, h.y + 6, Defs.Terrain.WATER)
+	var id: int = Bridges.place(c, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y)
+	t.check(id > 0, "no bridge: " + Bridges.error(c, "bridge_wood", h.x + 19, h.y, h.x + 28, h.y))
+	if id <= 0:
+		return
+	c.debug_complete(id)
+	var ag = s.players[0].colony.agents[0]
+	ag.x = Defs.wrap_x(h.x + 23) * Defs.SUB + Defs.SUB / 2
+	ag.y = h.y * Defs.SUB + Defs.SUB / 2
+	ag.path.clear()
+	s.paused = true
+	var cmd: Dictionary = Commands.deconstruct(s.tick, id)
+	cmd["by"] = 1
+	s.enqueue_net(cmd)
+	s.apply_due()
+	t.check(s.paused and not s.world.is_deck(h.x + 23, h.y), "the bridge is still there")
+	var copy = WR._copy(s)                                # a friend joins in the pause
+	for w in [s, copy]:
+		w.paused = false
+	Away._steps(s, 1)
+	Away._steps(copy, 1)
+	for w in [s, copy]:
+		var a = w.players[0].colony.agents[0]
+		var dx: int = Defs.wrap_dx(int(a.x) / Defs.SUB, h.x)
+		t.check(dx <= 21 or dx >= 26, "%s: he stands in the water, %d tiles east" % ["here" if w == s else "the friend's world", dx])
+	t.check(copy.state_hash() == s.state_hash(), "the friend's world is another one")
+	Away._steps(s, 30)
+	Away._steps(copy, 30)
+	t.check(copy.state_hash() == s.state_hash(), "it went another way")
 
 func test_fresh_nothing_follows_him(t) -> void:
 	var s = _hard(t)
@@ -196,6 +276,37 @@ func test_fresh_alone_stays_lost(t) -> void:
 	t.check(s.game_over and s.players[0].lost_at == 0 and not s._player_id(s.players[0]).has("lost_at"), "alone nothing waits")
 	t.check(Away._said(s, LOST, 0) == 1 and Away._said(s, "land again", 0) == 0, "alone the words are as they were")
 	t.check(String(s.events[s.events.size() - 1]).length() > 0 and s.events.has(LOST), "exactly as they were")
+
+## away-fix 9: a hosted world with one colony (the first player on a server): the promised day comes true, on a loaded
+## copy too. A colony whose player is away waits for him.
+func test_fresh_one_colony_on_a_server(t) -> void:
+	var s = Away._world(Defs.Difficulty.HARD, true)
+	Away._host(s, [Commands.player_names(0, 0, "Owen", "Oak", 0)])
+	var p = s.players[0]
+	var old = p.colony
+	_lose(s, 0)
+	t.check(s.game_over and p.lost_at > 0, "lost, at %d" % p.lost_at)
+	t.check(Away._said(s, LOST + " Your people will land again in one day.", 0) == 1, "he was not told that they land again")
+	t.check(SurvivalHud._lost_text(s).contains("land again in about"), "the card: " + SurvivalHud._lost_text(s))
+	s.tick += DAY                                # (the wait cut short: no world is younger than its own start)
+	p.lost_at = s.tick - DAY + 40
+	Away._host(s, [Commands.player_offline(0, 0)])
+	Away._steps(s, 90)
+	t.check(p.defeated and p.colony == old, "he landed while he was away")
+	Away._host(s, [Commands.player_online(0, 0)])
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "" and q.state_hash() == s.state_hash(), "it loads as it was")
+	Away._steps(s, 31)
+	Away._steps(q, 31)
+	t.check(not p.defeated and p.lost_at == 0 and not s.game_over, "still lost after the promised day")
+	var people := int(Away.DC.party(Defs.Difficulty.HARD)["people"])   # (a citizens world: its own landing party)
+	t.check(p.colony != old and s.colony == p.colony, "it is not a new town")
+	t.check(p.colony.population() == people, "%d people, not %d" % [p.colony.population(), people])
+	t.check(s.hero == p.hero and p.hero.down == 0 and s.hero_down == 0 and s.hero_hp > 0, "his hero: down %d, hp %d" % [s.hero_down, s.hero_hp])
+	t.check(q.state_hash() == s.state_hash(), "a loaded copy went another way")
+	Away._steps(s, 120)
+	Away._steps(q, 120)
+	t.check(q.state_hash() == s.state_hash() and p.colony.population() > 0, "and it goes on the same")
 
 func scene_test_fresh_card(t) -> void:
 	var s = _hard(t)

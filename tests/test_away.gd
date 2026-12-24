@@ -14,6 +14,8 @@ const TP = preload("res://tests/test_pacts.gd")
 const TD = preload("res://tests/test_deals.gd")
 const Deals = preload("res://sim/deals.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Rig = preload("res://tests/net_rig.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _host(s, cmds: Array) -> void:
@@ -56,12 +58,67 @@ func test_away_last_to_leave_is_safe(t) -> void:
 	_same_after_load(t, s, 40, "one is back")
 	t.check(_safe(s, 1) == [true, true], "the shield of pid 1 went away by itself")
 	_host(s, [Commands.player_online(0, 1)])
-	t.check(s.relations.shield_state(1, s.tick) == 3, "pid 1 is back from behind a shield: the return window")
+	# (he was gone for three ticks of this world: the shield was for his absence, and buys him no return window)
+	t.check(_safe(s, 1) == [false, false], "pid 1 was hardly away and came back with a shield, got %s" % [_safe(s, 1)])
 	_steps(s, 5)
 	_host(s, [Commands.player_offline(0, 1)])
 	_steps(s, Rel.RETURN_WINDOW_TICKS / 100)
 	t.check(not s.raids.cols.is_empty() and s.relations.shield_state(1, s.tick) == 1,
 		"pid 1 dropped while pid 0 plays: five minutes of grace as ever, got state %d" % s.relations.shield_state(1, s.tick))
+
+## The world was shut with his friend on, and is opened again: he may have left hours ago, so no five minutes to rob him in.
+## Asked of a real host and a real server (net/session.gd start_host).
+func test_away_reopened_world(t) -> void:
+	for server in [false, true]:
+		var how := "server" if server else "host"
+		var r: Array = WB._duo(t, 7311)
+		if r.is_empty():
+			return
+		var s = r[0]
+		_steps(s, 20)
+		s._enter_player(s.players[1])             # pid 1 stands somewhere that is not his way home
+		var h: Vector2i = s.players[1].colony.home
+		for dx in range(5, 60):
+			var x := posmod(h.x + dx, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+			if s.hero_swim_free(x, s.hero_y):
+				s.hero_x = x
+				s.prev_x = x
+				break
+		s._enter_player(s.players[0])
+		var stood: Vector2i = s.hero_tile_for(1)
+		t.check(s.players[1].present and _safe(s, 1) == [false, false], how + ": he plays")
+		var q = _reopen(t, s, server, how + "_1")
+		if q == null:
+			return
+		t.check(not q.players[1].present and _safe(q, 1) == [true, true] and q.away(1), "%s: opened without him, no shield: %s" % [how, _safe(q, 1)])
+		t.check(_safe(q, 0) == [server, server], "%s: pid 0 has %s" % [how, _safe(q, 0)])
+		_same_after_load(t, q, 40, how + ": opened")
+		q = _reopen(t, q, server, how + "_2")      # once more: the same for both
+		if q == null:
+			return
+		t.check(_safe(q, 0) == [server, server] and _safe(q, 1) == [true, true], "%s, opened twice: %s %s" % [how, _safe(q, 0), _safe(q, 1)])
+		var late = WB._roundtrip(t, q, how + ": for later")
+		_steps(q, 600)
+		_host(q, [Commands.player_online(0, 1)])   # he joins again at once: nothing lost, nothing won
+		t.check(_safe(q, 1) == [false, false], "%s: back within the five minutes with a shield: %s" % [how, _safe(q, 1)])
+		t.check(q.hero_tile_for(1) == stood, "%s: he stands at %s, left at %s" % [how, q.hero_tile_for(1), stood])
+		_same_after_load(t, q, 40, how + ": he is back")
+		late.tick += Rel.OFFLINE_GRACE_TICKS       # another friend, after a real absence: the return window as ever
+		t.check(_safe(late, 1) == [true, true], how + ": the shield stays after the five minutes")
+		_host(late, [Commands.player_online(0, 1)])
+		t.check(late.relations.shield_state(1, late.tick) == 3 and _safe(late, 1) == [true, true], how + ": no return window after a real absence")
+
+## s saved, loaded and opened by a host or a server on this machine for a few turns; null = it did not start.
+static func _reopen(t, s, server: bool, name: String):
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", name + ": it loads")
+	var rig = Rig.new(t, "away_open_" + name, server, q)
+	if rig.h == null:
+		return null
+	t.check(rig.turns(4), name + ": the turns run")
+	q = rig.h.ls.sim
+	rig.stop()
+	return q
 
 func test_away_drop_and_return_alone(t) -> void:
 	var r: Array = WB._duo(t, 7311)
@@ -91,6 +148,78 @@ func test_away_new_player_on_an_empty_server(t) -> void:
 	_host(s, [Commands.player_join(0, 2, "Mia", "Free Folk", 2)])
 	t.check(_safe(s, 0) == [true, true] and _safe(s, 1) == [true, true],
 		"a new player came to an empty server: %s %s" % [_safe(s, 0), _safe(s, 1)])
+
+## away-fix 6: a save from before the clocks stood still: an offer to who was offline keeps what it had left at the load
+## (it got a whole new day, or was gone one tick after his return).
+func test_away_old_save_offers_keep_their_time(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	var d: Dictionary = s.deals.deals[-1]
+	t.check(String(d.state) == "waiting" and s.relations.offer_of(0, 1) != 0, "two offers wait: " + String(d.state))
+	_host(s, [Commands.player_offline(0, 1)])
+	var o: int = (0 * Rel.PLAYERS + 1) * Rel.S_N + Rel.S_UNTIL
+	d.until = s.tick + 700                                # the clocks as the old version kept them
+	s.relations.pacts[o] = s.tick + 900
+	s.relations._pact_derive()
+	s.deals._reschedule()
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "it loads")
+	for i in 2:
+		var e: Dictionary = q.deals.deals[-1]
+		t.check(Deals.rests(e) and q.deals.left(e, q.tick) == 700, "load %d: the deal has %d of 700 ticks left" % [i, q.deals.left(e, q.tick)])
+		t.check(q.relations.offer_rests(0, 1) and q.relations.offer_left(0, 1, q.tick) == 900, "load %d: the peace offer has %d of 900" % [i, q.relations.offer_left(0, 1, q.tick)])
+		if i == 0:
+			_steps(q, 40)
+			var again = Sim.new()
+			SaveSystem.from_json(SaveSystem.to_json(q, 1), again)
+			t.check(again.state_hash() == q.state_hash(), "a newer save is changed by the load")
+			q = again
+	_host(q, [Commands.player_online(0, 1)])
+	t.check(int(q.deals.deals[-1].until) == q.tick + 700 and q.relations.offer_left(0, 1, q.tick) == 900, "back: the clocks go on")
+
+## An offer to who is only away waits; one to a banned player ends (the host's command), and its sender hears it.
+func test_away_offers_to_a_banned_player_end(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	_host(s, [Commands.player_offline(0, 1)])
+	_steps(s, 5)
+	t.check(Deals.is_open(s.deals.deals[-1]) and s.relations.offer_of(0, 1) != 0, "he is only away and the offers are gone")
+	_host(s, [{"type": "player_banned", "tick": 0, "pid": 1}])
+	t.check(not Deals.is_open(s.deals.deals[-1]), "the trade offer to a banned player still waits")
+	t.check(s.relations.offer_of(0, 1) == 0, "the peace offer to a banned player still waits")
+	t.check(_said(s, "that player is banned", 0) == 2, "its sender heard %d of 2" % _said(s, "that player is banned", 0))
+	_same_after_load(t, s, 40, "after the ban")
+
+## And one from a banned player: nobody can say yes to it any more.
+func test_away_offers_from_a_banned_player_end(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	_host(s, [Commands.player_offline(0, 1)])
+	_steps(s, 5)
+	t.check(Deals.is_open(s.deals.deals[-1]) and s.relations.offer_of(0, 1) != 0, "two offers wait for him")
+	_host(s, [{"type": "player_banned", "tick": 0, "pid": 0}])
+	_same_after_load(t, s, 40, "after the ban of the sender")
+	_host(s, [Commands.player_online(0, 1)])
+	t.check(not Deals.is_open(s.deals.deals[-1]), "a trade offer from a banned player still waits")
+	t.check(s.relations.offer_of(0, 1) == 0, "a peace offer from a banned player still waits")
+	t.check(_said(s, "that player is banned", 1) == 2, "he heard %d of 2" % _said(s, "that player is banned", 1))
+	TP._pact(s, 1, 0, "accept", "peace")
+	t.check(s.relations.pact_of(0, 1) == 0, "peace with somebody who can never come back")
 
 # --- 3. Tribute rests while you are away --------------------------------------------------------------------------
 
@@ -171,6 +300,111 @@ func test_away_no_missed_day(t) -> void:
 		TCD._run(s, s.tick + DAY)
 		w[Diplo.GRUDGE] = 100
 	t.check(int(w[Diplo.WAR]) == 1, "he is back and does nothing about it: war as ever, %s" % [w])
+
+## away-fix 5: one day on which two goods of one agreement stay unpaid is one missed day, said once. Each agreement
+## counts for itself, and a loaded copy goes on the same.
+func test_away_two_goods_one_missed_day(t) -> void:
+	for split in [false, true]:
+		var what := "two agreements" if split else "one agreement"
+		var r := _paying(t, 0)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var cid: int = r[1]
+		var c = s.players[1].colony
+		c.withdraw(Defs.Res.LOGS, int(c.stock[Defs.Res.LOGS]))
+		var food := {"k": "tribute", "s": 0, "n": 20, "res": "food"}
+		var logs := {"k": "tribute", "s": 0, "n": 20, "res": "logs"}
+		var ds: Array = [TCD._signed(s, cid, [food, {"k": "peace"}], 20, 0, 1), TCD._signed(s, cid, [logs], 20, 0, 1)] if split \
+			else [TCD._signed(s, cid, [food, logs, {"k": "peace"}], 20, 0, 1)]
+		for d in ds:
+			t.check(String(d.state) == "signed", "%s: signed" % what)
+		TCD._run(s, s.tick + DAY)
+		t.check(int(c.stock[Defs.Res.FOOD]) < 20 and int(c.stock[Defs.Res.LOGS]) < 20, "%s: he had something to pay with" % what)
+		for d in ds:
+			t.check(String(d.state) == "signed" and (d.terms as Array).size() == (1 if split and d == ds[1] else 2 if split else 3),
+				"%s: broken after one short day: %s %s" % [what, d.state, d.terms])
+		t.check(TCD._news(s, "could not pay", 1) == ds.size(), "%s: said %d times" % [what, TCD._news(s, "could not pay", 1)])
+		var copy = WB._roundtrip(t, s, what)
+		TCD._run(s, s.tick + DAY)
+		TCD._run(copy, copy.tick + DAY)
+		for d in ds:
+			t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "%s: two short days break it: %s" % [what, d.state])
+		t.check(copy.state_hash() == s.state_hash(), "%s: diverged after a load" % what)
+
+## away-fix 3: a warning with half a day left when the shield went up has half a day left on the return, also when he is
+## back just before the next civ day (it was war on that very tick).
+func test_away_warning_keeps_its_time(t) -> void:
+	var r := _paying(t, 0)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var cid: int = r[1]
+	var d := TCD._signed(s, cid, [{"k": "tribute", "s": 0, "n": 20, "res": "food"}, {"k": "peace"}], 20, 0, 1)
+	TCD._run(s, s.tick + 3 * DAY)
+	t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "nothing to pay with: " + String(d.state))
+	TCD._run(s, int(s.tick / DAY + 1) * DAY + Diplo.phase(cid))   # on a day of this civ (each has its own hour)
+	var from: int = s.tick
+	var w: Array = s.diplo.rows[cid * 8 + 1]
+	w[Diplo.WAR] = 0
+	w[Diplo.WARN] = from
+	s.tick = from + DAY / 2 - Rel.OFFLINE_GRACE_TICKS     # the shield goes up half a day into the warning
+	_host(s, [Commands.player_offline(0, 1)])
+	for i in 4:
+		_angry(w)
+		TCD._run(s, from + (i + 1) * DAY)
+	TCD._run(s, from + 5 * DAY - 10)
+	t.check(int(w[Diplo.WAR]) == 0 and int(w[Diplo.WARN]) > 0, "away: %s" % [w])
+	_host(s, [Commands.player_online(0, 1)])
+	var left: int = int(w[Diplo.WARN]) + DAY - s.tick
+	t.check(absi(left - DAY / 2) <= 1, "%d ticks left to sign, it was half a day (%d)" % [left, DAY / 2])
+	_angry(w)
+	var copy = WB._roundtrip(t, s, "a warning")
+	for x in [s, copy]:
+		var y: Array = x.diplo.rows[cid * 8 + 1]
+		TCD._run(x, from + 5 * DAY)
+		t.check(int(y[Diplo.WAR]) == 0, "war 10 ticks after he came back: %s" % [y])
+		_angry(y)
+		TCD._run(x, from + 6 * DAY)
+		t.check(int(y[Diplo.WAR]) == 1, "and he did nothing about it: war as ever, %s" % [y])
+	t.check(copy.state_hash() == s.state_hash(), "a loaded world went another way")
+
+static func _angry(w: Array) -> void:
+	w[Diplo.GRUDGE] = 100
+	w[Diplo.ST] = -90
+
+## away-fix 4: a line dropped in a fight is no way home. Back inside the grace he stands where he left; later, or when
+## something was built on that spot, he starts at home.
+func test_away_quick_return_is_no_way_home(t) -> void:
+	var r: Array = WB._duo(t, WB.SEED_B)
+	if r.is_empty():
+		return
+	var s = r[0]
+	_steps(s, 5)
+	var h = s.players[1].hero
+	var home: Vector2i = s.players[1].colony.home
+	var far := Vector2i.ZERO
+	for x in range(20, 60):
+		var at := Vector2i(Defs.wrap_x(home.x + x) * Defs.SUB + Defs.SUB / 2, home.y * Defs.SUB + Defs.SUB / 2)
+		if s.hero_free(at.x, at.y):
+			far = at
+			break
+	t.check(far != Vector2i.ZERO, "no open ground east of home")
+	for gone in [30, Rel.OFFLINE_GRACE_TICKS - 1, Rel.OFFLINE_GRACE_TICKS]:
+		h.x = far.x
+		h.y = far.y
+		_host(s, [Commands.player_offline(0, 1)])
+		s.tick += gone
+		_host(s, [Commands.player_online(0, 1)])
+		var there: bool = h.x == far.x and h.y == far.y
+		t.check(there == (gone < Rel.OFFLINE_GRACE_TICKS), "gone %d ticks: he stands at %s, he left at %s" % [gone, Vector2i(h.x, h.y) / Defs.SUB, far / Defs.SUB])
+		t.check(s.players[1].present, "gone %d ticks: he is here" % gone)
+	h.x = far.x
+	h.y = far.y
+	_host(s, [Commands.player_offline(0, 1)])
+	s.world.blocked[Defs.tkey(far.x / Defs.SUB, far.y / Defs.SUB)] = 1
+	_host(s, [Commands.player_online(0, 1)])
+	t.check(h.x != far.x and s.hero_free(h.x, h.y), "he stands inside a building")
 
 # --- 2. Offers between friends wait for the friend ----------------------------------------------------------------
 

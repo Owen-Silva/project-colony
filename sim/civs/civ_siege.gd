@@ -7,7 +7,8 @@ extends RefCounted
 ##  SIEGE    Hard only, civ tech TECH_MIN or more, and only after an earlier host has failed against this player: they
 ##           go from building to building and break up to SIEGE_FALLS of them (never the crate; walls in their way fall
 ##           by the army's own rule). Defenders within REACH stop it, as in a siege between players (sim.gd _rel_siege).
-## One aim a trip: neither takes goods home. Nothing starts or goes on while the player is offline or shielded.
+## One aim a trip: neither takes goods home. Nothing starts while the player is offline, and nothing goes on once
+## his shield is up (civ_war._on).
 ## Everything here is saved and hashed only while there is something in it.
 
 const Defs = preload("res://sim/defs.gd")
@@ -136,8 +137,8 @@ static func _post(col, r: Dictionary) -> Variant:
 
 ## One pass of a host at the player's place, its first soldier at `at`. True = nothing (more) to do here.
 func here(sim, war, r: Dictionary, at: Vector2i, standing: int) -> bool:
-	if not war._open(sim, int(r.pid)):
-		return true   # (he logged off: they leave him alone)
+	if not war._on(sim, int(r.pid)):
+		return true   # (his shield is up: they leave him alone)
 	if int(r.aim) == OUTPOST:
 		return _hold(sim, war, r)
 	return _break(sim, war, r, at, standing)
@@ -172,6 +173,8 @@ func _hold(sim, war, r: Dictionary) -> bool:
 	Outp.on_change(col, b)
 	posts[key] = [cid, 1, 0]
 	done[cid] = 1
+	col.note_away("posts")
+	col.note_away("goods", lost)
 	_tell(sim, cid, pid, "%s took your outpost%s. Keep your soldiers there for 60 seconds to win it back." % [war._name(sim, r),
 		" and the %d goods in its store" % lost if lost > 0 else ""])
 	return true
@@ -234,6 +237,7 @@ static func _fall(sim, col, pid: int, b: Dictionary) -> void:
 	if b.kind == "ranch":
 		col._free_sheep(b, int(b.get("herd", 0)))
 	col._remove_building(b)
+	col.note_away("lost")
 
 ## The host turns back, or none of it is left. got = goods it took; called_off = peace, a shield, hunger: that is no
 ## failure. Returns what a siege broke, or 1 for an outpost taken.

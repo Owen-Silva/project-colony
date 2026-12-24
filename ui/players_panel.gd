@@ -866,12 +866,15 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 		var op := String(row[1])
 		var b: Button = buttons["pact_%s_%d" % [op + ("_%d" % int(row[2]) if op == "offer" else ""), pid]]
 		var away := pact_away(op, bool(v["on"]))
-		b.disabled = v["rest"] or away
+		b.disabled = v["rest"]
 		b.tooltip_text = _pact_tip(op, int(row[2]), name_of(p), away)
 		if op == "break":
 			b.text = "Break it?" if v["ask"] else "Break"
 
-## Peace or an alliance is offered only to a player who is here to answer (the Diplomacy desk asks this too).
+## An offer to a player who is away: the sim keeps it (relations.gd pact), its day starts when they are back. The button
+## is on and says so (the Diplomacy desk too).
+const AWAY_WAITS := "They are away. Your offer waits until they are back."
+
 static func pact_away(op: String, on: bool) -> bool:
 	return op == "offer" and not on
 
@@ -880,13 +883,11 @@ static func break_does() -> String:
 	return "In %s you can fight again. Everyone hears it." % Contract.game_span(Rel.PACT_NOTICE_TICKS)
 
 static func _pact_tip(op: String, kind: int, who: String, away: bool) -> String:
-	if away:
-		return "%s is offline. You can offer this when they are back." % who
 	var what := "An alliance: you can't harm each other, and your gates open to each other's soldiers." \
 		if kind == Rel.PACT_ALLY else "Peace: you can't harm each other. Gates stay shut."
 	match op:
 		"offer":
-			return "%s The offer stands for 1 day." % what
+			return "%s %s" % [what, AWAY_WAITS if away else "The offer stands for 1 day."]
 		"accept":
 			return what
 		"decline":

@@ -666,7 +666,7 @@ func _head() -> void:
 		var b := EUI.button(pact_box, String(row[0]), 17)
 		b.name = "Pact_%s_%d" % [op, kind]
 		var away := PlayersPanel.pact_away(op, on)
-		b.disabled = away or gone or _pact_rest > 0
+		b.disabled = gone or _pact_rest > 0
 		b.tooltip_text = PlayersPanel._pact_tip(op, kind, who, away)
 		if op == "accept" or op == "decline":
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
@@ -675,7 +675,7 @@ func _head() -> void:
 			say = PlayersPanel.break_does()
 		b.pressed.connect(_pact_pressed.bind(op, kind))
 		if away and not gone and say == "":
-			say = "%s is offline. Try again when they are back." % who
+			say = PlayersPanel.AWAY_WAITS
 	pact_why.text = say
 	pact_why.visible = say != ""
 

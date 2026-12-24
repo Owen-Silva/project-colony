@@ -442,7 +442,8 @@ func scene_test_they_leave_mid_thread(t) -> void:
 	a.session.list[1].online = false
 	a.tick()
 	t.check(a.text("On", a.desk.rows[1]) == "Offline" and not a.find("Accept", a.card(1)).disabled, "Sam left: Offline, his offer still stands")
-	t.check(a.find("Pact_offer_%d" % Rel.PACT_PEACE).disabled and a.text("PactWhy").begins_with("Sam is offline."), a.text("PactWhy"))
+	# away-fix 7: the sim keeps an offer to who is away until he is back, so the button is on and says that (it was grey)
+	t.check(not a.find("Pact_offer_%d" % Rel.PACT_PEACE).disabled and a.text("PactWhy") == "They are away. Your offer waits until they are back.", a.text("PactWhy"))
 	s.deals.on_restart(s, 1)
 	_same(t, s, a, 1, "Sam started over")
 	t.check(a.text("State", a.card(1)) == "The offer ended when a colony started over.", a.text("State", a.card(1)))
@@ -642,3 +643,27 @@ func scene_test_a_way_opens_when_the_buildings_in_it_go(t) -> void:
 		_end(r)
 		return
 	t.check(false, "no seed had a road on foot")
+
+## away-fix 7: peace offered to a friend who is away, by the real button: the sim keeps it, the desk says it waits, and it
+## is there to accept when he is back.
+func scene_test_offer_to_who_is_away(t) -> void:
+	var r := _setup(t, 7341)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var a: Client = r[1]
+	TL._war(s, Defs.Difficulty.HARD)
+	s.set_present(1, false)
+	s.relations.set_presence(1, false, s.tick)
+	a.session.list[1].online = false
+	a.ui.open_deals(1)
+	a.tick()
+	t.check(a.text("PactWhy") == "They are away. Your offer waits until they are back.", a.text("PactWhy"))
+	_press(t, a, "Pact_offer_%d" % Rel.PACT_PEACE)
+	t.check(s.relations.offer_of(0, 1) == Rel.PACT_PEACE and s.relations.offer_rests(0, 1), "the sim keeps it until he is back")
+	t.check(a.text("PactWhy") == "Your offer waits until Sam is back.", a.text("PactWhy"))
+	s.set_present(1, true)
+	s.relations.set_presence(1, true, s.tick)
+	a.session.list[1].online = true
+	t.check(s.relations.offer_left(0, 1, s.tick) == Rel.PACT_OFFER_TICKS, "he is back: %d ticks to answer" % s.relations.offer_left(0, 1, s.tick))
+	_end(r)

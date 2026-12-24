@@ -732,6 +732,33 @@ func test_goals_cards_wait_for_colour_card(t) -> void:
 	t.check(g._hidden_now(), "the colour card is up: the goal column is hidden")
 	g.free()
 
+## The same for "While you were away": on a phone the goal column lay over the card.
+class _AwayHud extends Node:
+	var away_card := PanelContainer.new()
+
+class _AwaySim extends RefCounted:
+	var colony := {}
+	var players := [{"defeated": false}]
+
+class _AwayMain extends RefCounted:
+	var sim
+	var playing := true
+	var title = null
+	var hud_hidden := false
+	var hud_survival := _AwayHud.new()
+
+func test_goals_cards_wait_for_away_card(t) -> void:
+	var g = load("res://ui/goal_cards.gd").new()
+	var m := _AwayMain.new()
+	m.sim = _AwaySim.new()
+	g.main = m
+	t.check(g._hidden_now(), "the away card is up: the goal column is hidden")
+	m.hud_survival.away_card.visible = false
+	t.check(not g._hidden_now(), "closed: the goals are back")
+	m.hud_survival.away_card.free()
+	m.hud_survival.free()
+	g.free()
+
 ## wave-a2 (pacts-3's titlemp run): the "Hosting: invite code ..." chip came back wider over the goal cards and stayed
 ## on them until the next refresh. A chip that moved, grew or went makes the column stale at once, and it goes under it.
 class _ChipHud extends RefCounted:

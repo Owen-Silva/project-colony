@@ -4899,6 +4899,7 @@ func econ_demolish(cell: int, _cause: int) -> void:
 		return
 	var nm := Levels.level_name(String(b.kind), Levels.lv(b)).to_lower()
 	_remove_building(b)
+	note_away("lost")
 	_event("The empty %s was pulled down." % nm)
 
 ## Beds of every finished, lived-in home (public and private, not abandoned) x ECON_SCALE.

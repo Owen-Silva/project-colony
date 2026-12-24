@@ -11,6 +11,7 @@ const Raids = preload("res://sim/army/raids.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const TL = preload("res://tests/test_letters.gd")
+const WireRaids = preload("res://tests/test_army_wire_raids.gd")
 const DAY := Defs.DAY_TICKS
 const St = CivWar.St
 
@@ -420,3 +421,53 @@ func test_war_two_players(t) -> void:
 	t.check(_go(t, s, s.tick + 3 * DAY, cid, St.MUSTER), "arms (state %d)" % _state(s, cid))
 	t.check(s.civ_war.hosts_for(1).size() == 1 and s.civ_war.hosts_for(0).is_empty(), "against the one who angered it")
 	t.check(_news(s, "is arming", 1) == 1 and _news(s, "is arming", 0) == 0, "and only that player is told")
+
+## away-fix 9: the shield goes up while a host is here: it turns round, and from the first tick on it hurts nothing of his.
+func test_war_shield_spares_what_is_his(t) -> void:
+	for shield in [false, true]:
+		var w := _here(t)
+		var s = w[0]
+		if s == null or _state(s, w[1]) != St.HERE:
+			return
+		if shield:
+			s.raids.reprotect(0, s.tick)
+		var from: int = s.tick
+		s.step()
+		var u := -1
+		for sq in s.civ_war.rows[w[1]].squads:
+			if s.army.squads.is_live(sq) and s.army.squads.size(sq) > 0:
+				u = s.army.squads.members[sq][0]
+		var hurt := WireRaids.harm(t, s, u, AD.Faction.CIV_FIRST + int(w[1]))
+		t.check(hurt == ([false, false, false, false] if shield else [true, true, true, true]), "shield %s: hurt [soldier, hero, wall, shell] = %s" % [shield, hurt])
+		while s.tick < from + 31:
+			s.step()
+		t.check((_state(s, w[1]) == St.HERE) == (not shield), "shield %s: state %d after a second" % [shield, _state(s, w[1])])
+
+## away-fix 10: pulling the plug ends no attack. Inside the five minutes a host arrives and stays as for anybody else; once
+## the real shield is up it goes, on the march as at the town.
+func test_war_quick_leave_stops_nothing(t) -> void:
+	for past in [false, true]:
+		var w := _here(t)
+		var s = w[0]
+		if s == null or _state(s, w[1]) != St.HERE:
+			return
+		s.players[0].present = false
+		s.raids.set_presence(0, false, s.tick)
+		if past:
+			s.raids.past_grace(0, s.tick)
+		var from: int = s.tick
+		while s.tick < from + 31:
+			s.step()
+		t.check((_state(s, w[1]) == St.HERE) == (not past), "at the town, past the grace %s: state %d" % [past, _state(s, w[1])])
+		w = _world(t)
+		s = w[0]
+		_anger(s, w[1])
+		t.check(_go(t, s, s.tick + 12 * DAY, w[1], St.MARCH), "on the road (state %d)" % _state(s, w[1]))
+		var r: Dictionary = s.civ_war.rows[w[1]]
+		s.tick = int(r.arrive_tick)
+		s.players[0].present = false
+		s.raids.set_presence(0, false, s.tick)
+		if past:
+			s.raids.past_grace(0, s.tick)
+		s.civ_war._step_march(s, r, s.civs.life.civ[w[1]], false, s.tick)
+		t.check((int(r.state) == St.HERE) == (not past), "arriving, past the grace %s: state %d" % [past, r.state])
