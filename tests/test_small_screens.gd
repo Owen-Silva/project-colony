@@ -13,6 +13,8 @@ const AS = preload("res://tests/test_army_screen.gd")
 const AM = preload("res://tests/test_arms_market_ui.gd")
 const MT = preload("res://tests/test_mp_title.gd")
 const MU = preload("res://tests/test_mp_ui.gd")
+const UL = preload("res://tests/test_ui_left.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 
 # --- Rows that fold on a narrow window ----------------------------------------------------------------------------
 
@@ -159,3 +161,68 @@ func scene_test_decline_all_leaves_a_late_offer(t) -> void:
 	scr._process(1.0)
 	t.check(p.find_child("Offer_2", true, false) != null, "decline all: the late offer is on the list")
 	st.done()
+
+# --- A building's hover box and the Build panel -------------------------------------------------------------------
+
+const TIP := "Public - the government's. Your works crew work here.\nSawmill"
+
+## Key 1 opens the Build panel under a still mouse: the hover box goes, and it does not come up over the panel again.
+func scene_test_hover_box_keeps_off_the_build_panel(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var ul = UL.new()
+	var m = ul._main_at(t, Vector2i(1280, 720))
+	ul._settle(m, [], true)
+	m.hud_survival.close_help()
+	var cv = m.selection.cit_view
+	m.build_mode.enter()
+	ul._settle(m, [m.build_mode.dock], true)
+	var dock: Rect2 = m.build_mode.dock.get_global_rect()
+	t.check(m.build_mode.dock.visible and dock.has_area(), "the Build panel is open (%s)" % dock)
+	var at := dock.position + Vector2(-20, dock.size.y * 0.5)       # just beside it: the box's usual place is over the panel
+	if at.x < 40.0:
+		at = Vector2(dock.end.x + 4.0, dock.get_center().y)
+	m.mouse_override = at
+	m.build_mode.leave(true)
+	cv._show_tip(TIP, at, "bld:1", 0)
+	cv.tip.position = dock.get_center()                              # where the player saw it
+	t.check(cv.tip_layer.visible, "the hover box is up")
+	m.build_mode.enter()
+	t.check(m.build_mode.dock.is_visible_in_tree(), "the Build panel is open again")
+	cv._hover(0.01)
+	t.check(not cv.tip_layer.visible, "the Build panel came up under it: the hover box goes")
+	cv._show_tip(TIP, at, "bld:1", 0)
+	var tip := Rect2(cv.tip.position, cv.tip.get_combined_minimum_size())
+	t.check(cv.tip_layer.visible and not tip.intersects(dock), "shown again it stands beside the panel (%s, panel %s)" % [tip, dock])
+	cv._hover(0.01)
+	t.check(cv.tip_layer.visible, "and it stays there")
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## The pointer goes onto a button: the hover box of the building behind it goes at once.
+func scene_test_hover_box_goes_when_a_button_is_under_the_mouse(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var ul = UL.new()
+	var m = ul._main_at(t, Vector2i(1280, 720))
+	ul._settle(m, [], true)
+	m.hud_survival.close_help()
+	var cv = m.selection.cit_view
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	var btn := Button.new()
+	btn.position = Vector2(600, 300)
+	btn.size = Vector2(80, 40)
+	layer.add_child(btn)
+	m.add_child(layer)
+	var vp: Viewport = m.get_viewport()
+	m.mouse_override = Vector2(640, 420)
+	HC._move(vp, Vector2(640, 420))
+	cv._show_tip(TIP, Vector2(640, 420), "bld:1", 0)
+	cv._pin_t = 1.0
+	cv._hover(0.01)
+	t.check(cv.tip_layer.visible, "over the world the hover box stays")
+	HC._move(vp, Vector2(640, 320))
+	t.check(vp.gui_get_hovered_control() == btn, "the pointer is on the button (%s)" % vp.gui_get_hovered_control())
+	cv._hover(0.01)
+	t.check(not cv.tip_layer.visible, "the hover box goes")
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
