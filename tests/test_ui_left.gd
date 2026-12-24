@@ -279,6 +279,102 @@ func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## The desk is opened again under the card, banner and news as they stand now (join-wait: an open desk does not move, so
+## what is over it counts when it is opened; the test below used to change them under the open desk).
+func _reopen(m, desk) -> void:
+	desk.close()
+	_settle(m)
+	m.open_diplomacy()
+	_scaled(m)
+	desk.close()                     # (made in this frame, it guessed the scale from the small headless window)
+	m.open_diplomacy()
+
+## join-wait: what stands over the open desk went, the desk moved, and a click landed beside its button (the two-player
+## test, STORAGE FULL). An open desk stays; it is placed when it is opened and when the game window changes size.
+func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var counts := {"STORAGE FULL": 0, "storm": 0}    # sizes where it changes the place a desk opened now would get
+	for vp: Vector2i in SIZES + [Vector2i(393, 852), Vector2i(320, 640)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m)
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		var logs: int = m.sim.colony.stock[Defs.Res.LOGS]
+		for what: String in counts:
+			var tops := []
+			var was := Rect2()
+			var btn := Vector2.ZERO
+			for on in [true, false, true]:
+				m.sim.storm_t = 0
+				m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on and what == "storm" else Defs.STORM_WARN * 4)
+				m.sim.colony.stock[Defs.Res.LOGS] = logs
+				if on and what == "STORAGE FULL":
+					_fill(m.sim.colony)
+				_settle(m, [desk.root])
+				if tops.is_empty():
+					_reopen(m, desk)
+				for i in 4:
+					desk._process(0.016)
+				_sort(desk.root)
+				if tops.is_empty():
+					was = desk.panel.get_global_rect()
+					btn = desk.close_btn.global_position
+				tops.append(desk._top_px(float(GameTheme.ui_scale), desk.panel.position.x))
+				t.check(desk.panel.get_global_rect() == was and desk.close_btn.global_position == btn,
+					"%s: opened under %s, it is there now: %s; the desk stays at %s (%s)" % [vp, what, on, was, desk.panel.get_global_rect()])
+			counts[what] += int(tops[0] != tops[1])
+		m.sim.colony.stock[Defs.Res.LOGS] = logs
+		desk.close()
+		m.get_parent().queue_free()
+	for what: String in counts:
+		t.check(counts[what] >= 1, "%s changes where a desk opens (%d of 4 sizes)" % [what, counts[what]])
+	GameTheme.ui_scale = keep
+
+## The same for the multiplayer line, whose strip grows when the line has to go under other controls.
+func scene_test_open_desk_stays_when_a_notice_comes_or_goes(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var lower := 0
+	for vp: Vector2i in SIZES + [Vector2i(393, 852), Vector2i(320, 640)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m)
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		_reopen(m, desk)
+		var plain: float = desk.panel.position.y
+		var line: float = 40.0 * GameTheme.ui_scale
+		for first: float in [line, 0.0]:
+			desk.close()
+			m.hud._line_h = first            # the strip of the line under the resource bar, as _place_session_line sets it
+			m.open_diplomacy()
+			desk._process(0.016)
+			_sort(desk.root)
+			var was: Rect2 = desk.panel.get_global_rect()
+			var btn: Vector2 = desk.close_btn.global_position
+			lower += int(first > 0.0 and was.position.y > plain)
+			for now: float in [line - first, first, line - first]:
+				m.hud._line_h = now
+				for i in 4:
+					desk._process(0.016)
+				_sort(desk.root)
+				t.check(desk.panel.get_global_rect() == was and desk.close_btn.global_position == btn,
+					"%s: opened with a line of %d, now %d: the desk stays at %s (%s)" % [vp, first, now, was, desk.panel.get_global_rect()])
+		if vp == SIZES[0]:
+			m.hud._line_h = 0.0
+			(m.get_parent() as SubViewport).size = SIZES[1]
+			_scaled(m)
+			_settle(m, [desk.root])
+			for i in 4:
+				desk._process(0.016)
+			var k := float(GameTheme.scale_for(Vector2(SIZES[1])))
+			t.check(desk.root.size == Vector2(SIZES[1]) and desk.panel.position.y == desk._top_px(k, desk.panel.position.x),
+				"a bigger window: the desk is placed again (%s in %s)" % [desk.panel.get_global_rect(), desk.root.size])
+		desk.close()
+		m.get_parent().queue_free()
+	t.check(lower >= 2, "opened under a line the desk starts lower (%d of 4 sizes)" % lower)
+	GameTheme.ui_scale = keep
+
 func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
@@ -295,6 +391,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 			m.sim.storm_t = 0
 			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
 			t.check((m.sim.storm_warning() >= 0) == storm, "%s: the sim warns of a storm: %s" % [vp, storm])
+			_reopen(m, desk)
 			for msg in [SHORT, LONG]:
 				m.hud.toast(msg)
 				_settle(m, [desk.root])
@@ -330,6 +427,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		for storm in [false, true]:
 			m.sim.storm_t = 0
 			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			_reopen(m, desk)
 			for msg in [SHORT, LONG]:
 				m.hud.toast(msg)
 				_settle(m, [desk.root])
