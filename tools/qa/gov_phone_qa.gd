@@ -21,6 +21,7 @@ const Look = preload("res://tests/phone_look.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 const GP = preload("res://tests/test_gov_phone.gd")
+const PT = preload("res://tests/test_phone_tables.gd")
 
 var main
 var s
@@ -62,7 +63,7 @@ func shot(name: String, panel: Control) -> void:
 	await qa.wait(0.25)
 	nshot += 1
 	await qa.shot("%s_%s_%s" % [tag, name, pre])
-	if not small:
+	if not small and not name.begins_with("many"):
 		var img: Image = root.get_texture().get_image()
 		var r := Rect2i(panel.get_global_rect().grow(-10.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
 		print("GPHONE PIX %s %s %s %s" % [tag, name, r.size, img.get_region(r).get_data().hex_encode().md5_text()])
@@ -192,12 +193,12 @@ func exchange() -> void:
 	e.close()
 
 func players() -> void:
-	for kind in ["host", "guest"]:
+	for kind in ["host", "guest", "many"]:
 		var p = PlayersPanel.new()
 		root.add_child(p)
-		p.open(GP.crowd(kind == "host"))
+		p.open(PT.hosts(6) if kind == "many" else GP.crowd(kind == "host"))
 		await qa.wait(0.5)
-		await one("players_" + kind, p.panel, p.get("page_scroll"))
+		await one("many_players" if kind == "many" else "players_" + kind, p.panel, p.get("page_scroll"))
 		var x := p.root.find_child("Close", true, false) as Button
 		if Rect2(Vector2.ZERO, vp()).encloses(x.get_global_rect()):
 			await qa.click(x)
@@ -210,7 +211,7 @@ func players() -> void:
 
 func _run() -> void:
 	await qa.frames(30)
-	small = vp().x < 480.0
+	small = vp().x < 480.0 or vp().y < 480.0
 	for who in ["nobody", "ministers"]:
 		attach(GP._world(who == "ministers"))
 		await qa.wait(1.5)

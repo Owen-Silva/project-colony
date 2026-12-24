@@ -68,7 +68,7 @@ var stop_button: Button              # admin of a server only: "Stop server" (as
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var phone := false                   # lane gov-phone: a phone held upright (EconPhone.upright): rows wrap, the list scrolls
-var page_scroll: ScrollContainer     # ...in here (only there on a phone)
+var page_scroll: ScrollContainer     # ...in here (only there on a phone, and in a wide window the panel is too tall for)
 var _page: VBoxContainer
 var _open := false
 var _letters_on := false             # lane letters-ui: I play in this world (a row is mine): other rows get "Write letter"
@@ -107,6 +107,7 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	GameTheme.set_min(panel, PANEL_ART)
 	center.add_child(panel)
+	panel.minimum_size_changed.connect(_fit_tall, CONNECT_DEFERRED)
 	var col := EUI.vbox(panel, 3)
 	var top := EUI.hbox(col, 6)
 	var title := Label.new()
@@ -275,20 +276,32 @@ func _on_backdrop_input(e: InputEvent) -> void:
 		if not panel.get_global_rect().has_point(e.global_position):
 			close()
 
-# --- Phone (lane gov-phone) ----------------------------------------------------------------------------------------
+# --- Too little room (lanes gov-phone, phone-tables) ---------------------------------------------------------------
 
 func _on_view() -> void:
-	if _open and (phone or EconPhone.upright(root)):
+	if _open:
 		rebuild()
 
-## On a phone the list and the host's part stand in one scroll; on a wider window they are back where they were built.
+## A phone held upright, or not (then the buttons, texts and widths are the desktop ones again).
 func _set_phone(on: bool) -> void:
 	phone = on
+	if on != (page_scroll != null):
+		_set_scroll(on)
+	if on:
+		page_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		return
+	EconPhone.restore(panel.get_child(0))
+	GameTheme.set_min(panel, PANEL_ART)
+
+## The list and the host's part in one scroll, under the title and Close; or back where they were built.
+func _set_scroll(on: bool) -> void:
 	var col := panel.get_child(0)
 	if on:
 		page_scroll = ScrollContainer.new()
 		page_scroll.name = "PageScroll"
 		page_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		if not phone:
+			page_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS     # there only when needed: the width counts the bar
 		col.add_child(page_scroll)
 		col.move_child(page_scroll, 1)
 		_page = EUI.vbox(page_scroll, 3)
@@ -309,8 +322,23 @@ func _set_phone(on: bool) -> void:
 	page_scroll.queue_free()
 	page_scroll = null
 	_page = null
-	EconPhone.restore(col)
-	GameTheme.set_min(panel, PANEL_ART)
+
+## Lane phone-tables: a wide window lower than the panel (many players, linked PCs, codes) scrolls what is under the
+## title, so the title and Close stay on the screen. Where the panel fits, nothing is different.
+func _fit_tall() -> void:
+	if not _open or phone:
+		return
+	var h := panel.get_combined_minimum_size().y
+	if page_scroll != null:
+		h += _page.get_combined_minimum_size().y - page_scroll.get_combined_minimum_size().y
+	var tall := h > root.get_viewport().get_visible_rect().size.y - 2.0 * GameTheme.px(VIEW_GAP_ART)
+	if tall != (page_scroll != null):
+		_set_scroll(tall)
+		_even_names()
+		_fit_view()                       # the bar takes a little of the width
+	if tall:
+		_size_phone()
+		WholeRows.note(_page)
 
 ## Reflow what the panel shows now to the window's width (after every change of rows or buttons).
 func _fit_phone() -> void:
@@ -329,7 +357,7 @@ func _fit_phone() -> void:
 
 ## The scroll is as tall as what is in it, at most what the window has left.
 func _size_phone() -> void:
-	if not phone or page_scroll == null:
+	if page_scroll == null:
 		return
 	var col := panel.get_child(0) as VBoxContainer
 	var sep := float(col.get_theme_constant(&"separation"))
@@ -433,6 +461,7 @@ func rebuild() -> void:
 	stop_button.visible = host and server and session.has_method("stop_server")
 	stop_button.text = "Stop for everyone?" if _stop_ask else "Stop server"
 	_fit_phone()
+	_fit_tall()
 
 ## Wrapped rows have no columns to hold in line: the empty places that do it on a wide window go.
 func _drop_slots() -> void:
