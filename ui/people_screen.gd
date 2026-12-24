@@ -26,6 +26,10 @@ const Notables = preload("res://ui/people_notables.gd")   # lane notable: the "N
 
 const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
+const LIST_THIN := 140              # nits-3: the list's width in a page under THIN_ART art px across (a phone)
+const THIN_ART := 440
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const Inventory = preload("res://ui/inventory.gd")
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
@@ -69,6 +73,10 @@ var log_label: Label
 var polls := 0
 var _sig := {}
 var _open := false
+var _narrow := Vector2.ZERO        # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
+var _top: HBoxContainer
+var _list_col: VBoxContainer
+var _needs: GridContainer
 var _since := 0.0
 var _crest_api = null
 var _log_raw := "\u0001"          # the town log lines the footer was made from (rebuilt only when they change)
@@ -101,6 +109,7 @@ func _init() -> void:
 	center.add_child(panel)
 	var col := EUI.vbox(panel, 3)
 	var top := EUI.hbox(col, 6)
+	_top = top
 	var title := Label.new()
 	title.text = "People"
 	title.theme_type_variation = &"PanelTitle"
@@ -126,6 +135,7 @@ func _init() -> void:
 	var body := EUI.hbox(col, 6)
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
+	_list_col = lc
 	var sides := EUI.hbox(lc, 2)
 	for it in [["families", "Families"], ["notables", "Notable people"]]:
 		var sb := EUI.button(sides, it[1])
@@ -200,6 +210,7 @@ func _build_detail() -> void:
 		d[k] = v
 	var g := EUI.grid(detail, 6, 2)
 	g.name = "Needs"
+	_needs = g
 	for i in DC.TIERS:
 		EUI.cell(g, NEED_WORDS[i], 40, true)
 		var b := EUI.bar(g, 40)
@@ -215,6 +226,49 @@ func _build_detail() -> void:
 ## Godot turns processing on at ready for a script with _process: closed screens stay off.
 func _ready() -> void:
 	set_process(_open)
+	get_viewport().size_changed.connect(_fit)
+	_fit()
+
+## nits-3: a window narrower than the page (1024x768 is 512 art px across): the page takes its width, and the parts that
+## are too long go on to a second line. Wide windows keep the desktop page.
+func _fit() -> void:
+	if not root.is_inside_tree():
+		return
+	var w := EconPhone.narrow(root.get_viewport().get_visible_rect().size, PANEL_ART.x)
+	var k := float(GameTheme.ui_scale)
+	var now := Vector2(w, k if w > 0.0 else 0.0)
+	var lw := float(LIST_THIN) if w > 0.0 and w < THIN_ART else LIST_ART.x
+	if now != _narrow:
+		if _narrow.x > 0.0:
+			EconPhone.restore(panel)
+			_needs.columns = 6
+		_narrow = now
+		GameTheme.set_min(panel, Vector2(_page_w(), PANEL_ART.y))
+		GameTheme.set_min(log_label, Vector2(_page_w() - 16, 18))
+		GameTheme.set_min(_list_col, Vector2(lw, LIST_ART.y))
+		for sc: Control in [list_box.get_parent(), notables.list_box.get_parent()]:
+			GameTheme.set_min(sc, Vector2(lw, LIST_ART.y - 18))
+	if w <= 0.0:
+		return
+	var sb := panel.get_theme_stylebox(&"panel")
+	var room := w * k - (sb.get_minimum_size().x if sb != null else 0.0)
+	var bar := (Inventory.SCROLLBAR_W + 1) * k
+	EconPhone.settle(_top, room)
+	EconPhone.settle(jobs_label, room)
+	for box: Control in [list_box, notables.list_box]:
+		EconPhone.settle(box, lw * k - bar)
+	var side_w := room - (lw + 6.0) * k
+	while _needs.columns > 2 and _needs.get_combined_minimum_size().x > side_w:
+		_needs.columns -= 2                  # a need's word and its bar stay together
+	for box: Control in [detail, notables.detail]:
+		for ch in box.get_children():
+			if ch is ScrollContainer:         # keeps its own scroll: only what is in it is fitted
+				EconPhone.settle(ch.get_child(0), side_w - bar)
+			else:
+				EconPhone.settle(ch, side_w)
+
+func _page_w() -> float:
+	return _narrow.x if _narrow.x > 0.0 else PANEL_ART.x
 
 # --- Open / close ------------------------------------------------------------------------------------------------
 
@@ -380,6 +434,7 @@ func refresh() -> void:
 		_put(log_label, raw)
 		log_label.tooltip_text = log_label.text
 		log_label.mouse_filter = Control.MOUSE_FILTER_PASS if raw != "" else Control.MOUSE_FILTER_IGNORE
+	_fit()
 
 ## A town log line ("Day 3 14:20 text", stamped by the sim on the planet clock) with its stamp in local time at column x.
 static func local_line(line: String, x: int) -> String:
@@ -454,7 +509,7 @@ func _fill_detail(c: Dictionary) -> void:
 ## up that line's height so the window stays clear of the menu bar.
 func _fit_summary(js: String) -> String:
 	var sb := panel.get_theme_stylebox(&"panel")
-	var w: float = PANEL_ART.x * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
+	var w: float = _page_w() * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
 	var font := jobs_label.get_theme_font(&"font")
 	var fs := jobs_label.get_theme_font_size(&"font_size")
 	var wide := font.get_string_size(js.get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w
