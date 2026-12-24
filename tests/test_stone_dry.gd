@@ -875,7 +875,13 @@ func scene_test_price_and_reason_before_the_click(t) -> void:
 		t.check(String(dock._cost_text["outpost"]) == "80 logs", "%s: the build menu says '%s'" % [vp, dock._cost_text["outpost"]])
 		t.check(not dock._short.has("outpost"), "%s: and it is not short: %s" % [vp, dock._short.get("outpost", "")])
 		t.check(String(dock.rows["outpost"].tooltip_text).contains("logs replace the 20 stone"), "%s: its tip says why: '%s'" % [vp, dock.rows["outpost"].tooltip_text])
+		var line: Label = dock._costs["outpost"]
+		t.check(line.text.replace("\n", " ") == "80 logs no rock left near home", "%s: the row says why too: '%s'" % [vp, line.text])
+		var need: int = line.get_combined_minimum_size().x
+		# the column is _text_w wide and every line in it is that wide at least; _wrap_w (2 less) is where the words wrap
+		t.check(need <= dock._text_w * PF.GameTheme.ui_scale, "%s: and it fits its column: %d of %d" % [vp, need, dock._text_w * PF.GameTheme.ui_scale])
 		c.stock[R.STONE] = 20
 		dock.refresh(m.sim)
 		t.check(String(dock._cost_text["outpost"]) == "40 logs, 20 stone", "%s: back to '%s'" % [vp, dock._cost_text["outpost"]])
+		t.check(line.text.replace("\n", " ") == "40 logs, 20 stone", "%s: and no reason under it: '%s'" % [vp, line.text])
 		h._drop(m, keep)

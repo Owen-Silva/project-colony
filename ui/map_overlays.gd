@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")             # v0.2.2: the bridge
 const Contract = preload("res://ui/contract.gd")           # cost_text for the bridge price
 const NavyRouteView = preload("res://game/navy_route_view.gd")   # navy-n8: ship orders + route line, M map
 const DistrictLayer = preload("res://game/district_layer.gd")   # lane tower2: painted tower district, M map
+const CommandMode = preload("res://game/command_mode.gd")   # tag_spot: the nearest free place for a tag
 const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + range ring, M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
@@ -1190,14 +1191,26 @@ func _label_block(label: String, hint: String, col: Color) -> void:
 			col if i < b.titles else HINT_TEXT)
 
 ## Where that block stands and how it is broken: {rect, at (first baseline), lines, titles, lh, fs, back}. Draws nothing.
+## A15: on the map a block that finds no place clear of the cards in one long line is broken shorter.
+const HINT_SHARES := [1.0, 0.6, 0.42, 0.33]    # of the longest line
 func label_layout(label: String, hint: String) -> Dictionary:
+	var first := _label_try(label, hint, 1.0)
+	if not _in_map() or _off_cards(first.rect):
+		return first
+	for share: float in HINT_SHARES.slice(1):
+		var b := _label_try(label, hint, share)
+		if _off_cards(b.rect):
+			return b
+	return first
+
+func _label_try(label: String, hint: String, share: float) -> Dictionary:
 	if _font == null:
 		_font = PixelFont.get_font_outlined()
 	var k := float(GameTheme.ui_scale)
 	var fs := PixelFont.size_for(GameTheme.ui_scale)
 	var edge := 12.0 * k                     # the screen's gold frame is ~5k wide: keep text off it on the right
 	var fixed := hint_fixed()
-	var maxw := maxf(40.0 * k, root.size.x - (2.0 * (HINT_EDGE + HINT_PAD) * k if fixed else 4.0 * k + edge))
+	var maxw := maxf(40.0 * k, (root.size.x - (2.0 * (HINT_EDGE + HINT_PAD) * k if fixed else 4.0 * k + edge)) * share)
 	var top := wrap_text(_font, label, fs, maxw)
 	var lines := top.duplicate()
 	if hint != "":
@@ -1210,7 +1223,12 @@ func label_layout(label: String, hint: String) -> Dictionary:
 	var asc := _font.get_ascent(fs)
 	var out := {"lines": lines, "titles": top.size(), "lh": lh, "fs": fs, "back": fixed}
 	if fixed:
-		out.rect = hint_spot(root.size, h + 2.0 * HINT_PAD * k, HINT_EDGE * k, _hint_blocks())
+		var high := h + 2.0 * HINT_PAD * k
+		out.rect = hint_spot(root.size, high, HINT_EDGE * k, _hint_blocks())
+		if not _off_cards(out.rect):      # A15: at 320 wide with the key card open the strip climbed behind the goal cards
+			var room := Rect2(Vector2.ZERO, root.size).grow(-HINT_EDGE * k)
+			out.rect.size.x = minf(w + 2.0 * HINT_PAD * k, room.size.x)
+			out.rect.position = CommandMode.tag_spot(out.rect.position, out.rect.size, room, map_cards(), k)
 		out.at = out.rect.position + Vector2(HINT_PAD * k, HINT_PAD * k + asc)
 		return out
 	var at := _mouse + Vector2(10.0, 18.0) * k
@@ -1236,7 +1254,35 @@ func off_keys(at: Vector2, w: float, asc: float, h: float, k: float, more: Array
 	boxes.append_array(more)
 	for r: Rect2 in main.map_view.key_rects():
 		at = label_off_card(at, w, asc, h, Rect2(r.position - root.global_position, r.size), boxes, 2.0 * k)
+	var up := Vector2(0.0, asc)
+	if not _off_cards(Rect2(at - up, Vector2(w, h))):     # A15: the nearest place that lies on no card, name or the pointer
+		boxes.append_array(map_cards())
+		boxes.append(Rect2(_mouse, Vector2.ZERO).grow(4.0 * k))
+		var room := Rect2(4.0 * k, 4.0 * k, root.size.x - 16.0 * k, root.size.y - 8.0 * k)
+		at = CommandMode.tag_spot(at - up, Vector2(w, h), room, boxes, 2.0 * k) + up
 	return at
+
+## A15: every card, bar and button of the map page on screen now (screen rects): a tool's hint lies on none of them.
+func map_cards() -> Array:
+	var out := _hint_blocks()
+	for n in [panel, navy.panel if navy != null else null, air]:
+		if n is Control and n.is_visible_in_tree():
+			out.append(n.get_global_rect())
+	for nm in ["_wp_panel", "_power_btn", "_power_box"]:
+		var c = main.map_view.get(nm)
+		if c is Control and c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	for own in [["hud_colony", "top_rect"], ["hud", "_goal_cards_rect"], ["hud", "_clock_card_rect"], ["hud_survival", "banner_rect"]]:
+		var h = main.get(own[0])
+		if h is Object and is_instance_valid(h) and h.has_method(own[1]):
+			out.append(h.call(own[1]))
+	return out.filter(func(r: Rect2) -> bool: return r.has_area())
+
+func _off_cards(at: Rect2) -> bool:
+	for r: Rect2 in map_cards():
+		if r.grow(-0.5).intersects(at):
+			return false
+	return true
 
 ## Lane reach-3: what the hint's fixed place in a narrow window stands above: the squad strip, the hero's bars, the menu
 ## bar (_card_blocks), the hotbar's row and the map's "Keys" button with its card.

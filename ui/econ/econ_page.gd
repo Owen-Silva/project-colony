@@ -63,6 +63,10 @@ func fit_short() -> void:
 func over() -> int:
 	return maxi(0, ceili(get_combined_minimum_size().y / float(maxi(GameTheme.ui_scale, 1))) - (int(PAGE_SIZE.y) - short))
 
+## A window too narrow for two columns has one. `w` = its width in art px, 0 = the page's own widths.
+func widen(_w: int) -> void:
+	pass
+
 ## Lane phone-tables: the page's tables, for a window held upright (EconPhone.cards: rows, caps, head, line).
 func phone_tables() -> Array:
 	return []

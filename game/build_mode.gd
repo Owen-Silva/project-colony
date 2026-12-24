@@ -39,6 +39,7 @@ var dock                         # ui/build_dock.gd
 var _dock_card := Rect2()         # ui-left 3: the clock card's rect then (it grows a line: "Night soon", a storm)
 var _aim_at := Vector2.INF        # lane click-1222: the pointer the dock waits for, and how long it has rested (_aiming)
 var _aim_s := 0.0
+var _dock_strip := INF            # A16: the top of the squad buttons over the dock's column then (INF = none there)
 var _dock_bar := Rect2()          # lane v023-phonebanner: the resource bar's rect the dock was last laid out against
 var _place_press := false        # a left press with a building in hand: released without a drag = place
 var _row_on := false             # a road row being dragged
@@ -77,9 +78,9 @@ func enter() -> void:
 		return
 	if main.selection != null:
 		main.selection.clear()            # right-click drops the hand here, never orders people
+	sync_hero_bars()                  # first: the squad buttons come down to where the bars were, and the dock ends above them
 	_layout()                         # lane v023-phonebanner: below the bar as it is now (phone widths)
 	sync_hand()
-	sync_hero_bars()
 	_drawn_key = ""
 	_collect_spots()
 	preview.queue_redraw()
@@ -169,7 +170,7 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			_refresh_t = 0.0
 			_drawn_key = ""
 			dock.refresh(main.sim)
-			if _bar_rect() != _dock_bar or _clock_rect() != _dock_card:   # lane v023-phonebanner: the bar re-fit after a resize (it moves under the card)
+			if _bar_rect() != _dock_bar or _clock_rect() != _dock_card or _strip_top() != _dock_strip:   # lane v023-phonebanner: the bar re-fit after a resize (it moves under the card)
 				if _aiming():
 					_aim_s += REFRESH_S
 				else:
@@ -402,6 +403,16 @@ func _bar_rect() -> Rect2:
 		return hc.top_rect()
 	return Rect2()
 
+## A16: the top of the squad buttons that reach over the dock's column (phone widths, or many squads), INF = none does.
+func _strip_top() -> float:
+	var top := INF
+	var chips = main.get("squad_chips")
+	if chips != null and is_instance_valid(chips):
+		for r: Rect2 in chips.strip_rects():
+			if r.position.x < 6.0 * GameTheme.ui_scale + dock.get_combined_minimum_size().x:
+				top = minf(top, r.position.y)
+	return top
+
 ## The planet + clock card (top left) on screen, empty while hidden.
 func _clock_rect() -> Rect2:
 	var hs = main.get("hud_survival")
@@ -423,8 +434,12 @@ func _aiming() -> bool:
 		_aim_s = 0.0
 	return _aim_s < AIM_S and (card.end.y < _dock_card.end.y or p.y < dock.scroll.get_global_rect().position.y)
 
-## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar).
+## The dock: left edge, below the planet card, down to just above the menu bar's reserve (never over the bar), or above
+## the squad buttons where they reach over its column.
 func _layout() -> void:
+	var chips = main.get("squad_chips")
+	if chips != null and is_instance_valid(chips):
+		chips.refresh()                   # where they are now, not a quarter second ago
 	_layout_dock(false)
 
 func _layout_dock(follow_clock: bool) -> void:
@@ -439,6 +454,8 @@ func _layout_dock(follow_clock: bool) -> void:
 		top = maxf(top, _dock_card.end.y + 4.0 * k)
 	var bottom := vs.y - float(GameMenuBar.RESERVE_ART + 4) * k
 	dock.refresh(main.sim)
+	_dock_strip = _strip_top()
+	bottom = minf(bottom, _dock_strip - 4.0 * k)
 	var wmin: float = dock.get_combined_minimum_size().x
 	# Lane v023-phonebanner: at phone widths (393 / 320) the resource bar sits under the clock card, across the
 	# dock's column: start below the bar.

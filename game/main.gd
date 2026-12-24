@@ -387,6 +387,7 @@ func _ready() -> void:
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
+	hud_survival.bars_under(hud_colony.panel)
 	hud_survival.load_last_pressed.connect(load_latest)
 	hud_survival.title_pressed.connect(quit_to_title)
 	_add_screens()
@@ -3587,6 +3588,7 @@ func _army_ui_init() -> void:
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)
+	squad_chips.under(hud_colony.panel)
 	squad_chips.command.connect(_enqueue_ui_command)
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)

@@ -749,13 +749,14 @@ func _draw_preview() -> void:
 		_dashed(preview, rect, k, col)
 		_put_tag(rect, tag, tk)
 		return
-	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red
+	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red, and open sea
 		var pl := _zone_plan(r)
 		if pl.allowed == 0:
 			col = AreaStyle.ERASE_COLOR
 		preview.draw_rect(rect, Color(col, 0.34))
-		if pl.allowed > 0 and not pl.refused.is_empty():
-			var sh := DistrictLayer.shape(pl.refused)
+		var no: Dictionary = pl.refused if pl.sea.is_empty() else (pl.refused as Dictionary).merged(pl.sea)
+		if pl.allowed > 0 and not no.is_empty():
+			var sh := DistrictLayer.shape(no)
 			var at: Vector2 = cv._tile_pos(sh.at.x, sh.at.y)
 			for b: Rect2 in sh.rects:
 				preview.draw_rect(Rect2(at + b.position * TPX, b.size * TPX), Color(AreaStyle.ERASE_COLOR, 0.6))

@@ -25,8 +25,8 @@ func _frames(rig: Array) -> void:
 		Left._sort(m.map_view)
 		Left._sort(m.army_overlay)
 
-func _open(t, mc, vp: Vector2i) -> Array:
-	var rig: Array = mc._rig(t, 2)
+func _open(t, mc, vp: Vector2i, squads := 2) -> Array:
+	var rig: Array = mc._rig(t, squads)
 	rig[2].size = vp
 	_frames(rig)
 	return rig
@@ -110,6 +110,114 @@ func scene_test_narrow_hint_has_one_place(t) -> void:
 			t.check(not r.has_area() or not r.grow(-0.5).intersects(hr), "%s: the hint %s is clear of %s" % [vp, hr, r])
 		mc._done(rig)
 
+## A16: a phone on its side: the ARMY list's frame lay under the end of the goods bar.
+func scene_test_a16_flat_phone_list_is_clear_of_the_bar(t) -> void:
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(852, 393)]:
+		var mc = MC.new()
+		var rig := _open(t, mc, vp)
+		var list: Rect2 = _cards(rig[0]).get("ArmyPanel", Rect2())
+		var bar: Rect2 = rig[0].hud_colony.top_rect()
+		t.check(list.has_area() and not list.grow(-0.5).intersects(bar), "%s: the ARMY list %s is clear of the goods bar %s" % [vp, list, bar])
+		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(list), "%s: the ARMY list %s is on the screen" % [vp, list])
+		mc._done(rig)
+
+## A15: wherever the pointer is, the armed tool's hint lies whole on the screen and on no card, bar or button.
+func scene_test_a15_hint_lies_on_no_card(t) -> void:
+	for vp: Vector2i in NARROW + [Vector2i(568, 320)] + WIDE:
+		for open: bool in [false, true]:
+			var mc = MC.new()
+			var rig := _open(t, mc, vp, 3)    # three rows: the ARMY list reaches lower (pictures 4)
+			var m = rig[0]
+			var keys: Button = m.map_view._keys_btn
+			if open:
+				if not keys.is_visible_in_tree():
+					mc._done(rig)
+					continue        # a wide window always shows the card
+				MC._click(rig, keys.get_global_rect().get_center())
+			m.squad_chips.selected = PackedInt32Array(MC._mine(rig))
+			Left._fill(m.sim.colony)    # the STORAGE FULL strip takes room too
+			for i in 3:
+				_frames(rig)
+				var goals = m.get_node_or_null(^"GoalCards")
+				if goals != null:
+					goals.refresh()
+					goals._place()
+			var ov = m.army_overlay
+			var over := _cards(m)
+			over["goods bar"] = m.hud_colony.top_rect()
+			over["goal cards"] = m.hud._goal_cards_rect()
+			over["clock"] = m.hud._clock_card_rect()
+			over["banner"] = m.hud_survival.banner_rect()
+			for r: Rect2 in m.squad_chips.strip_rects():
+				over["squad %d" % over.size()] = r
+			print("SAY a15 %s keys %s: %s" % [vp, open, over])
+			t.check(not m.squad_chips.strip_rects().is_empty(), "%s: the squad buttons are up" % vp)
+			t.check(over["banner"].has_area(), "%s: the STORAGE FULL strip is up" % vp)
+			var bad := []
+			var tried := 0
+			for x in 9:
+				for y in 9:
+					ov._mouse = Vector2(vp) * Vector2(x + 0.5, y + 0.5) / 9.0
+					var hr: Rect2 = ov.label_layout("Patrol  (3 squads)", "Click points, right-click to start the loop. Shift = queue. Esc stops.").rect
+					tried += 1
+					if not Rect2(Vector2.ZERO, Vector2(vp)).encloses(hr):
+						bad.append("%s off screen %s" % [ov._mouse, hr])
+					for n in over:
+						if over[n].has_area() and over[n].grow(-0.5).intersects(hr):
+							bad.append("%s: %s on %s %s" % [ov._mouse, hr, n, over[n]])
+			t.check(bad.is_empty(), "%s keys %s: the hint is covered %d times in %d: %s" % [vp, open, bad.size(), tried, bad.slice(0, 3)])
+			mc._done(rig)
+
+## A15: the same on a flat phone in a town as a player has it (the picture that showed the fault): "Your first steps",
+## the Approval line, STORAGE FULL and Hold / Stop / Retreat leave the hint less room than the bare test town above.
+func scene_test_a15_hint_on_a_full_flat_phone(t) -> void:
+	var vp := Vector2i(568, 320)
+	var keep: int = GameTheme.ui_scale
+	var left = Left.new()
+	var m = left._main_at(t, vp)
+	left._squads(t, m)
+	left._fill(m.sim.colony)
+	m.open_map()
+	m.map_view.center_on(m.sim.colony.home.x, m.sim.colony.home.y)
+	m.squad_chips.set_selection(Array(m.squad_chips._ids))
+	var goals = m.get_node(^"GoalCards")
+	for i in 3:
+		_frames([m])
+		Left._sort(goals.root)
+		goals.refresh()
+		goals._place()
+	var over := _cards(m)
+	over["goods bar"] = m.hud_colony.top_rect()
+	over["goal cards"] = m.hud._goal_cards_rect()
+	over["clock"] = m.hud._clock_card_rect()
+	over["banner"] = m.hud_survival.banner_rect()
+	for n in ["ArmyPanel", "MapKeys", "goal cards", "banner"]:
+		t.check(over.has(n) and over[n].has_area(), "%s is up: %s" % [n, over.get(n)])
+	t.check(m.squad_chips.strip_rects().size() >= 6, "Hold, Stop and Retreat are up: %s" % [m.squad_chips.strip_rects()])
+	for r: Rect2 in m.squad_chips.strip_rects():
+		over["squad %d" % over.size()] = r
+	print("SAY a15 full %s: %s" % [vp, over])
+	var ov = m.army_overlay
+	var at: Array[Vector2] = [over.get("MapKeys", Rect2()).position + Vector2(-20, -16)]    # the pointer in that picture
+	for x in range(10, vp.x, 20):
+		for y in range(10, vp.y, 20):
+			at.append(Vector2(x, y))
+	var bad := []
+	var lines := {}
+	for p in at:
+		ov._mouse = p
+		var b: Dictionary = ov.label_layout("Patrol  (3 squads)", "Click points; right-click to start the loop. Shift = queue. Esc stops.")
+		lines[b.lines.size()] = int(lines.get(b.lines.size(), 0)) + 1
+		if not Rect2(Vector2.ZERO, Vector2(vp)).encloses(b.rect):
+			bad.append("%s off screen %s" % [p, b.rect])
+		for n in over:
+			if over[n].has_area() and over[n].grow(-0.5).intersects(b.rect):
+				bad.append("%s: %s on %s %s" % [p, b.rect, n, over[n]])
+	print("SAY a15 full %s: lines of the hint -> places %s, bad %d" % [vp, lines, bad.size()])
+	t.check(bad.is_empty(), "%s full town: the hint is covered %d times in %d: %s" % [vp, bad.size(), at.size(), bad.slice(0, 4)])
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 func scene_test_wide_only_the_hint_moves(t) -> void:
 	for vp: Vector2i in WIDE:
 		var mc = MC.new()
@@ -118,7 +226,12 @@ func scene_test_wide_only_the_hint_moves(t) -> void:
 		var k := float(GameTheme.ui_scale)
 		var cards := _cards(m)
 		t.check(not cards.has("MapKeysBtn") and cards.has("MapKeys"), "%s: the whole key card, no Keys button: %s" % [vp, cards.keys()])
-		t.check(cards.has("ArmyPanel") and cards.ArmyPanel.position.y == 26.0 * k, "%s: the ARMY list stands where it stood: %s" % [vp, cards.get("ArmyPanel")])
+		# A16: at 1024 the goods bar reaches the ARMY list's column and hid its title, so there it stands under the bar
+		var bar: Rect2 = m.hud_colony.top_rect()
+		var list: Rect2 = cards.get("ArmyPanel", Rect2())
+		var want_y := bar.end.y + 4.0 * k if vp.x == 1024 else 26.0 * k
+		t.check(list.position.y == want_y, "%s: the ARMY list's top is %s, wanted %s" % [vp, list, want_y])
+		t.check(list.has_area() and not list.grow(-0.5).intersects(bar), "%s: the ARMY list %s is clear of the goods bar %s" % [vp, list, bar])
 		var card: Rect2 = cards.get("MapKeys", Rect2())
 		var ov = m.army_overlay
 		t.check(not ov.hint_fixed(), "%s: the hint follows the pointer" % vp)

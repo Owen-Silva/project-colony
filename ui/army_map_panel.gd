@@ -143,6 +143,13 @@ static func corner(main, w: float, need: float, vp: Vector2, k: float) -> Vector
 		for r: Rect2 in over:
 			if r.has_area():
 				at.y = maxf(at.y, r.end.y + 4.0 * k)
+	elif hc != null and is_instance_valid(hc):   # A16: at 1024 the goods bar reaches this column and hid the ARMY title
+		var bar: Rect2 = hc.top_rect()
+		if bar.has_area() and bar.end.x > at.x - w and bar.end.y > at.y:
+			if bar.end.x <= vp.x - 2.0 * k - w:
+				at.x = vp.x - 2.0 * k   # a few px over (568 x 320): a step to the edge is enough
+			else:
+				at.y = bar.end.y + 4.0 * k
 	var bp = hc.get("panel") if hc != null and is_instance_valid(hc) else null
 	if not (bp is Control and (bp as Control).is_visible_in_tree()):
 		return at

@@ -543,7 +543,7 @@ static func _words(n: Control) -> Array:
 	return out
 
 ## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
-## strip for it under the title row, and takes it back when the news ends.
+## strip for it, and takes it back when the news ends.
 func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var stood := 0
@@ -579,6 +579,70 @@ func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
 
+## The words and buttons of `n` on screen, in their order in the tree, each with its place.
+static func _places(n: Control) -> Array:
+	var out := []
+	for c in n.find_children("*", "Control", true, false):
+		if (c is Label or c is Button) and c.is_visible_in_tree() and String(c.text) != "":
+			out.append([String(c.text).left(24), (c as Control).get_global_rect().position.round()])
+	return out
+
+## A14: news that comes in while the desk is open moves nothing on it: no row under the pointer, no button.
+func scene_test_a14_news_moves_nothing_on_the_desk(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var stood := 0
+	for vp: Vector2i in SIZES + [Vector2i(1024, 768), Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_fill(m.sim.colony)
+		if m.sim.civs != null:
+			for cid in m.sim.civs.civ_ids():
+				m.sim.players[0].trade.meet(m.sim, cid, "test")
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		for pg: String in ["civs", "form"]:
+			if pg == "form":
+				if desk.civs.offer_btn.is_visible_in_tree():
+					desk.civs.offer_btn.pressed.emit()
+				if not desk.civs.form.is_open():
+					print("SAY a14 news %s: no agreement form here" % vp)
+					continue
+			m.hud.clear_news()
+			for i in 5:
+				desk.phone.due = desk.phone.on      # in the game the opened form says so itself, at the end of its frame
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				m.hud.clear_news()
+				_sort(desk.root)
+			m.hud._place_toast()
+			_sort(desk.root)
+			var was := _places(desk.panel)
+			m.hud.toast(LONG)
+			for i in 4:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				_sort(desk.root)
+			m.hud._place_toast()
+			var now := _places(desk.panel)
+			var tr: Rect2 = m.hud.toast_box.get_global_rect()
+			var moved := []
+			for i in mini(was.size(), now.size()):
+				if was[i] != now[i]:
+					moved.append("%s -> %s" % [was[i], now[i]])
+			print("SAY a14 news %s %s: %d words, news %s over %s, moved %d %s" % [vp, pg, was.size(), tr, m.hud.toast_over, moved.size(), moved.slice(0, 3)])
+			t.check(was.size() >= 3 and was.size() == now.size(), "%s %s: the same %d words, now %d" % [vp, pg, was.size(), now.size()])
+			t.check(moved.is_empty(), "%s %s: the news moved %d words: %s" % [vp, pg, moved.size(), moved.slice(0, 3)])
+			if m.hud.toast_over:
+				stood += 1
+				t.check(desk.panel.get_global_rect().encloses(tr), "%s %s: the news %s is on the desk" % [vp, pg, tr])
+				for w: Array in _words(desk.panel):
+					t.check(not tr.intersects(w[1]), "%s %s: the news %s covers '%s' %s" % [vp, pg, tr, w[0], w[1]])
+			m.hud.drop_toast(LONG)
+		desk.close()
+		m.get_parent().queue_free()
+	t.check(stood > 0, "the news stood on the desk at some size")
+	GameTheme.ui_scale = keep
+
 ## Lane nits-2b: the strip is looked for once, not through the whole desk every frame the news stands there (renamed here,
 ## a second search would not find it).
 func test_nits2_news_strip_is_looked_for_once(t) -> void:
@@ -600,10 +664,146 @@ func test_nits2_news_strip_is_looked_for_once(t) -> void:
 	desk.free()
 	h.free()
 
+## A14: on a phone, upright or on its side, the desk's Close is big enough for a thumb; on a computer it keeps its size.
+func scene_test_a14_close_is_44_px_on_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320), Vector2i(852, 393), Vector2i(1024, 768), Vector2i(1280, 720)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		for i in 4:
+			_settle(m, [desk.root], true)
+			desk._process(0.016)
+			_scaled(m)
+			_sort(desk.root)
+		var r: Rect2 = desk.close_btn.get_global_rect()
+		print("SAY a14 close %s: %s on %s" % [vp, r, desk.panel.get_global_rect()])
+		t.check(desk.panel.get_global_rect().encloses(r), "%s: Close %s is on the desk" % [vp, r])
+		if mini(vp.x, vp.y) < 600:
+			t.check(r.size.x >= 44.0 and r.size.y >= 44.0, "%s: Close is %s px, a thumb needs 44 x 44" % [vp, r.size])
+			(m.get_parent() as SubViewport).size = Vector2i(1280, 720)
+			for i in 4:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				_scaled(m)
+				_sort(desk.root)
+			t.check(desk.close_btn.custom_minimum_size.y == 15.0 * GameTheme.ui_scale, "%s made wide: Close asks for %s" % [vp, desk.close_btn.custom_minimum_size])
+		else:
+			t.check(desk.close_btn.custom_minimum_size.y == 15.0 * GameTheme.ui_scale or vp.x == 1024, "%s: Close asks for %s" % [vp, desk.close_btn.custom_minimum_size])
+		desk.close()
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 static func _layer(n: Node) -> int:
 	while n != null and not (n is CanvasLayer):
 		n = n.get_parent()
 	return (n as CanvasLayer).layer if n != null else 0
+
+## True when `a` is painted after (over) `b`: the higher layer, or later in the tree on the same layer.
+static func _over(a: Node, b: Node) -> bool:
+	return _layer(a) > _layer(b) or (_layer(a) == _layer(b) and a.is_greater_than(b))
+
+## An open building card lies over the hero's Health, breath and Pack bars wherever they meet. A tall and wide card is
+## forced, so they meet at every size; the bars keep their place and stay on without a card.
+func scene_test_card_lies_over_the_hero_bars(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		var c = m.sim.colony
+		var b: Dictionary = c._new_building("coal_generator", c.home.x + 6, c.home.y)
+		c._add_building(b)
+		c.debug_complete(int(b.id))
+		_settle(m, [], true)
+		var hp: Control = m.hud_survival.hp_bar
+		var pk: Control = m.hud_colony.pack_box
+		var card: Control = m.hud_colony.panel
+		var at: Rect2 = hp.get_global_rect()
+		var mid := vp.x / 2.0
+		t.check(hp.is_visible_in_tree() and _inside(at, vp) and at.end.x <= mid and at.position.y > vp.y * 0.6, "%s: Health %s is left of the middle, low" % [vp, at])
+		card.custom_minimum_size = Vector2(vp.x * 0.9, vp.y * 0.9)
+		m.selected_id = int(b.id)
+		m.hud_colony.show_building(m.sim, int(b.id))
+		_settle(m, [], true)
+		var r: Rect2 = card.get_global_rect()
+		print("SAY card over bars %s: card %s health %s pack %s" % [vp, r, hp.get_global_rect(), pk.get_global_rect()])
+		t.check(card.is_visible_in_tree() and r.intersects(hp.get_global_rect()), "%s: the card %s meets Health %s" % [vp, r, hp.get_global_rect()])
+		t.check(hp.get_global_rect() == at, "%s: Health keeps its place: %s, was %s" % [vp, hp.get_global_rect(), at])
+		for bar: Control in [hp, m.hud_survival.breath_bar, pk]:
+			t.check(_over(card, bar), "%s: the card is drawn over %s" % [vp, bar])
+		m.deselect()
+		_settle(m, [], true)
+		t.check(hp.is_visible_in_tree() and not card.visible, "%s: closed: Health is there" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+const ALL_SIZES := [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]
+
+## Three squads of mine near home; the strip shows a button for each.
+func _squads(t, m) -> void:
+	var c = m.sim.colony
+	for i in 3:
+		MC.AS._apply_now(m.sim, [MC.CmdArmy.army_spawn(m.sim.tick, "militia", MC.AD.player_faction(0), posmod(c.home.x + 8 + i, Defs.WORLD_W), c.home.y, 5)])
+	m.squad_chips.refresh()
+	t.check(m.squad_chips.strip_rects().size() >= 3, "three squads, their buttons show: %s" % [m.squad_chips.strip_rects()])
+
+## A16: on a phone the squad buttons lay on the last lines of Build mode's list ("Right-click / Esc: drop"). The list
+## ends above them, also when a picked squad adds Hold / Stop / Retreat, and is as long as before without squads.
+func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in ALL_SIZES:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m, [], true)
+		m.build_mode.enter()
+		var dock: Control = m.build_mode.dock
+		var chips = m.squad_chips
+		var full := 0.0
+		for step in ["no squads", "squads", "one picked", "hidden"]:
+			if step == "squads":
+				_squads(t, m)
+			elif step == "one picked":
+				chips.set_selection([int(chips._ids[0])])
+			_settle(m, [dock], true)
+			chips.shown = step != "hidden"   # after the frames: main shows the strip again in every frame
+			for i in 2:                      # the strip and the list as the next half seconds have them
+				chips.refresh()
+				_sort(chips.root)
+				m.build_mode.camera_px(Vector2.ZERO, 1.0)
+				_sort(dock)
+			var d: Rect2 = dock.get_global_rect()
+			var strip: Array[Rect2] = chips.strip_rects()
+			print("SAY a16 list and squad buttons %s %s: list %s window %s buttons %s" % [vp, step, d, dock.scroll.size, strip])
+			t.check(_inside(d, vp), "%s %s: the list %s is on screen" % [vp, step, d])
+			for r in strip:
+				t.check(not d.intersects(r), "%s %s: the list %s and a squad button %s" % [vp, step, d, r])
+			t.check(strip.is_empty() == (step in ["no squads", "hidden"]), "%s %s: the squad buttons are up only with squads: %s" % [vp, step, strip])
+			if step == "no squads":
+				full = d.end.y
+			elif step == "hidden":
+				t.check(d.end.y == full, "%s: no buttons: the list is as long as before: %s, was %s" % [vp, d.end.y, full])
+			t.check(dock.scroll.size.y >= 26.0 * GameTheme.ui_scale, "%s %s: a row fits in the list's window %s" % [vp, step, dock.scroll.size])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## An open building card lies over the squad buttons too; without a card they are there as before.
+func scene_test_card_lies_over_the_squad_buttons(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in ALL_SIZES:
+		var m = _main_at(t, vp)
+		_squads(t, m)
+		var card: Control = m.hud_colony.panel
+		t.check(m.squad_chips.root.is_visible_in_tree() and _over(card, m.squad_chips._chips[0]), "%s: the card is drawn over the squad buttons" % vp)
+		m.hud_hidden = true
+		m._process(0.3)
+		t.check(m.squad_chips.strip_rects().is_empty(), "%s: F1 hides them" % vp)
+		m.hud_hidden = false
+		m._process(0.3)
+		m.squad_chips.refresh()
+		t.check(m.squad_chips.strip_rects().size() >= 3, "%s: and brings them back" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
 
 ## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
 ## else beside it, and never on the resource box, the STORAGE FULL banner or the map's key card.

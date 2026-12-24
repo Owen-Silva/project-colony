@@ -27,9 +27,12 @@ const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
 const EDGE_ART := 8.0
+const THUMB_PX := 44.0        # A14: Close on a phone, screen px each way
+const PHONE_PX := 600.0       # a window with a side shorter than this is a phone, held upright or on its side
 const TOP_MOST := 0.35        # the desk never starts lower than this part of the screen
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
+const CLOSE_ART := 15.0       # EUI.button's own height
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
 const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
@@ -97,6 +100,8 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _least := 0.0             # Close is at least this many screen px each way
+var news: Control            # the strip news stands in while it is on the desk
 var _below := false           # letters may have come in under the part of the thread the player is reading
 var _read_at := -1            # where the page stood when they were last looked for
 
@@ -132,8 +137,8 @@ func _init() -> void:
 	close_btn = EUI.button(top, "Close")
 	close_btn.name = "DeskClose"
 	close_btn.pressed.connect(close)
-	# nits-2: long news with no free spot stands on the desk: ui/hud.gd opens this strip under the title row for it.
-	var news := Control.new()
+	# nits-2: long news with no free spot stands on the desk: ui/hud.gd opens this strip for it (where: _news_slot).
+	news = Control.new()
 	news.name = "NewsRoom"
 	news.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	news.visible = false
@@ -536,8 +541,14 @@ func _place() -> void:
 		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
 		x = floorf((art.x - w) / 2.0)
 		tall = art.y
+	var least := THUMB_PX if minf(root.size.x, root.size.y) < PHONE_PX and root.size.x >= 320.0 else 0.0
+	if least != _least:
+		_least = least
+		phone.anew()
+		GameTheme.set_min(close_btn, Vector2(least / k, maxf(CLOSE_ART, least / k)))
 	if _open:
 		phone.place(narrow, w * k)
+		_news_slot()
 	var top := _held_top(k, x * k)
 	var at := Vector2(x * k, top)
 	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
@@ -548,6 +559,36 @@ func _place() -> void:
 	var b = _hud_banner()
 	if b != null:
 		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## A14: news on the desk moved the rows under the pointer down. Its strip is now taken from the end of the part that can
+## give up height (a list, the empty stretch of a form, a phone's page): what stands over it and the buttons under it
+## stay where they are.
+func _news_slot() -> void:
+	if not is_instance_valid(news):
+		return
+	var at: Node = players_box.get_parent() if not phone.on else phone.scroll.get_parent()
+	if not phone.on:
+		for b: Control in [form.box, thread_part, civs.form.box, civs.part, letters_box]:
+			if b.is_visible_in_tree():
+				at = b
+				break
+	var gives := _gives(at)
+	while gives is VBoxContainer:
+		at = gives
+		gives = _gives(at)
+	if news.get_parent() == at and (gives == null or news.get_index() == gives.get_index() + 1):
+		return
+	news.get_parent().remove_child(news)
+	at.add_child(news)
+	if gives != null:
+		at.move_child(news, gives.get_index() + 1)
+
+## The part of column `at` that takes the height that is left, or null.
+static func _gives(at: Node) -> Control:
+	for c in at.get_children():
+		if c is Control and c.visible and (c.size_flags_vertical & Control.SIZE_EXPAND) != 0:
+			return c
+	return null
 
 ## look-fix: the resource bar's Letters button stuck out half covered behind the desk (which has its own Letters tab).
 func _veil_letters() -> void:

@@ -52,6 +52,7 @@ func _set_on(yes: bool) -> void:
 		_col = EUI.scroll(home)
 		scroll = _col.get_parent()
 		scroll.name = "PhonePage"
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE      # A14: the bar coming up moves no word
 		_col.minimum_size_changed.connect(_changed)
 		_header.minimum_size_changed.connect(_changed)
 	if not yes:
@@ -62,6 +63,11 @@ func _set_on(yes: bool) -> void:
 	for l: Control in _lists:
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL if yes else Control.SIZE_FILL
 	scroll.visible = yes
+
+## The sizes under the fit have changed (Close, on a phone): back to them, and fit again.
+func anew() -> void:
+	_restore()
+	due = on
 
 func _changed() -> void:
 	due = on
