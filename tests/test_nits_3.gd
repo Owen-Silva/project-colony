@@ -27,6 +27,34 @@ func _resize(m, vp: Vector2i) -> void:
 	m.get_parent().size = vp
 	_scale(m)
 
+## One idle frame's layout. A scene test runs inside one frame, where the engine never gets to it: every least size is asked
+## again (a wrapped label only learns its height from its new width), what hangs on anchors drops the size its old content
+## forced on it, and the containers sort, parents first.
+func _lay(n: Node) -> void:
+	for c: Control in n.find_children("*", "Control", true, false):
+		c.update_minimum_size()
+	for c: Control in n.find_children("*", "Control", true, false):
+		if c is ScrollContainer:
+			c.get_minimum_size()
+		if not c.get_parent() is Container:
+			c.offset_right += 1.0
+			c.offset_right -= 1.0
+	Rig._sort(n)
+
+## The chain of parts that makes `c` as wide (axis 0) or as tall (axis 1) as it is, for a failed check.
+func _why(c: Control, axis: int) -> String:
+	var out := PackedStringArray()
+	while c != null and out.size() < 14:
+		out.append("%s:%d" % [c.get_class() if String(c.name).begins_with("@") else String(c.name), c.get_combined_minimum_size()[axis]])
+		var big: Control = null
+		for ch in c.get_children():
+			if ch is Control and ch.visible and (big == null or ch.get_combined_minimum_size()[axis] > big.get_combined_minimum_size()[axis]):
+				big = ch
+		if big == null and "text" in c:
+			out.append("'%s'" % String(c.text).left(60))
+		c = big
+	return " > ".join(out)
+
 ## What a list lets through, one direction at a time: where it cannot scroll, only what stands in it and in the lists
 ## around it; where it can, everything.
 func _inner(clip: Rect2, sc: ScrollContainer) -> Rect2:
@@ -71,9 +99,17 @@ func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: 
 	open.call(m)
 	t.check(scr.is_open(), nm + ": open")
 	var lay := func() -> void:
-		for i in 5:
+		var last := Rect2()
+		var same := 0
+		for i in 40:                                 # until the page stands still
 			turn.call(m)
-			Rig._sort(scr.root)
+			_lay(scr.root)
+			var r: Rect2 = scr.panel.get_global_rect()
+			same = same + 1 if r == last else 0
+			last = r
+			if same >= 4:
+				break
+		t.check(same >= 4, nm + ": the page never stands still")
 	var was := []
 	for v: Callable in views:
 		v.call(m)
@@ -86,7 +122,7 @@ func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: 
 			views[i].call(m)
 			lay.call()
 			var r: Rect2 = scr.panel.get_global_rect()
-			t.check(win.grow(1.0).encloses(r), "%s %d at %s: the page %s is past the window" % [nm, i, vp, Rect2i(r)])
+			t.check(win.grow(1.0).encloses(r), "%s %d at %s: the page %s is past the window: %s" % [nm, i, vp, Rect2i(r), _why(scr.panel, 0 if r.size.x > win.size.x else 1)])
 			var room := vp.y - GameMenuBar.reserve_px(Vector2(vp))
 			t.check(r.end.y <= room + 1.0, "%s %d at %s: the page %s lies over the menu bar (its room starts at %d)" % [nm, i, vp, Rect2i(r), room])
 			var out := _past(scr.panel, win, [])
@@ -96,7 +132,7 @@ func _page(t, nm: String, screen: Callable, open: Callable, views: Array, turn: 
 		views[i].call(m)
 		lay.call()
 		t.check(not EconPhone.touched(scr.panel), "%s %d: wide again, but not the desktop rows" % [nm, i])
-		t.check(scr.panel.get_global_rect().is_equal_approx(was[i]), "%s %d: wide again %s, it was %s" % [nm, i, scr.panel.get_global_rect(), was[i]])
+		t.check(scr.panel.get_global_rect().is_equal_approx(was[i]), "%s %d: wide again %s, it was %s: %s" % [nm, i, scr.panel.get_global_rect(), was[i], _why(scr.panel, 1)])
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
@@ -147,7 +183,8 @@ func scene_test_n3_map_key_stands_clear_of_the_bar(t) -> void:
 		m.toggle_map()
 		for i in 4:
 			Rig.settle(m)
-			m.map_view._process(0.016)
+			m.map_view.update_frame(0.016)
+			_lay(m.map_view)
 		var keys: Control = m.find_child("MapKeys", true, false)
 		if keys == null:
 			keys = m.map_view._keys_panel
@@ -166,14 +203,27 @@ func scene_test_n3_site_title_breaks_between_words(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in [WIDE, SMALL, Vector2i(960, 540), Vector2i(393, 852)]:
 		var m = _main_at(t, vp)
-		var id := Rig.built(t, m, "house")
-		var b: Dictionary = m.my_colony().building(id)
+		var col = m.my_colony()
+		col.stock[0] = maxi(int(col.stock[0]), 5000)
+		var h: Vector2i = m.my_hero_tile()
+		var id := 0
+		for i in 1600:                               # any free ground near the hero: the card needs no view of it
+			var at := Vector2i(posmod(h.x - 20 + i % 40, Defs.WORLD_W), h.y - 20 + i / 40)
+			if col.placement_error("shelter", at.x, at.y) == "":
+				id = col.place("shelter", at.x, at.y)
+				break
+		t.check(id > 0, "%s: a shelter near the hero" % vp)
+		if id <= 0:
+			m.get_parent().queue_free()
+			continue
+		var b: Dictionary = col.building(id)
 		m.select_building(id)
 		for done in [false, true]:
 			b.done = done
 			for i in 4:
 				m.hud_colony.refresh(m.sim, id)
 				Rig.settle(m)
+				_lay(m.hud_colony.root)
 			var l: Label = m.hud_colony._title
 			t.check(l.is_visible_in_tree() and l.text != "" and l.text.contains("construction site") != done, "%s: the title '%s'" % [vp, l.text])
 			var f: Font = l.get_theme_font(&"font")
@@ -191,7 +241,7 @@ func scene_test_n3_pins_stand_clear_of_the_crew_bar(t) -> void:
 		m.open_command()
 		for i in 4:
 			Rig.settle(m)
-			m.command._process(0.016)
+			_lay(m.command)
 		var card: Control = m.command.card
 		var bar := card.get_global_rect()
 		t.check(card.is_visible_in_tree() and bar.has_area(), "%s: the crew bar is up" % vp)
