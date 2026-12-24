@@ -723,8 +723,8 @@ func test_waking_planet_knows_who_left(t) -> void:
 	var to: int = g[1]
 	var s = u.bodies[to]
 	for w in [u.home, s]:                       # (the space tests' world is Peaceful: no player hurts another there)
-		w.difficulty = Defs.Difficulty.NORMAL
-		w._set_difficulty(Defs.Difficulty.NORMAL)
+		w.difficulty = Defs.Difficulty.CHILL
+		w._set_difficulty(Defs.Difficulty.CHILL)
 		w.relations.armed_at = 0
 	_open(s, [0])
 	t.check(Drops.land(s, 1, 0, [_made(2)], NC._land(s, s.player(0).colony.home, 60), {"name": "Sam"}) == "", "they land")
