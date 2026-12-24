@@ -46,8 +46,10 @@ const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorit
 ## shown tab before them ends with "<Tab> opens <when>." (a LaterTabs note). The rest always show.
 const LATER_TABS := {"priorities": "once you place a public building", "bounties": "once families live in the colony",
 	"stock": "once families live in the colony"}
-const PANEL_ART := Vector2(600, 338)
-const PAGE_ART := Vector2(584, 268)
+## A 16:9 window is 360 art px high and the menu bar keeps 34 of them: a taller page lies over the bar, and no other menu can
+## be clicked while it is open (tests/test_bar_clear.gd). A page with more rows scrolls inside.
+const PANEL_ART := Vector2(600, 284)
+const PAGE_ART := Vector2(584, 214)
 const PHONE_MARGIN := 4.0          # nits-2: art px kept free each side; a window too narrow for PANEL_ART gets the phone layout
 const PHONE_TALL := 0.72           # share of the height over the menu bar it takes: messages need a free row above it
 const NAME_W := 70                 # art px of a law's name column
@@ -496,8 +498,11 @@ func update_tabs(s) -> void:
 # --- Laws --------------------------------------------------------------------------------------------------------
 
 func _build_laws(pg: VBoxContainer) -> void:
-	GameTheme.set_sep(pg, 2)   # the fullest page: with a minister's "Run by" row it ran into the footer line at 3
-	var pr := EUI.hbox(pg, 3)
+	var list := EUI.scroll(pg)          # more rows than the page is high
+	list.name = "LawRows"
+	GameTheme.set_sep(list, 2)
+	WholeRows.watch(list)
+	var pr := EUI.hbox(list, 3)
 	EUI.cell(pr, "Quick set", NAME_W)
 	for p in PRESETS:
 		var b := _choice(pr, String(p[1]), BTN_W + 16)
@@ -510,7 +515,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 	for row in LAW_ROWS:
 		var law: String = row[0]
 		var applied: bool = UiApi.LAW_APPLIED.get(law, false)
-		var h := EUI.hbox(pg, 3)
+		var h := EUI.hbox(list, 3)
 		EUI.cell(h, String(row[1]), NAME_W)
 		law_buttons[law] = {}
 		for ch in row[2]:
@@ -527,7 +532,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 			c.name = "Coming_" + law
 			c.add_theme_color_override(&"font_color", WARN)
 		EUI.note(h, String(row[3]))
-		var eh := EUI.hbox(pg, 3)
+		var eh := EUI.hbox(list, 3)
 		EUI.cell(eh, "", NAME_W)
 		var ef := EUI.note(eh, "")
 		ef.name = "LawEffect_" + law
@@ -536,7 +541,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 		ef.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ef.mouse_filter = Control.MOUSE_FILTER_PASS
 		law_effects[law] = ef
-	var lv := EUI.hbox(pg, 3)
+	var lv := EUI.hbox(list, 3)
 	EUI.cell(lv, "Levy", NAME_W)
 	var minus := EUI.button(lv, "-5%")
 	minus.name = "LevyDown"
@@ -551,8 +556,8 @@ func _build_laws(pg: VBoxContainer) -> void:
 	levy_note = EUI.note(lv, "")
 	levy_note.name = "LevyNote"
 	levy_note.mouse_filter = Control.MOUSE_FILTER_PASS
-	_build_school(pg)
-	var im := EUI.hbox(pg, 3)
+	_build_school(list)
+	var im := EUI.hbox(list, 3)
 	EUI.cell(im, "Immigration", NAME_W)
 	law_buttons["immigration"] = {}
 	for ch in IMMIGRATION:
@@ -565,7 +570,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 
 ## Lane v021-govfix G1: after the charter the sim refuses these laws (citizens._charter_refusal): the economy runs
 ## them. Their buttons grey out and their effect line (the levy: its note) says why, in the rows the page already
-## has (the Laws page is full at 1280x720); Quick set leaves them as they are.
+## has; Quick set leaves them as they are.
 const CHARTER_LAWS := ["rations", "levy", "shelter_grant"]
 const CHARTER_EFFECT := {
 	"rations": ["Charter: the economy feeds people now (Economy, Taxes & levers)",

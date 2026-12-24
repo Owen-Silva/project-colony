@@ -99,14 +99,16 @@ func _run() -> void:
 func gov_button(name: String) -> Button:
 	return main.cit_ui.gov.root.find_child(name, true, false) as Button
 
-## On a phone the page is one long list: wheel it until the button's middle is inside the list. qa.scroll_into_view stops
-## once it is inside the window, which below the list is a place where nothing can be clicked.
+func law_list() -> ScrollContainer:
+	var g = main.cit_ui.gov
+	return g.page_scroll if g.phone else g.pages.laws.find_child("LawRows", true, false).get_parent()
+
+## The Laws rows stand in a list, on a phone the whole page is one: wheel it until the button's middle is inside the list.
+## qa.scroll_into_view stops once it is inside the window, which below the list is a place where nothing can be clicked.
 ## A row the list's edge would cut is not drawn and takes no click (ui/whole_rows.gd): then it is wheeled on until it is whole.
 func gov_scroll(b: Control) -> bool:
-	var g = main.cit_ui.gov
-	if not g.phone:
-		return await qa.scroll_into_view(b)
-	var list: Rect2 = QaLib.rect_of(g.page_scroll).intersection(Rect2(Vector2.ZERO, vp()))
+	var sc := law_list()
+	var list: Rect2 = QaLib.rect_of(sc).intersection(Rect2(Vector2.ZERO, vp()))
 	for i in 40:
 		var y := QaLib.rect_of(b).get_center().y
 		if y > list.position.y + 14.0 and y < list.end.y - 14.0 and _drawn(b):
@@ -173,6 +175,12 @@ func laws() -> void:
 	check(off.filled(EDU) and g.school_lock.row.is_visible_in_tree(), "an Education minister is named", (g.school_lock.label as Label).text)
 	await gov_scroll(gov_button("SchoolUp_post_bonus"))
 	await shot("laws_minister")
+	for end: Array in [["laws_top", "Law_rations_off", true], ["laws_end", "Imm_closed", false]]:
+		await qa.wheel(QaLib.rect_of(law_list()).get_center(), end[2], 40)
+		await qa.frames(6)
+		var b := gov_button(end[1])
+		check(QaLib.rect_of(law_list()).encloses(QaLib.rect_of(b)) and _drawn(b), "%s: %s is whole in the list" % [end[0], end[1]], "%s in %s" % [QaLib.rect_of(b), QaLib.rect_of(law_list())])
+		await shot(end[0])
 	var v := GovScreen.school_value(s, "study_grant")
 	var up := v < CE.SCHOOL_LEVER_MAX
 	await gov_click("SchoolUp_study_grant" if up else "SchoolDown_study_grant")

@@ -1,4 +1,4 @@
-**New in v0.3.1: your town makes its own bricks, concrete and glass, and your town is safer while you're away**
+**New in v0.3.1: your town makes its own bricks, concrete and glass, and more waits for you while you're away**
 
 **Get v0.3.1**
 - **On v0.2.5 to v0.3.0: press Update in the game.** It downloads and installs v0.3.1 and keeps your saves.
@@ -6,29 +6,29 @@
 - **Your saves carry over.** Everyone needs v0.3.1 to play together, and so does the person or server hosting the world: v0.3.0 and v0.3.1 can't join each other's worlds.
 
 **Your town**
-- Your town can now build its own **Kiln**, **Cement works** and **Glassworks** when no company sells it bricks, concrete or glass. Before this, upgrades to level 3 usually waited forever.
+- Your town can now build its own **Kiln**, **Cement works** and **Glassworks** when no company sells it bricks, concrete or glass. Before this, upgrades to level 3 could wait forever when nobody sold bricks.
 - Before the town charter you can place one as soon as it is researched. After it, you can when the town has waited a day and nobody sold it any (three days if a company already has one). One of each.
-- Your Works minister builds one when it's needed. If you take it down, he leaves it down.
+- Your Works minister orders one when the town has run short and there is a free place. If you take it down, he leaves it down.
 - In command view (**V**), a town with a charter can paint zones: land where new homes, shops, workshops and farms may start.
-- In **Government**, under **Laws**, you can set the study grant and the skilled post bonus yourself, even with a minister in office, and hand them back.
-- A building site says what it is waiting for and who makes it, and goals only ask for what your town can make.
-- A town with nobody left gets new settlers after a day. On Hard, if your hero is down too, the colony is lost as before. In a shared world your people then start again at a new place, a day later.
+- With a charter and wage jobs, in **Government** under **Laws**, you can set the study grant and the skilled post bonus yourself, even with a minister in office, and hand them back.
+- Public sites say what they are waiting for and who makes it, and goals fit what your town can get.
+- A town with nobody left gets new settlers after a day, unless enemies stand in it. On Hard, if your hero is down too, the colony is lost as before. In a shared world your people then start again at a new place, a day later.
 - Families keep enough wood back for your first Woodcutter.
 
 **With friends**
-- Five minutes after you leave, nobody can attack or rob your town, and tribute rests until you're back. Two minutes after you return, that ends. Hunger and fire don't wait for you.
-- Peace and alliance offers wait for you until you're back.
-- When you come back, a card tells you what happened while you were away.
-- When a friend joins, the work is spread out, so the game no longer stands still for everybody. You may still see a small hitch.
-- Joining after a battle no longer puts you out of step.
-- A broken order from one player can't upset the world for the others.
+- Five minutes after you leave (at once when the host opens the world again without you) raids and other players can't touch your town. That shield ends no later than two minutes after you're back. New: civilizations' tribute rests too. Hunger and fire don't wait for you.
+- Peace and alliance offers from other players wait for you.
+- After more than half an in-game day away, a card tells you what happened.
+- When a friend joins, the world pauses for a moment instead of your screen freezing.
+- Two faults that could put players out of step after a battle are fixed.
+- More kinds of broken orders are stopped before they reach the shared world.
 
 **Fixed**
 - Rare cases where computers fell out of step after somebody joined.
-- Messages said twice or lost, war news you could miss, and a goal card that covered a button.
+- Messages said twice, war news you could miss, and an army banner that covered the goal card's close button.
 - Cut-off words and covered buttons in small windows. The Diplomacy screen fits a narrow window now.
 - Dock and Harbour have their own icons.
-- Big, late worlds run faster.
+- Big towns search their buildings less often.
 
 **Earlier**
 - v0.3.0: buildings that grow to level 5, a Diplomacy screen (**L**) for deals, peace, war and tribute with civilizations, deals and alliances between players, taking down walls and locking gates, and a setup kit for your own server.
