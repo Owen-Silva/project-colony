@@ -257,7 +257,7 @@ class Probe extends RefCounted:
 			var pits: Array = []
 			for b in c.buildings:
 				if b.kind == "quarry" and b.done and int(b.get("own", 0)) == 0:
-					pits.append("#%d:%d/%d_left=%d" % [int(b.id), int(b.workers), Levels.crew_max(b), int(c.gather_tiles("quarry", b.x, b.y))])
+					pits.append("#%d:%d/%d_left=%d%s" % [int(b.id), int(b.workers), Levels.crew_max(b), int(c.gather_tiles("quarry", b.x, b.y)), _left_why(c, b)])
 			print("YS seed=%d day=%d open=%s rock25,50=%s quarries=%s stone=%d told=%s" % [sd, day, str(open_sites).replace(" ", "_"),
 				str(rock).replace(" ", ""), str(pits).replace(" ", ""), int(cit.held(0, Defs.Res.STONE)),
 				str(c.get("rock")).replace(" ", "")])
@@ -269,6 +269,36 @@ class Probe extends RefCounted:
 		yt.made = made
 		yt.rations = rat
 		host.forget_tick()       # the answers kept for one tick: the next step counts them itself
+
+	## Why the rock a quarry still counts is not taken: the tests of Colony._find_gather, one count each (the first that
+	## says no), then the tiles a worker would take now. Reads only.
+	func _left_why(c, b: Dictionary) -> String:
+		var o: Vector2i = c.center(b)
+		var r := int(c.def("quarry").radius)
+		var reach: PackedByteArray = c._gather_reach("quarry", b.x, b.y)
+		var skip := {}
+		for e in b.skip:
+			if e[1] > c.tick or e[1] == -c.world_mark():
+				skip[e[0]] = true
+		var n := {"held": 0, "no_path": 0, "built_on": 0, "civ_land": 0, "free": 0}
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var x := posmod(o.x + dx, Defs.WORLD_W)
+				var y := o.y + dy
+				if reach[(dy + r) * (2 * r + 1) + dx + r] == 0 or not c.def("quarry").gather.has(c.world.tile(x, y)):
+					continue
+				var tk := Defs.tkey(x, y)
+				if c.reserved.has(tk):
+					n.held += 1
+				elif skip.has(tk):
+					n.no_path += 1
+				elif c.world.blocked.has(tk):
+					n.built_on += 1
+				elif c.civs != null and c.civs.owner_at(x, y) >= 0:
+					n.civ_land += 1
+				else:
+					n.free += 1
+		return "(held%d,no_path%d,built_on%d,civ_land%d,free%d)" % [n.held, n.no_path, n.built_on, n.civ_land, n.free]
 
 	## The companies that closed since the last day end, each with its books of that evening; then today's books.
 	func _companies(c, day: int) -> void:
