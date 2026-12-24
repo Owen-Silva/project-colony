@@ -36,6 +36,8 @@ class Checks extends RefCounted:
 
 var main
 var out := "shots"
+var sizes: Array = SIZES       # --sizes=1280x720,393x852 (lane own-levers)
+var only := ""                 # --only=tower: just the two tower cards
 var _t := Checks.new()
 var _q: Array = []
 var _wait := 0.0
@@ -51,14 +53,21 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
+		elif a.begins_with("--only="):
+			only = a.substr(7)
+		elif a.begins_with("--sizes="):
+			sizes = Array(a.substr(8).split(",")).map(func(x): return Vector2i(int(x.get_slice("x", 0)), int(x.get_slice("x", 1))))
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_q.append([3.0, func(): _boot()])
 	_q.append([0.5, func(): _world()])
 	_q.append([1.0, func(): _pick()])
-	for sz: Vector2i in SIZES:
+	for sz: Vector2i in sizes:
 		_size(sz)
+		if only == "tower":
+			_tower(str(sz.x))
+			continue
 		var tag := str(sz.y)
 		_q.append([0.2, func(): _open_storage()])
 		_q.append([0.6, func(): _shot("storage_%s" % tag); _clean()])
@@ -67,11 +76,7 @@ func _initialize() -> void:
 		_q.append([0.4, func(): _shot("wall_ask_%s" % tag); _clean()])
 		_q.append([0.3, func(): _open_piece("gate")])
 		_q.append([0.6, func(): _shot("gate_%s" % tag); _clean()])
-		_q.append([0.3, func(): _open_piece("tower")])
-		_q.append([0.6, func(): _shot("tower_%s" % tag); _clean()])
-		_q.append([0.3, func(): main.squad_chips.set_selection([_sq])])
-		_q.append([0.3, func(): _open_piece("tower")])
-		_q.append([0.6, func(): _shot("tower_squad_%s" % tag); _clean()])
+		_tower(tag)
 		_q.append([0.3, func(): Rig.key(main, KEY_1)])
 		_q.append([1.2, func(): _hold()])
 		_q.append([0.7, func(): _shot("ring_%s" % tag); _let_go()])
@@ -84,6 +89,13 @@ func _initialize() -> void:
 		_q.append([0.6, func(): _shot("starter_%s" % tag); main.hud_survival.show_help(0.0)])
 		_q.append([0.6, func(): _shot("controls_%s" % tag); main.hud_survival.close_help()])
 	_q.append([0.3, func(): print("CLK shots total %d" % _shots); print("CLK DONE")])
+
+func _tower(tag: String) -> void:
+	_q.append([0.3, func(): _open_piece("tower")])
+	_q.append([0.6, func(): _shot("tower_%s" % tag); _clean()])
+	_q.append([0.3, func(): main.squad_chips.set_selection([_sq])])
+	_q.append([0.3, func(): _open_piece("tower")])
+	_q.append([0.6, func(): _shot("tower_squad_%s" % tag); _clean()])
 
 func _size(sz: Vector2i) -> void:
 	_q.append([0.2, func(): root.get_window().size = sz; Input.warp_mouse(Vector2(sz) - Vector2(4, 4))])
