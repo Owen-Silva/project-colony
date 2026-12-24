@@ -42,6 +42,8 @@ class SeaJob:
 	var _plan = null
 	var _old = null              # a plan that is over, being thrown away a little at a time
 	var _end := false            # the answer is known: only _old is left to clear
+	var _far := false            # a way was found but it is too long for a ship: the words shown if no shore works
+	var _range := int(DT.vdef(DT.V_SHIP).get("range", 0))   # (tests set a shorter one)
 
 	func _init(world, capital: Vector2i, berth: Vector2i) -> void:
 		_w = world
@@ -78,7 +80,10 @@ class SeaJob:
 				if reason == Lines.R_OK:
 					reason = Lines.R_NO_WATER
 				_failed.append(_best)
-				if tries >= TRIES or reason == Lines.R_FAR:
+				_far = _far or reason == Lines.R_FAR
+				if _far:
+					reason = Lines.R_FAR
+				if tries >= TRIES:               # too long from here can be short enough from the next shore
 					_end = true
 					continue
 				_r = 0
@@ -100,7 +105,7 @@ class SeaJob:
 					return true
 				tries += 1
 				var vd := DT.vdef(DT.V_SHIP)
-				_plan = WaterRoute.new(_w, _best, _berth, bool(vd.get("deep", false)), int(vd.get("range", 0)))
+				_plan = WaterRoute.new(_w, _best, _berth, bool(vd.get("deep", false)), _range)
 			else:
 				_look()
 		return false

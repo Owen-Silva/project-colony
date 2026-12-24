@@ -16,6 +16,8 @@ const LinesPanel = preload("res://ui/transport/lines_panel.gd")
 const TradeWay = preload("res://ui/transport/trade_way.gd")
 const TradeScreen = preload("res://ui/trade_screen.gd")
 const Sea = preload("res://tests/test_trade_sea.gd")
+const WR = preload("res://tests/test_water_route.gd")
+const World = preload("res://sim/world.gd")
 
 const BID2 := 9002
 
@@ -376,6 +378,38 @@ func test_real_water_routes(t) -> void:
 	t.check(slow_steps * 100 <= all_steps, "a step stays under 4 ms (%d of %d did not)" % [slow_steps, all_steps])
 	t.check(worst_ask < 16000, "asking with the way known holds no frame up (%d us)" % worst_ask)
 	t.check(worst_sim < 4000, "the sim does not follow the way again each time it is asked (%d us)" % worst_sim)
+
+## Lane reach-fix: the shore nearest their capital has a way that is too long, a shore further on has a shorter one.
+## The search goes on to it (it used to stop at the first one), at most TRIES shores in all.
+func test_too_long_from_the_nearest_shore(t) -> void:
+	var w := World.new(7)
+	WR.paint(w, 1040, 4000, 1200, 4120, Defs.Terrain.GRASS)
+	WR.paint(w, 1094, 4040, 1096, 4082, Defs.Terrain.WATER)
+	WR.paint(w, 1094, 4080, 1160, 4082, Defs.Terrain.WATER)
+	var cap := Vector2i(1100, 4050)
+	var berth := Vector2i(1158, 4081)
+	var first = _shore_job(w, cap, berth, -1)
+	t.check(first.pts.size() >= 2 and first.tries == 1, "the nearest shore has a way (%s, %d tries)" % [first.pts, first.tries])
+	if first.pts.size() < 2:
+		return
+	var full: int = WaterRoute.length_of(w, first.pts)
+	var next = _shore_job(w, cap, berth, full - 1)
+	t.check(next.pts.size() >= 2 and next.pts[0] != first.pts[0], "one tile too long: the next shore is used (%s)" % [next.pts])
+	t.check(next.tries >= 2 and next.tries <= TradeWay.TRIES, "tries %d" % next.tries)
+	if next.pts.size() >= 2:
+		t.check(WaterRoute.length_of(w, next.pts) < full and next.reason == Lines.R_OK, "and it is short enough")
+	var none = _shore_job(w, cap, berth, 5)
+	t.check(none.pts.is_empty() and none.reason == Lines.R_FAR, "too long from every shore: still says so (%d)" % none.reason)
+	t.check(none.tries <= TradeWay.TRIES, "and the search ends (%d tries)" % none.tries)
+
+static func _shore_job(w, cap: Vector2i, berth: Vector2i, longest: int):
+	var j := TradeWay.SeaJob.new(w, cap, berth)
+	if longest >= 0:
+		j._range = longest
+	for i in 20000:
+		if j.step(TradeWay.STEP_US):
+			break
+	return j
 
 ## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 func _water_edit(t, s, tr, cid: int) -> void:
