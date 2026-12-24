@@ -698,26 +698,61 @@ func toast_line_end() -> float:
 		h += sb.get_minimum_size().y
 	return maxf(_bars().x, 0.0) + 4.0 * k + ceilf(h)
 
-## ui-left 5: the open desk's panel (group "toast_over"), or null.
+## ui-left 5: the open desk's panel (group "toast_over"), or null. phone-hud: the full pages are in it too (each keeps
+## the desk's strip for news, ui/news_room.gd); of two open ones the upper.
 func _desk_panel() -> Control:
+	var best: Control = null
 	if is_inside_tree():
 		for n in get_tree().get_nodes_in_group(&"toast_over"):
-			if n is Control and (n as Control).is_visible_in_tree():
-				return n
-	return null
+			if n is Control and (n as Control).is_visible_in_tree() and (best == null or _layer_of(n) > _layer_of(best)):
+				best = n
+	return best
+
+static func _layer_of(c: Control) -> int:
+	var on := c.get_canvas_layer_node()
+	return on.layer if on != null else 0
 
 ## nits-2: news on the desk covered its top line of words: while it stands there the desk keeps an empty strip `h` high
-## for it under its title row. No desk = the strip closes.
+## for it (diplo_screen.gd _news_slot says where). No desk = the strip closes.
 var _news_room: Control
+func _desk_strip(desk: Control) -> Control:
+	if desk == null:
+		return null
+	if is_instance_valid(_news_room) and desk.is_ancestor_of(_news_room):
+		return _news_room
+	return desk.find_child("NewsRoom", true, false) as Control      # looked for once per desk
+
+## A14: the column the strip is in, down to where the strip ends: the top of what stands under it, else the column's end.
+func _desk_place(desk: Control) -> Rect2:
+	var strip := _desk_strip(desk)
+	var col := strip.get_parent() as BoxContainer if strip != null else null
+	if col == null:
+		return desk.get_global_rect()
+	var r := col.get_global_rect()
+	for i in range(strip.get_index() + 1, col.get_child_count()):
+		var c := col.get_child(i) as Control
+		if c != null and c.visible:
+			r.end.y = c.get_global_rect().position.y - col.get_theme_constant(&"separation")
+			break
+	return r
+
+## The news fitted to that column, and where it stands: on the end of the strip.
+func _stand_on(desk: Control, view: Vector2, k: float) -> Vector2:
+	var at := _desk_place(desk)
+	_fit_toast_width(minf(at.size.x, _toast_cap(view, k)), k)
+	var sz := toast_box.get_combined_minimum_size()
+	return Vector2(floorf(at.get_center().x - sz.x * 0.5), maxf(0.0, at.end.y - sz.y))
+
 func _desk_room(desk: Control, h: float) -> void:
-	var strip: Control = _news_room if desk != null and is_instance_valid(_news_room) and desk.is_ancestor_of(_news_room) \
-		else (desk.find_child("NewsRoom", true, false) as Control if desk != null else null)      # looked for once per desk
+	var strip := _desk_strip(desk)
 	if _news_room != null and is_instance_valid(_news_room) and _news_room != strip:
 		_news_room.visible = false
 	_news_room = strip
 	if strip != null:
 		if strip.custom_minimum_size.y != h:
 			strip.custom_minimum_size.y = h
+			if strip.visible and strip.has_method(&"take"):      # phone-hud: longer news over the same open page
+				strip.take()
 		strip.visible = true
 
 ## ui-left 5: the desk is drawn above this HUD, so a toast standing on it moves to a layer above the desk while it is
@@ -821,8 +856,8 @@ func _place_toast() -> void:
 	var desk: Control = _desk_panel() if screens.is_empty() else null
 	if desk != null and _toast_spot([pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)],
 			sz, keep_off, Vector2(-1, -1)).x < 0.0:
-		# ui-left 5: no clear spot above the open Diplomacy desk: the toast stands on the desk, just under its title
-		# row and no wider than it, instead of half behind its top edge.
+		# ui-left 5: no clear spot above the open Diplomacy desk: the toast stands on the desk, in the strip
+		# it keeps for news and no wider than that, instead of half behind its top edge.
 		# Short news that fits beside the desk, under the minimap and its Zoom line, goes there and covers nothing.
 		var dr := desk.get_global_rect()
 		var by := dr.position.y
@@ -853,9 +888,8 @@ func _place_toast() -> void:
 			sz = toast_box.get_combined_minimum_size()
 			pos = _toast_below_screens([dr], sz, keep_off, view, k)
 			if pos.x < 0.0:
-				var hd := desk.find_child("Header", true, false) as Control
-				pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
-				pos.x = floorf(dr.get_center().x - sz.x * 0.5)
+				pos = _stand_on(desk, view, k)
+				sz = toast_box.get_combined_minimum_size()
 				toast_over = true
 	elif screens.is_empty():
 		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
@@ -909,10 +943,25 @@ func _place_toast() -> void:
 				toast_box.visible = false       # the window's own message is up: this one waits for it
 				_hold_toast()
 				return
-			sz = toast_box.get_combined_minimum_size()
-			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
-	_lift_toast(desk != null and toast_over)
+			if gap.x >= 0.0:
+				sz = toast_box.get_combined_minimum_size()
+				pos = Vector2(gap.x, gap.y)
+			else:
+				# phone-hud: on a full page it covered the first line of words: it stands in the page's own strip for
+				# news, as on the desk. A window without one, or with another window over that place: as before.
+				desk = _desk_panel()
+				if desk != null:
+					pos = _stand_on(desk, view, k)
+					sz = toast_box.get_combined_minimum_size()
+					var own := desk.get_global_rect()
+					if screens.any(func(r: Rect2) -> bool: return r != own and r.intersects(Rect2(pos, sz))):
+						desk = null
+						_fit_toast_width(_toast_cap(view, k), k)
+				if desk == null:
+					sz = toast_box.get_combined_minimum_size()
+					pos = toast_over_screens(screens, sz, view, k, open_screen_heads(view))
+	_lift_toast(desk != null and toast_over and _layer_of(desk) >= layer)
 	_desk_room(desk if toast_over else null, sz.y)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
@@ -1019,6 +1068,11 @@ func _fit_toast_width(view_w: float, k: float) -> void:
 			# width now and re-ask its height.
 			_toast_label.size = Vector2(w, _toast_label.size.y)
 			_toast_label.update_minimum_size()
+		else:
+			# v032-join: back on one line after a narrower try: the box asks for the same size as before, so nothing
+			# sorts the row again, and the label kept the narrow width with its words hanging out on the left.
+			_toast_label.update_minimum_size()
+			_toast_label.size = Vector2.ZERO        # = as big as its words
 
 ## The toast label's wrap width in screen px: 0 = one line (it fits: text + the bubble's padding within the view less
 ## a 4 art px margin each side), else the widest the text may be so the bubble fits on screen.

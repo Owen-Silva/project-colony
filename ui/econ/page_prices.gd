@@ -17,6 +17,7 @@ const COLS := [
 
 var rows: Array = []
 var list: VBoxContainer
+var head: HBoxContainer
 var avg_header: Label
 var chart: EconChart
 var chart_title: Label
@@ -26,7 +27,7 @@ var _last_day := -1
 var _history: Dictionary = {}
 
 func build() -> void:
-	var head := _line(self)
+	head = _line(self)
 	for i in COLS.size():
 		var l := _cell(head, i, String(COLS[i][0]))
 		l.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -56,10 +57,17 @@ func build() -> void:
 		if not is_visible_in_tree():
 			_last_day = -1)
 
+func phone_tables() -> Array:
+	return [{"rows": rows.map(func(r): return r.button.get_child(0)), "head": head,
+		"caps": ["", "**", "Now", avg_header.text, "Trend", "Sold/day", "Today"]}]
+
 ## Leave unused height below the list so the chart caption stays put.
 ## Like the VBox, count gaps only between rows so the last scroll position lines up too.
 func _fit_rows(slot: Control, scroll: ScrollContainer) -> void:
 	if rows.is_empty():
+		return
+	if scroll.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:   # a phone: the page scrolls, the list shows whole
+		scroll.offset_bottom = slot.size.y
 		return
 	var row: Button = rows[0].button
 	var gap := list.get_theme_constant(&"separation")

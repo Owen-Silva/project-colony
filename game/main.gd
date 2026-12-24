@@ -396,6 +396,7 @@ func _ready() -> void:
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
+	hud_survival.bars_under(hud_colony.panel)
 	hud_survival.load_last_pressed.connect(load_latest)
 	hud_survival.title_pressed.connect(quit_to_title)
 	_add_screens()
@@ -845,11 +846,13 @@ func _process(delta: float) -> void:
 		squad_chips.shown = show_hud   # army-ui
 	qol_wp.update(self)   # lane qol-wp
 	target.visible = show_hud
+	if _spots_due:
+		_small_window_spots()   # phone-hud
 	if minimap != null:
 		# An open building panel takes the top-right corner (the minimap's spot) unless N asked for the minimap.
 		_minimap_over_panel = _minimap_over_panel and hud_colony.panel.visible
 		minimap.visible = show_hud and not in_map and prefs.minimap and (_minimap_over_panel or not hud_colony.panel.visible) \
-			and not _minimap_squeezed_out
+			and not _minimap_squeezed_out and not _minimap_bar_out
 		# Perf: the minimap re-records every mark in GDScript each time it processes (~0.8 ms on the laptop),
 		# so it runs at MINIMAP_HZ instead of every frame (a 1 px mark step at 30 Hz is not visible).
 		_minimap_t -= delta
@@ -862,7 +865,7 @@ func _process(delta: float) -> void:
 		if minimap is Control and minimap.visible and get_viewport().get_visible_rect().size.x >= 320.0:
 			var bar_r: Rect2 = hud_colony.top_rect()
 			var mm_r: Rect2 = minimap.get_global_rect()
-			if bar_r.size.x > 0.0 and mm_r.intersects(bar_r):
+			if _minimap_bar_top < 0.0 and bar_r.size.x > 0.0 and mm_r.intersects(bar_r):
 				var top: float = bar_r.end.y + 3.0
 				if absf(minimap.offset_top - top) > 0.5:
 					minimap.offset_top = top
@@ -877,8 +880,9 @@ func _process(delta: float) -> void:
 			hud_colony._place_panel()
 		badge_below = maxf(badge_below, hud_colony.planet_end)
 	var badge_spot: Vector2 = hud_colony.status_spot()
-	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
-	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
+	var badge_moved := badge_spot.x < 0.0 and _badge_at.x >= 0.0   # phone-hud: see _small_window_spots
+	hud.set_status_right(_badge_at.x if badge_moved else hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
+	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else (_badge_at.y if badge_moved else badge_below))
 	hud.status_off("away", away_over_badge())
 
 	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world
@@ -1572,6 +1576,91 @@ func _minimap_clear_dock() -> void:
 	_minimap_squeezed_out = out
 	if absf(minimap.offset_left - want_left) > 0.5:
 		minimap.offset_left = want_left
+
+## phone-hud: in a phone's window the minimap lay over the crew bar and its row of zones (Workshops, Farms and Clear could
+## not be tapped at 320x568, nor Zones and Erase at 568x320), and the PAUSED / Zoom line under the map lay over the
+## squads' Hold / Stop / Retreat. While the bar is up the map steps below it, or hides when there is no room (the menu
+## bar's Map still opens the big one); the line moves to the first free place. Worked out when one of these moves (the
+## signals in _watch_small_window), never each frame; wider windows return at once and keep their layout.
+var _minimap_bar_top := -1.0             # the map's top under the crew bar, -1 = its own place
+var _minimap_bar_out := false            # no room under the bar: hidden while the bar is up
+var _badge_at := Vector2(-1.0, -1.0)     # the PAUSED line's right edge and top, -1 = its own place
+var _spots_due := false
+
+func _watch_small_window() -> void:
+	get_viewport().size_changed.connect(_small_window_moved)
+	command.ui.visibility_changed.connect(_small_window_moved)
+	squad_chips._row.sort_children.connect(_small_window_moved)
+	for c in [command.card, command.zone_card, squad_chips._row, hud_colony.panel, hud_colony._res_bar, hud_survival._card, hud_survival.banner]:
+		if c is Control:
+			c.item_rect_changed.connect(_small_window_moved)
+			c.visibility_changed.connect(_small_window_moved)
+	if minimap is Control:
+		minimap.visibility_changed.connect(_small_window_moved)
+
+func _small_window_moved() -> void:
+	_spots_due = true                    # worked out once, in the next _process
+
+func _small_window_spots() -> void:
+	_spots_due = false
+	if not (minimap is Control) or not minimap.has_method("tile_pos_to_screen"):
+		return
+	var view: Vector2 = get_viewport().get_visible_rect().size
+	var was := _minimap_bar_top
+	_minimap_bar_top = -1.0
+	_minimap_bar_out = false
+	_badge_at = Vector2(-1.0, -1.0)
+	if not command.small_window(view.x):
+		if was >= 0.0:
+			minimap._layout()
+		return
+	var k := float(GTheme.scale_for(view))
+	var tools := Rect2()
+	if command.active and command.card.is_visible_in_tree():
+		tools = command.tools_rect()
+	var strips: Array = squad_chips.strip_rects()
+	var low: Array = hud_colony.bottom_rects() + [hud_colony.menu_bar_rect()] + strips
+	# The map's own place (minimap._layout, dropped under the resource bar as in _process).
+	var sf: float = minimap.scale_f
+	var mm := Rect2(view.x - (minimap.SIZE.x + minimap.MARGIN) * sf, minimap.TOP_OFFSET * sf, minimap.SIZE.x * sf, minimap.SIZE.y * sf)
+	var bar_r: Rect2 = hud_colony.top_rect()
+	if bar_r.has_area() and mm.intersects(bar_r):
+		mm.position.y = bar_r.end.y + 3.0
+	if tools.has_area() and mm.grow(2.0 * k).intersects(tools):
+		mm.position.y = tools.end.y + 3.0 * k
+		_minimap_bar_top = mm.position.y
+		_minimap_bar_out = mm.end.y > view.y or low.any(func(r: Rect2) -> bool: return r.has_area() and r.intersects(mm))
+	if was >= 0.0 or _minimap_bar_top >= 0.0:
+		minimap.offset_top = mm.position.y
+		minimap.offset_bottom = mm.end.y
+	# The PAUSED / Zoom line: its own place is under the map, or the top corner without one.
+	var shown: bool = minimap.visible and not _minimap_bar_out
+	var sz: Vector2 = hud_colony.badge_rect().size
+	var right := view.x - 4.0 * k
+	var here := Rect2(Vector2(right - sz.x, minimap.get_global_rect().end.y if shown else k), sz)
+	if not (strips + [tools]).any(func(r: Rect2) -> bool: return r.has_area() and r.intersects(here)):
+		return
+	var hit: Array = low + [tools, bar_r]
+	for c in [hud_survival._card, hud_survival.banner, hud_colony.panel]:
+		if c is Control and c.is_visible_in_tree():
+			hit.append(c.get_global_rect())
+	var goals = get_node_or_null(^"GoalCards")
+	if goals != null:
+		hit.append(goals.placed)
+	var spots: Array = [Vector2(right, tools.end.y), Vector2(right, bar_r.end.y)]
+	if shown:
+		var m: Rect2 = minimap.get_global_rect()
+		hit.append(m)
+		spots.push_front(Vector2(m.position.x - 4.0 * k, m.position.y))
+		var down := m.position.y + sz.y      # else further down the map's left side
+		while sz.y > 0.0 and down + sz.y <= m.end.y:
+			spots.append(Vector2(m.position.x - 4.0 * k, down))
+			down += sz.y
+	for s: Vector2 in spots:
+		var r := Rect2(Vector2(s.x - sz.x, s.y), sz)
+		if r.position.x >= 0.0 and r.end.y <= view.y and not hit.any(func(o: Rect2) -> bool: return o.has_area() and o.intersects(r)):
+			_badge_at = s
+			return
 
 func toggle_minimap() -> void:
 	if minimap == null:
@@ -2796,12 +2885,19 @@ func _update_ghost_at(mp: Vector2) -> void:
 	colony_view.ghost_lv = build_lv
 	colony_view.ghost_tile = ghost_tile
 	colony_view.ghost_ok = ghost_ok
-	var text := "%s: %s" % [bd.name, ColonyHud.cost_text(bd.cost)]
-	if build_lv >= 0:
-		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
+	var text := ghost_price(build_kind, build_lv)
 	if err != "":
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok, map_labels())
+
+## The line beside the building in hand: its name and price ("Outpost: 40 logs, 20 stone"), and under it why an
+## outpost's price is not the usual one (stone-dry).
+func ghost_price(kind: String, lv: int) -> String:
+	if lv >= 0:
+		return "%s (L%d): %s" % [Levels.level_name(kind, lv), lv, ColonyHud.cost_text(Levels.cost(kind, lv))]
+	var bd: Dictionary = Defs.bdef(kind)
+	var why := Contract.price_why(sim, kind)
+	return "%s: %s" % [bd.name, ColonyHud.cost_text(Contract.price(sim, kind, bd.cost))] + ("\n" + why if why != "" else "")
 
 ## nits-1224: the words drawn on the world now (waypoint pins, the bandit and army labels), screen px.
 func map_labels() -> Array:
@@ -3742,6 +3838,7 @@ func _army_ui_init() -> void:
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)
+	squad_chips.under(hud_colony.panel)
 	squad_chips.command.connect(_enqueue_ui_command)
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
@@ -3753,6 +3850,7 @@ func _army_ui_init() -> void:
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card
+		squad_chips.beside.append(map_view._keys_btn)   # reach-3: or of the button it is folded to
 	squad_chips.beside.append(hud_colony.panel)       # and of the building panel (a launch pad's reaches down to the strip)
 	hud.army_banner = preload("res://ui/army_banner.gd").new()   # "Kaekhe's army is here: 14 soldiers" [Show]
 	hud.army_banner.hud = hud
@@ -3763,6 +3861,7 @@ func _army_ui_init() -> void:
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)
 	army_overlay.command.connect(_enqueue_ui_command)
+	_watch_small_window()
 	_army_ui_attach(sim, false)   # the boot world (--no-title, tools) never goes through _attach
 
 ## A new world drops the squad selection, the placement tool and the screen; a re-attach (keep) only re-points them.

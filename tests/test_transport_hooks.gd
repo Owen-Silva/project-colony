@@ -213,7 +213,8 @@ func test_transport_line_commands(t) -> void:
 	if real != 0:
 		s.transport.water = Lines.LegWater.new()
 	t.check(Commands.scope_of("line") == Commands.PLAYER and Commands.scope_of("board") == Commands.PLAYER \
-		and Commands.scope_of("line_del") == Commands.PLAYER and Commands.scope_of("vessel") == Commands.PLAYER, "PLAYER scope")
+		and Commands.scope_of("line_del") == Commands.PLAYER and Commands.scope_of("vessel") == Commands.PLAYER
+		and Commands.scope_of("vessel_del") == Commands.PLAYER, "PLAYER scope")
 	# refused: same dock, missing dock, no money; nothing changes and the reason is said
 	s.events.clear()
 	s.enqueue(Commands.line(s.tick, pa, pa, DT.V_BARGE, [], 2, pts))

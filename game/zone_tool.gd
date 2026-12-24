@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane own-levers (2026-12-23): the thinking behind Command mode's zone tool (game/command_mode.gd holds the buttons and
 ## the drag). View only: it works out what a drag may paint and says it in words; the paint itself is econ_zone_paint.
-## The sim lets a town paint any tile, so leaving out another player's land is done here, on the screen.
+## The sim leaves out open sea itself (Zoning.sea_in, asked here too for the drawing) but lets a town paint any land, so
+## leaving out another player's is done here, on the screen.
 
 const Defs = preload("res://sim/defs.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
@@ -11,6 +12,7 @@ const AreaStyle = preload("res://game/area_style.gd")
 const DistrictLayer = preload("res://game/district_layer.gd")
 const MeView = preload("res://game/me_view.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const Zoning = preload("res://sim/econ/zoning.gd")
 
 const Z_OF := {"zone_homes": DE.Z_RES, "zone_shops": DE.Z_COM, "zone_workshops": DE.Z_IND, "zone_farms": DE.Z_FARM}
 ## Who a painted kind is for (DE.SECTORS, by zone).
@@ -72,14 +74,15 @@ static func others_near(sim, me: int, r: Array) -> bool:
 	return false
 
 ## What painting z over the box does: {change: tiles that turn, allowed: tiles I may paint, refused: {tile key: 1} of
-## another player's land, who: that player (-1 = nobody), boxes: Rect2i to send, x may run past the seam; none when no
-## tile would turn}.
+## another player's land, who: that player (-1 = nobody), sea: {tile key: 1} of open sea in the box,
+## boxes: Rect2i to send, x may run past the seam; none when no tile would turn}.
 static func plan(sim, me: int, c, r: Array, z: int) -> Dictionary:
 	var now := painted(c)
 	var x0 := int(r[0])
 	var y0 := maxi(int(r[1]), 0)
 	var y1 := mini(int(r[1]) + int(r[3]), Defs.WORLD_H)
 	var ask := others_near(sim, me, r)
+	var sea: Dictionary = Zoning.sea_in(sim.world, x0, y0, int(r[2]), y1 - y0) if z != DE.Z_NONE else {}
 	var ok := {}
 	var refused := {}
 	var who := -1
@@ -88,6 +91,8 @@ static func plan(sim, me: int, c, r: Array, z: int) -> Dictionary:
 	for y in range(y0, y1):
 		for x in range(x0, x0 + int(r[2])):
 			var key := Defs.tkey(x, y)
+			if sea.has(key):
+				continue
 			if ask:
 				var own := Outposts.land_owner(sim, Vector2i(x, y))
 				if own >= 0 and own != me:
@@ -105,7 +110,7 @@ static func plan(sim, me: int, c, r: Array, z: int) -> Dictionary:
 		var sh := DistrictLayer.shape(ok)
 		for b: Rect2 in sh.rects:
 			boxes.append(Rect2i(Vector2i(b.position) + sh.at, Vector2i(b.size)))
-	return {"change": change, "allowed": allowed, "refused": refused, "who": who, "boxes": boxes}
+	return {"change": change, "allowed": allowed, "refused": refused, "who": who, "sea": sea, "boxes": boxes}
 
 static func _land(sim, who: int) -> String:
 	return "%s's land" % MeView.label(sim, who)
@@ -113,12 +118,19 @@ static func _land(sim, who: int) -> String:
 ## The words on the box while it is dragged.
 static func tag(sim, pl: Dictionary, kind: String) -> String:
 	if int(pl.allowed) == 0:
-		return "%s: you can't zone here" % _land(sim, int(pl.who)) if int(pl.who) >= 0 else "Nothing here"
+		if int(pl.who) >= 0:
+			return "%s: you can't zone here" % _land(sim, int(pl.who))
+		return "Nothing here" if pl.sea.is_empty() else "Open sea: you can't zone here"
 	var n := int(pl.change)
 	var what := "%s %s" % [EconUi.num(n), "tile" if n == 1 else "tiles"]
 	if n == 0:
 		what = "nothing to clear" if kind == AreaStyle.ZONE_CLEAR else "already painted"
-	return "%s: %s%s" % [AreaStyle.name_of(kind), what, "" if pl.refused.is_empty() else ", not on " + _land(sim, int(pl.who))]
+	var no := PackedStringArray()
+	if not pl.refused.is_empty():
+		no.append(_land(sim, int(pl.who)))
+	if not pl.sea.is_empty():
+		no.append("the sea")
+	return "%s: %s%s" % [AreaStyle.name_of(kind), what, "" if no.is_empty() else ", not on " + " or ".join(no)]
 
 ## What to say once the button is let go; "" = it did just what the box said.
 static func after(sim, pl: Dictionary, kind: String) -> String:
@@ -126,6 +138,8 @@ static func after(sim, pl: Dictionary, kind: String) -> String:
 		if int(pl.change) == 0:
 			return "That is %s. You can't zone there." % _land(sim, int(pl.who))
 		return "%s was left out. You can't zone there." % _land(sim, int(pl.who))
+	if int(pl.allowed) == 0 and not pl.sea.is_empty():
+		return Zoning.SEA_ONLY
 	if int(pl.change) == 0:
 		return "Nothing is painted there." if kind == AreaStyle.ZONE_CLEAR else "That land is already painted for %s." % AreaStyle.name_of(kind).to_lower()
 	return ""

@@ -367,7 +367,7 @@ const ZEBRA := [Color("#6a6278"), Color("#a59db2"), Color("#dbd5df"), Color("#fb
 const ZEBRA_STRIPE := [Color("#221b2c"), Color("#3b2f47")]
 const GRANITE := [Color("#3a3240"), Color("#5f5560"), Color("#877a7c"), Color("#ae9f98"), Color("#d2c4b2")]
 const SV_SILT := [Color("#3b3237"), Color("#5c4f48"), Color("#7f6f5b"), Color("#a19073"), Color("#c3b28d")]
-const SV_WATER := [Color("#283630"), Color("#3e4b3c"), Color("#566146"), Color("#737c52"), Color("#9ea173")]
+const SV_WATER := [Color("#0f262b"), Color("#1f3b3d"), Color("#325152"), Color("#4c6b69"), Color("#75908b")]
 const BAOBAB := [Color("#33263a"), Color("#57434f"), Color("#7f6463"), Color("#a6877a"), Color("#c9ab92")]
 const MARULA := [Color("#5e5226"), Color("#98902f"), Color("#c8c04a"), Color("#e8e48e")]
 const SORGHUM_LEAF := [Color("#2d4433"), Color("#4a653a"), Color("#748b47"), Color("#a3ad66")]
@@ -430,7 +430,7 @@ const SAVANNA_GROUNDS := {
 	1: ["savanna_earth", 7.0, 5.0, 5.0, Color("#55283a")],
 	2: ["savanna_rock", 3.0, 4.0, 3.0, Color("#3a3240")],
 	3: ["savanna_coast", 1.0, 4.0, 3.0, Color("#3b3237")],
-	4: ["savanna_water", 0.0, 0.0, 0.0, Color("#283630")],
+	4: ["savanna_water", 0.0, 0.0, 0.0, Color("#0f262b")],
 }
 const SAVANNA_SHARED := [P.INK, P.INK_SOFT, P.WHITE, P.BARK, P.FIRE, P.FLOWER, P.WHEAT, P.METAL]
 
@@ -1027,7 +1027,8 @@ static func _sv_coast(seed: int) -> Image:
 	Terrain._scatter(im, seed + 4, 8, 0.4, st8)
 	return im
 
-## Murky olive-brown waterhole: soft tone patches, long wave dashes (as Terrain._water) and floating scum.
+## Deep green-teal waterhole, about #2f4e4f on the screen, so it never reads as the straw grass beside it: soft tone
+## patches, long wave dashes (as Terrain._water) and floating scum.
 static func _sv_water(seed: int) -> Image:
 	var w := SV_WATER
 	var im := Terrain._base(seed, [w[1], w[2], w[2], w[2]], [0.3, 0.55, 0.9], 16.0)

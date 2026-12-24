@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
+Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
+CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
+import os, re, subprocess, sys
+
+C, P, S, D = "sim/colony.gd", "sim/citizens/host_colony.gd", "ui/survival_hud.gd", "ui/build_dock.gd"
+T = "test_stone_dry"
+OLD = [
+    ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
+    ("2", "no 'another one' without a place", C, "\t\t_dry_line(b, _dry_end(found))", "\t\t_dry_line(b, _dry_end(true))", T, "test_empty_quarry_with_no_rock_near_home"),
+    ("3", "the last worker goes free", C, "\t\t\t\tset_workers(int(b.id), 0)\n\tif sandbox", "\t\t\t\tpass\n\tif sandbox", T, "test_empty_quarry_lets_its_crew_go"),
+    ("4", "the early warning", C, "\t\tif daily and int(produced[R.STONE]) > 0:", "\t\tif false:", T, "test_warning_before_the_rock_is_gone"),
+    ("5", "rock enough: nothing noted", C, "\t\tif int(l[3]) >= ROCK_LOW:", "\t\tif false:", T, "test_rich_town_keeps_no_trace"),
+    ("6", "rock again: the note goes", C, "\t\trock.erase(\"none\")\n", "\t\tpass\n", T, "test_place_comes_back"),
+    ("7", "the store's line", S, "c.rock.has(\"none\") and idle == 0", "false and idle == 0", T, "test_store_line_says_the_same"),
+    ("8", "the way out at 0 stone", C, "\tout[R.STONE] = 0\n\treturn out\n", "\treturn base\n", T, "test_outpost_in_logs_only_when_there_is_no_other_way"),
+    ("9", "only when the store lacks the stone", C, "or not rock.has(\"none\") or _town_held(R.STONE) >= int(base[R.STONE]):", "or not rock.has(\"none\"):", T, "test_outpost_in_logs_only_when_there_is_no_other_way"),
+    ("10", "the site keeps its price", C, "\t\tb.cost = outpost_cost() ", "\t\tpass # ", T, "test_outpost_in_logs_is_finished_with_logs_alone"),
+    ("11", "the citizens' side reads the site's own price", P, "\tvar cost: Array = Levels.cost_of(b)   # its own", "\tvar cost: Array = d.cost   # its own", T, "test_outpost_in_logs_cancelled_gives_the_logs_back"),
+    ("12", "the kept list follows the building list", C, "\tif _quar_key != key:", "\tif _quar_key == -1:", T, "test_kept_quarries_are_the_towns_quarries"),
+    ("13", "the note is saved", C, "\t\tout[\"rock\"] = rock.duplicate(true)", "\t\tpass # ", T, "test_note_is_saved_and_a_loaded_town_goes_on_the_same"),
+    ("14", "the note is in the hash", C, "\t\t\tif not rock.is_empty():\n\t\t\t\tv = rock", "\t\t\tif false:\n\t\t\t\tv = rock", T, "test_note_is_saved_and_a_loaded_town_goes_on_the_same"),
+    ("15", "a line that waits is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"say\")\n", T, "test_saved_in_the_middle_of_a_look"),
+    ("16", "the price before the click", D, "\t\t_sync_outpost(sim)\n", "\t\tpass\n", T, "scene_test_price_and_reason_before_the_click"),
+    ("17", "none seen: explore", C, "\trock[\"out\"] = 0\n\treturn true\n", "\trock[\"out\"] = 1\n\treturn true\n", T, "test_way_out_says_explore_until_rock_is_seen"),
+    ("18", "looked at again every day", C, "\t\trock.erase(\"ops\") ", "\t\tpass # ", T, "test_way_out_says_explore_until_rock_is_seen"),
+    ("19", "only rock he has seen", C, "\t\t\t\tif ex.is_explored(x0 + i % w, y0 + i / w):", "\t\t\t\tif true:", T, "test_rock_in_the_dark_is_not_told"),
+    ("20", "seen: no 'explore'", C, "\t\t\trock[\"out\"] = 1\n", "\t\t\trock[\"out\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
+    ("21", "the early warning's step", C, "[int(rock.get(\"out\", 2))]", "[2]", T, "test_early_warning_says_the_true_step"),
+    ("22", "no outpost left to build", C, "\tif Outp.at_cap(self):\n\t\treturn \"your", "\tif false:\n\t\treturn \"your", T, "test_way_out_when_no_outpost_may_be_built"),
+    ("23", "looked at again when an outpost is begun", C, "int(rock.get(\"ops\", -1)) != op_count()", "not rock.has(\"ops\")", T, "test_begun_outpost_is_looked_past"),
+    ("24", "the look farther out is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"look\")\n", T, "test_saved_in_the_middle_of_the_look_farther_out"),
+    ("25", "an old save gets the answer", C, "\telif _out_due():\n\t\t_out_start()\n", "\telif false:\n\t\t_out_start()\n", T, "test_old_save_without_the_answer"),
+    ("26", "a place nobody gets to is none", C, "if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\" and ", "if ", T, "test_rock_nobody_gets_to_is_not_told"),
+    ("27", "a poor place is none", C, "const OUT_STONE := ROCK_LOW / 4 ", "const OUT_STONE := 48 ", T, "test_poor_rock_farther_out_is_not_told"),
+    ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
+    ("29", "the nearest blocks first", C, "\t\t\t\t\t_out_ring.append(i)\n", "\t\t\t\t\t_out_ring.append(_out_ring.size())\n", T, "test_nearest_rock_farther_out_is_asked_for_first"),
+    ("30", "a site given up ends the old answer", C, "\t_rock_again(b)\n\n# --- Tick", "\n# --- Tick", T, "test_a_site_given_up_ends_the_old_answer"),
+    ("31", "the warning beside a working outpost", C, "\t\telif found:                      # an outpost's quarry works already\n", "\t\telif false:\n", T, "test_early_warning_with_an_outpost_at_work"),
+    ("32", "an outpost without rock is no way", C, " and not _op_bare(int(e.bid)):", ":", T, "test_outpost_without_rock_is_not_the_way"),
+    ("33", "rock across a river doesn't count", C, " and _out_stone(p, ex) >= OUT_STONE:", ":", T, "test_rock_split_by_a_river_is_not_told"),
+    ("34", "the rest of a refused place's block", C, "\t\tif i > 255 or l.size() == 4 + OUT_GROUNDS:", "\t\tif true:", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
+    ("35", "not the same ground again", C, "\t\tif vain:\n", "\t\tif false:\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
+    ("36", "the place is told", C, "\t\t\t\trock[\"ox\"] = p.x\n", "\t\t\t\trock[\"ox\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
+    ("37", "one town a tick", C, "\t\tif port_host.look_tick == tick:\n", "\t\tif false:\n", T, "test_two_towns_look_in_turns"),
+    ("C1", "the one warning", C, "\t\tn[\"told\"] = 1\n\tif n.has(\"say\"):", "\t\tpass\n\tif n.has(\"say\"):", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("C2", "the free deposit at home is told", C, "\t\t\t\t\t\t\tif l.size() == 6:\n\t\t\t\t\t\t\t\tl.append_array", "\t\t\t\t\t\t\tif false:\n\t\t\t\t\t\t\t\tl.append_array", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("C3", "warned below 600", C, "\"low\": 600}", "\"low\": 601}", "test_coal_way", "test_warned_below_600"),
+    ("C4", "coal enough: no note", C, "\tif not n.has(\"low\"):\n\t\tways.erase(what)", "\tif false:\n\t\tways.erase(what)", "test_coal_way", "test_town_with_coal_enough_keeps_no_trace"),
+    ("C5", "explore first, then what is seen", C, "if ex.seen_block(q.x * c, q.y * c):", "if false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C6", "only coal he has seen", C, "if not d.tiles.any(func(t): return ex.is_explored(t.x, t.y)) or Outp", "if Outp", "test_coal_way", "test_coal_beside_seen_ground_is_not_told"),
+    ("C7", "the outpost's coal is told", C, "\t\tif next > 0:\n\t\t\tl[1] = next", "\t\tif false:\n\t\t\tl[1] = next", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C8", "an outpost's mine still digs", C, "\tif int(l[5]) > 0 and not n.has(\"say\"):", "\tif false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C9", "coal nobody gets to is not counted", C, "\t\t\t\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry", "\t\t\t\t\t\tif Industry", "test_coal_way", "test_coal_nobody_gets_to_is_not_counted"),
+    ("C10", "no mine researched: no warning", C, "n.has(\"look\") or not tech.kind_unlocked(k):", "n.has(\"look\"):", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
+    ("C11", "a sandbox: no warning", C, "\tif sandbox or tick / 30 % 25 != (pid + 12) % 25:", "\tif tick / 30 % 25 != (pid + 12) % 25:", "test_coal_way", "test_no_warning_without_mines_or_in_a_sandbox"),
+    ("C12", "no outpost told at the most", C, "\tif Outp.at_cap(self):\n\t\treturn \"your", "\tif false:\n\t\treturn \"your", "test_coal_way", "test_no_outpost_is_told_when_none_may_be_built"),
+    ("C13", "a place that is taken is not told for long", C, "or placement_error(k, int(n.x), int(n.y)) != \"\")))", "))) ", "test_coal_way", "test_a_place_that_is_taken_is_not_told_for_long"),
+    ("C14", "a used-up deposit names the way", C, "\t\t_event(line if warn or way == \"\" else line + \" \" + way)", "\t\t_event(line)", "test_coal_way", "test_the_last_deposit_at_home_ends"),
+    ("C15", "a sandbox keeps the old words", C, "\tif sandbox or not WAYS.has(ore):", "\tif not WAYS.has(ore):", "test_coal_way", "test_a_sandbox_keeps_the_old_words"),
+    ("C18", "the note is loaded", C, "\tways = d.ways if typeof", "\tways = {} if typeof", "test_coal_way", "test_the_note_is_saved_and_compared"),
+    ("C19", "the note is compared", C, "\t\tk.append(\"ways\")", "\t\tpass", "test_coal_way", "test_the_note_is_saved_and_compared"),
+    ("C20", "one town a tick", C, "\t\telif _my_turn():", "\t\telif _my_turn() or true:", "test_coal_way", "test_two_towns_look_for_stone_and_coal_in_turns"),
+    ("C16", "a mine's last coal goes to the shared line", "sim/industry.gd", "\t\t\t\t\t\tc.deposit_ended(r)", "\t\t\t\t\t\tc._event(\"A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.\")", "test_coal_way", "test_a_mine_digs_the_last_coal_of_its_deposit"),
+    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "if int(b.get(\"own\", 0)) != 0 or not d.has(\"craft\"):", "if true:", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C24", "why it stands still comes first", "ui/colony_hud.gd", "lines.insert(int(fire > 0), dry)", "lines.append(dry)", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C25", "the card names the research", C, "\tvar w := \"\" if _way_note(r).is_empty() else _way_line(r)", "\tvar w := \"\" if _way_note(r).is_empty() else way_out(r)", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "\tvar way: String = c.way_card(good) if c.WAYS.has(good) else \"\"", "\tvar way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
+    ("C23", "a mine at home is no outpost's mine", C, "\t\t\t\t\telif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:", "\t\t\t\t\telse:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
+    ("C22", "not to be built twice", C, "\t\tif _dug(k).has(int(n.dep)):", "\t\tif false:", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("O1", "iron ore has the warning", C, "\tR.IRON_ORE: {\"kind\": \"mine\", \"what\": \"iron ore\", \"dep\": Defs.Deposit.IRON, \"low\": 200},\n", "", "test_ore_way", "test_warned_below_200"),
+    ("O2", "warned below 200", C, "\"low\": 200}", "\"low\": 201}", "test_ore_way", "test_warned_below_200"),
+    ("O3", "the smelter's ore counts too", "ui/colony_hud.gd", "\t\tins = [[Industry.waiting_for(b), 1]] if", "\t\tins = [] if", "test_ore_way", "test_a_steel_mill_waits_for_coal"),
+    ("O4", "a family's shop buys its goods", "ui/colony_hud.gd", "if int(b.get(\"own\", 0)) != 0 or not d.has(\"craft\"):", "if not d.has(\"craft\"):", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O5", "ore on hand: it runs", "ui/colony_hud.gd", "c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * bt", "c._town_held(r) <= 0", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O6", "another reason stands alone", "ui/colony_hud.gd", "or not st in [\"\", \"worn\", \"low power\"]", "or false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O7", "the last batch is still in the fire", "ui/colony_hud.gd", "a.task.get(\"k\", \"\") == \"craft\" and int(a.task.get(\"b\", 0)) == int(b.id)", "false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+    ("O8", "the mine nobody has built", C, "if _way_undug(r) else \"\"", "if false else \"\"", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O9", "the research a mine needs", C, "\tif not tech.kind_unlocked(k):\n\t\treturn \"Research %s first.\"", "\tif false:\n\t\treturn \"Research %s first.\"", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O10", "a mine that still digs", C, "\t\tif id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:\n", "\t\tif false:\n", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\treturn true", "\t\t\treturn true", "test_ore_way", "test_a_mine_behind_a_wall_is_not_told"),
+    ("O12", "the empty mine's line comes first", "ui/colony_hud.gd", "\"Status: \" + status_words(c, b, st) if st == \"deposit used up\" else no_ore_line(c, b, d, st)", "no_ore_line(c, b, d, st)", "test_ore_way", "test_the_card_of_an_empty_mine"),
+    ("O13", "worn is still said", "ui/colony_hud.gd", "\t\tif st == \"worn\":", "\t\tif false:", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
+]
+
+
+def run(test):
+    env = dict(os.environ, COLONY_TEST_ONLY=test, COLONY_TEST_LOCK="0")
+    try:
+        r = subprocess.run([sys.argv[1], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=env, capture_output=True, text=True, errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT: no end after 600 s"
+    return r.stdout + r.stderr
+
+
+def red(log, name):
+    """the lines that say this test failed"""
+    return [l.strip()[:220] for l in log.splitlines() if "FAIL" in l and re.search(name + r"\b", l)]
+
+
+def said(log, name=""):
+    """the checks that failed, in their own words (of test `name`, or of all)"""
+    return [l.strip()[:260] for l in log.splitlines() if re.match(r"  \[\S*%s\] " % name, l)]
+
+
+def summary(log):
+    return re.findall(r"\d+ passed, \d+ failed", log)
+
+
+if len(sys.argv) > 2:                    # only the rows of this test file
+    OLD = [o for o in OLD if o[5] == sys.argv[2]]
+bad = 0
+clean = {}
+for test in sorted({o[5] for o in OLD}):
+    log = clean[test] = run(test)
+    broke = [l.strip()[:220] for l in log.splitlines() if "Parse Error" in l or "SCRIPT ERROR" in l or "Error calling method" in l]
+    fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
+    ok = bool(summary(log)) and not broke and " 0 failed" in summary(log)[-1]
+    print("CLEAN %s %s: %s %s" % (test, "ok" if ok else "BAD", (summary(log) or ["no summary"])[-1], "; ".join((broke + fails + said(log))[:8])), flush=True)
+for n, what, path, now, old, test, name in OLD:
+    first = clean[test]
+    if red(first, name) or not summary(first) or "Parse Error" in first or not re.search(r"PASS \S*:%s\b" % name, first):
+        print("FINDING %s MISSED %s: this test is not green without the change, it proves nothing" % (n, name), flush=True)
+        bad += 1
+        continue
+    src = open(path, encoding="utf-8", newline="").read()
+    if src.count(now) != 1:
+        print("FINDING %s MISSED: the line to change is there %d times in %s" % (n, src.count(now), path))
+        bad += 1
+        continue
+    open(path, "w", encoding="utf-8", newline="\n").write(src.replace(now, old))
+    try:
+        log = run(test)
+    finally:
+        open(path, "w", encoding="utf-8", newline="\n").write(src)
+    fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
+    hit = red(log, name)
+    ran = summary(log)
+    ok = bool(hit) and bool(ran) and "Parse Error" not in log
+    bad += not ok
+    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join((said(log, name) or hit or fails)[:3])), flush=True)
+print("FINDINGS %s %d of %d caught" % ("BAD" if bad else "OK", len(OLD) - bad, len(OLD)))
+sys.exit(1 if bad else 0)

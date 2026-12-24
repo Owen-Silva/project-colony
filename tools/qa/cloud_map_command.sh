@@ -3,7 +3,7 @@
 # tests/test_map_command_ui.gd, tests/test_map_overlays.gd, each through tools/cloud_suite.sh with COLONY_TEST_ONLY),
 # then tools/qa/map_command_shots.gd under xvfb at 1280x720 and 1920x1080 (the army panel, a scout sweeping with fog
 # revealed, a blockade on a road, the patrol tool + the sent route).
-# Judge by each "summary:" line, "MC SHOT lines: 10", "MC DONE", no MC OVERLAP, no SCRIPT ERROR.
+# Judge by each "summary:" line, "MC SHOT lines: 18", "MC DONE", no MC OVERLAP, no SCRIPT ERROR.
 # cloudtest --committed --timeout 30 --setup "<SGL>" --artifacts "mcshots/**" -- "bash tools/qa/cloud_map_command.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64

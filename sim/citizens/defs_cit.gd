@@ -12,18 +12,21 @@ const RES := Defs.RES_COUNT
 const MARKET_RES := Defs.RES_COUNT_V023
 
 ## v0.2.4 LV-B: a flat rows * RES save array written before the level goods (rows * 22) moved onto the 27 stride, each
-## row padded with zeros for the new goods. Arrays of any other size come back unchanged.
+## row padded with zeros for the new goods. Lane left-fix: and one from v0.1.x or v0.2.0 (rows * 15), which kept its
+## place before, so each family's goods went to other families. Arrays of any other size come back unchanged.
+const RES_OLD := [15, Defs.RES_COUNT_V023]
 static func restride(a: Array, rows: int) -> Array:
-	var old: int = Defs.RES_COUNT_V023
-	if rows <= 0 or RES == old or a.size() != rows * old:
-		return a
-	var out: Array = []
-	out.resize(rows * RES)
-	out.fill(0)
-	for i in rows:
-		for r in old:
-			out[i * RES + r] = a[i * old + r]
-	return out
+	for old: int in RES_OLD:
+		if rows <= 0 or RES == old or a.size() != rows * old:
+			continue
+		var out: Array = []
+		out.resize(rows * RES)
+		out.fill(0)
+		for i in rows:
+			for r in old:
+				out[i * RES + r] = a[i * old + r]
+		return out
+	return a
 
 # --- Needs (plan 1.3) ---------------------------------------------------------------------------------------
 enum Tier { FOOD, SHELTER, WARMTH, TOOLS, COMFORT, WANTS }
@@ -275,6 +278,12 @@ const BUSINESS_EXTRA := ["housebuilder"]   # lane v021-H1 hook 1: a housebuilder
 static func is_business(kind: String) -> bool:
 	return BUSINESS_KINDS.has(kind) or BUSINESS_EXTRA.has(kind)
 
+## Lane store-sells: a value (BASE_VP) as the player reads it: "goods worth 25 logs", rounded up and then
+## said so: 50 = "goods worth about 3 logs" (lane store-fix).
+static func worth_words(v: int) -> String:
+	var one: int = BASE_VP[Defs.Res.LOGS]
+	return "goods worth %s%s" % ["" if v % one == 0 else "about ", Defs.amount((v + one - 1) / one, Defs.Res.LOGS)]
+
 static func skill_of_kind(kind: String) -> int:
 	return int(SKILL_OF_KIND.get(kind, SK_GATHER))
 
@@ -377,6 +386,17 @@ const MARKET_TIME := Defs.NIGHT_START / 2      # noon of the daylight
 const MARKET_MIN_BP := 5000
 const MARKET_MAX_BP := 20000
 const MARKET_PASSES := 2
+## Lane store-sells: the stock the town store never sells to families below (on top of what its own sites, the first
+## woodcutter and the shelter grants need): the dearest building of the first days, a sawmill (90 logs, 30 stone) or a
+## town hall (100 planks, 20 cloth, 80 cut stone), can still be placed at once after any sale.
+const STORE_BASE := {Defs.Res.LOGS: 90, Defs.Res.PLANKS: 100, Defs.Res.CUT_STONE: 80, Defs.Res.CLOTH: 20}
+const STORE_BASE_REST := 30
+## Lane store-fix: family sites the store's sale looks at in one tick, and loans (one site can be both). A town with
+## fewer is served in the tick that ends the market; 150 building families take about 19 ticks more.
+const STORE_SALES_PER_TICK := 16
+
+static func store_base(r: int) -> int:
+	return int(STORE_BASE.get(r, STORE_BASE_REST))
 
 # --- Starting party (plan 5; Owen 12-05: Easy 30 / Normal 20 / Hard 10). Index = Defs.Difficulty. ---------
 ## families: [adults, children, elders] each; supplies per head: logs 9, stone 2, food 7 (public, in the crate).

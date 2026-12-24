@@ -423,7 +423,7 @@ Session layer only: no ping data ever enters the sim, the lockstep turns, `Locks
   samples < 0 or > 60000 ignored): host per peer (`_peers[id].rtt`), client its own (`my_ping`).
 - **Client on `pings`:** replaces its table and late list, emits `pings_changed`.
 - **`wait`** gains `pids` (the lockstep pids the world waits for, alongside the `who` names); the host sets its own
-  late list from `ls.missing()` and both sides emit `pings_changed` when it changes. `{who: [], pids: []}` = nobody.
+  late list from `ls.missing()`, sends it whatever its own line shows (`_tell_waits`), and both sides emit `pings_changed` when it changes. `{who: [], pids: []}` = nobody.
 - **Reads:** `players_info()` rows gain `"ping"` (ms; -1 = none: offline, the host's own row, not measured yet) and
   `"late"` (bool). `ping_of(pid)`: pid 0 -> -1 (the list shows "Host"); a client's own row -> `my_ping`; else the table.
   `late_pids()`, `world_title()` (the planet name, as the title's Rejoin list). `signal pings_changed`. `close()`
@@ -803,17 +803,25 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
   - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
-    resynced waits for the host's), from the host's `snap` until that player says `loaded` or the host has its
+    resynced waits for the host's), from that player's `loading` until it says `loaded` or the host has its
     checkpoint `hash`, of the load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+- **`{"t": "loading", "u": turn}`** (client to host, lane join-wait, 2026-12-24, PROTO unchanged): the client has the turn
+  or the world that makes it load, and starts on the slow part now. Sent once a load, before the slow part. Until it
+  comes the player keeps the deadline it had: a line that was dead before somebody joined gets no new 120 s. The host
+  takes it once, and only for a load it told that player of (`Session.loads`, `_load_told`). An older client never says
+  it and keeps the 10 s rule at a round trip (a joiner's own first load does not need the word).
 - **`{"t": "loaded", "u": turn}`** (client to host, lane join-hitch, 2026-12-23, PROTO unchanged): the world of turn `u`
   stands and its view is built; sent at the client's next frame. A line that dies right after a join is waited for
-  30 s (next point), not up to 120 s because no checkpoint came. It may come before the host is done itself: the host
-  keeps the newest `u` (`loaded_u`) and starts no `LOAD_MS` for a load that is over. An older host ignores the message;
+  30 s (next point), not up to 120 s because no checkpoint came. It may come before the host is done itself: the 30 s
+  start when it comes, not when the host is done. Each load the host told of takes one answer (`_load_answered`); one
+  that nobody told of, or for a turn the host has not reached, is ignored. An older host ignores the message;
   an older client is cleared by its `hash`.
 - **Just loaded: `SETTLE_KICK_MS` (30 s)** (lane v031-settle, 2026-12-24, PROTO unchanged, host side only). When a load
   ends (by `loaded` or by a `hash`, also a `loaded` that came before the host was done), the host notes the time
   (`settle_ms`); the next load clears it. While a player's last word came within `SETTLE_FOR_MS` (30 s) of that time
-  (`Session.settling`), it may be silent for 30 s instead of 10, and hold the world up for 30 s instead of 15.
+  (`Session.settling`), it may be silent for 30 s instead of 10, and hold the world up for 30 s instead of 15. The
+  second is there once: what it holds up in that time is added up over the turns (`settle_held`), and past 30 s the
+  ordinary 15 s are back.
   Reason: `loaded` goes out after ONE frame, and a slow PC can stand still again right after it. In two release checks
   such a frame took 11.1 s and 13.4 s, and with the 10 s rule a friend was thrown out just after joining, or because
   somebody else joined. The others read "Waiting for <name>..." all that time.

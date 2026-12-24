@@ -31,6 +31,7 @@ extends CanvasLayer
 ## "done" for first_done_s and goes.
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const Goals = preload("res://sim/goals.gd")
 const Commands = preload("res://sim/commands.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -243,6 +244,8 @@ func refresh() -> void:
 		return
 	_hold = 0.0
 	if sig != _sig:
+		if _sig != "" and EUI.held(col):
+			return                               # a held button keeps its card; the next look asks again
 		_sig = sig
 		_build(mode, g, c)
 	_show("wait" if (_collapsed or _folded) and mode in ["strip", "panel"] else mode)
@@ -662,6 +665,9 @@ func _place() -> void:
 	# Moved right of a left side panel, the column can reach the centred toasts (a checklist at 1920x1080 with Build
 	# open met "Shelter finished"), so it then starts under a toast it meets, like the centred panel does.
 	var toast := x > 6.0 * k + 0.5
+	# phone-hud: moved right of the open Build list on a phone, the column ran off the right edge. No width there = no
+	# room, whatever the height: the small button if that fits, else hidden until the list closes.
+	var off := toast and x + sz.x > view.x - 2.0 * k
 	var room := _room(Rect2(x, 0.0, sz.x, view.y), view, toast, sides)
 	var top := room.x
 	var bottom := room.y
@@ -673,17 +679,17 @@ func _place() -> void:
 		if fr.x + _full_size.y <= fr.y:
 			form = ""
 			_sig = ""
-	if top + sz.y > bottom and not first_rows.is_empty() and shown != "first" and not _first_only:
+	if not off and top + sz.y > bottom and not first_rows.is_empty() and shown != "first" and not _first_only:
 		_first_only = true                       # simp-b: the first steps alone, rather than the column hidden
 		_sig = ""
 		refresh()
 		return
-	if top + sz.y > bottom and shown == "strip" and form == "" and compact_ok:
+	if not off and top + sz.y > bottom and shown == "strip" and form == "" and compact_ok:
 		form = "compact"                         # a little short (storm lines on the clock card, the hosting chip):
 		_sig = ""                                # the same three cards without their descriptions, not a lone button
 		refresh()
 		return
-	if top + sz.y > bottom:
+	if off or top + sz.y > bottom:
 		# No room now (the Controls card is up on a small screen): a waiting strip shows the small "Goals" button
 		# in its place; anything else waits hidden.
 		var bs := wait_btn.get_combined_minimum_size()
@@ -691,7 +697,7 @@ func _place() -> void:
 			var br := _room(Rect2(x, 0.0, bs.x, view.y), view, toast, sides)
 			top = br.x
 			bottom = br.y
-		if shown == "strip" and top + bs.y <= bottom:
+		if shown == "strip" and top + bs.y <= bottom and not (toast and x + bs.x > view.x - 2.0 * k):
 			_show("wait")
 			wait_btn.size = bs
 			wait_btn.position = Vector2(x, top)

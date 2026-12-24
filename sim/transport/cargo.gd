@@ -31,6 +31,13 @@ static func stock_free(c, r: int) -> int:
 		return 0
 	return maxi(0, int(c.stock[r]) - int(c.stock_reserved[r]))
 
+## What colony.withdraw would really give of r: with citizens only the public share, never what families own.
+static func can_take(c, r: int) -> int:
+	var have := stock_free(c, r)
+	if c != null and c.get("cit") != null:
+		have = mini(have, int(c.cit.public_stock(r)))
+	return have
+
 ## Load up to `room` units the line carries from port p into `hold`. Returns units moved.
 static func take(sim, p: Dictionary, l: Dictionary, room: int, hold: Array) -> int:
 	var moved := 0
@@ -69,7 +76,7 @@ static func avail(sim, p: Dictionary, l: Dictionary) -> bool:
 	if int(p.side) == 1:
 		var c = col(sim, int(p.pid))
 		for r in l.res:
-			if Lines.carries(l, int(r)) and stock_free(c, int(r)) > 0:
+			if Lines.carries(l, int(r)) and can_take(c, int(r)) > 0:
 				return true
 	return false
 
@@ -115,14 +122,23 @@ static func to_stock(sim, pid: int, goods: Array, lost: Array) -> void:
 		if n > g:
 			lost[r] = int(lost[r]) + n - g
 
-## Pay [[res, n], ...] x times from stock: all or nothing. True when paid.
-static func pay(sim, pid: int, cost: Array, times: int) -> bool:
+## Can the town pay [[res, n], ...] x times? With citizens only the public share may leave (colony.withdraw), however
+## much lies in the stores. The buttons that spend it ask this too, so they never offer what `pay` refuses.
+static func can_pay(sim, pid: int, cost: Array, times: int) -> bool:
 	var c = col(sim, pid)
 	if c == null:
 		return false
 	for e in cost:
-		if stock_free(c, int(e[0])) < int(e[1]) * times:
+		var r := int(e[0])
+		if can_take(c, r) < int(e[1]) * times:
 			return false
+	return true
+
+## Pay [[res, n], ...] x times from stock: all or nothing. True when paid.
+static func pay(sim, pid: int, cost: Array, times: int) -> bool:
+	if not can_pay(sim, pid, cost, times):
+		return false
+	var c = col(sim, pid)
 	var got := []
 	for e in cost:
 		var want: int = int(e[1]) * times

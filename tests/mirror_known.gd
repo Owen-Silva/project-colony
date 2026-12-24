@@ -30,13 +30,13 @@ const KNOWN := [
 		"army.gd": "_avoid _dg_sea _dg_w _posts _sqft difficulty",
 		"citizens.gd": "_bkind _bown _hh_of _kind_n",
 		"civ_war.gd": "difficulty",
-		"colony.gd": "_bld_epoch _bver _cap2 _cap_big2 _cap_crate2 _cap_key2 _fires2 _fires_key2 _ib2 _ib_key2 _gcand _op_n _opc _paths_left _reach_area_memo "
+		"colony.gd": "_bld_epoch _bver _cap2 _cap_big2 _cap_crate2 _cap_key2 _fires2 _fires_key2 _ib2 _ib_key2 _gcand _op_n _opc _paths_left _quar _quar_key _reach_area_memo "
 			+ "_reach_memo _wupg ocl ocl_ok wx_ap_gen wx_ap_home wx_ap_key wx_ap_out wx_quiet",
 		"contracts.gd": "_bl",
 		"deals.gd": "_rh",
 		"explore.gd": "_ahi _akey _amir view_chunks",
 		"government.gd": "_bres _g_of_r",
-		"host_colony.gd": "_aidx _bf _bf_key _commons _commons_far _fs_bid _fs_econ _fs_kind _fs_lv _fs_need _fs_owner "
+		"host_colony.gd": "_aidx _apass _away_par _bf _bf_key _commons _commons_far _fs_bid _fs_econ _fs_kind _fs_lv _fs_need "
 			+ "_fs_set _fs_snap _fs_want",
 		"inner": "adj army at b beds blk bsig cx cy edges epoch full gen id lab lblk lm lm_gc lz n sblk ser snap "
 			+ "warm_calls warm_i",
@@ -148,9 +148,9 @@ const KNOWN := [
 	}],
 	["the second place of a pair: what the screen asked for, kept apart from what the rules ask for", {
 		"colony.gd": "_beds2 _beds_gen2 _beds_tick2",
-		"host_colony.gd": "_bank2 _bank_tick2 _need2 _room2 _room_tick2 _short2 _short_tick2",
+		"host_colony.gd": "_bank2 _bank_tick2 _mk_kind2 _mk_need2 _need2 _room2 _room_tick2 _short2 _short_tick2",
 	}],
 	["stamped with sim.tick, which has moved on before the first order of a turn asks", {
-		"host_colony.gd": "_fr_tick2 _need_tick _need_tick2",
+		"host_colony.gd": "_fr_tick2 _mk_tick _mk_tick2 _need_tick _need_tick2",
 	}],
 ]

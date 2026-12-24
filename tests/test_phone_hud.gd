@@ -1,0 +1,267 @@
+extends RefCounted
+## Lane phone-hud: what lies on what in a phone-shaped window. The small map and the crew / zone bars, "Your first
+## steps" beside the open build list, the PAUSED line and the squad buttons, news on the full pages.
+
+const GameTheme = preload("res://ui/game_theme.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
+const UL = preload("res://tests/test_ui_left.gd")
+const EconFake = preload("res://tools/econ_ui_fake.gd")
+
+const SMALL := [Vector2i(320, 568), Vector2i(393, 852), Vector2i(568, 320)]
+const WIDE := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]
+
+var ul := UL.new()
+
+func _view_of(vp: Vector2i) -> Rect2:
+	return Rect2(Vector2.ZERO, Vector2(vp))
+
+## The game with its goal cards made (the first look at the alerts makes them) and the help card closed.
+func _game(t, vp: Vector2i):
+	var m = ul._main_at(t, vp)
+	m.hud_survival.close_help()
+	m.get_node("Alerts").poll()
+	t.check(m.get_node_or_null("GoalCards") != null, "%s: the goal cards are made" % vp)
+	return m
+
+## Settled at this window's own text size, with the crew bar and the goal cards laid out too.
+func _calm(m) -> void:
+	var more: Array = [m.get_node("GoalCards").root, m.command.ui.get_child(0) if m.command.ui.get_child_count() > 0 else m.hud.root]
+	for i in 2:
+		ul._settle(m, more, true)
+		m.command._place_sig = []
+		m.command._sync_ui()
+	for i in 2:
+		m._process(0.016)
+
+# ---- item 1 ----
+
+## Every button of the bar takes a real click at its middle, and the small map is on none of them (a click goes through
+## the map, so the click alone would not show it).
+func _bar(t, m, vp: Vector2i, bar: Dictionary, what: String) -> void:
+	var hit := {}
+	for kind in bar:
+		var b: Button = bar[kind]
+		b.button_down.connect(func(): hit[kind] = int(hit.get(kind, 0)) + 1)
+	for kind in bar:
+		var b: Button = bar[kind]
+		if what == "zones" and not m.command.zone_card.visible:
+			m.command._arm(kind)
+		_calm(m)
+		if not b.is_visible_in_tree():
+			continue
+		var r: Rect2 = b.get_global_rect()
+		var map: Rect2 = m.minimap.get_global_rect() if m.minimap.is_visible_in_tree() else Rect2()
+		t.check(_view_of(vp).encloses(r), "%s %s: %s %s is on the screen" % [vp, what, kind, r])
+		t.check(not map.intersects(r), "%s %s: the small map %s lies on %s %s" % [vp, what, map, kind, r])
+		Rig.click_at(m.get_viewport(), r.get_center())
+		t.check(int(hit.get(kind, 0)) == 1, "%s %s: a click on %s %s reaches it (%d)" % [vp, what, kind, r, int(hit.get(kind, 0))])
+
+func scene_test_phone_hud_small_map_gives_way_to_the_bars(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SMALL + WIDE:
+		var m = _game(t, vp)
+		var why: String = Sandbox.charter(m.sim)
+		t.check(why == "", "%s: chartered (%s)" % [vp, why])
+		_calm(m)
+		var was: Rect2 = m.minimap.get_global_rect()
+		var was_up: bool = m.minimap.is_visible_in_tree()
+		m.command.enter()
+		m.command._check_district()
+		_calm(m)
+		_calm(m)
+		var map: Rect2 = m.minimap.get_global_rect()
+		var tools: Rect2 = m.command.tools_rect()
+		print("SAY phone-hud map %s: before %s (%s), bar %s, map now %s (%s)" % [vp, was, was_up, tools, map, m.minimap.is_visible_in_tree()])
+		t.check(m.command.card.is_visible_in_tree() and tools.has_area(), "%s: the crew bar is up" % vp)
+		if vp in WIDE:
+			t.check(map == was and m.minimap.is_visible_in_tree() == was_up, "%s: the map stays where it was: %s, now %s" % [vp, was, map])
+		_bar(t, m, vp, m.command.buttons, "crew")
+		m.command._arm("")
+		_calm(m)
+		m.command._arm(m.command.zone_buttons.keys()[0])
+		_calm(m)
+		t.check(m.command.zone_card.is_visible_in_tree(), "%s: the zone bar is up" % vp)
+		map = m.minimap.get_global_rect()
+		print("SAY phone-hud map %s zones: bars %s %s, map %s (%s)" % [vp, m.command.card.get_global_rect(), m.command.zone_card.get_global_rect(), map, m.minimap.is_visible_in_tree()])
+		if m.minimap.is_visible_in_tree():
+			t.check(_view_of(vp).encloses(map), "%s: the map %s is on the screen" % [vp, map])
+			t.check(not map.intersects(m.command.tools_rect()), "%s: map %s, bars %s" % [vp, map, m.command.tools_rect()])
+			var under: Array = m.hud_colony.bottom_rects() + [m.hud_colony.menu_bar_rect()]
+			for r: Rect2 in under:
+				t.check(not map.intersects(r), "%s: the map %s came down on %s" % [vp, map, r])
+		if vp in WIDE:
+			t.check(map == was, "%s zones: the map stays where it was: %s, now %s" % [vp, was, map])
+		_bar(t, m, vp, m.command.zone_buttons, "zones")
+		m.command.leave(true)
+		_calm(m)
+		t.check(m.minimap.get_global_rect() == was and m.minimap.is_visible_in_tree() == was_up,
+			"%s: the bars went, the map is back: %s, now %s (%s)" % [vp, was, m.minimap.get_global_rect(), m.minimap.is_visible_in_tree()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+# ---- item 3 ----
+
+## Every size, first with the town's goals, then with the charter signed.
+func _steps_worlds() -> Array:
+	var out := []
+	for vp: Vector2i in SMALL + WIDE:
+		out.append([vp, false])
+		out.append([vp, true])
+	return out
+
+func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var seen := 0
+	var short := 0
+	for at: Array in _steps_worlds():
+		var vp: Vector2i = at[0]
+		var m = _game(t, vp)
+		var goals = m.get_node("GoalCards")
+		if at[1]:                            # a signed charter: "Your first steps", short enough for the room beside BUILD
+			Sandbox.charter(m.sim)
+			m.sim.step()
+		for i in 3:                          # settled the same way as at the end
+			_calm(m)
+			goals.refresh()
+			goals._place()
+		if at[1]:
+			t.check(goals.first_rows.size() == 3, "%s: the first steps are there (%s)" % [vp, goals.first_rows])
+			short += int(goals.shown == "first")
+		var was: String = goals.shown
+		var was_at: Rect2 = goals.placed
+		m.build_mode.enter()
+		for i in 3:
+			m.build_mode.camera_px(Vector2.ZERO, 1.0)
+			UL._sort(m.build_mode.dock)
+			_calm(m)
+			goals.refresh()
+			goals._place()
+		var dock: Rect2 = m.build_mode.dock.get_global_rect()
+		var node: Control = goals.wait_btn if goals.shown == "wait" else goals.col
+		var r: Rect2 = node.get_global_rect()
+		print("SAY phone-hud steps %s%s: '%s' %s, with BUILD %s: '%s' %s" % [vp, " charter" if at[1] else "", was, was_at, dock, goals.shown, r])
+		t.check(dock.has_area(), "%s: BUILD is open" % vp)
+		seen += int(was != "")
+		if goals.shown != "":
+			t.check(node.is_visible_in_tree() and _view_of(vp).encloses(r), "%s: '%s' %s is on the screen" % [vp, goals.shown, r])
+			t.check(not r.intersects(dock), "%s: '%s' %s is off the build list %s" % [vp, goals.shown, r, dock])
+		m.build_mode.leave(true)
+		for i in 3:
+			_calm(m)
+			goals.refresh()
+			goals._place()
+		t.check(goals.shown == was and (was == "" or goals.placed == was_at), "%s: BUILD closed: '%s' %s again, now '%s' %s" % [vp, was, was_at, goals.shown, goals.placed])
+		m.get_parent().queue_free()
+	t.check(seen >= 4, "the steps or their button were up at %d sizes" % seen)
+	t.check(short >= 1, "the short card with the first steps alone was up at %d sizes" % short)
+	GameTheme.ui_scale = keep
+
+# ---- item 4 ----
+
+func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SMALL + WIDE:
+		var m = _game(t, vp)
+		_calm(m)
+		ul._squads(t, m)
+		# Three squads and Hold / Stop / Retreat end just where the line begins at 568x320; with a fourth they lay on it.
+		for step in ["squads", "one picked", "four", "four, one picked", "none"]:
+			if step == "four":
+				var c = m.sim.colony
+				UL.MC.AS._apply_now(m.sim, [UL.MC.CmdArmy.army_spawn(m.sim.tick, "militia", UL.MC.AD.player_faction(0), posmod(c.home.x + 12, UL.Defs.WORLD_W), c.home.y, 5)])
+				m.squad_chips.refresh()
+			m.squad_chips.set_selection([m.squad_chips._ids[0]] if step.ends_with("one picked") else [])
+			m.squad_chips.refresh()
+			_calm(m)
+			m.squad_chips.refresh()
+			# The game hears the row's sort_children signal; the sort by hand here sends none. The picture run
+			# (tools/qa/cloud_phone_hud.sh) checks the same line in real frames.
+			if m.has_method("_small_window_moved"):
+				m._small_window_moved()
+			_calm(m)
+			var line: Label = m.hud.status_label
+			var r: Rect2 = line.get_global_rect()
+			var strips: Array = m.squad_chips.strip_rects()
+			t.check(strips.size() == {"squads": 3, "one picked": 6, "four, one picked": 7}.get(step, 4), "%s %s: %d squad buttons" % [vp, step, strips.size()])
+			print("SAY phone-hud paused %s %s: '%s' %s (%s), strip %s, map %s, moved to %s (due %s, own spot %s), resource box %s, steps %s" % [vp, step, line.text, r, line.is_visible_in_tree(), strips, m.minimap.get_global_rect(),
+				m.get("_badge_at"), m.get("_spots_due"), m.hud_colony.status_spot(), m.hud_colony.top_rect(), m.get_node("GoalCards").placed])
+			t.check(line.is_visible_in_tree() and line.text.contains("PAUSED"), "%s %s: the line says PAUSED: '%s'" % [vp, step, line.text])
+			t.check(_view_of(vp).encloses(r), "%s %s: the line %s is on the screen" % [vp, step, r])
+			for s: Rect2 in strips:
+				t.check(not r.intersects(s), "%s %s: '%s' %s lies on a squad button %s" % [vp, step, line.text, r, s])
+			if m.minimap.is_visible_in_tree():
+				t.check(not r.intersects(m.minimap.get_global_rect()), "%s %s: the line %s on the map" % [vp, step, r])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+# ---- item 5 ----
+
+## name -> [screen, open]
+func _pages(m) -> Array:
+	var s = m.sim
+	return [
+		["Overview", m.overview, func(): m.overview.open(s)],
+		["People", m.cit_ui.people, func(): m.cit_ui.people.open()],
+		["Research", m.tech_screen, func(): m.tech_screen.open(s)],
+		["Government", m.cit_ui.gov, func(): m.cit_ui.gov.open()],
+		["Economy", m.econ_screen, func(): m.econ_screen.use_fake(EconFake.make(EconFake.SCENARIOS[0])); m.econ_screen.open(s)],
+		["Trade", m.trade_screen, func(): m.trade_screen.open(s)],
+		["Army", m.army_screen, func(): m.army_screen.open(s)],
+	]
+
+func _page_calm(m, scr) -> void:
+	for i in 4:
+		ul._settle(m, [scr.root], true)
+		if scr.has_method("_process"):
+			scr._process(0.016)
+		UL._refit(scr)
+		UL._sort(scr.root)
+	m.hud._place_toast()
+	UL._sort(scr.root)
+
+## News that comes in while a full page is open covers none of its words and moves none of them.
+func scene_test_phone_hud_news_covers_no_words_on_a_full_page(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var stood := 0
+	for vp: Vector2i in SMALL + WIDE:
+		var m = _game(t, vp)
+		ul._squads(t, m)
+		_calm(m)
+		for pg: Array in _pages(m):
+			var scr = pg[1]
+			(pg[2] as Callable).call()
+			m.hud.clear_news()
+			_page_calm(m, scr)
+			for news: String in [UL.SHORT, UL.LONG]:
+				m.hud.clear_news()
+				_page_calm(m, scr)
+				var was: Array = ul._places(scr.panel)
+				m.hud.toast(news, [], 600000)
+				_page_calm(m, scr)
+				var now: Array = ul._places(scr.panel)
+				var tr: Rect2 = m.hud.toast_box.get_global_rect()
+				var covers := []
+				if m.hud.toast_box.is_visible_in_tree():
+					for w: Array in ul._words(scr.panel):
+						if tr.intersects(w[1]):
+							covers.append(String(w[0]).left(20))
+				var moved := []
+				for i in mini(was.size(), now.size()):
+					if was[i] != now[i]:
+						moved.append("%s -> %s" % [was[i], now[i]])
+				stood += int(m.hud.toast_over)
+				var who := "%s %s %s" % [vp, pg[0], "long" if news == UL.LONG else "short"]
+				print("SAY phone-hud news %s: page %s, %s news %s up %s over %s, %d words, covers %d %s, moved %d %s" % [who, scr.panel.get_global_rect(), "FAULT" if not covers.is_empty() else "clear", tr,
+					m.hud.toast_box.is_visible_in_tree(), m.hud.toast_over, was.size(), covers.size(), covers.slice(0, 4), moved.size(), moved.slice(0, 2)])
+				t.check(scr.is_open() and was.size() >= 3 and was.size() == now.size(), "%s: open, the same %d words, now %d" % [who, was.size(), now.size()])
+				t.check(m.hud.toast_box.is_visible_in_tree(), "%s: the news is up" % who)
+				t.check(_view_of(vp).encloses(tr), "%s: the news %s is on the screen" % [who, tr])
+				t.check(covers.is_empty(), "%s: the news %s covers %d words: %s" % [who, tr, covers.size(), covers.slice(0, 5)])
+				t.check(moved.is_empty(), "%s: the news moved %d words: %s" % [who, moved.size(), moved.slice(0, 3)])
+				m.hud.drop_toast(news)
+			_page_calm(m, scr)
+			scr.close()
+		m.get_parent().queue_free()
+	t.check(stood > 0, "the news stood on a page at some size")
+	GameTheme.ui_scale = keep

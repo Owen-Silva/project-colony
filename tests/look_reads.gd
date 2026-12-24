@@ -174,6 +174,7 @@ func _staff(s, pid: int, n: int) -> void:
 	if b != null:
 		_r(h, "pub_stocked", [b, 4])
 		_r(h, "pub_stocked", [b, 3])
+		_r(h, "makers_need", [Defs.Res.STONE])
 		_r(h, "firm_rests", [b])
 		_r(h, "firm_why", [b])
 		if c.cit.sk != null:

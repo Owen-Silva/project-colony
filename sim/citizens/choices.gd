@@ -820,8 +820,9 @@ func _upgrade_gain(kind: String, lv: int, b: Dictionary) -> int:
 	if not DC.UNITS_DAY.has(kind):
 		return 0
 	var u: Array = DC.UNITS_DAY[kind]
-	var m0: int = maxi(1, Levels.out_mult(kind, lv))
-	var m1: int = Levels.out_mult(kind, lv + 1)
+	# Lane farm-levels: what the level really gives (a farm: its fields). A chartered town's farm is a company's: its books.
+	var m0: int = maxi(100, Levels.out_mult(kind, lv) * 100 if _c.chartered else Levels.out_pct(kind, lv))
+	var m1: int = Levels.out_mult(kind, lv + 1) * 100 if _c.chartered else Levels.out_pct(kind, lv + 1)
 	return maxi(0, int(u[1]) * (m1 - m0) / m0) * int(v[int(u[0])])
 
 ## Adults (life stage 0) in every household; only asked when an upgrade is about to start.

@@ -338,10 +338,10 @@ func scene_test_r26_no_offer_is_cut_through_its_text(t) -> void:
 			if a <= 0.0 or y + l.size.y <= 0.5 or y >= sc.size.y - 0.5:
 				continue
 			drawn += 1
-			if y < -0.5 or y + l.size.y > sc.size.y + 0.5:
+			if y < -0.5:                              # at the bottom a line may be cut: it says the list goes on (lane edge-032)
 				cut["'%s' at scroll %d" % [l.text, at]] = true
 		least = mini(least, drawn)
-	t.check(cut.is_empty(), "%d lines drawn cut in half: %s" % [cut.size(), cut.keys().slice(0, 4)])
+	t.check(cut.is_empty(), "%d lines drawn cut in half at the top: %s" % [cut.size(), cut.keys().slice(0, 4)])
 	t.check(least > 0, "at every place something is shown (%d lines at least)" % least)
 	_shut(c, keep)
 
@@ -820,6 +820,7 @@ func scene_test_desk_is_the_same_on_a_computer(t) -> void:
 			vp.size = Vector2i(393, 852)
 			_fits(t, c, "made narrow")
 			t.check(c.desk.phone.on, "narrow: the phone page is on")
+			t.check(c.desk.close_btn.size.y >= EconPhone.THUMB_ART, "narrow: the Close button is %d px high" % c.desk.close_btn.size.y)
 			vp.size = size
 			_see(c)
 			_see(c)

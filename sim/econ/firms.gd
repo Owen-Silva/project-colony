@@ -759,7 +759,7 @@ func _review(e, fid: int, si: int, g: int, acct: int) -> void:
 	# merge-cd: a charter firm still carrying more people than its posts (held in its grace, then the taper) loses
 	# money on them by design; those quarters do not count towards mothballing it (that would let them all go in one
 	# day). A charter firm within its posts counts its losses as any firm does, grace or not.
-	if grace_h >= 0 and _charter(fid) and _staff(fid) > jobs_at(si, level[fid]):
+	if grace_h >= 0 and _charter(fid) and _staff(fid) > posts(fid):   # left-fix: kept posts are posts
 		loss_q[fid] = 0
 	if pq > 0:
 		ref_sales[fid] = sales_ema[fid]

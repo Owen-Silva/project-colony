@@ -51,7 +51,7 @@ static func _rows() -> Dictionary:
 			"research_queue": [[7, "masonry"], [7, "masonry", "remove"]], "set_target": [[7, 12, 40], [7, 12, -1]],
 			"set_restock": [[7, 12, 5]], "set_priority": [[7, 12, 2]], "auto_assign": [[7, true]], "road": BOX, "road_remove": BOX,
 			"bridge": [[7, 50, 90, 60, 90, "bridge_wood"]], "bridge_upgrade": [[7, 12], [7, 12, "bridge_stone"]],
-			"line": [[7, 1, 2, 2], [7, 1, 2, 2, [0, 5], 1, LINE_WAY], [7, 1, 2, 2, [0, 5], 1, LINE_WAY, 2, 1]], "line_del": [[7, 1]], "vessel": [[7, 1]], "board": [[7, 1, 2]],
+			"line": [[7, 1, 2, 2], [7, 1, 2, 2, [0, 5], 1, LINE_WAY], [7, 1, 2, 2, [0, 5], 1, LINE_WAY, 2, 1]], "line_del": [[7, 1]], "vessel": [[7, 1]], "vessel_del": [[7, 1]], "board": [[7, 1, 2]],
 			"waypoint_add": [[7, 50, 90, "The old mine", 2]], "waypoint_edit": [[7, 1, "Home", 2], [7, 1, "Home", 2, Vector2i(50, 90)]],
 			"waypoint_ko_auto": [[7, false]], "waypoint_hide": [[7, 1, true]], "waypoint_delete": [[7, 1]],
 			"order": [[7, "move", ids, 50, 90], [7, "target", ids, 50, 90], [7, "stop", [1, 2]]],

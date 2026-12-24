@@ -1,7 +1,7 @@
 extends RefCounted
 ## v0.2.2 transport core (lane v022-tr-core): ports (dock / harbour / airport), lines, vessels (barge / cargo ship /
 ## cargo plane / passenger plane), outpost buffers, migrant ships, ship letters and the firms seam. Frozen call list:
-## sim/transport/API.md. Letters pattern: the object is null until the first port, an empty one is neither saved nor
+## sim/transport/API.md. Letters pattern: the object is null until the first port, one that never gave an id out is neither saved nor
 ## hashed, and step() runs only when tick >= next_due (it touches only the vessels that are due).
 ## Integers only; vessels move analytically (Vessel.sub_of / pos_of from t0 + their own leg polyline), so a save holds
 ## everything needed to put them back exactly.
@@ -13,6 +13,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const Outposts = preload("res://sim/outposts.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Freight = preload("res://sim/econ/freight.gd")
 const Air = preload("res://sim/army/air.gd")   # navy-n11: an airport's berths hold freight and military planes together
@@ -20,6 +21,7 @@ const Air = preload("res://sim/army/air.gd")   # navy-n11: an airport's berths h
 const FAR := Vessel.FAR
 const VIEW_CAP := 256
 const LAND_R := 12               # a lost vessel's hero lands on the nearest land tile within this many tiles
+const WAY_KEEP := 64              # routes of lines long gone that may stay remembered (_way_ok)
 const WATER_ROUTE_PATH := "res://sim/transport/water_route.gd"
 
 var next_id := 1
@@ -39,6 +41,12 @@ var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroye
 var burned := 0                  # fuel planes burned, cargo planes and plane letters (conservation: stock + buffers + holds + lost + burned)
 var water = null                 # the water validator seam (validate + length_of); tests replace it
 var feed_at: int = FAR           # v0.2.3 outposts: next outpost-port feed tick (a DT.OUTPOST_FEED_T multiple); derived, never saved or hashed
+var _open := {}                  # vessel id -> its t0: what is left of its way is open (_way_clear); derived, never saved or hashed
+var _open_ver: Array = []        # the water _open belongs to (Lines.water_of)
+var _way_ok := {}                # a ship line's points -> its check (line_check, Lines.check_kept); derived, never saved or hashed
+var _way_seen: Array = []        # ... and the water it was made for
+var _ahead: Array = []           # look_ahead: line ids, then -vessel ids still to follow, last first; derived, never saved or hashed
+var _ahead_at := -1              # ... and the recheck they are for
 var _sim_ev: Array = []
 var _view_ev: Array = []
 
@@ -48,9 +56,11 @@ func _init() -> void:
 	else:
 		water = Lines.LegWater.new()
 
+## An id once given out is state too: with the last port gone a loaded game would hand the same ids out again, another
+## id than on the machine that played on, and an old trade route would take the new harbour over.
 func has_state() -> bool:
-	return not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() or not arrivals.is_empty() \
-		or not freight.is_empty()
+	return next_id > 1 or not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() \
+		or not arrivals.is_empty() or not freight.is_empty()
 
 # ---------------------------------------------------------------------------------------------------- helpers
 
@@ -284,6 +294,9 @@ func remove_port(sim, bid: int) -> void:
 			dead_lines[int(lid)] = true
 	for vid in _sorted(vessels):
 		var v: Dictionary = vessels[vid]
+		if v.has("go") and dead_lines.has(int(v.line)):
+			v.erase("go")                                   # taken off the line already: the line's end is not its own
+			v.line = 0
 		var on_dead := dead_lines.has(int(v.line))
 		var mine := on_dead or int(v.at) == pid_ or int(v.to) == pid_ or int(v.home) == pid_
 		if not mine:
@@ -393,7 +406,7 @@ func line_check(sim, line_id: int) -> int:
 	var pk: Array = DT.vdef(int(l.v)).get("ports", [])
 	if not pk.has(int(ports[int(l.a)].kind)) or not pk.has(int(ports[int(l.b)].kind)):
 		return Lines.R_KIND
-	return Lines.check_route(sim.world, water, int(l.v), l.pts)
+	return Lines.check_kept(sim.world, water, int(l.v), l.pts, _way_seen, _way_ok, WAY_KEEP + lines.size())
 
 func apply_line(sim, p: int, cmd: Dictionary) -> int:
 	last_reason = _apply_line(sim, p, cmd)
@@ -507,12 +520,71 @@ func apply_line_del(sim, p: int, cmd: Dictionary) -> int:
 			continue
 		if int(v.st) == Vessel.ST_SAILING:
 			v.line = 0                                 # finishes the leg, unloads, then goes
+			v.erase("go")
 		elif ports.has(int(v.at)):
 			_unload_and_remove(sim, v, ports[int(v.at)])
 	lines.erase(lid)
 	version += 1
 	_refresh_due()
 	last_reason = Lines.R_OK
+	return last_reason
+
+## Does vessel v work on line `lid`? One that was taken off under way (v.go) keeps the line's id until it lands, so a new
+## block turns it back like the others, but it no longer counts as the line's.
+static func works_on(v: Dictionary, lid: int) -> bool:
+	return int(v.line) == lid and not v.has("go")
+
+## reach-3: may player p take one vessel off line `lid`? (the lines window asks the same function)
+func vessel_del_code(p: int, lid: int) -> int:
+	if not lines.has(lid):
+		return Lines.R_NO_LINE
+	if int(lines[lid].pid) != p:
+		return Lines.R_NOT_YOURS
+	var n := 0
+	for vid in vessels:
+		if works_on(vessels[vid], lid):
+			n += 1
+	return Lines.R_LAST if n <= 1 else Lines.R_OK
+
+## The vessel that leaves line `lid`: a docked one (lowest id), else the one that gets home first: those bound for their
+## home port by arrival, then those on the way out by arrival (they all still have the way back to go). 0 = none.
+func vessel_to_go(lid: int) -> int:
+	var best := 0
+	var bh := 0
+	var bt := 0
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if not works_on(v, lid):
+			continue
+		if int(v.st) != Vessel.ST_SAILING:
+			if ports.has(int(v.at)):
+				return int(vid)
+			continue
+		var h := 0 if int(v.to) == int(v.home) else 1
+		if best == 0 or h < bh or (h == bh and int(v.t1) < bt):
+			best = int(vid)
+			bh = h
+			bt = int(v.t1)
+	return best
+
+## reach-3: one vessel off a line, treated as "Delete line" treats each of its vessels: a docked one unloads where it is
+## and goes, one under way finishes its leg, unloads, then goes. Like there, nothing of its price comes back.
+func apply_vessel_del(sim, p: int, cmd: Dictionary) -> int:
+	var lid := int(cmd.get("line", 0))
+	last_reason = vessel_del_code(p, lid)
+	if last_reason != Lines.R_OK:
+		return last_reason
+	var vid := vessel_to_go(lid)
+	if vid == 0:                                       # cannot happen: a vessel is under way or at a port
+		last_reason = Lines.R_NO_PORT
+		return last_reason
+	var v: Dictionary = vessels[vid]
+	if int(v.st) == Vessel.ST_SAILING:
+		v["go"] = 1                                    # leaves the line when it lands (_arrive)
+	else:
+		_unload_and_remove(sim, v, ports[int(v.at)])
+	version += 1
+	_refresh_due()
 	return last_reason
 
 func set_line_operator(line_id: int, op: int) -> void:
@@ -857,6 +929,9 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 	v.at = to
 	v.to = 0
 	v.t0 = now
+	if v.has("go"):                            # taken off its line under way: from here it has none
+		v.erase("go")
+		v.line = 0
 	if not ports.has(to):                      # cannot happen (remove_port loses vessels bound there); be safe
 		_lose(sim, v, now)
 		return
@@ -874,6 +949,10 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 			v.t1 = FAR
 			return
 		v.wait = 0                              # cleared while coming back (or the line went): carry on
+		if bl.is_empty() and Vessel.hold_units(v) > 0:   # reach-3: no line any more: unload like any arrival, the
+			v.st = Vessel.ST_UNLOADING                    # goods were lost with the vessel before
+			v.t1 = now + Vessel.load_ticks(Vessel.hold_units(v))
+			return
 		v.st = Vessel.ST_SLEEPING
 		_begin(sim, v, now)
 		return
@@ -1300,6 +1379,11 @@ func _recheck(sim, now: int) -> void:
 						v.t1 = now + 1
 			else:
 				l.reason = rc
+				# _depart may have found the block first: whoever still sails towards it turns back now
+				for vid in _sorted(vessels):
+					var v: Dictionary = vessels[vid]
+					if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
+						_turn_back(v, l, rc, now)
 			continue
 		if rc == Lines.R_OK:
 			continue
@@ -1308,6 +1392,84 @@ func _recheck(sim, now: int) -> void:
 			var v: Dictionary = vessels[vid]
 			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
 				_turn_back(v, l, rc, now)
+
+## Is what is left of this vessel's way still open (the block lies behind it)? The leg it is on is read tile by tile as
+## it was planned: a new straight line from where it is now could cut a corner of the shore. An open way stays open until
+## a tile turns to or from water, so it is read once per such change (_open; without it the answer is the same).
+func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
+	if bool(DT.vdef(int(l.v)).get("air", false)):
+		return true
+	if _way_known(sim, v):
+		return true
+	if v.pts.size() < 2:
+		return true
+	var k := maxi(1, Vessel.next_wp(v, now))
+	var rest: Array = v.pts.slice(k)
+	if rest.size() >= 2 and Lines.check_route(sim.world, water, int(l.v), rest) != Lines.R_OK:
+		return false
+	var a: Vector2i = v.pts[k - 1]
+	var b: Vector2i = v.pts[k]
+	var at := Vessel.tile_of(v, now)
+	var leg: Array = []
+	for t: int in WaterRoute._raster(a.x, a.y, b.x, b.y):
+		leg.append(Vector2i(t % Defs.WORLD_W, t / Defs.WORLD_W))
+	for i in range(absi(Defs.wrap_dx(at.x, a.x)) + absi(at.y - a.y), leg.size() - 1, 32):
+		if Lines.check_route(sim.world, water, int(l.v), leg.slice(i, i + 33)) != Lines.R_OK:
+			return false
+	_open[int(v.id)] = int(v.t0)
+	return true
+
+func _way_known(sim, v: Dictionary) -> bool:
+	var ver := Lines.water_of(sim.world)
+	if ver != _open_ver:
+		_open_ver = ver
+		_open.clear()
+	return not ver.is_empty() and _open.get(int(v.id), -1) == int(v.t0)
+
+## Every tick: in the last ticks before a recheck follow the ship routes it will ask for, one a tick, so that it finds
+## them remembered after a water change. Only _way_ok and _open are written: the recheck asks the same questions on the
+## same tick and gets the same answers with or without this (a peer that joined late has other things remembered).
+func look_ahead(sim) -> void:
+	var left := chk_at - _now(sim)
+	if left <= 0 or left > lines.size() + vessels.size() or water != WaterRoute:
+		return
+	if _ahead_at != chk_at:
+		_ahead_at = chk_at
+		_ahead = _ahead_list()
+	if left > _ahead.size():
+		return
+	while not _ahead.is_empty():
+		var id: int = _ahead.pop_back()
+		var v: Dictionary = vessels.get(-id, {})
+		var lid: int = id if id > 0 else int(v.get("line", 0))
+		if not lines.has(lid):
+			continue
+		var l: Dictionary = lines[lid]
+		if _way_seen != Lines.water_of(sim.world) or not _way_ok.has(l.pts):
+			line_check(sim, lid)
+			return
+		if id < 0 and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_known(sim, v) \
+				and line_check(sim, lid) != Lines.R_OK:
+			_way_clear(sim, v, l, _now(sim))
+			return
+
+## What _recheck will follow: ship lines with a ship at sea or a block, then the ships at sea on a blocked line.
+func _ahead_list() -> Array:
+	var busy := {}
+	var ships: Array = []
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if int(v.kind) == DT.V_SHIP and lines.has(int(v.line)) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+			busy[int(v.line)] = true
+			if int(lines[int(v.line)].state) != Lines.ST_OK:
+				ships.append(-int(vid))
+	var out: Array = []
+	for lid in _sorted(lines):
+		if int(lines[lid].v) == DT.V_SHIP and (busy.has(int(lid)) or int(lines[lid].state) != Lines.ST_OK):
+			out.append(int(lid))
+	out.append_array(ships)
+	out.reverse()
+	return out
 
 func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
 	var k := Vessel.next_wp(v, now)
@@ -1359,6 +1521,8 @@ func canonical() -> Array:
 			a.append(int(v.uw))
 		if v.has("fl"):
 			a.append_array([-4, int(v.fl)])           # v023-freight3: its freight line (only in chartered towns)
+		if v.has("go"):
+			a.append(-5)                              # taken off its line, still under way (else never there)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
 		if r.has("nc"):
@@ -1434,6 +1598,8 @@ func to_dict() -> Dictionary:
 			vs[vs.size() - 1]["fl"] = v.fl          # v023-freight3: absent until linked (old shape)
 		if v.has("uw"):
 			vs[vs.size() - 1]["uw"] = v.uw          # v023-freight4: absent until a crew wait counted unmet demand
+		if v.has("go"):
+			vs[vs.size() - 1]["go"] = 1             # absent unless taken off its line under way
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1483,6 +1649,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 			vessels[id]["fl"] = int(v.fl)
 		if v.has("uw"):
 			vessels[id]["uw"] = int(v.uw)
+		if v.has("go"):
+			vessels[id]["go"] = 1
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)

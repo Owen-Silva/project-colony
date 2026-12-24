@@ -7,6 +7,8 @@ extends "res://sim/econ/econ_module.gd"
 ## more land). Claimed cells stay claimed while a firm (or a vacant asset) holds them; a claim anywhere in a lot blocks it.
 
 const Defs = preload("res://sim/defs.gd")
+const WorldGen = preload("res://sim/world_gen.gd")
+const SEA_ONLY := "That is open sea. You can't zone there."
 
 var _zone := {}                      # tile key -> DE.Z_* (lookup only)
 var _district := {}                  # tower district tile keys
@@ -25,15 +27,58 @@ func reset() -> void:
 
 ## Paint zone z over the rectangle (x, y)..(x2, y2) inclusive; Z_NONE clears. The validator caps the area of one box, not
 ## how many boxes: the rows above and below the world are cut off here, so _zone never holds more than the world's tiles.
-func paint(x: int, y: int, x2: int, y2: int, z: int) -> void:
-	for ty in range(maxi(mini(y, y2), 0), mini(maxi(y, y2), Defs.WORLD_H - 1) + 1):
+## Lane left-ui: open sea is left out (old paint on it can still be cleared); a box of nothing else is refused: the reason.
+func paint(x: int, y: int, x2: int, y2: int, z: int) -> String:
+	var top := maxi(mini(y, y2), 0)
+	var bottom := mini(maxi(y, y2), Defs.WORLD_H - 1)
+	var wide := absi(x2 - x) + 1
+	var e = econ() if z != DE.Z_NONE else null
+	var h = e.host() if e != null else null
+	var sea := sea_in(h.get("world") if h != null else null, mini(x, x2), top, wide, bottom - top + 1)
+	if not sea.is_empty() and sea.size() == mini(wide, Defs.WORLD_W) * (bottom - top + 1):
+		return SEA_ONLY
+	for ty in range(top, bottom + 1):
 		for tx in range(mini(x, x2), maxi(x, x2) + 1):
 			var k := Defs.tkey(tx, ty)
 			if z == DE.Z_NONE:
 				_zone.erase(k)
-			else:
+			elif not sea.has(k):
 				_zone[k] = z
 	_dirty = true
+	return ""
+
+## The open sea tiles of a box of land (x may run past the seam), tile key -> 1: WorldGen.is_ocean's answer, from the
+## world's plan alone, so it is the same on every computer and makes no chunk. The sea's edge is a slope between the
+## corners of a 64 tile cell, so a part of a cell whose four corners are all land (or all sea) needs no look at its tiles.
+## The rows of the polar ice are left alone. The zone tool draws and counts with this too (game/zone_tool.gd).
+static func sea_in(world, x: int, y: int, w: int, h: int) -> Dictionary:
+	var out := {}
+	if world == null or int(world.gen_ver) < 2 or w <= 0:
+		return out
+	var g = world.gen
+	var x1 := x + w - 1
+	var y0 := maxi(y, Defs.POLAR_BAND + 64)
+	var y1 := mini(y + h, Defs.WORLD_H - Defs.POLAR_BAND - 64) - 1
+	const SEA := WorldGen.OC_SEA
+	const EK := WorldGen.OC_EK
+	for j in range(y0 >> 6, (y1 >> 6) + 1):
+		var ya := maxi(y0, j << 6)
+		var yb := mini(y1, (j << 6) + 63)
+		for i in range(x >> 6, (x1 >> 6) + 1):
+			var xa := maxi(x, i << 6)
+			var xb := mini(x1, (i << 6) + 63)
+			var a: int = g.cont_c(xa, ya)
+			var b: int = g.cont_c(xb, ya)
+			var c: int = g.cont_c(xa, yb)
+			var d: int = g.cont_c(xb, yb)
+			if mini(mini(a, b), mini(c, d)) - EK >= SEA:
+				continue
+			var all := maxi(maxi(a, b), maxi(c, d)) + EK < SEA
+			for ty in range(ya, yb + 1):
+				for tx in range(xa, xb + 1):
+					if all or g.is_ocean(tx, ty):
+						out[Defs.tkey(tx, ty)] = 1
+	return out
 
 func zone_at(x: int, y: int) -> int:
 	return int(_zone.get(Defs.tkey(x, y), DE.Z_NONE))

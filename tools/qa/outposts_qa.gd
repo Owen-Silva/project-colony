@@ -27,6 +27,7 @@ const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")   # ROAD: the Road row's id
 const ColonyHud = preload("res://ui/colony_hud.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")
 
 const SEED := 4242
@@ -175,11 +176,12 @@ func ghost_point(kind: String, t: Vector2i) -> Vector2:
 	var sz: Vector2i = Defs.bdef(kind).size
 	return main.tile_to_screen(t) + Vector2(sz - Vector2i.ONE) * Defs.TILE_PX * float(main.zoom) * 0.5
 
+## The words of the note at the mouse as they were given: the note breaks long lines, and where is not judged here.
 func tip_text() -> String:
 	var h = main.hud_colony
 	if h == null or h.tip == null or not h._tip_box.visible:
 		return ""
-	return String(h.tip.text)
+	return GameTheme.note_text(h.tip)
 
 func rings_of(who: String, id: int) -> Array:
 	var r: Array = []

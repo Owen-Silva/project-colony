@@ -102,3 +102,26 @@ func scene_test_mp_quit_host_saves_and_closes_session(t) -> void:
 		t.check(String(s.role) == "" and s.get("_server") == null, "host session not closed: role '%s', server %s" % [s.role, s.get("_server")])
 	m.queue_free()
 	WorldStore._remove_tree(ROOT)
+
+## join-wait: the answers were 22 px high on a phone, too small for a finger. The desktop's are as they were.
+func scene_test_mp_confirm_buttons_fit_a_finger(t) -> void:
+	var GT = load("res://ui/game_theme.gd")
+	var keep: int = GT.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 640), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
+		var c = load("res://ui/mp_confirm.gd").new()
+		sv.add_child(c)
+		c.ask("2 players are in this world.", "Quitting saves and closes it for everyone.", "Save & Quit", "Cancel", Callable(), Callable())
+		c.panel.get_node("ThemeScaler")._check()
+		var k: int = GT.scale_for(Vector2(vp))
+		for b: Button in [c.yes_btn, c.no_btn]:
+			var h: float = b.get_combined_minimum_size().y
+			if k == 1:
+				t.check(h >= 24.0, "%s: '%s' is %.0f px high" % [vp, b.text, h])
+			else:
+				t.check(b.custom_minimum_size == Vector2(110, 22) * k, "%s: '%s' as before: %s" % [vp, b.text, b.custom_minimum_size])
+		t.check(c.panel.get_combined_minimum_size().x <= vp.x, "%s: the question fits (%s)" % [vp, c.panel.get_combined_minimum_size()])
+		sv.queue_free()
+	GT.ui_scale = keep

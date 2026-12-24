@@ -752,13 +752,14 @@ func _draw_preview() -> void:
 		_dashed(preview, rect, k, col)
 		_put_tag(rect, tag, tk)
 		return
-	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red
+	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red, and open sea
 		var pl := _zone_plan(r)
 		if pl.allowed == 0:
 			col = AreaStyle.ERASE_COLOR
 		preview.draw_rect(rect, Color(col, 0.34))
-		if pl.allowed > 0 and not pl.refused.is_empty():
-			var sh := DistrictLayer.shape(pl.refused)
+		var no: Dictionary = pl.refused if pl.sea.is_empty() else (pl.refused as Dictionary).merged(pl.sea)
+		if pl.allowed > 0 and not no.is_empty():
+			var sh := DistrictLayer.shape(no)
 			var at: Vector2 = cv._tile_pos(sh.at.x, sh.at.y)
 			for b: Rect2 in sh.rects:
 				preview.draw_rect(Rect2(at + b.position * TPX, b.size * TPX), Color(AreaStyle.ERASE_COLOR, 0.6))
@@ -1181,12 +1182,21 @@ func _keep_outs() -> Array:
 			if c is Control and c.is_visible_in_tree():
 				out.append(c.get_global_rect())
 	var hc = main.get("hud_colony")
-	if hc != null:
+	if hc != null and small_window(card.get_viewport_rect().size.x):
+		# phone-hud: on a phone there is no room beside the minimap, and the bar ended up under it. There the map and
+		# the badge step out of the bar's way instead (main._small_window_spots), so the bar must not dodge them.
+		if hc.panel.is_visible_in_tree():
+			out.append(hc.panel.get_global_rect())
+	elif hc != null:
 		if hc.has_method("side_rects"):
 			out.append_array(hc.side_rects())
 		if hc.has_method("badge_rect"):
 			out.append(hc.badge_rect())
 	return out
+
+## A phone's window, where the minimap gives way to the bars (smaller than 320 = a test window, which keeps its layout).
+static func small_window(w: float) -> bool:
+	return w >= 320.0 and w < 700.0
 
 ## Top of the card's first line: under the resource bar (top centre), else the screen edge.
 func _first_top() -> float:

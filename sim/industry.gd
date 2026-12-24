@@ -195,12 +195,18 @@ static func finish_craft(c, a: Dictionary) -> void:
 					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
-						c._event("A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.")
+						c.deposit_ended(r)
 			"research":
 				for id in c.tech.add_points(n):
 					c._event("Research complete: %s." % c.tech.name_of(id))
 			"fuel":
 				b.fuel = mini(Defs.GEN_FUEL_MAX + n, int(b.get("fuel", 0)) + n)
+			"crop":   # lane farm-levels: an indoor farm, one field's harvest a batch, wheat or food as out in the fields
+				var wheat: bool = c.grows_wheat()
+				var cr: int = Defs.Res.WHEAT if wheat else Defs.Res.FOOD
+				var cn: int = (Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * int(a.task.get("bt", 1))
+				b.out[cr] += cn
+				c.produced[cr] += cn
 			_:
 				var r: int = int(rc.out)
 				b.out[r] += n

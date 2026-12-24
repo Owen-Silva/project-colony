@@ -27,6 +27,7 @@ const CivHosts = preload("res://game/civ_hosts.gd")           # war-l2: a civ's 
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const SquadChips = preload("res://ui/squad_chips.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const Industry = preload("res://sim/industry.gd")
@@ -71,6 +72,7 @@ const ARMS_HOWTO := "How to: add an order below. Your arms workshops make it int
 const ARMS_SHOP_KINDS := ["arms_factory", "arsenal", "smithy"]   # newest first: Place arms workshop offers the best unlocked one
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")                    # the gov / people screens' card and note look
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
 const WOUND_NAMES := ["", "wounded", "badly wounded"]
 
@@ -185,6 +187,7 @@ func _init() -> void:
 	GameTheme.set_font(foot, 1)
 	foot.add_theme_color_override(&"font_color", DIM)
 	col.add_child(foot)
+	NewsRoom.add(panel, card, [scroll])
 	root.visible = false
 	set_process(false)
 	_restyle(GameTheme.ui_scale)
@@ -242,7 +245,7 @@ func _fit_width(vp: Vector2) -> void:
 	var sb := panel.get_theme_stylebox(&"panel")
 	var room := w * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
 	EconPhone.settle(_tabs_row, room)
-	sb = (scroll.get_parent() as Control).get_theme_stylebox(&"panel")
+	sb = (scroll.get_parent().get_parent() as Control).get_theme_stylebox(&"panel")
 	EconPhone.settle(body, room - (sb.get_minimum_size().x if sb != null else 0.0) - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale)
 
 ## The rows' own room for the bar (_scroll_gap) goes on to the next line where a row wraps: the narrow list has a margin instead.
@@ -287,7 +290,7 @@ func set_selected(ids: Array) -> void:
 		return
 	_selected = p
 	if _open:
-		_refresh(true)
+		_refresh(false)      # part of the signature; a squad lost meanwhile must not take a held button
 
 func show_tab(i: int) -> void:
 	tab = clampi(i, 0, TABS.size() - 1)
@@ -321,7 +324,7 @@ func _refresh(force: bool) -> void:
 			_rec_why = why
 	_sync_tabs()
 	var sig := _signature()
-	if not force and sig == _sig:
+	if not force and (sig == _sig or EUI.held(body)):      # a held button keeps its list; the next look asks again
 		if tab == T_RAIDS:
 			_tick_raids()
 		_sync_market(false)
@@ -1026,7 +1029,7 @@ func _build_squads() -> void:
 			mor += int(a.morale[u])
 		mor = mor / maxi(1, mem.size()) * 100 / AD.MORALE_MAX
 		var op := int(sq.op[s])
-		var order := String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "order %d" % op
+		var order: String = SquadChips.op_word(op)
 		var sel := _selected.has(s)
 		var hl := _label(body, "%sSquad %d   %d men   morale %d%%   %s%s" % ["> " if sel else "", s + 1, mem.size(), mor,
 			order, "   (hungry)" if int(sq.hungry[s]) != 0 else ""], HEADING if not sel else GOOD)

@@ -28,9 +28,12 @@ const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
 const EDGE_ART := 8.0
+const THUMB_PX := 44.0        # A14: Close on a phone, screen px each way
+const PHONE_PX := 600.0       # a window with a side shorter than this is a phone, held upright or on its side
 const TOP_MOST := 0.35        # the desk never starts lower than this part of the screen
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
+const CLOSE_ART := 15.0       # EUI.button's own height
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
 const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
@@ -81,6 +84,9 @@ var tab := "players"
 var rows := {}                # pid -> the row's button
 var row_builds := 0           # tests
 var _open := false
+var _top := 0.0               # where the open desk's top edge stands, screen px
+var _top_for := Vector2.ZERO   # the window size it was measured for (ZERO = measure)
+var _top_n := 0                # frames still to measure: after a resize the HUD needs a moment to lie down again
 var _infos := {}              # pid -> players_info row
 var _vd := -2
 var _vl := -2
@@ -95,6 +101,8 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _least := 0.0             # Close is at least this many screen px each way
+var news: Control            # the strip news stands in while it is on the desk
 var _below := false           # letters may have come in under the part of the thread the player is reading
 var _read_at := -1            # where the page stood when they were last looked for
 
@@ -130,8 +138,8 @@ func _init() -> void:
 	close_btn = EUI.button(top, "Close")
 	close_btn.name = "DeskClose"
 	close_btn.pressed.connect(close)
-	# nits-2: long news with no free spot stands on the desk: ui/hud.gd opens this strip under the title row for it.
-	var news := Control.new()
+	# nits-2: long news with no free spot stands on the desk: ui/hud.gd opens this strip for it (where: _news_slot).
+	news = Control.new()
 	news.name = "NewsRoom"
 	news.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	news.visible = false
@@ -228,6 +236,8 @@ func open(p_me: int, p_pid := -1, p_tab := "players") -> void:
 	finder.clear()
 	_forget()
 	_read_infos()
+	if not _open:
+		_top_for = Vector2.ZERO
 	_open = true
 	root.visible = true
 	_place()
@@ -309,6 +319,8 @@ func show_civ(c := -1) -> void:
 func select(p: int) -> void:
 	if not p in others():
 		return
+	if p != pid:
+		_rows_seen = []                 # the player's own click: drawn now, held or not
 	pid = p
 	if rows.has(p):
 		rows[p].set_pressed_no_signal(true)      # a click on the chosen row switched its mark off
@@ -517,7 +529,19 @@ func _top_px(k: float, x: float) -> float:
 		top = maxf(top, hd.toast_line_end() + 3.0 * k)
 	return ceilf(minf(top, root.size.y * TOP_MOST))
 
-## Also run while the desk is open (_process): the clock card and the resource bar grow and shrink under it.
+## join-wait: the open desk keeps the place it was opened at. It moved when something over it came or went (the STORAGE
+## FULL banner, a storm warning, a multiplayer line that takes a second row), so a click landed beside the button.
+## Measured when it opens and when the game window changes size.
+func _held_top(k: float, x: float) -> float:
+	if _top_for != root.size:
+		_top_n = 1 if _top_for == Vector2.ZERO else 3
+		_top_for = root.size
+	if _top_n > 0:
+		_top_n -= 1
+		_top = _top_px(k, x)
+	return _top
+
+## Also run while the desk is open (_process): the game window may change size.
 func _place() -> void:
 	var k := float(GameTheme.scale_for(root.size))
 	if root.size.x <= 0:
@@ -532,9 +556,15 @@ func _place() -> void:
 		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
 		x = floorf((art.x - w) / 2.0)
 		tall = art.y
+	var least := THUMB_PX if minf(root.size.x, root.size.y) < PHONE_PX and root.size.x >= 320.0 else 0.0
+	if least != _least:
+		_least = least
+		phone.anew()
+		GameTheme.set_min(close_btn, Vector2(least / k, maxf(CLOSE_ART, least / k)))
 	if _open:
 		phone.place(narrow, w * k)
-	var top := _top_px(k, x * k)
+		_news_slot()
+	var top := _held_top(k, x * k)
 	var at := Vector2(x * k, top)
 	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
 	if panel.position != at or panel.size != sz:
@@ -544,6 +574,36 @@ func _place() -> void:
 	var b = _hud_banner()
 	if b != null:
 		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## A14: news on the desk moved the rows under the pointer down. Its strip is now taken from the end of the part that can
+## give up height (a list, the empty stretch of a form, a phone's page): what stands over it and the buttons under it
+## stay where they are.
+func _news_slot() -> void:
+	if not is_instance_valid(news):
+		return
+	var at: Node = players_box.get_parent() if not phone.on else phone.scroll.get_parent()
+	if not phone.on:
+		for b: Control in [form.box, thread_part, civs.form.box, civs.part, letters_box]:
+			if b.is_visible_in_tree():
+				at = b
+				break
+	var gives := _gives(at)
+	while gives is VBoxContainer:
+		at = gives
+		gives = _gives(at)
+	if news.get_parent() == at and (gives == null or news.get_index() == gives.get_index() + 1):
+		return
+	news.get_parent().remove_child(news)
+	at.add_child(news)
+	if gives != null:
+		at.move_child(news, gives.get_index() + 1)
+
+## The part of column `at` that takes the height that is left, or null.
+static func _gives(at: Node) -> Control:
+	for c in at.get_children():
+		if c is Control and c.visible and (c.size_flags_vertical & Control.SIZE_EXPAND) != 0:
+			return c
+	return null
 
 ## look-fix: the resource bar's Letters button stuck out half covered behind the desk (which has its own Letters tab).
 func _veil_letters() -> void:
@@ -585,7 +645,7 @@ func _rows() -> void:
 		else:
 			line = line.get_slice(", ", 0)       # an offer shows as the number beside the name
 		now.append([p, _name(p), LettersView.color_of(sim, p, roster_fn.call()), "Online" if bool(info.get("online", false)) else "Offline", line, tone, waiting(p), p == pid])
-	if now == _rows_seen:
+	if now == _rows_seen or (not _rows_seen.is_empty() and EUI.held(rows_box)):
 		return
 	_rows_seen = now
 	row_builds += 1
@@ -658,7 +718,7 @@ func _head() -> void:
 		_pact_rest = 0
 	var no := offer_stop(pid)
 	var now := [pid, who, on, v, no, _pact_ask, _pact_rest]
-	if now == _head_seen:
+	if now == _head_seen or (not _head_seen.is_empty() and int(_head_seen[0]) == pid and EUI.held(pact_box)):
 		return
 	if not _head_seen.is_empty() and int(_head_seen[0]) == pid and _head_seen[3].get("buttons") != v.get("buttons"):
 		_pact_ask = -1                # what stands between us moved: the press is done
@@ -722,6 +782,9 @@ func _thread() -> void:
 		view.live()
 		return
 	var fresh := _thread_seen.is_empty() or int(_thread_seen[0]) != pid
+	if not fresh and view.held():
+		view.live()                   # a button is held down: new cards now would lose the click. Asked again in LIVE_S.
+		return
 	_thread_seen = now
 	var bar := thread_sc.get_v_scroll_bar()
 	var low := fresh or (_scroll_n > 0 and _scroll_to == 1 << 24) or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)

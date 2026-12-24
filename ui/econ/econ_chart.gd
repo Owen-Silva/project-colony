@@ -23,6 +23,15 @@ var art_size := Vector2i(200, 60):
 	set(v):
 		art_size = v
 		GameTheme.set_min(self, Vector2(v))
+## Lane phone-tables: in a window held upright the line starts right of its two numbers, and the chart is high enough for
+## both. Off (a desktop window) the numbers lie over the line's start, as they always have.
+var gutter := false:
+	set(v):
+		if v == gutter:
+			return
+		gutter = v
+		_fit_gutter()
+var _left := 0                  # art px kept free for the numbers
 var redraws := 0
 var series: Array = []          # Array of Array[int]
 var colors: Array = []
@@ -56,6 +65,24 @@ func _init() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_place_labels()
+		if gutter:
+			_fit_gutter()
+
+## Room for the numbers beside the line, in the picture's own px (the picture is stretched to the chart's width).
+func _numbers_w() -> int:
+	if not gutter or not _hi.visible or size.x < 1.0:
+		return 0
+	var room := maxf(_hi.get_combined_minimum_size().x, _lo.get_combined_minimum_size().x) + 3.0 * GameTheme.ui_scale
+	return mini(ceili(room * float(maxi(art_size.x, 8)) / size.x), maxi(art_size.x, 8) / 2)
+
+func _fit_gutter() -> void:
+	var high := float(art_size.y * GameTheme.ui_scale)
+	if gutter and _hi.visible:
+		high = maxf(high, _hi.get_combined_minimum_size().y + _lo.get_combined_minimum_size().y + 6.0 * GameTheme.ui_scale)
+	if custom_minimum_size.y != high:
+		custom_minimum_size.y = high
+	if _tex != null and _numbers_w() != _left:
+		_redraw()
 
 ## v021-fixup: the y-axis labels sit inside the 1 art px frame (2 art px in), on a parchment chip, so they never
 ## draw over the border and a line under them stays readable. On create / resize only (the UI scale resizes us).
@@ -143,19 +170,28 @@ func _redraw() -> void:
 		hi += pad
 	_lo_v = lo
 	_hi_v = hi
+	var vis := bool(opts.get("labels", true)) and not first
+	_hi.visible = vis
+	_lo.visible = vis
+	if vis:
+		_hi.text = _fmt(hi)
+		_lo.text = _fmt(lo)
+	_left = _numbers_w()
+	var x0 := _line_x0()
+	var span := _line_w()
 	var top := 3
 	var bot := h - 4
 	var ys := func(v: int) -> int:
 		return bot - int(round(float(v - lo) * float(bot - top) / float(hi - lo)))
 	if bool(opts.get("zero", false)) and lo < 0 and hi > 0:
 		var zy: int = ys.call(0)
-		for x in range(2, w - 2, 3):
+		for x in range(x0, w - 2, 3):
 			img.set_pixel(x, zy, MUTED_INK)
 	# markers
 	for m in opts.get("markers", []):
 		var n := _len()
 		if n > 1:
-			var mx := 2 + int(m) * (w - 5) / (n - 1)
+			var mx := x0 + int(m) * span / (n - 1)
 			for y in range(2, h - 2, 2):
 				img.set_pixel(clampi(mx, 1, w - 2), y, LINE_RED)
 	# series (last first so series 0 is on top)
@@ -167,7 +203,7 @@ func _redraw() -> void:
 			continue
 		var pts: Array = []
 		for i in n:
-			var x := 2 + (i * (w - 5) / maxi(1, n - 1) if n > 1 else (w - 4) / 2)
+			var x := x0 + (i * span / maxi(1, n - 1) if n > 1 else (span + 1) / 2)
 			pts.append(Vector2i(x, clampi(ys.call(int(s[i])), 2, h - 3)))
 		if si == 0 and bool(opts.get("fill", false)):
 			var fc := Color(c, 0.22)
@@ -196,12 +232,6 @@ func _redraw() -> void:
 	else:
 		_tex.update(img)
 	_rect.texture = _tex
-	var vis := bool(opts.get("labels", true)) and not first
-	_hi.visible = vis
-	_lo.visible = vis
-	if vis:
-		_hi.text = _fmt(hi)
-		_lo.text = _fmt(lo)
 
 const MUTED_INK := Color("#8a7458")
 
@@ -241,11 +271,20 @@ static func _line(img: Image, a: Vector2i, b: Vector2i, c: Color) -> void:
 			err += dx
 			y += sy
 
+## Where the line begins and how wide it runs, art px: the drawing and the hover use the same.
+func _line_x0() -> int:
+	return 2 + _left
+
+func _line_w() -> int:
+	return maxi(art_size.x, 8) - 5 - _left
+
 func _get_tooltip(at: Vector2) -> String:
 	var n := _len()
 	if n == 0 or size.x <= 0:
 		return ""
-	var i := clampi(int(round(at.x / size.x * float(n - 1))), 0, n - 1)
+	# phone-hud: from the first drawn point to the last (_redraw's x0 and span): over the last one it said "1 day ago"
+	var w := maxi(art_size.x, 8)
+	var i := clampi(roundi((at.x / size.x * w - 0.5 - _line_x0()) / float(maxi(1, _line_w())) * float(n - 1)), 0, n - 1)
 	var parts: Array = []
 	for si in series.size():
 		var s: Array = series[si]

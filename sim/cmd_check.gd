@@ -24,8 +24,9 @@ const CHEAT_ARGS := 2          # the longest cheats take two words: "give logs 5
 # int(), String() or bool(), and those stop the script half way on a list or a null: a text where a number belongs would
 # leave an order half done. Only the kind is judged here; what the number means stays with the handler and its own words.
 # A field that is missing keeps its handler's default, a field nobody reads is left alone.
-#   N number   X a column or row   F yes / no (or a number)   W a short text   T a long text   A any of the four
-#   L a list of numbers   P a list of points [x, y]   D a dictionary (econ checks its insides itself)
+#   N number   I a whole number: which thing is meant (its id or its place in a list; 1.5 would quietly mean 1)
+#   X a column or row   F yes / no (or a number)   W a short text   T a long text   A any of the four
+#   L a list of such whole numbers   P a list of points [x, y]   D a dictionary (econ checks its insides itself)
 # A new command type needs a row here: tests/test_v031_fuzz.gd fails without it.
 const MAX_NUM := 1 << 53       # whole numbers a JSON double carries exactly
 const MAX_SHORT := 64          # letters: a name of a thing (a soldier class, a good, a research node)
@@ -33,49 +34,49 @@ const MAX_LONG := 8192         # letters: a letter's text, a waypoint's name, a 
 const T_BROKEN := "Can't do that: the order is broken."
 const FIELDS := {
 	"move": "dx:N dy:N gait:W", "pause": "on:F", "speed": "value:N", "difficulty": "value:N", "pvp": "on:F",
-	"army_spawn": "kind:W faction:N x:X y:X n:N squad:N",
-	"place": "", "cancel": "id:N", "deconstruct": "id:N", "upgrade": "", "upgrade_cancel": "", "cheat": "", "pact": "",
+	"army_spawn": "kind:W faction:I x:X y:X n:N squad:I",
+	"place": "", "cancel": "id:I", "deconstruct": "id:I", "upgrade": "", "upgrade_cancel": "", "cheat": "", "pact": "",
 	"deal": "", "diplo": "",     # Deals.read, Diplo.read
-	"workers": "id:N n:N", "set_target": "id:N n:N", "set_restock": "id:N n:N", "set_priority": "id:N value:N",
-	"auto_assign": "on:F", "gather": "x:X y:X dig:N", "attack": "on:F id:N",
-	"pack_deposit": "storage_id:N res:W n:N", "pack_withdraw": "storage_id:N res:W n:N",
+	"workers": "id:I n:N", "set_target": "id:I n:N", "set_restock": "id:I n:N", "set_priority": "id:I value:N",
+	"auto_assign": "on:F", "gather": "x:X y:X dig:N", "attack": "on:F id:I",
+	"pack_deposit": "storage_id:I res:W n:N", "pack_withdraw": "storage_id:I res:W n:N",
 	"research_set": "node:W", "research_queue": "node:W op:W", "goal": "op:W goal:W",
 	"road": "x:X y:X x2:X y2:X", "road_remove": "x:X y:X x2:X y2:X",
 	"trap": "x:X y:X x2:X y2:X", "trap_remove": "x:X y:X x2:X y2:X", "mine": "x:X y:X",
 	"wall": "x:X y:X x2:X y2:X kind:A", "wall_remove": "x:X y:X x2:X y2:X",
 	"wall_upgrade": "x:X y:X to:A", "wall_upgrade_cancel": "x:X y:X", "gate_lock": "x:X y:X on:F",
-	"bridge": "x:X y:X x2:X y2:X kind:W", "bridge_upgrade": "id:N to:W",
-	"line": "a:N b:N v:N res:L dir:N pts:P n:N op:N", "line_del": "line:N", "vessel": "line:N", "board": "port:N to:N",
-	"waypoint": "op:W id:N x:X y:X name:T color:N on:F hidden:F",
-	"order": "op:W x:X y:X x2:X y2:X kind:A open:F prio:N area:N v:A",     # (ids: above)
-	"letter": "to:N text:T res:W n:N route:T mode:A pts:P", "letter_read": "ids:L",
-	"trade": "op:W res:N keep:N sell:F buy:F civ:N mode:N port:N pts:P force:F", "set_immigration_policy": "policy:W",
+	"bridge": "x:X y:X x2:X y2:X kind:W", "bridge_upgrade": "id:I to:W",
+	"line": "a:I b:I v:I res:L dir:N pts:P n:N op:N", "line_del": "line:I", "vessel": "line:I", "vessel_del": "line:I", "board": "port:I to:I",
+	"waypoint": "op:W id:I x:X y:X name:T color:N on:F hidden:F",
+	"order": "op:W x:X y:X x2:X y2:X kind:A open:F prio:N area:I v:A",     # (ids: above)
+	"letter": "to:I text:T res:W n:N route:T mode:A pts:P", "letter_read": "ids:L",
+	"trade": "op:W res:I keep:N sell:F buy:F civ:I mode:I port:I pts:P force:F", "set_immigration_policy": "policy:W",
 	"garrison": "x:X y:X ids:L", "ungarrison": "ids:L", "retrain": "ids:L cls:W",
-	"recruit": "barracks:N cls:W n:N", "discharge": "ids:L squad:N",
-	"arms_order": "op:W item:A n:N keep:N row:N to:N", "arms_offer": "id:N op:W", "arms_deal": "op:W id:N",
-	"arms_request": "op:W item:A count:N due_day:N max_price:N auto:F id:N row:N on:F",
-	"army_order": "squads:L op:W x:X y:X x2:X y2:X target:N q:F arg:N", "army_focus": "points:P",
-	"squad_set": "sq:N key:W",     # (value: below)
-	"ship_order": "sq:N pts:P", "unload_at": "sq:N x:X y:X pts:P", "ship_board": "sq:N", "return_to_base": "sq:N pts:P",
-	"air_order": "sq:N op:W x:X y:X",
+	"recruit": "barracks:I cls:W n:N", "discharge": "ids:L squad:I",
+	"arms_order": "op:W item:A n:N keep:N row:I to:I", "arms_offer": "id:I op:W", "arms_deal": "op:W id:I",
+	"arms_request": "op:W item:A count:N due_day:N max_price:N auto:F id:I row:I on:F",
+	"army_order": "squads:L op:W x:X y:X x2:X y2:X target:I q:F arg:N", "army_focus": "points:P",
+	"squad_set": "sq:I key:W",     # (value: below)
+	"ship_order": "sq:I pts:P", "unload_at": "sq:I x:X y:X pts:P", "ship_board": "sq:I", "return_to_base": "sq:I pts:P",
+	"air_order": "sq:I op:W x:X y:X",
 	"cit_law": "name:W value:A", "cit_crew": "slots:N pay:N", "cit_zone": "zone:W x0:X y0:X x1:X y1:X",
-	"cit_petition": "hid:N answer:W", "cit_bounty": "op:W id:N res:A units:N reward:N", "cit_staff": "id:N n:N",
-	"cit_post": "aid:N bid:N any:F", "cit_store": "id:N on:F",
-	"econ_charter": "", "econ_set_tax": "which:W cls:N bp:N", "econ_set_rate": "bp:N", "econ_set_rate_auto": "on:F",
-	"econ_set_benefit": "n:N", "econ_set_min_wage": "n:N", "econ_set_pub_wage": "cls:N n:N",
-	"econ_set_jobs": "bldg:N n:N", "econ_zone_paint": "x:X y:X x2:X y2:X z:N", "econ_district_paint": "",
-	"econ_approve_project": "pid:N yes:F", "econ_post_contract": "spec:D", "econ_award": "cid:N fid:N",
-	"econ_auto_award": "on:F mode:W", "econ_cancel_contract": "cid:N", "econ_privatize": "bldg:N fid:N",
-	"econ_nationalize": "fid:N", "econ_set_state_firm": "fid:N what:W n:N", "econ_buy_shares": "fid:N n:N",
-	"econ_sell_shares": "fid:N n:N", "econ_set_directive": "fid:N d:D", "econ_set_reserve": "good:W n:N",
-	"econ_set_subsidy": "good:W bp:N", "econ_hire_official": "role:W cand:N", "econ_fire_official": "role:W",
+	"cit_petition": "hid:I answer:W", "cit_bounty": "op:W id:I res:A units:N reward:N", "cit_staff": "id:I n:N",
+	"cit_post": "aid:I bid:I any:F", "cit_store": "id:I on:F",
+	"econ_charter": "", "econ_set_tax": "which:W cls:I bp:N", "econ_set_rate": "bp:N", "econ_set_rate_auto": "on:F",
+	"econ_set_benefit": "n:N", "econ_set_min_wage": "n:N", "econ_set_pub_wage": "cls:I n:N",
+	"econ_set_jobs": "bldg:I n:N", "econ_zone_paint": "x:X y:X x2:X y2:X z:N", "econ_district_paint": "",
+	"econ_approve_project": "pid:I yes:F", "econ_post_contract": "spec:D", "econ_award": "cid:I fid:I",
+	"econ_auto_award": "on:F mode:W", "econ_cancel_contract": "cid:I", "econ_privatize": "bldg:I fid:I",
+	"econ_nationalize": "fid:I", "econ_set_state_firm": "fid:I what:W n:N", "econ_buy_shares": "fid:I n:N",
+	"econ_sell_shares": "fid:I n:N", "econ_set_directive": "fid:I d:D", "econ_set_reserve": "good:W n:N",
+	"econ_set_subsidy": "good:W bp:N", "econ_hire_official": "role:W cand:I", "econ_fire_official": "role:W",
 	"econ_investigate": "role:W", "econ_set_school": "name:W n:N", "econ_hand_back": "role:W key:W",
 	"econ_gov_borrow": "n:N", "econ_gov_repay": "n:N", "econ_set_freight_cap": "n:N", "econ_freight_cover": "on:F",
-	"econ_freight_nationalize": "co:N", "econ_freight_privatize": "line:N",
+	"econ_freight_nationalize": "co:I", "econ_freight_privatize": "line:I",
 	"held_town": "",             # (its three fields: below)
 	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean, a route by Routes.clean.
-	"space_rocket": "pad:N on:F", "space_load": "pad:N want:D", "space_unload": "pad:N", "space_launch": "pad:N to:N x:X y:X",
-	"space_land": "ship:N x:X y:X", "space_name": "ship:N name:T", "space_route": "ship:N pad:N route:D",
+	"space_rocket": "pad:I on:F", "space_load": "pad:I want:D", "space_unload": "pad:I", "space_launch": "pad:I to:I x:X y:X",
+	"space_land": "ship:I x:X y:X", "space_name": "ship:I name:T", "space_route": "ship:I pad:I route:D",
 }
 static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once
 
@@ -172,6 +173,8 @@ static func is_kind(v, k: String) -> bool:
 	match k:
 		"N":
 			return num(v)
+		"I":
+			return whole(v, -MAX_NUM, MAX_NUM)
 		"X":
 			return num(v) and v >= -MAX_X and v <= MAX_X
 		"F":
@@ -183,7 +186,7 @@ static func is_kind(v, k: String) -> bool:
 		"A":
 			return v is bool or num(v) or text(v, MAX_SHORT)
 		"L":
-			return num_list(v)
+			return num_list(v) and all_whole(v)
 		"P":
 			return points(v)
 		"D":
@@ -203,6 +206,12 @@ static func num_list(v) -> bool:
 		return false
 	for e in v:
 		if not num(e):
+			return false
+	return true
+
+static func all_whole(v) -> bool:
+	for e in v:
+		if not whole(e, -MAX_NUM, MAX_NUM):
 			return false
 	return true
 
@@ -229,7 +238,7 @@ static func points(v) -> bool:
 ## A squad's setting: which one (key) says what its value is. The rally point is [x, y] ([-1, -1] clears it), a loadout
 ## (which the army does not know yet and says so) a list of soldier classes.
 static func squad_value(cmd: Dictionary) -> bool:
-	if not num(cmd.get("sq")) or not text(cmd.get("key"), MAX_SHORT):
+	if not is_kind(cmd.get("sq"), "I") or not text(cmd.get("key"), MAX_SHORT):
 		return false
 	var v = cmd.get("value")
 	match String(cmd["key"]):
