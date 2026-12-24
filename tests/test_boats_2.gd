@@ -547,25 +547,25 @@ func test_new_block_is_seen_at_the_next_check(t) -> void:
 		t.check(seen[0] == seen[1] and seen[0] == seen[2], "tick %d: the same with, without and with half a look-ahead" % step[0])
 		print("B2HASH ocean tick=%d %d" % [step[0], hash(seen[0])])
 	# the block itself, tick by tick
-	var w = World.new(20261213, 2)
-	var s = TR._mk(1)
-	s.world = w
-	var tr = _fleet(t, s, _rows(w).slice(0, 1), 1)
-	var l: Dictionary = tr.lines_of(0)[0]
-	_run_ahead(s, tr, 700)
-	var v := _sailing(tr)
+	var w1 = World.new(20261213, 2)
+	var s1 = TR._mk(1)
+	s1.world = w1
+	var tr1 = _fleet(t, s1, _rows(w1).slice(0, 1), 1)
+	var l: Dictionary = tr1.lines_of(0)[0]
+	_run_ahead(s1, tr1, 700)
+	var v := _sailing(tr1)
 	t.check(int(l.state) == Lines.ST_OK and not v.is_empty(), "a ship at sea on an open line, checked at 600")
 	if v.is_empty():
 		return
-	w.tile(x, y)
-	w.set_tile(x, y, Defs.Terrain.GRAVEL)
-	_run_ahead(s, tr, 1199)
+	w1.tile(x, y)
+	w1.set_tile(x, y, Defs.Terrain.GRAVEL)
+	_run_ahead(s1, tr1, 1199)
 	t.check(int(l.state) == Lines.ST_OK, "not looked at before the recheck")
-	_run_ahead(s, tr, 1200)
+	_run_ahead(s1, tr1, 1200)
 	t.check(int(l.state) == Lines.ST_BLOCKED and int(l.reason) == Lines.R_BLOCKED, "the block is seen at the next check (state %d, reason %d)" % [int(l.state), int(l.reason)])
 	t.check(int(v.wait) == Lines.R_BLOCKED, "and the ship turns back")
-	w.set_tile(x, y, Defs.Terrain.WATER)
-	_run_ahead(s, tr, 1800)
+	w1.set_tile(x, y, Defs.Terrain.WATER)
+	_run_ahead(s1, tr1, 1800)
 	t.check(int(l.state) == Lines.ST_OK, "open again at the check after that")
 
 ## An answer belongs to one world: the same line on another world is asked again.
@@ -598,8 +598,11 @@ func test_answer_belongs_to_its_world(t) -> void:
 ## The whole game steps look_ahead, and its hash is what it was without (B2HASH real_sea, compared with the old code).
 func test_real_game_looks_ahead(t) -> void:
 	var s = Sim.new()
-	s.new_game(20261213, -1, -1, 2)
-	var rows := _rows(s.world)
+	var rows: Array = []
+	for i in 4:
+		if rows.is_empty():
+			s.new_game(20261213 + i, -1, -1, 2)
+			rows = _rows(s.world)
 	if rows.is_empty():
 		t.check(false, "a row of deep water in a new game")
 		return
@@ -610,9 +613,10 @@ func test_real_game_looks_ahead(t) -> void:
 	var b := Vector2i(int(rows[0][1]) + 1500, y)
 	var pa: int = tr.add_port(s, 0, DT.P_HARBOUR, 9001, a, a, 0, false)
 	var pb: int = tr.add_port(s, 0, DT.P_HARBOUR, 9002, b, b, 0, false)
-	var l := Lines.make(tr._new_id(), 0, pa, pb, DT.V_SHIP, [], 0, [a, Vector2i(a.x + 700, y), b])
+	var l := Lines.make(tr._new_id(), 0, pa, pb, DT.V_SHIP, [], 0, [a, Vector2i(a.x + 700, y), b], 0)
 	l.state = Lines.ST_BLOCKED      # a blocked line is looked at in every recheck
 	l.reason = Lines.R_BLOCKED
+	l.erase("chk")
 	tr.lines[int(l.id)] = l
 	s.world.tile(a.x + 900, y)
 	s.world.set_tile(a.x + 900, y, Defs.Terrain.GRAVEL)
