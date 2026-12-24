@@ -1039,7 +1039,8 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Hard:** a player is defeated only when no town of his is left on any planet (`Sim.kept`, filled before every step). Knocked out
   where his town is dead, he gets up after the usual wait in his town on another planet, home first (`Universe._bring_back`).
 - **The way home:** a ship that lands away from home keeps the fuel for one flight (`fuel` in its row), in the open and on a pad.
-  A pad that is lost takes the rocket on it and that fuel with it.
+  A ship that landed away keeps it when its pad is lost and stands in the open. Fuel its crew had pumped in goes back to storage
+  when it leaves on its own fuel; what finds no room stays on the pad.
 - **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
   `player_online` for another planet carries `hero: false`.
 - **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
@@ -1050,8 +1051,13 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   needs the room it sleeps, its own clock stands still and the war waits as it was. `naps[id].war` = the players at war there;
   the planet wakes for them once there is room and one of them is online.
 - **Host gate:** letters, deals and diplo are checked against the planet they are for. The host has no map of a sleeping
-  planet, so every machine checks the road when it wakes. The ban check on a deal's answer needs the planet awake: a banned
-  player's old offer on a sleeping planet can still be answered.
+  planet, so every machine checks the road when it wakes. A yes or a counter to a deal from a town asleep is refused with "That
+  town is resting. Wake it before you answer the deal.": nobody can say there whose deal it is (he may be banned). A no goes through.
+- **Orders of one who left** (`Universe.left`): a ship order that waited for a sleeping planet does nothing when its player is out of the
+  game. He gets one line 90 ticks after he is back, behind the reload of a join. `space.left`, saved and hashed only while there is one.
+- **Lines** (`Sim.events`, in no save and no hash): the answer to an order goes to the planet the order names, to land and name (they
+  name none) where the sender's hero is. Which planet a player looks at only his own machine knows, so his screens read every planet
+  awake (`game/planet_view.gd`, `other_news`), in turn, with the planet's name in front when he looks elsewhere.
 - **Join and resync:** the snapshot is the whole save: planets, ships, sleeping planets with the orders that wait. A planet that
   wakes at the end of a tick hands its ship orders over for the next one: `space.orders`, saved only while there are some and
   hashed by content (`w:space`).
