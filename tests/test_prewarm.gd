@@ -7,6 +7,7 @@ extends RefCounted
 ## called by hand), the real window close notification and a real second process.
 
 const Prewarm = preload("res://game/prewarm.gd")
+const TallFade = preload("res://game/tall_fade.gd")
 const Session = preload("res://net/session.gd")
 const Contract = preload("res://ui/contract.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -90,6 +91,44 @@ func scene_test_prewarm_shows_both_screens_then_restores(t) -> void:
 	p.queue_free()
 	Prewarm.done = false
 	m.queue_free()
+
+## The see-through fade of tall art (pads with a rocket, ships, tall buildings) is drawn once under the cover, in the state
+## a landing draws it: nearest filter, a mipmapped texture that is no power of two. Then nothing of it is left.
+func scene_test_prewarm_draws_the_tall_fade(t) -> void:
+	var m = _main(t, "fade")
+	var p = _start(m)
+	if p == null:
+		t.check(false, "no Prewarm node")
+		m.queue_free()
+		return
+	t.check(_fades(p).is_empty(), "stage 0: not yet")
+	p.step()
+	var f := _fades(p)
+	t.check(f.size() == 1, "stage 1: one piece with the tall fade shader (%d)" % f.size())
+	if f.size() == 1:
+		var sp: Sprite2D = f[0]
+		var im: Image = sp.texture.get_image()
+		t.check(sp.is_visible_in_tree() and m.world_root.is_ancestor_of(sp), "it stands in the world, where a rocket does")
+		t.check(sp.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "nearest filter, as at the landing's zoom")
+		t.check(im.has_mipmaps() and (im.get_width() & (im.get_width() - 1)) != 0, "a texture like a pad's: mipmaps, no power of two")
+		var a: float = (sp.get_parent() as CanvasItem).modulate.a
+		t.check(a > 0.0 and a <= 0.05 and p.cover != null, "near-transparent and under the cover (%s)" % a)
+		p.step()
+		t.check(p.stage == 2 and p.cover != null and not sp.is_visible_in_tree() and sp.get_parent().is_queued_for_deletion(), "gone before the next picture, the cover still up")
+		t.check(_fades(p).is_empty(), "none left")
+	while p.stage != Prewarm.DONE_STAGE:
+		p.step()
+	p.queue_free()
+	Prewarm.done = false
+	m.queue_free()
+
+static func _fades(p) -> Array:
+	var out := []
+	for r in p._swatch:
+		for c in r.get_children():
+			if c is Sprite2D and c.material is ShaderMaterial and c.material.shader == TallFade.SHADER:
+				out.append(c)
+	return out
 
 func scene_test_prewarm_player_open_wins(t) -> void:
 	var m = _main(t, "player")

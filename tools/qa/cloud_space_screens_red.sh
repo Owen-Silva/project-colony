@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Are the tests of the space screen repairs worth anything? Takes each repair out of the game, one at a time, each
 # in a copy of the tree (nothing cut is ever committed), and runs tests/test_space_orders_ui.gd (or the file named last in
-# the cut): every cut must turn ITS OWN test RED. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
+# the cut): every cut must turn ITS OWN test RED. "none tallfade" as $1 = only those. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
@@ -38,6 +38,7 @@ CUTS = {
 	"twolines": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "		_two_lines(true)", "		pass"),
 	"padlost": ("test_flights_a_lost_pad_leaves_the_way_home", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', "if false:", "test_space_flights"),
 	"guide": ("test_helper_guide_tells_who_stays_behind", "tools/helper_guide_text.gd", "without your hero, the game asks first", "without your hero", "test_helper_guide"),
+	"tallfade": ("scene_test_prewarm_draws_the_tall_fade", "game/prewarm.gd", 'if parts.contains("f"):', "if false:", "test_prewarm"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]
@@ -75,7 +76,7 @@ one() {
 }
 export -f one
 export G ROOT
-NAMES=$(python3 red_cut.py names) || exit 1
+NAMES=${1:-$(python3 red_cut.py names)} || exit 1
 echo "$NAMES" | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}' | tee shots/red/result.txt
 want=$(($(echo "$NAMES" | wc -w) - 1))
 red=$(grep -c ': RED' shots/red/result.txt)

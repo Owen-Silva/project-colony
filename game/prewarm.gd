@@ -40,6 +40,9 @@ extends Node
 ## Nothing of it is ever seen (the cover is on top, and it is gone before the cover goes). COLONY_PREWARM_SWATCH=0
 ## turns it off (perf A/B only); a string of part letters keeps only those parts (probe attribution; SWATCH_PARTS
 ## lists them; unset = all). COLONY_PREWARM_LOG=1 prints what the swatch put and its build ms (the probe sets it).
+## Lane space-left (part f): the see-through fade of tall art (tall_fade.gdshader) is on no screen at load; its first use
+## was the first landing (llvmpipe: ~100 ms in that picture) or, at home, the first walk behind a tall building. Those
+## are drawn at >= 1x, so this one piece takes the nearest filter although stage 1's world is mipmapped.
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
@@ -54,7 +57,8 @@ const CitArt = preload("res://game/art/citizens_art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const SWATCH_PX := 6.0         # world px per swatch piece (3 screen px at FAR_ZOOM)
 const SWATCH_ALPHA := 0.05     # near-transparent as well as under the cover (0 would be culled: no draw, no compile)
-const SWATCH_PARTS := "toswlb"        # world: t tunic, o objects, s sash, w draws; labels: l draws, b banner
+const TALL_FADE = preload("res://game/art/tall_fade.gdshader")
+const SWATCH_PARTS := "toswflb"       # world: t tunic, o objects, s sash, w draws, f tall fade; labels: l draws, b banner
 
 static var done := false          # this process has prewarmed (tests reset it)
 static var force := false         # tests: prewarm on the headless display too
@@ -296,6 +300,10 @@ func _put_swatch() -> void:
 		wd.icon = icon
 		wd.position = Vector2(3, 0) * SWATCH_PX
 		w.add_child(wd)
+	if parts.contains("f"):   # (pad and rocket textures: mipmapped, not a power of two, as the strip)
+		var fade := ShaderMaterial.new()
+		fade.shader = TALL_FADE
+		_swatch_sprite(w, _sash_strip(), fade, 3, CanvasItem.TEXTURE_FILTER_NEAREST)
 	main.world_root.add_child(w)
 	_swatch.append(w)
 	# the citizen labels layer (its own filter, synced above): tags, bubbles, a banner at the parent filter
@@ -323,13 +331,14 @@ func _swatch_root(nm: String, at: Vector2) -> Node2D:
 	r.position = at   # (world_root and the follow-viewport labels layer: world px = their canvas px)
 	return r
 
-func _swatch_sprite(parent: Node2D, tex: Texture2D, mat: Material, slot: int) -> void:
+func _swatch_sprite(parent: Node2D, tex: Texture2D, mat: Material, slot: int, filt := CanvasItem.TEXTURE_FILTER_PARENT_NODE) -> void:
 	if tex == null:
 		return
 	var sp := Sprite2D.new()
 	sp.texture = tex
 	sp.centered = false
 	sp.material = mat
+	sp.texture_filter = filt
 	sp.position = Vector2(slot, 1) * SWATCH_PX
 	sp.scale = Vector2.ONE * (SWATCH_PX / maxf(1.0, float(tex.get_width())))
 	parent.add_child(sp)

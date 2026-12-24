@@ -64,11 +64,30 @@ func _second(not_this: int) -> int:
 					return id
 	return -1
 
+## A game started with --no-title gets none of the start-up pictures a player's world gets (main._enter_world ->
+## prewarm()): LAND_PREWARM=1 asks for them here, and says how long the cover was up and what each picture took.
+func _prewarm() -> void:
+	var t0 := Time.get_ticks_usec()
+	var last := t0
+	var each := []
+	main.prewarm()
+	var p = main.get_node_or_null("Prewarm")
+	if not check("the start-up pictures run", p != null):
+		return
+	while is_instance_valid(p) and not p.is_queued_for_deletion() and each.size() < 60:
+		await qa.frames(1)
+		var now := Time.get_ticks_usec()
+		each.append("%s:%.0f" % [str(p.stage) if is_instance_valid(p) else "end", (now - last) / 1000.0])   # (the stage just drawn)
+		last = now
+	print("LANDP start-up: cover up %.0f ms, %d pictures (stage:ms) %s" % [(last - t0) / 1000.0, each.size(), " ".join(each)])
+
 func _run() -> void:
 	await qa.frames(10)
 	if not check("game running", await qa.until(func(): return main.sim != null and main.hud_colony != null and main.space_ui != null, 30.0)):
 		_end()
 		return
+	if OS.get_environment("LAND_PREWARM") == "1":
+		await _prewarm()
 	probe = LandProbe.attach(main)
 	await qa.wait(2.0)
 	uni = main.uni
