@@ -107,8 +107,15 @@ func test_space_plants_real_cost(t) -> void:
 			t.check(int(e.get("cost", {}).get(Defs.RES_IDS[r], 0)) == int(cost[r]), "%s: the menu shows its real %s" % [kind, Defs.RES_NAMES[r]])
 			n += int(cost[r])
 		t.check(n > 0, "%s is not free" % kind)
+	# a company's business first: refused and hidden until the town has asked for a day (tests/test_space_works.gd)
+	var s = PadT._sim()
+	var p := PadT._spot(s, 2, 2)
+	s.colony.tech.chartered = true
 	for kind in ["kiln", "cement_works", "glassworks"]:
-		t.check(not Defs.has_kind(kind) and not Contract.is_buildable(kind), "%s stays a company's" % kind)
+		for node in ["brickmaking", "cement", "glassmaking"]:
+			s.colony.tech.done[node] = true
+		t.check(Defs.has_kind(kind) and s.placement_error(kind, p.x, p.y).begins_with("companies build"), "%s: refused until the town has asked for a day: %s" % [kind, s.placement_error(kind, p.x, p.y)])
+		t.check(not Contract.modern_shown(s, kind), "%s: and hidden until then" % kind)
 
 ## A site takes its goods and builders like any other, then works, and gives goods back when it is pulled down.
 func test_space_plants_life(t) -> void:
