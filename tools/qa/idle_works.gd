@@ -133,6 +133,27 @@ class Probe extends RefCounted:
 	var home_n := [0, 0, -1]     # tiles refused, tries refused, tick of the first
 	var home_x := [-1, 0, 0, 0, 0]   # search nodes and time so far; most nodes in one tick, that tick; longest search time in one tick (us)
 
+	var ticks := false           # --ticks=1: HT, the search work of every tick; the way-home part where tools/qa/home_split.py patched the tree
+	var pf: Object = load("res://sim/pathfind.gd")
+	var home_seen := {}          # way-home searches already made: [tile, store, walk map]
+
+	## HT tick nodes us | searches for the way home: how many, their nodes, search us, whole us, nodes of repeats, most nodes of one
+	func _tick_row(t: int, nodes: int, us: int) -> void:
+		var h := [0, 0, 0, 0, 0, 0]
+		var hl = pf.get("home_log")
+		if hl != null:
+			for e: Array in hl:
+				h[0] += int(e[0])
+				h[1] += int(e[1])
+				h[2] += int(e[2])
+				h[3] += int(e[3])
+				h[4] += int(e[1]) if home_seen.has(e[4]) else 0
+				h[5] = maxi(h[5], int(e[1]))
+				home_seen[e[4]] = true
+			hl.clear()
+		if nodes > 0 or h[0] > 0:
+			print("HT %d %d %d %d %d %d %d %d %d" % [t, nodes, us, h[0], h[1], h[2], h[3], h[4], h[5]])
+
 	## Every tick, from the failed searches: a tile new on a public quarry's skip list, or a daily try, whose failed search
 	## went from beside that rock to a building and not to the rock itself. Reads only; an old tree has no such line.
 	func _homes(c, t: int) -> void:
@@ -143,6 +164,8 @@ class Probe extends RefCounted:
 				home_x[2] = nodes - int(home_x[0])
 				home_x[3] = t
 			home_x[4] = maxi(int(home_x[4]), us - int(home_x[1]))
+			if ticks:
+				_tick_row(t, nodes - int(home_x[0]), us - int(home_x[1]))
 		home_x[0] = nodes
 		home_x[1] = us
 		var had: bool = Pathfind.diag
@@ -1382,6 +1405,7 @@ func _initialize() -> void:
 		probe.walks = _arg("walks", "0") == "1"
 		probe.idle_pits = _arg("idle", "0") == "1"
 		probe.homes = _arg("homes", "0") == "1"
+		probe.ticks = _arg("ticks", "0") == "1"
 	var end := "days"
 	var world = null
 	if mode == "town":
