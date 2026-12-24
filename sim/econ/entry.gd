@@ -105,10 +105,6 @@ var _bk := 0                         # 1 = the builders' book is over BOOK_MAX_D
 var _bsi := -1                       # builder sector
 var _pipe := PackedInt64Array()      # per sector: capacity in the pipeline (+ this quarter's entrants)
 var _idle := PackedInt64Array()      # per sector: idle producer capacity at the scan
-# space-open Q: what a quarter leaves for the next one when a good trade had no money (_keep). Saved only while set.
-static var KEEP := 0                 # trial switch of tools/qa/space_chain.gd: 1 = keep the money, 2 = first in line, 3 = both
-var _kept := 0                       # owners' equity not used last quarter, for this quarter's pool
-var _wait := -1                      # sector turned away for want of money alone: founded first in the next quarter
 
 func reset() -> void:
 	var ns := DE.SECTORS.size()
@@ -123,8 +119,6 @@ func reset() -> void:
 	no_site = 0
 	booked = 0
 	_st = 0
-	_kept = 0
-	_wait = -1
 	_clear_run()
 	_capx_d = -1
 	_cg = DE.good("constr")
@@ -368,8 +362,7 @@ func _scan(e) -> void:
 	_idle = idle
 	_bk = 1 if bk else 0
 	_bsi = bsi
-	_pool = pool + _kept
-	_kept = 0
+	_pool = pool
 	_tax = tax_bp
 	_ent = 0
 	_others = 0
@@ -412,10 +405,6 @@ func _round(e) -> void:
 			continue
 		if roi[si] == 0:
 			roi[si] = ev[6]
-		if si == _wait and _rnd == 0 and ev[0] > 0:    # it stood first in line when the money ran out
-			best = si
-			best_ev = ev
-			break
 		if best < 0 or ev[0] > best_ev[0]:
 			best = si
 			best_ev = ev
@@ -446,33 +435,6 @@ func _round(e) -> void:
 			_inputs(e, _pipe, _idle, _prod_n, _build_n, _bk != 0, _bsi)
 	if _ent >= MAX_ENTRIES or _guard >= ns * MAX_PER_SECTOR:
 		_st = 3
-
-## space-open Q: the quarter's foundings are over. The trade with the best score that got no company only because its
-## owners' share is more than what is left stands first in line next quarter, and what is left waits with it (always less
-## than that share, so nothing piles up). No such trade: nothing is kept.
-func _keep(e) -> void:
-	_kept = 0
-	_wait = -1
-	if KEEP == 0:
-		return
-	_capx_today(e)
-	var ho = e.host()
-	var ask: bool = ho != null and ho.has_method("econ_may_found")
-	var top := 0
-	var share := 0
-	for si in DE.SECTORS.size():
-		if _chosen[si] > 0 or blocked[si] != 0 or (ask and not ho.econ_may_found(String(DE.SECTORS[si].kind))):
-			continue
-		var ev := _eval(e, si, _left[si], _prod_n[si], 1 << 60, _tax, _drv[si] != 0, _wmx[si])
-		if ev.is_empty() or ev[0] <= top or ev[3] - ev[4] <= _pool:
-			continue
-		top = ev[0]
-		share = ev[3] - ev[4]
-		_wait = si
-	if KEEP & 1 != 0:
-		_kept = clampi(_pool, 0, share)
-	if KEEP & 2 == 0:
-		_wait = -1
 
 ## Owners refinance producers in distress whose price covers cost (lead decision C, from L2b's stand-in _recap): the
 ## good is RECAP_SHORT_BP short and sells RECAP_MARGIN_BP over the firm's unit cost, so it lacks cash, not customers.
@@ -781,7 +743,6 @@ func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
 func _exp_scan(e) -> void:
 	_pool -= _recaps(e, _pool)     # owners refinance producers in distress whose price covers cost (lead decision C)
-	_keep(e)
 	_catch_up(e)
 	var left := _left
 	var prod_n := _prod_n
@@ -990,10 +951,6 @@ func _site_building(e, fid: int):
 func to_dict() -> Dictionary:
 	var d := {"last_q": last_q, "gap": F.unpack(gap), "roi": F.unpack(roi), "blocked": F.unpack(blocked),
 		"hurdle": hurdle, "born": born, "bought": bought, "expanded": expanded, "no_site": no_site, "booked": booked}
-	if _kept > 0:
-		d["kept"] = _kept
-	if _wait >= 0:
-		d["wait"] = _wait
 	if _st == 1:
 		d["run"] = {"st": 1}      # the scan is due: no numbers yet (_clear_run)
 	elif _st != 0:
@@ -1017,8 +974,6 @@ func from_dict(d: Dictionary) -> void:
 	expanded = int(d.get("expanded", 0))
 	no_site = int(d.get("no_site", 0))
 	booked = int(d.get("booked", 0))
-	_kept = maxi(0, int(d.get("kept", 0)))
-	_wait = int(d.get("wait", -1))
 	var r: Dictionary = d.get("run", {})
 	if not r.is_empty():
 		_st = int(r.get("st", 0))

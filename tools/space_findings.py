@@ -105,6 +105,10 @@ OLD = [
     ("r1 save", "a save forgets since when the town asks", "sim/colony.gd", "out[\"works_ask\"] = works_ask.duplicate(true)", "pass", "test_space_works", "test_space_works_saved"),
     ("r1 menu", "the build menu shows them from the start", "ui/contract.gd", "if mc == null or not (\"works_ask\" in mc) or mc.works_refused(id) != \"\":", "if false:", "test_space_works", "scene_test_space_works_menu"),
     ("r1 feed", "a works of the town gets no stone and coal", "sim/colony.gd", "\t\t\tmakers.append(b)", "\t\t\tpass", "test_space_works", "test_space_works_feeds_the_site"),
+    # half the crew stood free for a site that waits for goods nobody makes (lane space-open)
+    ("h1 hold", "an open site holds half the crew whatever it waits for", "sim/citizens/host_colony.gd", "if _public_site_work() else 0", "if _public_site_open() else 0", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
+    ("h1 store", "goods in the store hold nobody for the site", "sim/citizens/host_colony.gd", "avail_up(b, r) if up else avail_for(b, r)) > 0:", "0) > 0:", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
+    ("h1 build", "nobody is held to build a site that has it all", "sim/citizens/host_colony.gd", "\treturn not waits", "\treturn false", "test_space_hold", "test_a_site_hands_can_serve_still_holds_half"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

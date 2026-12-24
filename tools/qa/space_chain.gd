@@ -30,7 +30,6 @@ const Automation = preload("res://sim/automation.gd")
 const Charter = preload("res://sim/charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
-const Entry = preload("res://sim/econ/entry.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
@@ -981,7 +980,6 @@ func _initialize() -> void:
 	p.until = UNTIL[goal]
 	p.posting = _arg("post", "0") == "1"
 	p.no_space = _arg("space", "1") == "0"
-	Entry.KEEP = clampi(int(_arg("keep", "0")), 0, 3)
 	p.want_kind = _arg("planet", "").to_upper()
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
