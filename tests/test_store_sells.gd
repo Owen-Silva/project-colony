@@ -293,8 +293,12 @@ func test_store_lends_only_its_spare_and_only_before_the_charter(t) -> void:
 	t.check(q[1].held(ids[1], LOGS) == 25 and q[1].held(ids[0], LOGS) == 0, "the buyer gets the spare, not the borrower (%d, %d)" % [q[1].held(ids[1], LOGS), q[1].held(ids[0], LOGS)])
 	var w2 := _town(400)
 	var h2: int = w2[1].household_ids()[0]
-	_site(w2[0], w2[1], h2, "forager")
+	# The site needs more than the whole store holds: after the charter a site counts the store as its own, so a smaller
+	# one would lack nothing and prove nothing.
+	var big: int = _site(w2[0], w2[1], h2, "forager")
+	w2[0].cit_building(big)["need_res"][LOGS] = 500
 	w2[1].handover()
+	t.check(not w2[1].site_lacks(big).is_empty(), "the site still lacks logs after the charter")
 	_market(w2[1])
 	t.check(int(w2[1].hh.debt[h2]) == 0 and int(w2[1].stats().get("store_lent", 0)) == 0, "after the charter nothing is lent")
 

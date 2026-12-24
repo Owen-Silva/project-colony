@@ -55,6 +55,7 @@ CASES = [
 ]
 out = run("whole")
 print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
+print("\n".join(re.findall(r"^STORESELLS .*", out, re.M)))      # the words a player reads, for the reviewer
 red = bad = 0
 for name, a, b, test, *f in CASES:
     P = f[0] if f else C
