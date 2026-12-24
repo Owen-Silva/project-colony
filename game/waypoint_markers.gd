@@ -26,6 +26,7 @@ const PIN_H := 11
 const EDGE_ART := 8.0         # pinned markers: art px between the pin and the safe-area edge (room for the arrow)
 const NAME_COL := Color(1.0, 0.96, 0.88)
 const DIST_COL := Color(0.9, 0.86, 0.78)
+const PANELS_BELOW := 1024.0  # phone-tables: in a window narrower than this, names keep off the panels at the side
 
 var main                      # game/main.gd
 var me := 0                   # MP-VIEW: my pid (main._push_me): my waypoints in a shared world
@@ -45,6 +46,7 @@ var _k_view := Vector2.ZERO
 var _k_safe := Rect2()
 var _k_mm := Rect2()
 var _k_goals := Rect2()       # nits-1224: the goal cards' column
+var _k_panels: Array = []     # phone-tables: panel_rects()
 var _k_scale := 0
 var _label_w := {}            # waypoint id -> [name, width px, font size]
 var _dist_s := {}             # waypoint id -> [int distance, "128 t", width px, font size]
@@ -127,7 +129,8 @@ func _process(_delta: float) -> void:
 	var safe := _safe_rect(view)
 	var mm := _minimap_rect()
 	var goals := _goals_rect()
-	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm and goals == _k_goals \
+	var panels := panel_rects()
+	if hero == _k_hero and cam == _k_cam and z == _k_zoom and ver == _k_ver and view == _k_view and safe == _k_safe and mm == _k_mm and goals == _k_goals and panels == _k_panels \
 			and GameTheme.ui_scale == _k_scale and ko == _k_ko:
 		return
 	_k_ko = ko
@@ -139,6 +142,7 @@ func _process(_delta: float) -> void:
 	_k_safe = safe
 	_k_mm = mm
 	_k_goals = goals
+	_k_panels = panels
 	_k_scale = GameTheme.ui_scale
 	requests += 1
 	canvas.queue_redraw()
@@ -231,6 +235,20 @@ func _goals_rect() -> Rect2:
 	var gc = main.get_node_or_null(^"GoalCards") if main is Node else null
 	return gc.placed if gc != null else Rect2()
 
+## phone-tables: the panels at the side of a narrow window (the open building, the minimap), screen px. Their edge cut the
+## names under them ("Hom"). None in a wide window.
+func panel_rects() -> Array:
+	var hc = main.hud_colony if main != null else null
+	if hc == null or canvas.get_viewport_rect().size.x >= PANELS_BELOW:
+		return []
+	return hc.side_rects()
+
+func _on_panel(box: Rect2) -> bool:
+	for r: Rect2 in _k_panels:
+		if r.intersects(box):
+			return true
+	return false
+
 ## An edge pin at `p` inside `pad` (a card with room for the pin and its words round it): the nearest point of the pad's
 ## edge that is still in `safe` and off `other`; none = `p`.
 static func off_card(p: Vector2, pad: Rect2, safe: Rect2, other: Rect2) -> Vector2:
@@ -268,6 +286,8 @@ func _draw_markers() -> void:
 		_taken.append(_k_mm)          # labels never hide under the minimap
 	if _k_goals.has_area():
 		_taken.append(_k_goals)       # nor under the goal cards ("...pital 80 tiles" stuck out of one)
+	for r: Rect2 in _k_panels:
+		_taken.append(r)
 	# nits-2: a pin's tip can be on screen while its head is under the bar across the top: that one is drawn as an edge
 	# pin, whole under the bar. No label goes up there either.
 	var top_y := bar_end(_k_safe)
@@ -302,10 +322,15 @@ func _draw_markers() -> void:
 				Vector2(p.x - side - nw * 0.5, tl.y + fs)], nw, fs)
 			var db := _free_box([Vector2(p.x, p.y + fs + sc), Vector2(p.x + side + dw * 0.5, p.y),
 				Vector2(p.x - side - dw * 0.5, p.y)], dw, fs)
-			if not dry:
-				canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
-				canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
-			_marks.append_array([Rect2(tl, Vector2(PIN_W, PIN_H) * ps), nb, db])
+			_marks.append(Rect2(tl, Vector2(PIN_W, PIN_H) * ps))
+			if nb.has_area():
+				_marks.append(nb)
+				if not dry:
+					canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
+			if db.has_area():
+				_marks.append(db)
+				if not dry:
+					canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 			continue
 		# Pinned: keep clear of the minimap, then pin + arrow pointing the way + the distance.
 		if mm_pad.has_point(p):
@@ -318,6 +343,10 @@ func _draw_markers() -> void:
 			var gx := maxf(pin_r.y, float(lab[3]) * 0.5) + 4.0 * sc
 			var gy := pin_r.y * 1.25 + fs + 6.0 * sc
 			p = off_card(p, _k_goals.grow_individual(gx, gy, gx, gy), _k_safe, mm_pad)
+		for r: Rect2 in _k_panels:
+			if r != _k_mm:                # the minimap has its own rule above
+				var g := pin_r + Vector2(4.0, 4.0) * sc
+				p = off_card(p, r.grow_individual(g.x, g.y, g.x, g.y), _k_safe, mm_pad)
 		var c := (p - Vector2(0, pin_r.y * 0.25)).round()
 		var dir: Vector2 = lay.dir
 		var ext := absf(dir.x) * pin_r.x + absf(dir.y) * pin_r.y
@@ -330,22 +359,31 @@ func _draw_markers() -> void:
 		var spots := [above, below] if dir.y > 0.5 else [below, above]
 		var txt := String(lab[2])
 		var w := float(lab[3])
-		var at := Vector2.INF
+		var at := Rect2()
 		for sp in spots:
 			var box := _label_box(sp, w, fs)
 			if not _overlaps(box):
-				at = box.position
-				_taken.append(box)
+				at = box
 				break
-		if at == Vector2.INF:
+		if not at.has_area():
 			var dl := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			txt = String(dl[1])
-			var box := _label_box(spots[0], float(dl[2]), fs)
-			at = box.position
-			_taken.append(box)
+			if not _k_panels.is_empty():      # beside the pin too, before a panel or the bar across the top would cut it
+				var off := Vector2(pin_r.x + 2.0 * sc + float(dl[2]) * 0.5, 0.0)
+				var mid := c + Vector2(0, fs * 0.5)
+				spots.append_array([mid - off, mid + off])
+			for sp in spots:
+				var box := _label_box(sp, float(dl[2]), fs)
+				if _k_panels.is_empty() or (box.position.y >= top_y and not _on_panel(box) and not box.intersects(Rect2(c - pin_r, pin_r * 2.0))):
+					at = box
+					break
+		_marks.append(Rect2(c - pin_r, pin_r * 2.0))
+		if not at.has_area():             # only a panel leaves no room at all: the pin says the way alone
+			continue
+		_taken.append(at)
+		_marks.append(at)
 		if not dry:
-			canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
-		_marks.append_array([Rect2(c - pin_r, pin_r * 2.0), _taken[_taken.size() - 1]])
+			canvas.draw_string(font, Vector2(at.position.x, at.position.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 
 ## The bottom of what stands across the top of the screen (the resource bar, the clock card): _safe_rect's edge without
 ## its room for a pin.
@@ -378,6 +416,7 @@ func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
 
 ## Lane polish (10c): the first of `spots` (label baselines, centred) whose box is clear of the labels drawn so far,
 ## else (all taken, lane nits-2) the first that is not under the bar across the top; the box is taken either way.
+## phone-tables: beside a side panel never one that it or the bar would cut; no such spot = an empty box, no words.
 func _free_box(spots: Array, w: float, fs: int) -> Rect2:
 	var top := bar_end(_k_safe)
 	var box := Rect2()
@@ -386,10 +425,12 @@ func _free_box(spots: Array, w: float, fs: int) -> Rect2:
 		if not _overlaps(b):
 			_taken.append(b)
 			return b
-		if not box.has_area() and b.position.y >= top:
+		if not box.has_area() and b.position.y >= top and not _on_panel(b):
 			box = b
 	if not box.has_area():
 		box = _label_box(spots[0], w, fs)
+		if not _k_panels.is_empty() and (_on_panel(box) or box.position.y < top):
+			return Rect2()
 	_taken.append(box)
 	return box
 

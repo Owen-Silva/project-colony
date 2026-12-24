@@ -35,6 +35,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
+const LOW_LIST := 60                # edge-032: the least a window too low for the page leaves the families' list
 const WHY_MIN := 30                 # nits-3: the least a narrow page leaves the Why list (3 lines; the rest scrolls)
 const LOG_SHOWN := 2
 const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
@@ -80,6 +81,10 @@ var _why_art := float(WHY_ART_H)   # the Why list's height the shown family asks
 var _narrow := Vector2.ZERO        # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
 var _top: HBoxContainer
 var _list_col: VBoxContainer
+var _center: CenterContainer
+var _body: HBoxContainer
+var _side: ScrollContainer         # edge-032: round the shown family or person; scrolls only in a window too low for the page
+var _tall := PANEL_ART.y           # the page's height, art px
 var _needs: GridContainer
 var _since := 0.0
 var _crest_api = null
@@ -106,6 +111,7 @@ func _init() -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(center)
+	_center = center
 	panel = PanelContainer.new()
 	panel.name = "PeoplePanel"
 	panel.theme_type_variation = &"GamePanel"
@@ -137,6 +143,7 @@ func _init() -> void:
 	jobs_label.name = "JobsSummary"
 	jobs_label.visible = false
 	var body := EUI.hbox(col, 6)
+	_body = body
 	var lc := EUI.vbox(body, 1)
 	GameTheme.set_min(lc, LIST_ART)
 	_list_col = lc
@@ -151,13 +158,23 @@ func _init() -> void:
 	(side_btns["families"] as Button).set_pressed_no_signal(true)
 	list_box = EUI.scroll(lc, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	list_box.name = "List"
-	detail = EUI.vbox(body, 2)
+	_side = ScrollContainer.new()
+	_side.name = "SideScroll"
+	_side.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_side.clip_contents = false
+	body.add_child(_side)
+	var shown := EUI.hbox(_side, 6)
+	shown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shown.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail = EUI.vbox(shown, 2)
 	detail.name = "Detail"
 	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_build_detail()
-	none_label = EUI.label(body, "No families yet.")
+	none_label = EUI.label(shown, "No families yet.")
 	none_label.visible = false
-	notables.build(lc, body, Vector2(LIST_ART.x, LIST_ART.y - 18))
+	notables.build(lc, shown, Vector2(LIST_ART.x, LIST_ART.y - 18))
 	log_label = EUI.note(col, "")
 	log_label.name = "TownLog"
 	log_label.clip_text = true
@@ -235,7 +252,8 @@ func _ready() -> void:
 	_fit()
 
 ## nits-3: a window narrower than the page (1024x768 is 512 art px across): the page takes its width, and the parts that
-## are too long go on to a second line. Wide windows keep the desktop page.
+## are too long go on to a second line. Wide windows keep the desktop page. Lane edge-032: a window too low for the page (a
+## phone on its side) gets one as tall as the room above the menu bar, and what is said of the family scrolls in it.
 func _fit() -> void:
 	if not root.is_inside_tree():
 		return
@@ -243,21 +261,31 @@ func _fit() -> void:
 	var k := float(GameTheme.ui_scale)
 	var now := Vector2(w, k if w > 0.0 else 0.0)
 	var lw := float(LIST_THIN) if w > 0.0 and w < THIN_ART else LIST_ART.x
-	if now != _narrow:
+	var view := root.get_viewport().get_visible_rect().size
+	var tall := minf(PANEL_ART.y, floorf((view.y - GameMenuBar.reserve_px(view)) / k) - 8.0)
+	var low := tall < PANEL_ART.y
+	_center.offset_bottom = -GameMenuBar.reserve_px(view) if low else 0.0
+	if now != _narrow or tall != _tall:
 		if _narrow.x > 0.0:
 			EconPhone.restore(panel)
 			_needs.columns = 6
 		_narrow = now
-		GameTheme.set_min(panel, Vector2(_page_w(), PANEL_ART.y))
+		_tall = tall
+		_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if low else ScrollContainer.SCROLL_MODE_DISABLED
+		_side.clip_contents = low
+		_body.size_flags_vertical = Control.SIZE_EXPAND_FILL if low else Control.SIZE_FILL
+		GameTheme.set_min(panel, Vector2(_page_w(), tall))
 		GameTheme.set_min(log_label, Vector2(_page_w() - 16, 18))
-		GameTheme.set_min(_list_col, Vector2(lw, LIST_ART.y))
+		GameTheme.set_min(_list_col, Vector2(lw, 0.0 if low else LIST_ART.y))
 		for sc: Control in [list_box.get_parent(), notables.list_box.get_parent()]:
-			GameTheme.set_min(sc, Vector2(lw, LIST_ART.y - 18))
+			GameTheme.set_min(sc, Vector2(lw, float(LOW_LIST) if low else LIST_ART.y - 18))
 		GameTheme.set_min(why_box.get_parent(), Vector2(0, _why_art))
 	# a phone's thin column needs more lines for the same words, and an upright phone has the height for them
 	var whole := w > 0.0 and w < THIN_ART and root.get_viewport().get_visible_rect().size.y >= TALL_ART * k
 	d.work.max_lines_visible = -1 if whole else WORK_LINES
 	d.plan.max_lines_visible = -1 if whole else PLAN_LINES
+	if not whole and EconPhone.touched(log_label):
+		EconPhone.restore(log_label)
 	if w <= 0.0:
 		return
 	var sb := panel.get_theme_stylebox(&"panel")
@@ -265,9 +293,11 @@ func _fit() -> void:
 	var bar := (Inventory.SCROLLBAR_W + 1) * k
 	EconPhone.settle(_top, room)
 	EconPhone.settle(jobs_label, room)
+	if whole:                                # phone-tables: a phone's page cut the town log's lines at its right edge
+		EconPhone.settle(log_label, room)
 	for box: Control in [list_box, notables.list_box]:
 		EconPhone.settle(box, lw * k - bar)
-	var side_w := room - (lw + 6.0) * k
+	var side_w := room - (lw + 6.0) * k - (bar if low else 0.0)
 	while _needs.columns > 2 and _needs.get_combined_minimum_size().x > side_w:
 		_needs.columns -= 2                  # a need's word and its bar stay together
 	for box: Control in [detail, notables.detail]:

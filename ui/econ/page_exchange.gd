@@ -23,6 +23,7 @@ const IDX_H := 40
 const LIST_H := 175
 const ROW_H := 14
 const CHART_H := 36
+const CHART_LEAST := 26            # its two price labels stand one above the other
 const SHARE_STEP := 100
 const PAYOUT_DEFAULT := 4000
 const JOBS_DEFAULT := 20
@@ -66,6 +67,7 @@ var abroad_box: VBoxContainer
 var money_box: VBoxContainer
 var abroad_list: VBoxContainer
 var money_list: VBoxContainer
+var heads := {}                 # list -> its header row
 var abroad_rows := {}           # fid -> {"btn", "cells"}
 var money_rows := {}            # currency id -> {"btn", "cells"}
 var badge_row: HBoxContainer
@@ -163,6 +165,25 @@ func _build_market(body: HBoxContainer) -> void:
 	money_list.name = "Currencies"
 	_show_tab("home")
 
+func phone_tables() -> Array:
+	var out: Array = []
+	for row in [[list, rows, COLS], [abroad_list, abroad_rows, ABROAD_COLS], [money_list, money_rows, MONEY_COLS]]:
+		var caps: Array = ["", "*", "**"]
+		for c in (row[2] as Array).slice(2):
+			caps.append(("=" if String(c[0]) == "Whose" else "") + String(c[0]))
+		out.append({"rows": (row[1] as Dictionary).values().map(func(r): return r.btn.get_child(0)), "head": heads[row[0]], "caps": caps})
+	return out
+
+func short_lists() -> Array:
+	return [[list, LIST_W, LIST_H - (TABS_H if tab_row.visible else 0)], [abroad_list, LIST_W, LIST_H - TABS_H], [money_list, LIST_W, LIST_H - TABS_H]]
+
+## The lists first; then the company card closes up its rows, and one that is still too tall gives up chart height.
+func fit_short() -> void:
+	super()
+	GameTheme.set_sep(d_chart.get_parent(), 1 if short > 0 else 2)
+	d_chart.art_size = Vector2i(INNER_W, CHART_H)
+	d_chart.art_size = Vector2i(INNER_W, maxi(CHART_H - over(), CHART_LEAST))
+
 ## A column header and the scrolling list under it; returns the list.
 func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:
 	var hdr := EUI.hbox(box, 2)
@@ -170,7 +191,9 @@ func _table(box: VBoxContainer, cols: Array, art_h: int) -> VBoxContainer:
 	for c in cols:
 		var l := EUI.cell(hdr, String(c[0]), int(c[1]), bool(c[2]))
 		l.add_theme_color_override(&"font_color", EUI.MUTED)
-	return EUI.scroll(box, Vector2(LIST_W, art_h))
+	var into := EUI.scroll(box, Vector2(LIST_W, art_h))
+	heads[into] = hdr
+	return into
 
 func _show_tab(id: String) -> void:
 	tab = id
@@ -884,6 +907,8 @@ class Tape extends Control:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE or what == NOTIFICATION_EXIT_TREE:
 			_update_proc()
+		elif what == NOTIFICATION_RESIZED and strip != null:      # a new UI scale: the words keep their place in the tape
+			strip.position.y = 2 * GT.ui_scale
 
 	func _update_proc() -> void:
 		set_process(is_inside_tree() and is_visible_in_tree() and not copies.is_empty() and (copies[0] as Node).get_child_count() > 0)

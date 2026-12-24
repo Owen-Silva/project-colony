@@ -11,6 +11,7 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const FoodChain = preload("res://ui/econ/food_chain.gd")   # lane ui-words: what is missing between wheat and bread
 
 const CHART_H := 86          # art px of each chart
+const CHART_LEAST := 50
 const CHART_H_3 := 76        # simp-a: with a third Advisor line the charts give up its 10 art px, so the page still fits
 const PLAQUE_W := 149        # art px of each plaque (4 per row)
 const PLAQUE_PAD := 14       # art px of the ResourceBar frame's left + right content margins (7 + 7)
@@ -253,9 +254,7 @@ func update(s: Dictionary) -> void:
 
 	var hints := advisor_hints(s)
 	var ch_h := CHART_H_3 if hints.size() > 2 else CHART_H
-	for k in charts:
-		if (charts[k].art_size as Vector2i).y != ch_h:
-			charts[k].art_size = Vector2i(PLAQUE_W, ch_h)
+	_set_charts(ch_h)
 	_update_charts(s, hist)
 	_update_early(s, days)
 	_update_news(s)
@@ -265,6 +264,17 @@ func update(s: Dictionary) -> void:
 		l.tooltip_text = l.text + ("\nThe levers are on the Taxes & levers page." if l.text.ends_with("a step.")
 			or l.text.ends_with("public wages.") or l.text.contains(": tax is ") or l.text.ends_with("take back taxes.") else "")
 		l.visible = i < 2 or i < hints.size()
+
+func _set_charts(h: int) -> void:
+	for k in charts:
+		if (charts[k].art_size as Vector2i).y != h:
+			charts[k].art_size = Vector2i(PLAQUE_W, h)
+
+## Lane edge-032: no list on this page, so the charts give up the height a low window lacks.
+func fit_short() -> void:
+	var h := CHART_H_3 if (advice[2] as Label).visible else CHART_H
+	_set_charts(h)
+	_set_charts(maxi(h - over(), CHART_LEAST))
 
 ## The first sub note in `subs` (longest first) that fits whole beside the 2x value, else "" (the tooltip still says it).
 ## Widths in art px from the pixel font, so the same choice at every UI scale (720p 2x, 1080p 3x): the value takes

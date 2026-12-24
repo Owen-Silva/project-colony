@@ -501,6 +501,27 @@ static func label_shift(box: Rect2, avoid: Array, max_up: float) -> float:
 			return NAN
 	return NAN
 
+## phone-tables: how far (screen px, left or right) to slide label `box` so no panel in `panels` cuts it: 0 when none does,
+## NAN when it needs more than half the label's width (its courier walks under the panel too) or would leave a window
+## `view_w` px wide: leave it out.
+static func label_slide(box: Rect2, panels: Array, view_w: float) -> float:
+	var dx := 0.0
+	for p: Rect2 in panels:
+		var b := Rect2(box.position + Vector2(dx, 0.0), box.size)
+		var g := p.grow(LABEL_GAP)
+		if g.intersects(b):
+			var left := floorf(g.position.x - b.end.x)
+			var right := ceilf(g.end.x - b.position.x)
+			dx += left if -left <= right else right
+	if absf(dx) > box.size.x * 0.5 or (dx != 0.0 and (box.position.x + dx < 0.0 or box.end.x + dx > view_w)):
+		return NAN
+	return dx
+
+## The panels at the side of a narrow window (waypoint_markers.panel_rects), none in a wide one.
+func _panels() -> Array:
+	var wm = main.get("wp_markers") if main != null else null
+	return wm.panel_rects() if wm != null and is_instance_valid(wm) else []
+
 ## The world labels on screen now (viewport px): waypoint_markers' de-clutter boxes from its last redraw (the Home /
 ## waypoint names and distances, plus the minimap rect, dropped by the caller). Null when there are none.
 func _world_label_boxes():
@@ -530,6 +551,9 @@ func _declutter() -> void:
 				var r: Rect2 = o
 				if r.size.y <= lim:
 					_avoid.append(r)
+	var panels := _panels()
+	var view_w := get_viewport_rect().size.x
+	_avoid.append_array(panels)          # a label lifted off another one does not land on a panel
 	var xf: Transform2D = _plates_layer.get_final_transform()
 	var inv := xf.affine_inverse()
 	var max_up := float(PixelFont.size_for(GameTheme.ui_scale)) * MAX_NUDGE_LINES
@@ -539,6 +563,11 @@ func _declutter() -> void:
 	for i in _lab_n:
 		var at: Vector2 = xf * _lab_pos[i]
 		var box := label_box_at(at, _lab_w[i] * k, k)
+		var dx := label_slide(box, panels, view_w)
+		if is_nan(dx):
+			labels_skipped += 1
+			continue
+		box.position.x += dx
 		var dy := label_shift(box, _avoid, max_up)
 		if is_nan(dy):
 			labels_skipped += 1
@@ -546,7 +575,8 @@ func _declutter() -> void:
 		if dy != 0.0:
 			labels_nudged += 1
 			box.position.y += dy
-			_lab_pos[i] = inv * (at + Vector2(0.0, dy))
+		if dx != 0.0 or dy != 0.0:
+			_lab_pos[i] = inv * (at + Vector2(dx, dy))
 		_avoid.append(box)
 		if keep != i:
 			_lab_txt[keep] = _lab_txt[i]

@@ -375,7 +375,8 @@ func scene_test_card_fits_between_the_goals_and_the_map(t) -> void:
 		pf._drop(m, keep)
 	t.check(side > 0, "one card stood beside the goals")
 
-## Row 11: More options on the Create page never shows half a row. Red without WholeRows.watch(mo) in ui/title_menu.gd.
+## Row 11: More options on the Create page never starts with half a row (lane edge-032: the row its bottom edge cuts shows
+## partly, so the cut is made at the top). Red without WholeRows.watch(mo) in ui/title_menu.gd.
 func scene_test_more_options_shows_whole_rows(t) -> void:
 	var sv := SubViewport.new()
 	sv.size = Vector2i(1280, 720)
@@ -403,10 +404,12 @@ func scene_test_more_options_shows_whole_rows(t) -> void:
 	t.check(row != null, "a row to cut")
 	if row != null:
 		sc.custom_minimum_size.y = 0.0
-		sc.size.y = row.position.y + row.size.y * 0.5
+		sc.size.y = row.size.y * 2.5
+		sc.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		sc.scroll_vertical = int(row.position.y + row.size.y * 0.5)
 		t.check(not WholeRows.ok(m._more_list), "the edge cuts a row before the frame is drawn")
 		WholeRows.flush()
-		t.check(WholeRows.ok(m._more_list), "half a row shows at the end of More options")
+		t.check(WholeRows.ok(m._more_list), "half a row shows at the top of More options")
 	sv.remove_child(m)
 	m.free()
 	sv.queue_free()

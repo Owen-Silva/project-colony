@@ -26,7 +26,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const Contract = preload("res://ui/contract.gd")     # MP-UI: the mp gate (mp_on) and MY pid (bind_net)
 const MpRecent = preload("res://ui/mp_recent.gd")    # MP-UI: recent worlds for the Rejoin buttons
 const WorldLock = preload("res://game/world_lock.gd")   # PvP: Run as server never rewrites a held world's mp.json
-const WholeRows = preload("res://ui/whole_rows.gd")   # lane first-hour: no half row in More options while it is scrolled
+const WholeRows = preload("res://ui/whole_rows.gd")   # lane first-hour: More options never starts with half a row
 const WorldMp = preload("res://net/world_mp.gd")     # MP-UI: a world hosted before has user://worlds/<id>/mp.json
 
 const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)

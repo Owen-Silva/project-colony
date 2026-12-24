@@ -21,6 +21,7 @@ const Look = preload("res://tests/phone_look.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 const GP = preload("res://tests/test_gov_phone.gd")
+const PT = preload("res://tests/test_phone_tables.gd")
 
 var main
 var s
@@ -62,10 +63,22 @@ func shot(name: String, panel: Control) -> void:
 	await qa.wait(0.25)
 	nshot += 1
 	await qa.shot("%s_%s_%s" % [tag, name, pre])
-	if not small:
+	if not small and not name.begins_with("many"):
 		var img: Image = root.get_texture().get_image()
 		var r := Rect2i(panel.get_global_rect().grow(-10.0)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+		if repaired(name, panel):
+			print("GPHONE PIX %s %s too big for the window before lane phone-tables" % [tag, name])
+			return
 		print("GPHONE PIX %s %s %s %s" % [tag, name, r.size, img.get_region(r).get_data().hex_encode().md5_text()])
+
+## Lane phone-tables, the one desktop change: a Players panel that ran off the window (old) now fits, with a scroll or the
+## buttons under the rows (new). Only then both say the same; a panel that fitted before must keep its pixels.
+func repaired(name: String, panel: Control) -> bool:
+	if not name.begins_with("players_"):
+		return false
+	var fits := Rect2(Vector2.ZERO, vp()).encloses(panel.get_global_rect())
+	var new_way := panel.find_child("PageScroll", true, false) != null or panel.find_child("Buttons_*", true, false) != null
+	return fits == new_way
 
 ## Where the first drawn words of the page stand below the top of the list.
 func first_gap(list: Control, page: Control) -> float:
@@ -192,12 +205,12 @@ func exchange() -> void:
 	e.close()
 
 func players() -> void:
-	for kind in ["host", "guest"]:
+	for kind in ["host", "guest", "many"]:
 		var p = PlayersPanel.new()
 		root.add_child(p)
-		p.open(GP.crowd(kind == "host"))
+		p.open(PT.hosts(6) if kind == "many" else GP.crowd(kind == "host"))
 		await qa.wait(0.5)
-		await one("players_" + kind, p.panel, p.get("page_scroll"))
+		await one("many_players" if kind == "many" else "players_" + kind, p.panel, p.get("page_scroll"))
 		var x := p.root.find_child("Close", true, false) as Button
 		if Rect2(Vector2.ZERO, vp()).encloses(x.get_global_rect()):
 			await qa.click(x)
@@ -208,9 +221,50 @@ func players() -> void:
 		p.queue_free()
 		await qa.frames(2)
 
+## The People page with two long lines of the family market at its foot.
+func people() -> void:
+	var p = main.cit_ui.people
+	p.open()
+	await qa.wait(0.6)
+	p.log_label.text = "%s\n%s" % [PT.MARKET, PT.MARKET]
+	p._fit()
+	await qa.frames(6)
+	if small:
+		say("people foot cut", Look.cut(p.log_label.get_parent()).filter(func(x): return String(x).contains("market")))
+	await one("people", p.panel, null)
+	var side: ScrollContainer = p.panel.find_child("SideScroll", true, false)   # lane edge-032: the family's part, at its end
+	if side != null and side.get_v_scroll_bar().visible:
+		side.scroll_vertical = 100000
+		await qa.frames(4)
+		await one("people_end", p.panel, null)
+	p.close()
+
+## The Diplomacy desk, for its Close button (lane edge-032).
+func desk() -> void:
+	main.open_diplomacy()
+	await qa.wait(0.6)
+	if main.civ_desk == null or not main.civ_desk.is_open():
+		print("GPHONE note: %s the Diplomacy desk did not open" % tag)
+		return
+	await one("diplomacy", main.civ_desk.panel, null)
+	main.civ_desk.close()
+
+## The map with a building's panel open and places right at its edge.
+func map_names() -> void:
+	var id: int = PT.shelter(main)
+	main.select_building(id)
+	await qa.wait(0.8)
+	PT.names_at_the_edge(main)
+	await qa.wait(0.4)
+	await qa.shot("%s_map_names_%s" % [tag, pre])
+	for r: Rect2 in main.wp_markers.mark_rects():
+		for side: Rect2 in main.hud_colony.side_rects():
+			if small and r.intersects(side):
+				print("GPHONE note: %s %s map words %s under a panel %s" % [tag, pre, Rect2i(r), Rect2i(side)])
+
 func _run() -> void:
 	await qa.frames(30)
-	small = vp().x < 480.0
+	small = vp().x < 480.0 or vp().y < 480.0
 	for who in ["nobody", "ministers"]:
 		attach(GP._world(who == "ministers"))
 		await qa.wait(1.5)
@@ -218,5 +272,8 @@ func _run() -> void:
 		await econ(who)
 	await exchange()
 	await players()
+	await people()
+	await desk()
+	await map_names()
 	print("GPHONE SUMMARY res=%s pre=%s vp=%s pages=%d said=%d errors=%d shots=%d" % [tag, pre, vp(), pages, said, errs.count, nshot])
 	quit(0)

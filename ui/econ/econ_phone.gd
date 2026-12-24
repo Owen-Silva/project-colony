@@ -20,6 +20,13 @@ const META := &"econ_phone"
 const THUMB_ART := 24
 const NARROW_ART := 480.0
 
+## Lane phone-tables: what cards() does with a table row's part. Any other text is the name shown before the part's
+## figure; "=" and "=Name" give it a line of its own (gone while the part is empty).
+const HIDE := ""       # not shown (a spacer of the desktop row)
+const LEAD := "*"      # on the first line, as wide as it is
+const MAIN := "**"     # on the first line, takes the room that is left
+const CARD_INK := Color("#6e5a4a")   # econ_ui.gd MUTED
+
 static func upright(c: Control) -> bool:
 	if c == null or not c.is_inside_tree():
 		return false
@@ -67,6 +74,165 @@ static func own_line(l: Label, w: float) -> void:
 static func narrow(vp: Vector2, page: float, margin: float = 4.0) -> float:
 	var art := vp.x / float(GameTheme.scale_for(vp))
 	return floorf(art - 2.0 * margin) if vp.x >= 320.0 and art < page + 2.0 * margin else 0.0
+
+## Lane phone-tables: a table in a window held upright. Its column header goes away and every row becomes a small card:
+## what the row is about on the first line, then each figure behind its column's name, in columns that stand the same in
+## every row. `table`: "rows" (the HBox of each row), "caps" (one text per part, above), "head" (the header row, or
+## null), "line" (true: a thin line under each card, for rows without a frame). Run again after every rewrite.
+static func cards(table: Dictionary, w: float) -> void:
+	var head: Control = table.get("head")
+	if head != null:
+		_keep(head, "vis", head.visible)
+		head.visible = false
+	var avail := w - 2.0 * GameTheme.px(6)
+	var made: Array = []
+	var widest := 1.0
+	for row: HBoxContainer in table.rows:
+		var card := _card(row, table.caps, bool(table.get("line", false)))
+		made.append(card)
+		var used := 0.0
+		for i in card.kids.size():
+			var k: Control = card.kids[i]
+			var cap := String(table.caps[i])
+			_loose(k)
+			if cap == LEAD:
+				used += k.get_combined_minimum_size().x + GameTheme.px(5)
+			elif cap == MAIN or cap.begins_with("="):
+				if k is Label:
+					(k as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				k.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		for i in card.kids.size():
+			if String(table.caps[i]) == MAIN:      # never squeezed to a sliver: with too little room the line flows
+				(card.kids[i] as Control).custom_minimum_size.x = minf(_text_w(card.kids[i]), maxf(avail - used, avail * 0.4))
+		for part: Array in card.said:
+			var cap := String(table.caps[part[0]])
+			var own := cap.begins_with("=")
+			var k: Control = card.kids[part[0]]
+			var tx := _said(k)
+			var name_l: Label = part[1]
+			name_l.text = cap.trim_prefix("=")
+			name_l.visible = name_l.text != ""
+			(part[2] as Control).visible = tx != "" and not (own and tx == "-")
+			if not own:
+				k.size_flags_horizontal = Control.SIZE_EXPAND | (Control.SIZE_SHRINK_END if k is Range else Control.SIZE_FILL)
+				if k is Label:
+					(k as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				if (part[2] as Control).visible:
+					widest = maxf(widest, (part[2] as Control).get_combined_minimum_size().x)
+	var sep := float(GameTheme.px(12))
+	var cols := clampi(floori((avail + sep) / (widest + sep)), 1, 4)
+	for card: Dictionary in made:
+		(card.facts as GridContainer).columns = cols
+		(card.facts as GridContainer).add_theme_constant_override(&"h_separation", int(sep))
+		for side in ["left", "right", "top", "bottom"]:
+			(card.box as MarginContainer).add_theme_constant_override("margin_" + side, GameTheme.px(6 if side in ["left", "right"] else 3))
+		if card.line != null:
+			(card.line as Control).custom_minimum_size.y = GameTheme.px(1)
+
+## The card of one row, built on its first time: the row's parts move into it, restore() moves them back.
+static func _card(row: HBoxContainer, caps: Array, line: bool) -> Dictionary:
+	var d: Dictionary = row.get_meta(META, {})
+	if d.has("card") and is_instance_valid(d.card.box) and (d.card.box as Node).get_parent() == row:
+		return d.card
+	d.erase("card")
+	if d.has("wrap"):
+		_unwrap(row, d.wrap)
+		d.erase("wrap")
+	var kids := row.get_children()
+	var box := MarginContainer.new()
+	box.name = &"PhoneCard"
+	var col := VBoxContainer.new()
+	var lead := HBoxContainer.new()
+	var facts := GridContainer.new()
+	GameTheme.set_sep(col, 2)
+	GameTheme.set_sep(lead, 5)
+	GameTheme.set_sep(facts, 1)
+	col.add_child(lead)
+	col.add_child(facts)
+	var said: Array = []
+	for i in kids.size():
+		var k: Control = kids[i]
+		var cap := String(caps[i])
+		row.remove_child(k)
+		if cap in [HIDE, LEAD, MAIN]:
+			lead.add_child(k)
+			if cap == HIDE:
+				_keep(k, "vis", k.visible)
+				k.visible = false
+			continue
+		var pair := HBoxContainer.new()
+		GameTheme.set_sep(pair, 5)
+		pair.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var name_l := Label.new()
+		GameTheme.set_font(name_l, 1)
+		name_l.add_theme_color_override(&"font_color", CARD_INK)
+		name_l.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		pair.add_child(name_l)
+		pair.add_child(k)
+		(col if cap.begins_with("=") else facts).add_child(pair)
+		said.append([i, name_l, pair])
+	facts.visible = facts.get_child_count() > 0
+	var rule: ColorRect = null
+	if line:
+		rule = ColorRect.new()
+		rule.color = Color(CARD_INK, 0.35)
+		col.add_child(rule)
+	for c: Control in [box, col, lead, facts, rule]:
+		if c != null:
+			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(col)
+	row.add_child(box)
+	var card := {"box": box, "facts": facts, "line": rule, "kids": kids, "said": said}
+	_keep(row, "card", card)
+	return card
+
+## A part without its desktop column's width, on one line, whole.
+static func _loose(k: Control) -> void:
+	_keep(k, "sfh", k.size_flags_horizontal)      # a bar too: cards() sets it for every part
+	if not (k is Label or k is BoxContainer):
+		return
+	_keep(k, "min", k.custom_minimum_size)
+	k.custom_minimum_size.x = 0.0
+	if k is Label:
+		var l := k as Label
+		_keep(l, "aw", l.autowrap_mode)
+		_keep(l, "clip", l.clip_text)
+		_keep(l, "ovr", l.text_overrun_behavior)
+		_keep(l, "ha", l.horizontal_alignment)
+		l.clip_text = false
+		l.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		l.autowrap_mode = TextServer.AUTOWRAP_OFF
+
+static func _text_w(k: Control) -> float:
+	if not k is Label:
+		return k.get_combined_minimum_size().x
+	var l := k as Label
+	return ceilf(l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x) + 1.0
+
+## The words a part shows ("" = nothing to show). A bar counts as shown unless the page made it clear.
+static func _said(k: Control) -> String:
+	if k is Label:
+		return (k as Label).text.strip_edges()
+	if k is Range:
+		return "bar" if k.self_modulate.a > 0.0 else ""
+	for ch in k.get_children():
+		if ch is Label and (ch as Label).text != "":
+			return (ch as Label).text
+	return ""
+
+## The row's parts back in it, in their order.
+static func _uncard(row: Control, card: Dictionary) -> void:
+	for k in card.kids:
+		if is_instance_valid(k):
+			if k.get_parent() != null:
+				k.get_parent().remove_child(k)
+			row.add_child(k)
+	if is_instance_valid(card.box):
+		if card.box.get_parent() == row:
+			row.remove_child(card.box)
+		card.box.queue_free()
 
 ## fit() again until nothing changes: a part that wrapped can let its row fit, or make a neighbour need it.
 static func settle(c: Control, w: float) -> void:
@@ -192,6 +358,12 @@ static func restore(c: Node) -> void:
 			(c as Control).minimum_size_changed.disconnect(d.grow)
 		if d.has("wrap"):
 			_unwrap(c as Control, d.wrap)
+		if d.has("card"):
+			_uncard(c as Control, d.card)
+		if d.has("vis"):
+			(c as Control).visible = bool(d.vis)
+		if d.has("ha"):
+			(c as Label).horizontal_alignment = int(d.ha)
 		if d.has("cols"):
 			(c as GridContainer).columns = int(d.cols)
 		if d.has("vs"):
