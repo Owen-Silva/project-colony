@@ -121,6 +121,50 @@ func scene_test_a16_flat_phone_list_is_clear_of_the_bar(t) -> void:
 		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(list), "%s: the ARMY list %s is on the screen" % [vp, list])
 		mc._done(rig)
 
+## A15: wherever the pointer is, the armed tool's hint lies whole on the screen and on no card, bar or button.
+func scene_test_a15_hint_lies_on_no_card(t) -> void:
+	for vp: Vector2i in NARROW + [Vector2i(568, 320)] + WIDE:
+		for open: bool in [false, true]:
+			var mc = MC.new()
+			var rig := _open(t, mc, vp)
+			var m = rig[0]
+			var keys: Button = m.map_view._keys_btn
+			if open:
+				if not keys.is_visible_in_tree():
+					mc._done(rig)
+					continue        # a wide window always shows the card
+				MC._click(rig, keys.get_global_rect().get_center())
+			m.squad_chips.selected = PackedInt32Array(MC._mine(rig))
+			for i in 3:
+				_frames(rig)
+				if m.goal_cards != null:
+					m.goal_cards.refresh()
+					m.goal_cards._place()
+			var ov = m.army_overlay
+			var over := _cards(m)
+			over["goods bar"] = m.hud_colony.top_rect()
+			over["goal cards"] = m.hud._goal_cards_rect()
+			over["clock"] = m.hud._clock_card_rect()
+			over["banner"] = m.hud_survival.banner_rect()
+			for r: Rect2 in m.squad_chips.strip_rects():
+				over["squad %d" % over.size()] = r
+			print("SAY a15 %s keys %s: %s" % [vp, open, over])
+			t.check(not m.squad_chips.strip_rects().is_empty(), "%s: the squad buttons are up" % vp)
+			var bad := []
+			var tried := 0
+			for x in 9:
+				for y in 9:
+					ov._mouse = Vector2(vp) * Vector2(x + 0.5, y + 0.5) / 9.0
+					var hr: Rect2 = ov.label_layout("Patrol  (3 squads)", "Click points, right-click to start the loop. Shift = queue. Esc stops.").rect
+					tried += 1
+					if not Rect2(Vector2.ZERO, Vector2(vp)).encloses(hr):
+						bad.append("%s off screen %s" % [ov._mouse, hr])
+					for n in over:
+						if over[n].has_area() and over[n].grow(-0.5).intersects(hr):
+							bad.append("%s: %s on %s %s" % [ov._mouse, hr, n, over[n]])
+			t.check(bad.is_empty(), "%s keys %s: the hint is covered %d times in %d: %s" % [vp, open, bad.size(), tried, bad.slice(0, 3)])
+			mc._done(rig)
+
 func scene_test_wide_only_the_hint_moves(t) -> void:
 	for vp: Vector2i in WIDE:
 		var mc = MC.new()
