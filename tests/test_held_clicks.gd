@@ -205,25 +205,33 @@ func scene_test_helper_lets_go_every_way(t) -> void:
 	h = _down(t, box.get_child(0), "hidden")
 	(box.get_child(0) as Button).visible = false
 	t.check(not EUI.held(box), "a hidden button holds nothing back")
-	_up(h)
+	_nothing_more(t, box, h, "hidden")
 	box.draw_list(1)
 	h = _down(t, box.get_child(0), "greyed")
 	(box.get_child(0) as Button).disabled = true
-	t.check(not EUI.held(box), "a greyed button holds nothing back")
-	_up(h)
+	t.check(not EUI.held(box) and box.hits == 0, "a greyed button holds nothing back and was no click")
+	_nothing_more(t, box, h, "greyed")
 	box.draw_list(1)
 	h = _down(t, box.get_child(0), "window closed")
 	box.visible = false
 	t.check(not EUI.held(box), "a closed window holds nothing back")
-	_up(h)
+	_nothing_more(t, box, h, "window closed")
 	box.visible = true
 	h = _down(t, box.get_child(0), "window taken away")
 	st.root.remove_child(box)
-	t.check(not EUI.held(box), "a window that left holds nothing back")
-	_up(h)
-	t.check(box.hits == 0, "none of these was a click")
+	t.check(not EUI.held(box) and box.hits == 0, "a window that left holds nothing back and was no click")
+	_nothing_more(t, box, h, "window taken away")
 	box.queue_free()
 	st.done()
+
+## Letting go afterwards does nothing. The engine lets go of a button by itself in the moment it is hidden, and that is a
+## click on that same button (Godot's Viewport, not ours): counted here, at most one, and none at the real release.
+static func _nothing_more(t, box: Box, h: Dictionary, what: String) -> void:
+	var by_hiding := box.hits
+	print("SAY held %s: %d click(s) before the release" % [what, by_hiding])
+	_up(h)
+	t.check(by_hiding <= 1 and box.hits == by_hiding, "%s: the release itself does nothing (%d, was %d)" % [what, box.hits, by_hiding])
+	box.hits = 0
 
 # --- Army -----------------------------------------------------------------------------------------------------------
 
@@ -279,6 +287,7 @@ func scene_test_army_banner_show(t) -> void:
 	var shown: Array = []
 	box.show_army.connect(func(x, y): shown.append([x, y]))
 	box._process(1.0)
+	box.visible = true                       # ui/hud.gd place_banner does that in the game
 	var n: int = box._said.size()
 	t.check(n >= 1, "banner: it speaks")
 	if n >= 1:
@@ -513,8 +522,8 @@ func scene_test_people_family_row(t) -> void:
 
 func scene_test_notables_row(t) -> void:
 	var st := Stage.new(t)
-	var w: Dictionary = TN._made(4)
-	TN._firms(w, 3)
+	var w: Dictionary = TN._made(20)
+	TN._firms(w, 12)                          # under ten companies nobody runs a big one
 	TN._day(w)
 	var s := NoteSim.new()
 	s.colony = NoteColony.new()
@@ -533,9 +542,7 @@ func scene_test_notables_row(t) -> void:
 	t.check(ids.size() >= 1, "notables: rows (%d)" % n.rows.size())
 	if ids.size() >= 1:
 		var had: int = n.rows.size()
-		var more := func():
-			TN._firm(w, "farm", 900000000)
-			TN._day(w)
+		var more := func(): w.e.notables.recognise(1, TN.N.Ev.HERO)      # someone of the poorest family
 		_across(t, n.rows[ids[0]], "notables", more, func(): n.refresh(s))
 		t.check(n.selected == ids[0], "notables: the pressed person opens (%s, wanted %s)" % [n.selected, ids[0]])
 		n.refresh(s)
