@@ -553,7 +553,7 @@ func test_orbit_lists_stay_in_order(t) -> void:
 ## 2,000 fights by chance between three players, with orders in the middle of them. No ship may appear or vanish, none has
 ## health it can't have: each one there at the start is alive or was told to be lost, once. The number at the end is the same on every machine (it was printed by a Linux run).
 const FIGHTS := 2000
-const FIGHTS_HASH := 0
+const FIGHTS_HASH := 92712113
 
 func test_orbit_many_fights(t) -> void:
 	var g := Away._war(true)
@@ -618,7 +618,7 @@ func test_orbit_many_fights(t) -> void:
 	print("orbit fights: %d, ships lost %d, hash %d" % [FIGHTS, lost, sum])
 	t.check(bad == 0, "every ship is alive or was told to be lost, every save is good (%d are not)" % bad)
 	t.check(lost > FIGHTS, "they were real fights: %d ships lost" % lost)
-	t.check(FIGHTS_HASH == 0 or sum == FIGHTS_HASH, "the same on every machine: %d" % sum)
+	t.check(sum == FIGHTS_HASH, "the same on every machine: %d" % sum)
 
 ## Who wins: `n` fighters against `m` fighters, perhaps a platform, and sky launchers. [attackers left, defenders left, seconds]
 static func _battle(u, to: int, n: int, m: int, platform: bool, launchers: int) -> Array:
@@ -654,6 +654,8 @@ func test_orbit_who_wins(t) -> void:
 			line += " %df %d-%d (%d)" % ([m] + _battle(u, to, n, m, false, 0))
 		for sky in 4:
 			line += " | platform+%d %d-%d (%d)" % ([sky] + _battle(u, to, n, 0, true, sky))
+		for m in range(1, 5):
+			line += " | platform and %df %d-%d (%d)" % ([m] + _battle(u, to, n, m, true, 0))
 		print(line)
 	var hold := _battle(u, to, 3, 0, true, 2)
 	t.check(hold[0] == 0 and hold[1] == 1, "a platform and 2 launchers hold 3 fighters: %s" % [hold])
