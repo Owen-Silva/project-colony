@@ -101,6 +101,8 @@ class ChainPlayer extends S3.S3Player:
 	var seen_st := 0
 	var seen_pool := 0
 	var seen_ch := PackedInt64Array()
+	var broke := 0               # companies gone bankrupt since the charter
+	var broke_st := {}           # company -> true while it is being wound up
 	var until := "alive"
 	var trace_min := 60
 	var stuck_min := 40
@@ -295,8 +297,8 @@ class ChainPlayer extends S3.S3Player:
 		var cr: Dictionary = UiApi.crew(s)
 		var line := "want[%s]" % (wish_now if late >= 0 else "the stage 3 player's own plan")
 		line += " stock[%s]" % _stock_line()
-		line += " room=%d people=%d beds=%d idle=%d hunger=%d meals=%d hero_down=%d" % [c.room_for(R.LOGS), c.population(),
-			c.housing_capacity(), c.idle_count(), c.hunger, _pub_food(), int(s.hero_down)]
+		line += " room=%d people=%d beds=%d broke=%d idle=%d hunger=%d meals=%d hero_down=%d" % [c.room_for(R.LOGS), c.population(),
+			c.housing_capacity(), broke, c.idle_count(), c.hunger, _pub_food(), int(s.hero_down)]
 		line += " crew=%s/%s pay=%s" % [cr.get("hired", "?"), cr.get("slots", "?"), cr.get("pay", "?")]
 		var huts := 0
 		var rows := ""
@@ -326,8 +328,28 @@ class ChainPlayer extends S3.S3Player:
 		say("T seed=%d cost=%d %s real=%ds people=%d dead=%d crew=%s/%s hunger=%d tech=%s want[%s] %s" % [seed_v, cost_pct,
 			clock4(s.tick), Time.get_ticks_msec() / 1000, c.population(), deaths, cr.get("hired", "?"), cr.get("slots", "?"), c.hunger,
 			c.tech.current, wish_now, _stock_line()])
+		_site_row()
 		_maker_rows()
 		_town_rows()
+
+	## The open public sites with what each still lacks (+ what is on its way), the free crew against the hold, and the
+	## beds and bankruptcies. Reads only.
+	func _site_row() -> void:
+		var c = s.colony
+		var rows := ""
+		for b in pubs:
+			if b.done and not b.has("up"):
+				continue
+			var cost: Array = Levels.step_cost(String(b.kind), int(b.up)) if b.done else Defs.cost_of(b)
+			var got = b.up_dl if b.done else b.delivered
+			var inc = b.up_inc if b.done else b.incoming
+			rows += " %s%d%s(" % [b.kind, int(b.id), "up" if b.done else ""]
+			for r in Defs.RES_COUNT:
+				if int(got[r]) < int(cost[r]):
+					rows += " %d+%d %s" % [int(cost[r]) - int(got[r]), int(inc[r]), Defs.RES_NAMES[r]]
+			rows += ")"
+		say("S seed=%d %s beds=%d broke=%d crew=%d free=%d keep=%d sites[%s]" % [seed_v, clock4(s.tick), c.housing_capacity(), broke,
+			c.cit.crew_ids().size(), _free4().size(), c.cit_host.staff_keep(), rows.strip_edges()])
 
 	## One B line per company founded (trade, the owners' share it took, what is left), and when the quarter's foundings
 	## end one W line: every trade that scored above 0 and got none, with the share it would take. Reads only.
@@ -335,6 +357,12 @@ class ChainPlayer extends S3.S3Player:
 		var e = s.colony.econ
 		if e == null:
 			return
+		for fid in e.firms.status.size():
+			if e.firms.status[fid] != DE.FS_LIQUIDATING:
+				broke_st.erase(fid)
+			elif not broke_st.has(fid):
+				broke_st[fid] = true
+				broke += 1
 		var en = e.entry
 		if en._ent > seen_ent and seen_ch.size() == en._chosen.size():
 			for si in seen_ch.size():
