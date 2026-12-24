@@ -393,7 +393,7 @@ func scene_test_orbit_view_flight_on_a_phone(t) -> void:
 		mine.ph = Ships.Ph.WAY
 		mine.t1 = g.u.tick
 		for blocked: bool in [true, false]:              # as the game shows it: each state has its own buttons
-			g.u.fleet.ship(g.foe).merge({"task": Orbit.Task.BLOCK if blocked else Orbit.Task.NONE, "foe": 0}, true)
+			g.u.fleet.ship(g.foe).merge({"task": Orbit.Task.BLOCK if blocked else Orbit.Task.STAND, "foe": 0}, true)
 			g.o.block_fn = func(_r): return blocked
 			f.show_flight(g.u, g.u.ship(g.ship), true, 0.0)
 			t_.check(f.run_btn.visible == blocked and f.pick_btn.visible != blocked, "setup: blocked %s" % blocked)
