@@ -154,6 +154,15 @@ func _place() -> void:
 	_row.position = Vector2(best[2], best[1] - best[4])
 	_row.size = Vector2(best[3] - best[2], best[4])
 
+## Lane own-levers: the buttons of the strip on screen now (the wall card keeps off them; the row itself is as wide as
+## the room it was given). Empty while the strip is hidden.
+func strip_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	for c in _row.get_children():
+		if c is Control and (c as Control).is_visible_in_tree():
+			out.append((c as Control).get_global_rect())
+	return out
+
 const MAX_LINES := 3
 
 ## navy-n13: the strip with its bottom at b: [lines, b, left, right, height], or [] when it can't sit there clear of
