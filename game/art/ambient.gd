@@ -562,7 +562,8 @@ func _mist_step() -> void:
 		for mc in _mist_cells:
 			var cell: Vector2i = mc[1]
 			var base: Vector2 = mc[0] + Vector2(Px.rand01(cell.x, cell.y, 5115) * 56.0 - 28.0, Px.rand01(cell.x, cell.y, 5116) * 40.0 - 20.0)
-			_mist_banks.append([base.round(), int(Px.rand01(cell.x, cell.y, 5117) * MIST_SIZES.size()), Px.rand01(cell.x, cell.y, 5114), Px.rand01(cell.x, cell.y, 5118) * TAU])
+			# rand01 runs up to 1.0 itself (1 cell in 65,536): the last bank, never one past it.
+			_mist_banks.append([base.round(), mini(int(Px.rand01(cell.x, cell.y, 5117) * MIST_SIZES.size()), MIST_SIZES.size() - 1), Px.rand01(cell.x, cell.y, 5114), Px.rand01(cell.x, cell.y, 5118) * TAU])
 		if _mist_banks.size() > MIST_CAP:
 			_mist_banks.sort_custom(func(a, b): return a[2] < b[2])
 			_mist_banks.resize(MIST_CAP)

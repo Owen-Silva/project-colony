@@ -76,6 +76,7 @@ func _enter(t, m, way: String) -> void:
 
 ## The deck tile a player would press: the first two, whichever has no colonist in front of it.
 func _at(m, p: Vector2i) -> Vector2:
+	m.selection._process(0.016)   # the tree runs it every frame in the game; before its first run it sees nobody
 	for i in [1, 2]:
 		var at: Vector2 = m.tile_to_screen(_tile(p, i))
 		if m.selection.colonist_at(at) == 0:
@@ -240,6 +241,7 @@ func scene_test_clicks_bridge_hold_past_a_colonist(t) -> void:
 			a.y = q.y * Defs.SUB + Defs.SUB / 2
 			a.px = a.x
 			a.py = a.y
+			m.selection._process(0.016)   # as the tree does every frame: it takes the sim on its first run
 			var at: Vector2 = m.tile_to_screen(q)
 			t.check(m.selection.colonist_at(at) != 0, "he stands where I press")
 			_hold(m, at)

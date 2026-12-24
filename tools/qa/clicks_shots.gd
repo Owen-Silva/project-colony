@@ -25,6 +25,7 @@ const Bridges = preload("res://sim/bridges.gd")
 const Barracks =preload("res://sim/army/barracks.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 ## What clicks_rig's helpers want of a test: a failed check prints a line.
 class Checks extends RefCounted:
@@ -109,18 +110,11 @@ func _world() -> void:
 	var s = main.sim
 	var c = main.my_colony()
 	c.add_colonists(14)
+	for i in Defs.RES_COUNT:
+		c.stock[i] = 5000
+	_river(c)   # first: it has to lie close to the hero and clear of the bars at the bottom of a small window
 	_storage = Rig.built(_t, main, "storage")
 	_shelter = Rig.built(_t, main, "shelter")
-	for kind in ["stone_wall", "gate", "tower"]:
-		var p := Rig.spot_near(main, func(x: int, y: int): return s._wall_tile_why(c, x, y) == "" and _apart(Vector2i(x, y)), 3)
-		_t.check(p.x >= 0, "no room for a %s" % kind)
-		if p.x < 0:
-			continue
-		s.enqueue(Commands.wall(s.tick, p.x, p.y, p.x, p.y, kind))
-		s.apply_due()
-		_t.check(c.walls.kind_at(p.x, p.y) >= 0, "the %s was not built at %s" % [kind, p])
-		_at[kind] = p
-	_river(c)
 	var b := _spot(c, Barracks.KIND)
 	var bid: int = c.place(Barracks.KIND, b.x, b.y) if b.x >= 0 else 0
 	_t.check(bid > 0, "no room for a barracks")
@@ -129,7 +123,27 @@ func _world() -> void:
 		s.enqueue(Commands.recruit(s.tick, bid, "militia", 6))
 		s.apply_due()
 		Rig.steps(main, 40)
+	# The pieces after the soldiers and clear of them: a click on a soldier picks his squad, before a wall or a gate.
+	for kind in ["stone_wall", "gate", "tower"]:
+		var p := Rig.spot_near(main, func(x: int, y: int): return s._wall_tile_why(c, x, y) == "" and _apart(Vector2i(x, y)) and not _men_near(x, y, 3), 3)
+		_t.check(p.x >= 0, "no room for a %s" % kind)
+		if p.x < 0:
+			continue
+		s.enqueue(Commands.wall(s.tick, p.x, p.y, p.x, p.y, kind))
+		s.apply_due()
+		_t.check(c.walls.kind_at(p.x, p.y) >= 0, "the %s was not built at %s" % [kind, p])
+		_at[kind] = p
+	for i in Defs.RES_COUNT:
+		c.stock[i] = 10   # more of each would hang the STORAGE FULL banner over the pictures (and over the storage)
 	print("CLK world storage %d shelter %d pieces %s barracks %d" % [_storage, _shelter, _at, bid])
+
+## A soldier of mine within `d` tiles of (x, y).
+func _men_near(x: int, y: int, d: int) -> bool:
+	var a = main.sim.army
+	for u in a.n:
+		if a.faction[u] == AD.player_faction(main.me) and a.state[u] != AD.St.FREE and Defs.tile_dist(Vector2i(a.x[u] / Defs.SUB, a.y[u] / Defs.SUB), Vector2i(x, y)) <= d:
+			return true
+	return false
 
 ## Two tiles clear of the pieces already placed, so each stands alone.
 func _apart(p: Vector2i) -> bool:
@@ -138,8 +152,11 @@ func _apart(p: Vector2i) -> bool:
 			return false
 	return true
 
+## Room for the barracks, 9 tiles or more from home: his soldiers wait beside it, away from the pieces.
 func _spot(c, kind: String) -> Vector2i:
 	for off: Vector2i in Colony._rings(20):
+		if maxi(absi(off.x), absi(off.y)) < 9:
+			continue
 		var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
 		if c.placement_error(kind, p.x, p.y) == "":
 			return p
@@ -166,7 +183,7 @@ func _open_piece(kind: String) -> void:
 	Rig.click_tile(main, _at[kind])
 	main.mouse_override = null
 	var ins = main.army_overlay.inspector
-	_t.check(ins.is_open() and ins.tile == _at[kind], "a click did not open the card of the %s" % kind)
+	_t.check(ins.is_open() and ins.tile == _at[kind], "a click did not open the card of the %s (a soldier beside it: %s)" % [kind, _men_near(_at[kind].x, _at[kind].y, 2)])
 	print("CLK card %s '%s'" % [kind, ins.lines.text.replace("\n", " | ")])
 
 ## One press on Take down: the card asks (nothing is taken down).
@@ -191,11 +208,11 @@ func _river(c) -> void:
 	var w = main.sim.world
 	var h: Vector2i = main.my_hero_tile()
 	var free := func(x: int, y: int) -> bool:
-		if y == h.y or Defs.tile_dist(h, Vector2i(Defs.wrap_x(x + 2), y)) > 3:
+		if y == h.y or y > h.y + 2 or Defs.tile_dist(h, Vector2i(Defs.wrap_x(x + 2), y)) > 3:
 			return false
 		for i in 5:
 			var q := Vector2i(Defs.wrap_x(x + i), y)
-			if main.building_at(q) != 0 or q in _at.values():
+			if main.building_at(q) != 0 or q in _at.values() or _men_near(q.x, q.y, 1):
 				return false
 		return true
 	var p := Rig.spot_near(main, free, 1)
@@ -219,7 +236,8 @@ func _hold_bridge() -> void:
 
 func _let_go_bridge() -> void:
 	print("CLK bridge ring %.2f of %.2f s" % [main.decon_t, main.DECON_HOLD_S])
-	_t.check(main.decon_t > 0.0, "no ring on the bridge")
+	_t.check(main.decon_t > 0.0, "no ring on the bridge (somebody on it: %s, Build mode: %s, hero at %s, deck %s)" % [
+		main.bridge_busy(main.my_colony().building(_bridge)) if _bridge > 0 else false, main.build_mode.is_active(), main.my_hero_tile(), _deck])
 	_t.check(main.hud_colony.panel.visible, "the bridge's panel is not open")
 	if _bridge > 0:
 		Rig.button(main, main.tile_to_screen(_deck), false)
