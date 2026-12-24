@@ -19,7 +19,9 @@ const Census = preload("res://sim/space/census.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
+const Screens = preload("res://tests/test_uifix_screens.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 ## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
 static func _look(m) -> void:
@@ -27,6 +29,13 @@ static func _look(m) -> void:
 		m._update_hud()
 		ClicksRig.settle(m)
 	m._update_hud()
+
+## _look() for a window that changes its size. A frame also measures wrapped labels again at their new width and lets the
+## window's root shrink; a synchronous test gets neither, so the panel stood in the middle of the size before.
+static func _look_sized(m) -> void:
+	for i in 3:
+		_look(m)
+		Screens._layout(m.space_ui.load_screen.root)
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -191,6 +200,144 @@ func _pack(t, m, s, pad: int) -> void:
 	ls.close()
 	for r in stock.size():
 		s.colony.stock[r] = stock[r]
+
+## On a phone every word, number and button of the loading screen can be seen and pressed with a thumb; the desktop page
+## comes back as it was.
+func scene_test_space_load_on_a_phone(t) -> void:
+	_with_town(t, "space_phone/", _phone)
+
+const PHONES: Array[Vector2i] = [Vector2i(320, 568), Vector2i(393, 852), Vector2i(568, 320)]
+
+static func _drawn(c: Node, out: Array) -> Array:
+	if c is Control and not (c as Control).is_visible_in_tree():
+		return out
+	if (c is Label and c.text != "") or c is Button or c is ProgressBar or c is TextureRect:
+		out.append(c)
+	for ch in c.get_children():
+		_drawn(ch, out)
+	return out
+
+static func _rects(ls) -> Array:
+	return _drawn(ls.panel, []).map(func(c): return [String(c.name), c.get_global_rect()])
+
+func _phone(t, m, s, pad: int) -> void:
+	var ls = m.space_ui.load_screen
+	ShipTest._grow(s, 0, 30)
+	var four: int = ShipTest._squad(s, 0, 1, 4, 700, [0, 1])
+	var nine: int = ShipTest._squad(s, 0, 1, 9, 700, [0, 1])
+	t.check(four >= 0 and nine >= 0, "setup: squads of 4 and 9")
+	for r in Defs.RES_COUNT:                  # every good has its line, with long numbers
+		s.colony.stock[r] = 215000 + r
+	for r in ls.FOODS:
+		s.colony.stock[r] = 0
+	s.colony.stock[Defs.Res.BREAD] = 40
+	s.paused = true                           # the numbers stand still
+	ls.open(m.uni, s, m.me, pad, m.uni.target())
+	_press(t, m, "PackBase")
+	_press_squad(t, ls, four)
+	_press(t, m, "PackBase")                  # its words went with the change by hand
+	_look_sized(m)
+	var desk := _rects(ls)
+	var k0 := float(GameTheme.ui_scale)
+	print("SAY loading screen 1280x720: %s, scale %s" % [ls.panel.get_global_rect(), k0])
+	for vp in PHONES:
+		(m.get_viewport() as SubViewport).size = vp
+		_look_sized(m)
+		_on_phone(t, ls, vp)
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(568, 320), Vector2i(1280, 720)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_look_sized(m)
+	t.check(_rects(ls) == desk, "the desktop page is back as it was: %s, then %s" % [desk.slice(0, 6), _rects(ls).slice(0, 6)])
+	ls.close()
+
+## Where the engine draws a page's scroll bar: along its right edge, over the whole height. The bar itself can't be asked: it
+## is put there in a deferred call, and before that it is a stub in the page's top left corner. No area = no bar shows.
+static func _bar_at(p: ScrollContainer) -> Rect2:
+	var bar := p.get_v_scroll_bar()
+	if not bar.is_visible_in_tree():
+		return Rect2()
+	var r := p.get_global_rect()
+	var w := bar.get_combined_minimum_size().x
+	return Rect2(r.end.x - p.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT) - w, r.position.y, w, r.size.y)
+
+func _on_phone(t, ls, vp: Vector2i) -> void:
+	var view := Rect2(Vector2.ZERO, Vector2(vp))
+	var frame: Rect2 = ls.panel.get_global_rect()
+	print("SAY loading screen %s: %s" % [vp, frame])
+	t.check(view.encloses(frame), "%s: the panel %s is on the screen" % [vp, frame])
+	var all := _drawn(ls.panel, [])
+	var names := all.map(func(c): return String(c.name))
+	for want in ["BaseLine", "BaseShort", "SquadWhy", "LoadNote", "LoadShip", "CrewMinus", "LoadMore10_alloy"]:
+		t.check(names.has(want), "%s: setup: %s shows" % [vp, want])
+	var tap := GameTheme.px(20)
+	var bad := []
+	for c: Control in all:
+		var on := view
+		var bars := 0
+		var p := c.get_parent()
+		while p != ls.panel:                  # scrolled to it first
+			if p is ScrollContainer:
+				(p as ScrollContainer).ensure_control_visible(c)
+				ClicksRig._sort(p)
+			p = p.get_parent()
+		p = c.get_parent()
+		while p != ls.panel:
+			if p is ScrollContainer:
+				on = on.intersection((p as Control).get_global_rect())
+				if (p as ScrollContainer).vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
+					bars += 1
+					var bar := _bar_at(p as ScrollContainer)
+					if bar.intersects(c.get_global_rect()):
+						bad.append("%s %s under the scroll bar %s" % [c.name, c.get_global_rect(), bar])
+			p = p.get_parent()
+		var r := c.get_global_rect()
+		if not on.grow(0.5).encloses(r):
+			bad.append("%s %s not in %s" % [c.name, r, on])
+		if bars > 1:
+			bad.append("%s: a scroll in a scroll" % c.name)
+		if c is Button and (r.size.x < tap or r.size.y < tap):
+			bad.append("%s %s too small for a thumb" % [c.name, r.size])
+		if c is Label:
+			var l := c as Label
+			if l.get_visible_line_count() < l.get_line_count():
+				bad.append("%s shows %d of %d lines" % [l.name, l.get_visible_line_count(), l.get_line_count()])
+			for word in l.text.split(" "):
+				if PixelFont.text_width(word) * float(GameTheme.ui_scale) * float(l.get_meta(&"gt_fs", 1)) > r.size.x + 0.5:
+					bad.append("%s: '%s' is wider than its line" % [l.name, word])
+	t.check(bad.is_empty(), "%s: %d faults of %d parts: %s" % [vp, bad.size(), all.size(), bad.slice(0, 8)])
+	var page_bar := _bar_at(ls.page)
+	t.check(page_bar.has_area(), "%s: setup: the page is longer than the screen and has its bar" % vp)
+	for box: Control in ls._cols.get_children():   # the frames round the parts too
+		t.check(box.get_global_rect().end.x <= page_bar.position.x + 0.5, "%s: the box %s ends before the scroll bar %s" % [vp, box.get_global_rect(), page_bar])
+	# A good is one line of the table. At 320 there is no room for that: what it is on the first line, the four buttons with
+	# the number between them on the second.
+	var two := vp.x == 320
+	var torn := []
+	var right: float = ls.scroll.get_global_rect().end.x
+	for w: Dictionary in ls.rows:
+		if not w.n.is_visible_in_tree():
+			continue
+		var num: Rect2 = w.n.get_global_rect()
+		var nm: Rect2 = w.cells[1].get_global_rect()
+		for c: Control in [w.cells[0], w.have]:
+			if absf(c.get_global_rect().get_center().y - nm.get_center().y) > 1.5:
+				torn.append("%s is not beside the name" % c.name)
+		var off: bool = nm.end.y > num.position.y + 0.5 if two else absf(nm.get_center().y - num.get_center().y) > 1.5
+		if off:
+			torn.append("%s %s, its number %s" % [w.cells[1].name, nm, num])
+		var x := -INF
+		for c: Control in [w.btns[0], w.btns[1], w.n, w.btns[2], w.btns[3]]:
+			var r := c.get_global_rect()
+			if absf(r.get_center().y - num.get_center().y) > 1.5 or r.position.x < x:
+				torn.append("%s %s is out of line" % [c.name, r])
+			x = r.end.x
+		if vp.x < 500 and absf(x - right) > GameTheme.px(2):
+			torn.append("%s ends at %s of %s" % [w.btns[3].name, x, right])
+		if two and absf(w.btns[0].get_global_rect().position.x - w.cells[0].get_global_rect().position.x) > GameTheme.px(2):
+			torn.append("%s does not start the line" % w.btns[0].name)
+	t.check(torn.is_empty(), "%s: each good stands on %s: %s" % [vp, "two lines" if two else "one line", torn.slice(0, 6)])
+	var broken: Array = ls.rows.filter(func(w): return w.have.is_visible_in_tree() and w.have.get_line_count() != 1)
+	t.check(broken.is_empty(), "%s: 'in town' stays on one line: %s" % [vp, broken.slice(0, 4).map(func(w): return "%s %s" % [w.have.text, w.have.size])])
 
 ## Launch on the planet away, with settlers aboard and the hero beside the ship: it asks before it leaves him there.
 func scene_test_space_stay_behind(t) -> void:
@@ -612,6 +759,7 @@ func _hint_line(t, m, s, _pad: int) -> void:
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
 		(m.get_viewport() as SubViewport).size = vp
 		c.stock[Defs.Res.LOGS] = had
+		c.sandbox = true
 		_shown(m)
 		m.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
 		_look(m)
@@ -619,6 +767,7 @@ func _hint_line(t, m, s, _pad: int) -> void:
 		t.check(box.visible and not m.hud_survival.banner.visible, "%s: setup: the card is up and no red line" % vp)
 		var was: Rect2 = box.get_global_rect()
 		c.stock[Defs.Res.LOGS] = had + 215000
+		c.sandbox = false                 # a sandbox's storage never fills
 		m._update_hud()
 		var line: Rect2 = m.hud_survival.banner_rect()
 		var now: Rect2 = box.get_global_rect()
@@ -638,6 +787,7 @@ func scene_test_space_storage_box_is_as_tall_as_its_words(t) -> void:
 func _box(t, m, s, pad: int) -> void:
 	var hs = m.hud_survival
 	var ls = m.space_ui.load_screen
+	s.player(0).colony.sandbox = false    # a sandbox's storage never fills
 	s.player(0).colony.stock[Defs.Res.LOGS] += 215000
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
 		(m.get_viewport() as SubViewport).size = vp

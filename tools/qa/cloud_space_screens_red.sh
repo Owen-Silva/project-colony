@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Are the tests of the space screen repairs worth anything? Takes each repair out of the game, one at a time, each
 # in a copy of the tree (nothing cut is ever committed), and runs tests/test_space_orders_ui.gd (or the file named last in
-# the cut): every cut must turn ITS OWN test RED. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
+# the cut): every cut must turn ITS OWN test RED. "none tallfade" as $1 = only those. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
@@ -31,6 +31,16 @@ CUTS = {
 	"packbar": ("scene_test_space_pad_panel_off_the_pack_bar", "ui/colony_hud.gd", "elif pad_row != null and pad_row.visible and", "elif false and"),
 	"hintline": ("scene_test_space_hint_off_the_red_line", "game/main.gd", "hud.notice_off_banner()", "pass"),
 	"tip": ("scene_test_space_rename_ship", "game/space_ui.gd", 'card.title.tooltip_text = ""', "pass"),
+	"stay": ("scene_test_space_stay_behind", "game/space_ui.gd", "if not _left_behind(id, body, to):", "if true:"),
+	"short": ("scene_test_space_pack_says_short", "ui/load_screen.gd", "_short = short_line(plan)", '_short = ""'),
+	"phone": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "	if _fit_phone(vp):", "	if false:"),
+	"wide": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "_side.size_flags_horizontal = _grid.size_flags_horizontal", "pass"),
+	"twolines": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "		_two_lines(true)", "		pass"),
+	"twowide": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "two.size_flags_horizontal = Control.SIZE_EXPAND_FILL", "pass"),
+	"pagebar": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", 'override(&"margin_right", PAGE_BAR * GT.ui_scale)', 'override(&"margin_right", 0)'),
+	"padlost": ("test_flights_a_lost_pad_leaves_the_way_home", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', "if false:", "test_space_flights"),
+	"guide": ("test_helper_guide_tells_who_stays_behind", "tools/helper_guide_text.gd", "without your hero, the game asks first", "without your hero", "test_helper_guide"),
+	"tallfade": ("scene_test_prewarm_draws_the_tall_fade", "game/prewarm.gd", 'if parts.contains("f"):', "if false:", "test_prewarm"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]
@@ -68,7 +78,7 @@ one() {
 }
 export -f one
 export G ROOT
-NAMES=$(python3 red_cut.py names) || exit 1
+NAMES=${1:-$(python3 red_cut.py names)} || exit 1
 echo "$NAMES" | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}' | tee shots/red/result.txt
 want=$(($(echo "$NAMES" | wc -w) - 1))
 red=$(grep -c ': RED' shots/red/result.txt)

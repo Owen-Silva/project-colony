@@ -13,6 +13,7 @@ const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Families = preload("res://sim/families.gd")
@@ -39,6 +40,10 @@ const SHORT_LINE := "Not enough in town. %s."
 const NO_SOLDIERS := "You have no soldiers here. Train some at a Barracks."
 const SOLDIERS_H := 56               # art px: the squads' own list scrolls when it is longer, so the goods keep their room
 const RIGHT_W := 238
+const PANEL_W := 502                 # art px: the desktop page, both columns side by side
+const GOOD_COLS := 8                 # icon, name, in town, -10, -1, number, +1, +10
+const LOW_H := 360                   # art px: a window lower than this (a phone on its side) scrolls the page too
+const PAGE_BAR := Inventory.SCROLLBAR_W + 1
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 
 var root: Control
@@ -79,6 +84,15 @@ var _wait := 0                       # ms: the ship is being emptied for a small
 var _fit_key := ""
 var _before: Array = []              # my squads just before the ship was emptied: who gets off is a new squad
 var _short := ""                     # its words, until the plan is changed by hand
+var _col: VBoxContainer
+var _cols: BoxContainer              # who goes | soldiers and goods; in `page` on a phone, one under the other when it is narrow
+var _grid: GridContainer
+var _side: HBoxContainer             # the grid and the room for the scroll bar
+var _bar_room: Control
+var _two := false                    # each good on two lines: a phone too narrow for the table
+var page: ScrollContainer            # the phone's one scroll: title, note and "Load the ship" stay in sight
+var _page_pad: MarginContainer
+var _phone := Vector3.ZERO           # the phone layout in use: (width in art px or 0, low window, ui_scale); ZERO = desktop
 
 func _init() -> void:
 	layer = 8
@@ -103,6 +117,7 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	center.add_child(panel)
 	var col := VBoxContainer.new()
+	_col = col
 	GT.set_sep(col, 5)
 	panel.add_child(col)
 	var top := HBoxContainer.new()
@@ -110,11 +125,20 @@ func _init() -> void:
 	title = _label(top, "Load the ship", "LoadTitle", 2)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_label(top, "Esc to close", "LoadEsc").modulate = Color(1, 1, 1, 0.7)
-	var cols := HBoxContainer.new()
-	GT.set_sep(cols, 6)
-	col.add_child(cols)
-	_left(_box(cols))
-	_right(_box(cols))
+	_cols = BoxContainer.new()
+	GT.set_sep(_cols, 6)
+	_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(_cols)
+	_left(_box(_cols))
+	_right(_box(_cols))
+	page = ScrollContainer.new()
+	page.name = "LoadPage"
+	page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.visible = false
+	col.add_child(page)
+	_page_pad = MarginContainer.new()
+	_page_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_child(_page_pad)
 	note = _label(col, "", "LoadNote")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GT.set_min(note, Vector2(300, 9))
@@ -131,6 +155,7 @@ func _ready() -> void:
 func _box(parent: Control) -> VBoxContainer:
 	var b := PanelContainer.new()
 	b.theme_type_variation = &"ResourceBar"
+	b.mouse_filter = Control.MOUSE_FILTER_PASS   # a finger on it moves the phone's page
 	parent.add_child(b)
 	var v := VBoxContainer.new()
 	GT.set_sep(v, 3)
@@ -234,14 +259,16 @@ func _right(v: VBoxContainer) -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 8
+	_grid = grid
+	grid.columns = GOOD_COLS
 	GT.set_sep(grid, 3)
 	var side := HBoxContainer.new()      # the scroll bar stands beside the last buttons, not on them
+	_side = side
 	GT.set_sep(side, 0)
 	side.add_child(grid)
-	var bar_room := Control.new()
-	GT.set_min(bar_room, Vector2(9, 0))
-	side.add_child(bar_room)
+	_bar_room = Control.new()
+	GT.set_min(_bar_room, Vector2(9, 0))
+	side.add_child(_bar_room)
 	scroll.add_child(side)
 	for r in Defs.RES_COUNT:
 		var id: String = Defs.RES_IDS[r]
@@ -312,6 +339,7 @@ func open(uni, sim, me: int, p_pad: int, to: int) -> void:
 	plan = aboard()
 	root.visible = true
 	scroll.scroll_vertical = 0
+	page.scroll_vertical = 0
 	refresh(uni, sim)
 
 func close() -> void:
@@ -646,6 +674,8 @@ func refresh(uni, sim) -> void:
 		any = any or see
 		for cell in w.cells:
 			_show(cell, see)
+		if _two:
+			_show(w.two, see)
 		if not see:
 			continue
 		_text(w.have, "%d in town" % (have - n))
@@ -719,6 +749,8 @@ func _fit() -> void:
 		return
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GT.scale_for(vp))
+	if _fit_phone(vp):
+		return
 	var men := minf(men_list.get_combined_minimum_size().y, SOLDIERS_H * k)
 	if men_scroll.custom_minimum_size.y != men:
 		men_scroll.custom_minimum_size = Vector2(0, men)
@@ -737,3 +769,93 @@ func _fit() -> void:
 	var h := floorf(clampf(room - fixed - head, minf(want, MIN_ROWS * k), want))
 	scroll.custom_minimum_size = Vector2(0, h)
 	scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+
+## A window too narrow or too low for the desktop page: the columns move into one page that scrolls (narrow: one under the
+## other), the lists in it are as long as they are, and the buttons are big enough for a thumb. False = the desktop page.
+func _fit_phone(vp: Vector2) -> bool:
+	var k := float(GT.ui_scale)
+	var low := vp.x >= 320.0 and vp.y < LOW_H * float(GT.scale_for(vp))
+	var w := EconPhone.narrow(vp, PANEL_W + (PAGE_BAR if low else 0), FIT_MARGIN)
+	var now := Vector3(w, 1.0 if low else 0.0, k) if low or w > 0.0 else Vector3.ZERO
+	if now != _phone:
+		_lay_out(now)
+	if now == Vector3.ZERO:
+		return false
+	var free := (w if w > 0.0 else floorf(vp.x / k) - 2.0 * FIT_MARGIN) * k - panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	var box := scroll.get_parent().get_parent() as PanelContainer
+	if w > 0.0 and not _two and _grid.get_combined_minimum_size().x > free - PAGE_BAR * k - box.get_theme_stylebox(&"panel").get_minimum_size().x:
+		_two_lines(true)
+	EconPhone.settle(_cols, free - PAGE_BAR * k)
+	EconPhone.settle(note, free)
+	EconPhone.settle(load_btn, free)
+	var reserve := GameMenuBar.reserve_px(vp)
+	root.offset_bottom = -reserve
+	var want := _page_pad.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - page.custom_minimum_size.y
+	var h := floorf(clampf(vp.y - reserve - 2.0 * FIT_MARGIN * k - other, minf(want, MIN_ROWS * k), want))
+	if page.custom_minimum_size.y != h:
+		page.custom_minimum_size = Vector2(0, h)
+	return true
+
+## Each good on two lines (icon, name, "in town" | the buttons and the number, over the whole width), or back in the table.
+func _two_lines(on: bool) -> void:
+	if on == _two:
+		return
+	_two = on
+	_grid.columns = 1 if on else GOOD_COLS
+	GT.set_sep(_grid, 8 if on else 3)
+	for w: Dictionary in rows:
+		var lines: Array = [_grid, _grid]
+		if on:
+			var two := VBoxContainer.new()
+			two.name = "Two_" + String(w.n.name).trim_prefix("Goes_")
+			two.visible = w.n.visible
+			two.size_flags_horizontal = Control.SIZE_EXPAND_FILL   # else the buttons stop where "in town" stops
+			GT.set_sep(two, 2)
+			lines = [HBoxContainer.new(), HBoxContainer.new()]
+			for h: HBoxContainer in lines:
+				GT.set_sep(h, 3)
+				two.add_child(h)
+			_grid.add_child(two)
+			w["two"] = two
+		for i in w.cells.size():
+			var c: Control = w.cells[i]
+			c.get_parent().remove_child(c)
+			lines[0 if i < 3 else 1].add_child(c)
+			if i == 1 or i > 2:              # "in town" is set in _lay_out
+				c.size_flags_horizontal = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+		if not on:
+			_grid.remove_child(w.two)
+			w.two.queue_free()
+			w.erase("two")
+
+func _lay_out(now: Vector3) -> void:
+	var was_phone := _phone != Vector3.ZERO
+	var phone := now != Vector3.ZERO
+	var thin := now.x > 0.0
+	_phone = now
+	_fit_key = ""
+	for c: Control in [_cols, note, load_btn]:
+		EconPhone.restore(c)
+	_two_lines(false)
+	if phone != was_phone:
+		_cols.get_parent().remove_child(_cols)
+		if phone:
+			_page_pad.add_child(_cols)
+		else:
+			_col.add_child(_cols)
+			_col.move_child(_cols, 1)
+	page.visible = phone
+	_cols.vertical = thin
+	_page_pad.add_theme_constant_override(&"margin_right", PAGE_BAR * GT.ui_scale)
+	page.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GT.ui_scale
+	GT.set_min(panel, Vector2(now.x, 0))
+	if phone:                                # the lists in the page do not scroll on their own
+		scroll.custom_minimum_size = Vector2.ZERO
+		men_scroll.custom_minimum_size = Vector2.ZERO
+	_bar_room.visible = not thin
+	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+	_side.size_flags_horizontal = _grid.size_flags_horizontal   # else the goods take no more than they need
+	for w: Dictionary in rows:               # "1200 in town" takes a second line where the row has no room for it
+		w.have.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
+		w.have.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
