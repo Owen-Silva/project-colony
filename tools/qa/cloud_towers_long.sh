@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Can a city with building levels 6 and 7 feed, power and supply itself? Measures only (tools/qa/towers_long.gd).
 #   DAYS=120 SEEDS="1 2 3" SECS=9000 bash tools/qa/cloud_towers_long.sh
-# Per seed side a (levels stop at 5) and side b (6 and 7 open, district painted); BIG="1" = seeds of the started big city.
+# Per seed side a (levels stop at 5) and side b (6 and 7 open, district painted); BIG="1" = seeds of the started big city, BIGA the same without 6 and 7.
 # SECS ends each run by the clock and says how many days it did. Logs in towers_out/.
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=$PWD/towers_out
 mkdir -p "$OUT"
-DAYS=${DAYS:-10} SEEDS=${SEEDS:-1} BIG=${BIG-1} SECS=${SECS:-3000} EVERY=${EVERY:-5} FAMS=${FAMS:-120} BIGFAMS=${BIGFAMS:-430}
+DAYS=${DAYS:-10} SEEDS=${SEEDS-1} BIG=${BIG-1} BIGA=${BIGA-} SECS=${SECS:-3000} EVERY=${EVERY:-5} FAMS=${FAMS:-120} BIGFAMS=${BIGFAMS:-430}
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 . tools/qa/cloud_capped.sh
 one() {
@@ -15,14 +15,14 @@ one() {
 }
 export -f one capped
 export G OUT DAYS SECS EVERY
-rows=$(for x in $BIG; do echo "$x big $BIGFAMS"; done; for x in $SEEDS; do echo "$x a $FAMS"; echo "$x b $FAMS"; done)
+rows=$(for x in $BIG; do echo "$x big $BIGFAMS"; done; for x in $BIGA; do echo "$x biga $BIGFAMS"; done; for x in $SEEDS; do echo "$x a $FAMS"; echo "$x b $FAMS"; done)
 echo "$rows" | xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _
 n=0 ok=0 errs=0
 while read -r x side _; do
 	log=$OUT/${x}_$side.log
 	n=$((n + 1))
 	echo "== seed $x side $side"
-	grep -aE "^(START|DISTRICT|RAISED|P|L|M|W|G|T|S|S1|STUCK|RULE|DID|REFUSED|END) " "$log" | cut -c1-1800
+	grep -aE "^(START|DISTRICT|RAISED|CREW|P|F|L|M|W|G|T|S|S1|STUCK|RULE|DID|REFUSED|END) " "$log" | cut -c1-1800
 	bad=$(grep -acE "SCRIPT ERROR|Parse Error|Error calling method" "$log")
 	errs=$((errs + bad))
 	[ "$bad" = 0 ] || grep -am 6 -A 3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$log" | cut -c1-300
