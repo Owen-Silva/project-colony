@@ -562,7 +562,7 @@ func tax_gap_y() -> int:
 	for k in SPEND_KEYS:
 		if lv.has(k) and bool(lv[k].dirty):
 			d -= _spend_dd(String(k), int(lv[k].st.value))
-	return bud_bal + int(roundf(d * DE.YEAR_DAYS)) + sent_y()
+	return bud_bal + int(roundf(d * DE.YEAR_DAYS + _sent_raw()))     # rounded once: Apply moves d into the sent part
 
 ## A tax or a spending lever the warning follows is moved and not sent yet ("At the rates you set ... would be").
 func pending_gap() -> bool:
@@ -589,6 +589,9 @@ var sent: Array = []
 ## The part of the sent changes the sim's yearly balance does not show yet, a year: each one's estimate x the share
 ## of the rate window (rate_days closed days) still at the old rate. An entry whose window is full is dropped.
 func sent_y() -> int:
+	return int(roundf(_sent_raw()))
+
+func _sent_raw() -> float:
 	var days := int(((snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
 	var today := int(snap.get("day", 0))
 	var y := 0.0
@@ -600,7 +603,7 @@ func sent_y() -> int:
 		keep.append(e)
 		y += float(e[1]) * DE.YEAR_DAYS * float(days - maxi(0, n)) / float(days)
 	sent = keep
-	return int(roundf(y))
+	return y
 
 ## Before a send: remember a lever's yearly change (a tax's revenue or a spending lever's cost) for sent_y.
 func _remember_sent(key: String, v: int) -> void:

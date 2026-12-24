@@ -408,6 +408,33 @@ func scene_test_econ_ui_stands_above_the_menu_bar(t) -> void:
 		GameTheme.ui_scale = old
 		pair[0].free()
 
+## Lane edge-032: Apply does not move the tax warning's yearly balance. The part not sent and the part sent were rounded
+## each on its own before Apply and as one sum after it, so the two could differ by the smallest coin.
+func scene_test_econ_ui_apply_keeps_the_yearly_balance(t) -> void:
+	var s = _screen(t, "early")
+	var snap: Dictionary = Fake.make("early")
+	snap.gov.budget["rate_days"] = 12
+	s.use_fake(snap)
+	s.open(null)
+	s.show_page("levers")
+	var pg = s.pages.levers
+	var ap: Button = pg.find_child("TaxApply", true, false)
+	var off := ""
+	for steps in [-1, -2, -3, -4]:
+		for i in 10:
+			pg.sent = [[int(pg.snap.day), 10.0 + i * 0.1 / DE.YEAR_DAYS]]
+			var rest: int = pg.tax_gap_y()
+			pg.lv.inc1.st.nudge(steps)
+			var before: int = pg.tax_gap_y()
+			t.check(before != rest and not ap.disabled, "%d steps down moves the balance (%d, %d)" % [steps, rest, before])
+			ap.pressed.emit()
+			t.check(pg.sent.size() == 2 and not pg.pending_gap(), "sent (%s)" % [pg.sent])
+			if pg.tax_gap_y() != before:
+				off += " %d/%d: %d -> %d" % [steps, i, before, pg.tax_gap_y()]
+			pg.lv.inc1.st.nudge(-steps)
+	t.check(off == "", "Apply moved the yearly balance:" + off)
+	_free(s)
+
 ## Lane simp-a: with Freight hidden the Advisor can show a third line; the charts give up that line so the Overview
 ## still fits its page at 720p and 1080p (before, the footer line was pushed under the Latest card).
 func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
