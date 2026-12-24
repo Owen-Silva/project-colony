@@ -69,6 +69,7 @@ class Planet:
 ## draw into the set they are given (no shared set, no statics); the shared set is touched by finish() alone.
 class SlotJob:
 	const Pal = preload("res://game/art/palette.gd")
+	const PlanetWater = preload("res://game/art/planet_water.gd")
 	var row := 0                       # material row (ROWS)
 	var b := 0
 	var pal := 0
@@ -79,6 +80,7 @@ class SlotJob:
 	var part = null                    # its own empty ArtSet (made on the main thread)
 	var grounds := {}
 	var extras := {}
+	var water_by := Vector3.ZERO       # planet-shore: how far the water was moved off its land (planet_water.gd shift)
 	var ms := 0.0
 	var t0 := 0                        # usec start / end (the group's wall time)
 	var t1 := 0
@@ -89,17 +91,20 @@ class SlotJob:
 	func run() -> void:
 		t0 = Time.get_ticks_usec()
 		rec.build_variant(part, seed, b, pal)
-		t1 = Time.get_ticks_usec()
-		ms = (t1 - t0) / 1000.0
 		grounds = rec.grounds(b)
+		if pal != 0:
+			grounds = grounds.duplicate(true)     # the recipe's own rows may be a constant; the two steps below write into them
 		var map := pal_map(rec, meth, b, pal)
 		if not map.is_empty():                    # edge colours follow the palette pick, like the sprites
-			grounds = grounds.duplicate(true)
 			for k in grounds:
 				var e = grounds[k]
 				if e is Array and e.size() >= 5 and e[4] is Color:
 					e[4] = recol(rec, meth, map, e[4])
 		extras = looks(rec, meth, key, b, pal)
+		if pal != 0:                              # never home's palette: its look is the recipe's, to the pixel
+			water_by = PlanetWater.apply(part, grounds, extras)
+		t1 = Time.get_ticks_usec()
+		ms = (t1 - t0) / 1000.0
 
 	## The proof panel's water and cliff looks for biome b at palette value pal ({} = no panel: row 0's):
 	## cliff (wall layer), cells (cliff sheet pieces, 0 = classic), shallow / foam / cliff_top (palette-picked
@@ -195,6 +200,8 @@ static var _orphans: Array = []        # superseded pending planets: their tasks
 static var _recipes = null             # Array of [path, Script]
 static var _preloading := {}           # recipe path -> true while preload_recipes() has it on the loader threads
 static var _tints := {}                # biome | pal << 8 -> map_tints() (main thread)
+static var _lava := {}                # the same key -> lava() (planet-shore)
+static var _moved_looks := {}          # biome | pal << 8 -> Planet.extras of a row whose water was moved (planet-shore)
 static var bakes := 0                  # planets baked this process (tests, shots)
 
 ## The planet for a biome set (slot order) + palette values; cached (the same set returns the same object).
@@ -305,6 +312,8 @@ static func finish(p: Planet) -> Planet:
 		parts.append(j.part)
 		p.baked[s] = true
 		p.extras[s] = j.extras
+		if j.water_by != Vector3.ZERO:
+			_moved_looks[j.b | j.pal << 8] = j.extras
 		for k in 8:
 			var e = j.grounds.get(k)
 			if e is Array and e.size() >= 5 and j.part.ground_layer(e[0]) >= 0:
@@ -500,6 +509,24 @@ static func map_tints(b: int, pal: int) -> PackedColorArray:
 	_tints[key] = out
 	return out
 
+## planet-shore: [colour, glow] of biome b's lakes in palette value pal where they are lava, for the map before the bake;
+## empty = they are water. Main thread, cached.
+static func lava(b: int, pal: int) -> PackedColorArray:
+	var key := b | pal << 8
+	if _lava.has(key):
+		return _lava[key]
+	var out := PackedColorArray()
+	var rec = recipe_for(b) if b > 0 and b < Biomes.COUNT else null
+	var e = rec.grounds(b).get(Biomes.Kind.WATER) if rec != null else null
+	if e is Array and e.size() >= 5 and e[4] is Color:
+		var meth := methods_of(rec)
+		var dark := SlotJob.recol(rec, meth, SlotJob.pal_map(rec, meth, b, pal), e[4])
+		var glow: Color = SlotJob.looks(rec, meth, Biomes.key(b), b, pal).get("shallow", Color.BLACK)
+		if SlotJob.PlanetWater.molten(dark, glow):
+			out = PackedColorArray([dark.lerp(glow, 0.5), glow])
+	_lava[key] = out
+	return out
+
 static func _ratio(a: float, b: float) -> float:
 	return clampf((b + 0.05) / (a + 0.05), 0.5, 2.0)
 
@@ -512,11 +539,15 @@ static func shifted(c: Color, by: Color) -> Color:
 		return c
 	return Color(minf(c.r * by.r, 1.0), minf(c.g * by.g, 1.0), minf(c.b * by.b, 1.0), c.a)
 
-## Biome b's proof panel water / cliff looks at palette value pal, as a planet row gets them ({} = row 0's).
+## Biome b's proof panel water / cliff looks at palette value pal ({} = row 0's). Once a planet row has been baked in
+## that palette: exactly what the row got (planet-shore moves some waters off their shore, which needs the baked
+## layers); before that, the recipe's own pick.
 static func slot_looks(b: int, pal: int = 0) -> Dictionary:
 	var rec = recipe_for(b)
 	if rec == null:
 		return {}
+	if _moved_looks.has(b | pal << 8):
+		return (_moved_looks[b | pal << 8] as Dictionary).duplicate(true)
 	return SlotJob.looks(rec, methods_of(rec), Biomes.key(b), b, pal)
 
 # ---- object species -----------------------------------------------------------------------------------------
