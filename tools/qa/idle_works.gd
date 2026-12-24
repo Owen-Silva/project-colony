@@ -21,6 +21,10 @@ extends SceneTree
 ##   CS   companies so far: founded, open, closed by group, and the closed and open ones by kind
 ## --neutral=N (town): the scripted player's first order after the charter goes out N ticks later and nothing else differs,
 ## so two such games show how far equal games drift apart.
+##   YT   (lane young-towns) every day from day 14 to the charter: the public food, what came in and where it went, the
+##        crew and its places, what the charter still misses; YF one public food building; YE who ate public food
+## --late=N (town): every order of the scripted player after day 1 goes out N ticks later. --crew=auto: he never touches
+## the crew's places or pay, so the game's own rule sets them.
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
 const BT = preload("res://tools/qa/bricks_town.gd")
@@ -33,6 +37,7 @@ const Choices = preload("res://sim/citizens/choices.gd")
 const Automation = preload("res://sim/automation.gd")
 const Levels = preload("res://sim/levels.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Charter = preload("res://sim/charter.gd")
 
 const MIN := 1800
 const DAY := 18000
@@ -84,6 +89,9 @@ class Probe extends RefCounted:
 	var co_kind := {}            # kind -> companies closed
 	var co_lost := 0             # cause-log records that had left the ring before they were read
 
+	var yt := {"food": -1, "in": 0, "last": 0, "made": 0, "pay_day": -1, "paid": 0, "rations": 0, "start": 0, "low": 0, "n": 0}
+	var yt_eat := {}             # family -> its count of public meals at the last day end
+
 	func _add(d: Dictionary, k: String, n: int) -> void:
 		d[k] = int(d.get(k, 0)) + n
 
@@ -97,6 +105,7 @@ class Probe extends RefCounted:
 			print("CHARTER seed=%d day=%.1f hash=%d" % [sd, float(t) / DAY, s.state_hash()])
 		if made0.is_empty():
 			made0 = Array(c.produced).duplicate()
+		_food_flow(c)
 		var m := t / MIN
 		if m != seen:
 			seen = m
@@ -123,7 +132,112 @@ class Probe extends RefCounted:
 				sd, day, "charter" if c.cit.chartered else "before", c.population(), o[4], c.cit.crew_ids().size(),
 				c.cit.crew_places(), o[0], o[1], o[2], o[3]])
 		day0 = now
+		_young(c, day)
 		_companies(c, day)
+
+	func _pub_food(c) -> int:
+		var n := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			n += int(c.cit.held(0, int(r)))
+		return n
+
+	## Every tick: the public food's income, and the drop at the sunrise pay.
+	func _food_flow(c) -> void:
+		var g = c.cit.gov
+		var pf := _pub_food(c)
+		if int(yt.food) < 0:
+			yt.food = pf
+			yt.start = pf
+			yt.pay_day = int(g.pay_day)
+		if int(g.pay_day) != int(yt.pay_day):     # a new day: yesterday's rest and today's first
+			yt.pay_day = int(g.pay_day)
+			yt["in"] = int(yt["in"]) + int(g.food_in[1]) - int(yt.last) + int(g.food_in[0])
+			yt.paid = int(yt.paid) + maxi(0, int(yt.food) - pf)
+		else:
+			yt["in"] = int(yt["in"]) + int(g.food_in[0]) - int(yt.last)
+		yt.last = int(g.food_in[0])
+		yt.food = pf
+		yt.n = int(yt.n) + 1
+		if pf < c.cit.crew_ids().size() * int(g.crew_pay) * 2:
+			yt.low = int(yt.low) + 1
+
+	func _young(c, day: int) -> void:
+		var cit = c.cit
+		var g = cit.gov
+		var hh = cit.hh
+		var host = c.cit_host
+		var made := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			made += int(c.produced[int(r)])
+		var rat: int = int(cit._stats.get("rations", 0))
+		var crew := {}
+		for aid in cit.crew_ids():
+			crew[int(cit.household_of(int(aid)))] = true
+		var eat := {"homeless": [0, 0, 0], "crew": [0, 0, 0], "other": [0, 0, 0]}   # families, people, meals
+		var now := {}
+		for hid in hh.ids():
+			now[int(hid)] = int(hh.rations[hid])
+			var d: int = int(hh.rations[hid]) - int(yt_eat.get(int(hid), 0))
+			if d > 0:
+				var e: Array = eat["homeless" if int(hh.home[hid]) == 0 else ("crew" if crew.has(int(hid)) else "other")]
+				e[0] += 1
+				e[1] += int(hh.size_of(hid))
+				e[2] += d
+		yt_eat = now
+		if day >= 14 and not cit.chartered:
+			var free := 0
+			for aid in cit.crew_ids():
+				var a = c.agent(int(aid))
+				if a != null and host._free_crew(a):
+					free += 1
+			var pf: int = int(yt.food)
+			var size: int = cit.crew_ids().size()
+			var pay: int = int(g.crew_pay)
+			var rations: int = rat - int(yt.rations)
+			var inc: int = int(yt["in"])
+			var tm: int = made - int(yt.made)
+			var levy: int = int(g.levy_bp())
+			var farm: int = maxi(0, (inc * 10000 - levy * tm) / maxi(1, 10000 - levy))   # estimate: public hands' part
+			var gap: int = (int(g.crew_slots) + 1) * pay * 3
+			print("YT seed=%d day=%d food=%d->%d in=%d (public_hands~%d levy~%d of %d made) out: paid=%d rations=%d rest=%d | income=%d bill=%d low_ticks=%d/%d | crew=%d slots=%d places=%d set_by_player=%s pay=%d free=%d keep=%d | food_for_one_more: player=%d auto=%d | law rations=%s levy=%d" % [
+				sd, day, int(yt.start), pf, inc, farm, inc - farm, tm, int(yt.paid), rations,
+				int(yt.start) + inc - int(yt.paid) - rations - pf, int(g.food_income()), size * pay, int(yt.low), int(yt.n),
+				size, int(g.crew_slots), int(cit.crew_places()), str(g.crew_set), pay, free, int(host.staff_keep()), gap,
+				(int(g.crew_slots) + 1) * pay * 4, str(g.laws["rations"]), levy])
+			for b in c.buildings:
+				if int(b.get("own", 0)) != 0 or not HostColony.FOOD_KINDS.has(String(b.kind)):
+					continue
+				if not b.done:
+					print("YF seed=%d day=%d %s#%d NOT_BUILT" % [sd, day, b.kind, int(b.id)])
+					continue
+				var out: int = Automation.output_res(c, b)
+				print("YF seed=%d day=%d %s#%d level=%d workers=%d/%d set=%s out=%s can_work=%s pays=%s why=%s" % [sd, day, b.kind,
+					int(b.id), Levels.lv(b), int(b.workers), Levels.crew_max(b), str(host.held.get(int(b.id), "-")),
+					str(Defs.RES_NAMES[out]) if out >= 0 else "none", str(Automation._can_work(c, b)), str(host._food_pays(b)),
+					str(host.pub_staff_why(int(b.id))).replace(" ", "_")])
+			print("YE seed=%d day=%d families,people,meals homeless=%s crew=%s other=%s" % [sd, day, str(eat.homeless).replace(" ", ""),
+				str(eat.crew).replace(" ", ""), str(eat.other).replace(" ", "")])
+			var hall = Charter.hall(c)
+			var labs: Array = []
+			for b in c.buildings:
+				if b.kind == "research_hut" and int(b.get("own", 0)) == 0:
+					labs.append("%d/%d%s" % [int(b.workers), Levels.crew_max(b) if b.done else 0, "" if b.done else "_not_built"])
+			var goods: Array = []
+			for r in [Defs.Res.LOGS, Defs.Res.PLANKS, Defs.Res.CLOTH, Defs.Res.CUT_STONE]:
+				goods.append("%d+%d/%d" % [int(cit.held(0, r)), int(hall.delivered[r]) if hall != null else 0,
+					int(Defs.bdef(Charter.KIND).cost[r])])
+			print("YC seed=%d day=%d civics=%s research=%s:%d labs=%s hall=%s logs,planks,cloth,cut_stone=%s hands=%d sites=%s" % [sd, day,
+				str(c.tech.unlocked("civics")), c.tech.current if c.tech.current != "" else "none",
+				int(c.tech.progress(c.tech.current)) if c.tech.current != "" else 0, str(labs).replace(" ", ""),
+				"none" if hall == null else ("done" if hall.done else "site"), str(goods).replace(" ", ""), size, str(host._public_site_open())])
+		yt.start = int(yt.food)
+		yt["in"] = 0
+		yt.paid = 0
+		yt.low = 0
+		yt.n = 0
+		yt.made = made
+		yt.rations = rat
+		host.forget_tick()       # the answers kept for one tick: the next step counts them itself
 
 	## The companies that closed since the last day end, each with its books of that evening; then today's books.
 	func _companies(c, day: int) -> void:
@@ -811,11 +925,25 @@ class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
 	var shift := 0               # --neutral: ticks the first order after the charter waits
 	var due := -1
+	var late_by := 0             # --late: ticks every order after day 1 waits
+	var late_due := -1
+	var hands_free := false      # --crew=auto
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
 
+	func _cit_crew() -> void:
+		if not hands_free:
+			super()
+
+	func _crew4() -> void:
+		if not hands_free:
+			super()
+
 	func _think() -> void:
+		if late_by > 0 and int(s.tick) >= DAY:
+			late_due = int(s.tick) + late_by
+			return
 		if shift > 0 and s.colony.cit != null and s.colony.cit.chartered:
 			due = int(s.tick) + shift
 			return
@@ -830,6 +958,9 @@ class ProbedTown extends BT.TownPlayer:
 			if s.pending_count() > n:
 				print("NEUTRAL first order after the charter %d ticks late, at day %.4f" % [shift, float(s.tick) / DAY])
 				shift = 0
+		if late_due >= 0 and int(s.tick) >= late_due:
+			late_due = -1
+			super._think()
 		if probe != null:
 			probe.step()
 
@@ -855,6 +986,8 @@ func _initialize() -> void:
 	if mode == "town":
 		var p := ProbedTown.new(sd, Defs.Difficulty.CHILL)
 		p.shift = clampi(int(_arg("neutral", "0")), 0, 200)
+		p.late_by = clampi(int(_arg("late", "0")), 0, 200)
+		p.hands_free = _arg("crew", "") == "auto"
 		world = p.s
 		if probe != null:
 			probe.s = world
