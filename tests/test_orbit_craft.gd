@@ -5,6 +5,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Tech = preload("res://sim/tech.gd")
 const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -437,6 +438,18 @@ func test_craft_a_place_taken_back_while_it_waits(t) -> void:
 	F._do(u, Commands.space_land(0, 1, -1, -1))
 	u.orbit = Orbit.new()
 	t.check(_still_up(u, 1, u.HOME, 200) == "", "taken back: up there it stays: %s" % [u.fleet.ship(1)])
+
+## An older game would land both of them: it must refuse the save.
+func test_craft_the_save_of_one_on_its_way(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_order_up(u, g[1], g[2])
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.ph) == Ships.Ph.WAY and SaveSystem.save_version_for(u) == SaveSystem.ORBIT_SAVE_VERSION, "on its way up")
+	R._steps(u, int(r.t1) - u.tick + 2)
+	var at: Vector2i = u.good_spots(g[2], 0).back()
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	t.check(int(r.ph) == Ships.Ph.WAY and SaveSystem.save_version_for(u) == SaveSystem.ORBIT_SAVE_VERSION, "on its way down")
 
 func test_craft_a_place_that_is_gone(t) -> void:
 	var g := _game()

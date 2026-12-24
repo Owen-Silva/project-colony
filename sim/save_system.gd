@@ -89,7 +89,7 @@ static func save_version_for(w) -> int:
 static func _orbits(w) -> bool:
 	var sims := [w]
 	if w.has_method("add_body"):
-		if not w.orbit.is_empty() or w.fleet.rows.any(func(r): return int(r.ph) == Ships.Ph.ORBIT):
+		if not w.orbit.is_empty() or w.fleet.rows.any(func(r): return int(r.ph) == Ships.Ph.ORBIT or r.has("stay") or r.has("down")):
 			return true
 		sims = w.bodies.values()
 	return sims.any(func(s): return s.get("drops") != null and not s.drops.is_empty())   # (no Sim has drops before lane O3)
