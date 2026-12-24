@@ -15,6 +15,7 @@ extends SceneTree
 ##   [--planet=lava|barren|...: the first planet of that kind near home] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--give_up=200] [--wall=9000] [--trace=60]
 ##   [--space=0: a town that never goes for space] [--raise=1: he orders level 3 without having the bricks]
+##   [--crewlog=50: from day 50 one C and one P line a day about the works crew, see _crew_day. Reads only]
 ##   HASH = the state at the end: two runs that played the same game give the same number.
 ##   --list=20 = no game: the kinds of planets near home for seeds 1 to 20, to choose a seed for --planet
 ## Cloud: tools/qa/cloud_space_chain.sh.
@@ -137,6 +138,11 @@ class ChainPlayer extends S3.S3Player:
 	var land_tick := -1
 	var away_i := 0
 	var away_at := {}            # AWAY_PLAN index -> true once placed
+	var crewlog := -1            # --crewlog: the first day of the crew's lines, -1 = none
+	var cl_prev := {}            # crew member -> true at the last step
+	var cl_old := {}             # crew member -> true once old
+	var cl_places := 0
+	var cl_n := {}               # what happened to the crew since the last C line
 
 	func _init(sd: int, diff: int, pct: int) -> void:
 		super(sd, diff)
@@ -207,6 +213,8 @@ class ChainPlayer extends S3.S3Player:
 			var pop0: int = s.colony.population()
 			u.step()
 			_foundings()
+			if crewlog >= 0:
+				_crew_watch()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			if t % 64 == 0:
@@ -358,6 +366,86 @@ class ChainPlayer extends S3.S3Player:
 		var no_job: int = c.econ.indicator(DE.Ind.U_BP) if c.econ != null else -1   # people without a job, of 10000
 		say("S seed=%d %s beds=%d broke=%d no_job=%d crew=%d free=%d keep=%d sites[%s]" % [seed_v, clock4(s.tick), c.housing_capacity(), broke, no_job,
 			c.cit.crew_ids().size(), _free4().size(), c.cit_host.staff_keep(), rows.strip_edges()])
+
+	## --crewlog: who came to the crew and who left it in this step, and why. Reads only.
+	func _crew_watch() -> void:
+		var c = s.colony
+		var places := int(c.cit.crew_places())
+		var now := {}
+		for aid in c.cit.crew_ids():
+			now[int(aid)] = true
+			if not cl_prev.has(int(aid)):
+				_cl("came")
+		for aid in cl_prev:
+			if now.has(aid):
+				continue
+			var a = c.agent(int(aid))
+			if a == null:
+				_cl("gone_old" if cl_old.has(aid) else "gone")
+			elif int(a.b) != 0:
+				var b = c.building(int(a.b))
+				_cl("company" if b != null and b.has("eo") else ("family" if b != null and int(b.get("own", 0)) != 0 else "post"))
+			elif places < cl_places:
+				_cl("cut")
+			else:
+				_cl("job%d" % int(a.get("job", 0)))
+		cl_prev = now
+		cl_places = places
+		if int(s.tick) % DAY == 0:
+			cl_old.clear()
+			for aid in now:
+				if int(c.agent(aid).get("ls", 0)) == HostColony.Families.ELDER:
+					cl_old[aid] = true
+			if int(s.tick) >= crewlog * DAY:
+				_crew_day()
+			cl_n.clear()
+
+	func _cl(k: String) -> void:
+		cl_n[k] = int(cl_n.get(k, 0)) + 1
+
+	## C = places, crew, how many came and left since yesterday and why, what every grown-up does (idle: the test the
+	## companies and the crew hire by), food, pay and wages. P = the hands at each public building, h = held under full.
+	func _crew_day() -> void:
+		var c = s.colony
+		var crew: int = c.cit.crew_ids().size()
+		var g := {}
+		for a in c.agents:
+			var k := "other"
+			if not HostColony.Families.can_work(a):
+				k = "child"
+			elif int(a.get("gov", 0)) == 1:
+				k = "crew"
+			elif a.has("fcv"):
+				k = "vessel"
+			elif int(a.b) != 0:
+				var ab = c.building(int(a.b))
+				k = "company" if ab != null and ab.has("eo") else "building"
+			elif int(a.get("hh", 0)) <= 0:
+				k = "no_family"
+			elif a.get("down", false):
+				k = "down"
+			elif HostColony._firm_idle(a):
+				k = "idle"
+				if int(a.get("hg", 0)) == 1:
+					g["idle_gathers"] = int(g.get("idle_gathers", 0)) + 1
+			g[k] = int(g.get(k, 0)) + 1
+		var why := "nobody idle"
+		if int(g.get("idle", 0)) > 0:
+			why = "places full" if crew >= int(c.cit.crew_places()) else "places open and nobody hired them"
+		var wages: Array = []
+		for k in DE.WORK_CLS:
+			wages.append(int(c.econ.labor.wage(k)) if c.econ != null else 0)
+		say("C seed=%d %s places=%d crew=%d old=%d moves%s grown%s idle_why=[%s] food=%d pay=%d set=%s wage%s state=%d jobless=%d" % [
+			seed_v, clock4(s.tick), c.cit.crew_places(), crew, cl_old.size(), str(cl_n), str(g), why, _pub_food(),
+			c.cit.gov.crew_pay, str(c.cit.gov.crew_set), str(wages),
+			int(c.econ.ledger.bal(DE.ACC_GOV)) if c.econ != null else 0,
+			int(c.econ.indicator(DE.Ind.U_BP)) if c.econ != null else -1])
+		var rows := ""
+		for b in c.buildings:
+			var cap := Levels.crew_max(b)
+			if b.done and cap > 0 and HostColony._state_staffs(b):
+				rows += " %s%d=%d/%d%s" % [b.kind, int(b.id), int(b.workers), cap, "h" if c.cit_host.held.has(int(b.id)) else ""]
+		say("P seed=%d %s free=%d keep=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(), rows])
 
 	## One B line per company founded (trade, the owners' share it took, what is left), and when the quarter's foundings
 	## end one W line: every trade that scored above 0 and got none, with the share it would take. Reads only.
@@ -1062,6 +1150,7 @@ func _initialize() -> void:
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.crewlog = int(_arg("crewlog", "-1"))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
