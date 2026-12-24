@@ -2128,8 +2128,25 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		if st == "target reached":
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
 		elif st != "no power" and st != "low power":     # the power line above says it already
-			lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
+			lines.append("Status: " + status_words(c, b, st))
 	return lines
+
+## coal-way: a status and the next step where there is one. For coal it is the town's own (Colony.way_out).
+static func status_words(c, b: Dictionary, st: String) -> String:
+	var good := int(b.get("ore", -1))
+	if st == "no fuel":
+		if c._town_held(Defs.Res.COAL) > 0:
+			return st
+		good = Defs.Res.COAL
+		st += ": no coal in the store"
+	elif st != "deposit used up":
+		return st
+	elif not c.WAYS.has(good):
+		return st + " - " + String(DEPOSIT_NEXT[st])
+	var way: String = "" if c._way_note(good).is_empty() else c.way_out(good)
+	if way == "" and st == "deposit used up":
+		way = "remove it (refund)"
+	return st if way == "" else st + " - " + way
 
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its

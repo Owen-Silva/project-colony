@@ -189,7 +189,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
-						c._event("A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.")
+						c.deposit_ended(r)
 			"research":
 				for id in c.tech.add_points(n):
 					c._event("Research complete: %s." % c.tech.name_of(id))
