@@ -451,15 +451,16 @@ static func _check_pad(u, r: Dictionary) -> void:
 	if s == null:
 		return
 	var p = s.player(int(r.pid))
-	if p == null or p.colony == null:
-		lose(u, int(r.id))
-		return
-	var b = p.colony.building(int(r.pad))
+	var c = p.colony if p != null else null
+	var b = c.building(int(r.pad)) if c != null else null
 	if b != null and b.has("rk"):
 		return
-	if b == null and int(r.get("fuel", 0)) > 0:
+	if b == null and int(r.get("fuel", 0)) > 0:      # also when the whole town is gone
 		r["pad"] = -int(r.id)
 		tell(u, int(r.pid), int(r.from), PAD_LOST)
+		return
+	if c == null:
+		lose(u, int(r.id))
 		return
 	r["pad"] = -int(r.id)
 	r["apart"] = 1                       # nothing is left of it to take apart

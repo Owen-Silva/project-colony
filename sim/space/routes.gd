@@ -285,6 +285,8 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can start there")
 	var s = u.bodies.get(here)
 	var rt: Dictionary = r.route
+	if not l.is_empty() and u.population(pid, here) < 0:
+		return _stuck("no town there")
 	if not l.is_empty() and s == null:
 		if _flights().cap_error(u, pid, here, false) != "":
 			return _stuck("too many planets are busy")
@@ -311,7 +313,7 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
 	if g[0] != "":                       # books make nothing new: only a look at the real town can end this
-		return _stuck(g[0]) + ([true] if s == null else [])
+		return _stuck(g[0] if u.population(pid, here) >= 0 else "no town there") + ([true] if s == null else [])
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
 	if s == null:
