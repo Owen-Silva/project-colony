@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Are the tests of the seven space screen repairs worth anything? Takes each repair out of the game, one at a time, each
-# in a copy of the tree (nothing cut is ever committed), and runs tests/test_space_orders_ui.gd: every cut must turn ITS
-# OWN test RED. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
+# Are the tests of the space screen repairs worth anything? Takes each repair out of the game, one at a time, each
+# in a copy of the tree (nothing cut is ever committed), and runs tests/test_space_orders_ui.gd (or the file named last in
+# the cut): every cut must turn ITS OWN test RED. Cloud only. Judge by the closing "SCREENS RED GATE OK|BAD".
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 git log --oneline -1 2>/dev/null
@@ -10,7 +10,8 @@ ROOT=$PWD
 mkdir -p shots/red
 cat > red_cut.py <<'P'
 import io, sys
-# name: (the test that must be red, file, old text, new text); the old text must be there exactly once
+# name: (the test that must be red, file, old text, new text[, test file]); the old text must be there exactly once
+COL = ("scene_test_landing_colours_are_the_planets_own", "ui/landing_picker.gd")
 CUTS = {
 	"home": ("scene_test_space_home_from_a_pad", "ui/pad_panel.gd", "not always and not bool(f.on)", "not always"),
 	"unload": ("scene_test_space_unload_on_the_pad", "game/space_ui.gd", "main._enqueue_ui_command(Commands.space_unload(main.sim.tick, pad))", "pass"),
@@ -19,26 +20,34 @@ CUTS = {
 	"words": ("test_space_refusals_say_what_to_do", "sim/space/manifest.gd", '"You are not on this planet. Fly there first, or leave your hero off."', '"You are not on this planet."'),
 	"place": ("scene_test_space_change_place", "game/space_ui.gd", "if int(r.phase) == 1:", "if false:"),
 	"rename": ("scene_test_space_rename_ship", "ui/waypoint_dialog.gd", "_named.call(nm)", "pass"),
+	"strip": ("scene_test_space_strip_knows_the_panel", "game/main.gd", "squad_chips.beside.append(hud_colony.panel)", "pass"),
+	"ahead": ("scene_test_space_change_place", "game/space_ui.gd", "Bake.begin_for(world)", "pass"),
+	"own": COL + ("_look = BiomeBake.plan_for(_world)", "_look = BiomeBake.current()", "test_landing_colours"),
+	"deep": COL + ("if deep[y * N + x] != 0:", "if false:", "test_landing_colours"),
+	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]
 if what == "names":
 	print("none " + " ".join(CUTS))
 elif what == "test":
 	print(CUTS[sys.argv[2]][0] if sys.argv[2] in CUTS else "")
+elif what == "file":
+	print((CUTS.get(sys.argv[2], ()) + ("",) * 5)[4] or "test_space_orders_ui")
 elif sys.argv[2] != "none":
-	_own, path, a, b = CUTS[sys.argv[2]]
+	_own, path, a, b = CUTS[sys.argv[2]][:4]
 	s = io.open(path, encoding="utf-8", newline="").read()
 	if s.count(a) != 1:
 		sys.exit("CUT BAD %s in %s: found %d times" % (sys.argv[2], path, s.count(a)))
 	io.open(path, "w", encoding="utf-8", newline="").write(s.replace(a, b))
 P
 one() {
-	local k=$1 d=/tmp/red_$1 log=$ROOT/shots/red/$1.log own sum fails v
+	local k=$1 d=/tmp/red_$1 log=$ROOT/shots/red/$1.log own file sum fails v
 	own=$(python3 "$ROOT/red_cut.py" test "$k")
+	file=$(python3 "$ROOT/red_cut.py" file "$k")
 	rm -rf "$d"
 	mkdir -p "$d/home" && cp -r "$ROOT/." "$d/tree" && cd "$d/tree" || exit 1
 	python3 "$ROOT/red_cut.py" cut "$k" || { echo "== $k: BAD (not cut)"; return; }
-	XDG_DATA_HOME=$d/home COLONY_TEST_ONLY=test_space_orders_ui timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "$log"
+	XDG_DATA_HOME=$d/home COLONY_TEST_ONLY=$file timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "$log"
 	sum=$(grep -aE '^[0-9]+ passed' "$log" | tail -1)
 	fails=$(grep -aE '^FAIL' "$log" | sed -E 's/.*:((scene_)?test_[a-z0-9_]+).*/\1/' | sort -u | tr '\n' ' ')
 	v=GREEN
