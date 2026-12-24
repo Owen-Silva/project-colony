@@ -67,6 +67,8 @@ const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x 
 const V3 = preload("res://tools/qa/play_v1222.gd")    # lane play-1222: building levels, an angry civilization
 var v2
 var v3
+const FrameWatch = preload("res://tools/qa/frame_watch.gd")   # lane play-1224
+var fw
 var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
@@ -160,6 +162,8 @@ func _initialize() -> void:
 	qa.main = main
 	v2 = V2.new(self)
 	v3 = V3.new(self)
+	fw = FrameWatch.new(qa)
+	process_frame.connect(fw.frame)
 	_run.call_deferred()
 
 # --- Flow ----------------------------------------------------------------------------------
@@ -195,6 +199,7 @@ func _run() -> void:
 
 func _end(why: String) -> void:
 	end_reason = why
+	fw.finish()
 	await qa.release_all_keys()
 	await qa.shot("end")
 	var to_continue := why.begins_with("real-time cap")
@@ -734,6 +739,7 @@ func _play() -> void:
 			await qa.esc_clear()
 		if s.tick - last_think >= TB.THINK_TICKS:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
+			fw.busy(2)
 			await _brain(p._think)
 			await _brain_extras()
 			await _charter_assist()
@@ -1572,6 +1578,7 @@ func _ff() -> void:
 	var t0: int = s.tick
 	var n_got := got.size()
 	while s.tick < until_tick:
+		fw.busy(3)
 		for i in 120:
 			s.step()
 			if s.tick >= until_tick or (why != "rest" and not s.shelter_call()):
