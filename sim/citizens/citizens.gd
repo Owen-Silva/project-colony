@@ -75,7 +75,7 @@ var _kind_n: Dictionary = {}           # kind -> buildings indexed (counts only,
 var _kind_own: Dictionary = {}         # lane cit-herd: kind -> household-owned buildings indexed (counts only)
 var _campfires := PackedInt32Array()
 # market day
-var _mk_state := 0                     # 0 idle, 1 preparing (one household a tick), 2 clearing
+var _mk_state := 0                     # 0 idle, 1 preparing (one household a tick), 2 clearing, 3 the town store sells (lane store-fix)
 var _mk_day := 0                       # last day a market day started
 var _mk_i := 0
 var _mk_ids := PackedInt32Array()
@@ -84,6 +84,12 @@ var _mk_want := PackedInt64Array()
 var _mk_value := PackedInt64Array()
 var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
 var _mk_to := PackedInt32Array()       # lane store-fix: [family that ended during it, its heir] pairs; saved and hashed only when there are any
+# Lane store-fix: the store's sale while it runs over more than one tick (_store_sale), [] = it does not; saved and hashed
+# only then: [what each family may still pay with (families * RES), spare, sold, lent, who asks for credit, how many of
+# them were served]. _mk_i is the next family to buy.
+var _mk_sale := []
+var _mk_more := false                  # the sale stopped at its limit for this tick (set by _store_sale, read by _mk_sell)
+var store_sales := DC.STORE_SALES_PER_TICK   # tests set it lower
 # Lane charter-handover (CITIZENS_CONTRACT 4.4): the town signed its charter. The money economy runs it now: every good
 # is public (claims, carry and escrow went to `pub` at the handover), no market day, no family projects, no reviews;
 # the levers the economy replaces (rations, levy, shelter grant, bounties, petitions) are refused. Saved and hashed
@@ -293,6 +299,7 @@ func handover() -> void:
 			for r in RES:
 				pub[r] += _mk_escrow[i * RES + r]
 	_mk_state = 0
+	_mk_sale = []
 	_mk_i = 0
 	_mk_ids = PackedInt32Array()
 	_mk_to = PackedInt32Array()
@@ -667,11 +674,17 @@ func _store_news(news: String, sold: String) -> String:
 func site_lacks(bid: int) -> Array:
 	var out: Array = []
 	var b: Dictionary = host.cit_building(bid)
-	if b.is_empty() or bool(b.get("done", false)):
+	return out if b.is_empty() else _lacks_of(bid, b)
+
+func _lacks_of(bid: int, b: Dictionary) -> Array:
+	var out: Array = []
+	if bool(b.get("done", false)):
 		return out
 	var nr: Array = b.get("need_res", [])
 	var own: int = int(b.get("own", 0))
 	for r in mini(nr.size(), RES):
+		if int(nr[r]) <= 0:
+			continue
 		var miss: int = int(nr[r]) - held(own, r) - int(host.cit_incoming(bid, r))
 		if miss > 0:
 			out.append([r, miss])
@@ -679,10 +692,14 @@ func site_lacks(bid: int) -> Array:
 
 ## Lane store-sells: the market day's last step before the charter. A family with an unfinished site buys what the site
 ## still lacks from the town store, down to the store's floor (_store_spare), and pays with goods it offered this
-## morning that no family took (d = the clearing's deltas). Base values both ways: the store has plenty, so the market's
+## morning that no family took. Base values both ways: the store has plenty, so the market's
 ## scarcity prices do not apply; a family pays what it gets, rounded up by less than one unit of the last good. No food
 ## is sold. Then the store lends: what a workshop's family could not pay goes to it on credit (_store_loan), out of what
 ## the buyers left. Returns the words for the news ("" = neither).
+## Lane store-fix: at most store_sales sites a tick; when more wait, _mk_more is set, the sale lies in _mk_sale and the next
+## tick goes on. By then goods may have moved: a family pays only with what it still holds, the spare is never more than
+## the store has over its floor now, and who asked for credit must still be building and owe nothing.
+## d = what each family offered and no family took.
 func _store_sale(d: PackedInt64Array) -> String:
 	if chartered:                  # the economy runs the store then
 		return ""
@@ -692,24 +709,47 @@ func _store_sale(d: PackedInt64Array) -> String:
 	lent.resize(RES)
 	var asks := PackedInt32Array()
 	var spare := PackedInt64Array()
+	var lend := 0
+	var again: bool = not _mk_sale.is_empty()
+	if again:
+		spare = _mk_sale[1]
+		sold = _mk_sale[2]
+		lent = _mk_sale[3]
+		asks = _mk_sale[4]
+		lend = int(_mk_sale[5])
+		if not spare.is_empty():
+			var now := _store_spare()
+			for r in RES:
+				spare[r] = mini(spare[r], now[r])
 	var units := 0
-	for i in _mk_ids.size():
+	var left: int = store_sales
+	for i in range(_mk_i, _mk_ids.size()):
+		if left <= 0:              # the other buyers: next tick
+			_mk_more = true
+			break
+		_mk_i = i + 1
 		var hid: int = _mk_ids[i]
-		if not hh.is_alive(hid) or hh.plan_site[hid] <= 0 \
-				or (hh.plan_state[hid] != DC.Plan.SUPPLYING and hh.plan_state[hid] != DC.Plan.BUILDING):
+		if not _store_buyer(hid):
 			continue
-		var lacks: Array = site_lacks(hh.plan_site[hid])
-		if lacks.is_empty() or int(host.cit_building(hh.plan_site[hid]).get("own", 0)) != hid:
+		left -= 1
+		var b: Dictionary = host.cit_building(hh.plan_site[hid])
+		if int(b.get("own", 0)) != hid:
+			continue
+		var lacks: Array = _lacks_of(hh.plan_site[hid], b)
+		if lacks.is_empty():
 			continue
 		if spare.is_empty():
 			spare = _store_spare()      # counted once a day, and only when a family lacks something
 		var purse := PackedInt64Array()
 		purse.resize(RES)
 		var worth := 0
-		var nr: Array = host.cit_building(hh.plan_site[hid]).get("need_res", [])
+		var nr: Array = b.get("need_res", [])
 		for r in RES:
-			purse[r] = maxi(0, _mk_escrow[i * RES + r] + mini(0, d[i * RES + r]))
-			if purse[r] > 0 and r < nr.size() and int(nr[r]) > 0:      # never what its own site needs (lane store-fix)
+			purse[r] = d[i * RES + r]
+			if purse[r] <= 0:
+				continue
+			purse[r] = mini(purse[r], held(hid, r))      # it may have used some since
+			if r < nr.size() and int(nr[r]) > 0:      # never what its own site needs (lane store-fix)
 				var keep: int = maxi(0, int(nr[r]) - int(host.cit_incoming(hh.plan_site[hid], r)))
 				purse[r] = clampi(held(hid, r) - keep, 0, purse[r])
 			worth += purse[r] * int(DC.BASE_VP[r])
@@ -726,18 +766,39 @@ func _store_sale(d: PackedInt64Array) -> String:
 		if hh.debt[hid] == 0 and DC.is_business(hh.plan_kind[hid]):
 			asks.append(hid)
 	var loaned := 0
-	for hid in asks:
+	for hid in asks.slice(asks.size() if _mk_more else lend):      # credit only when every buyer was served
+		if left <= 0:              # the other loans: next tick
+			_mk_more = true
+			break
+		left -= 1
+		lend += 1
+		if again and not (_store_buyer(hid) and hh.debt[hid] == 0 and DC.is_business(hh.plan_kind[hid])):
+			continue
 		loaned += _store_loan(hid, spare, lent)
-	if units == 0 and loaned == 0:
-		return ""
 	if loaned > 0:
 		_stats["store_lent"] = int(_stats.get("store_lent", 0)) + loaned
-	_stats["store_sold"] = int(_stats.get("store_sold", 0)) + units
+	if units > 0 or loaned > 0:
+		_stats["store_sold"] = int(_stats.get("store_sold", 0)) + units
+	if _mk_more:
+		_mk_sale = [d, spare, sold, lent, asks, lend]
+		return ""
+	units = 0                      # from here the whole sale, for its words
+	loaned = 0
+	for r in RES:
+		units += sold[r]
+		loaned += lent[r]
+	if units == 0 and loaned == 0:
+		return ""
 	if loaned == 0:
 		return "The town store sold families %s for their building sites." % _goods_words(sold)
 	if units == 0:
 		return "The town store lent families %s for their building sites." % _goods_words(lent)
 	return "The town store sold families %s and lent families %s for their sites." % [_goods_words(sold), _goods_words(lent)]
+
+## Household hid lives and builds: the store looks at its site.
+func _store_buyer(hid: int) -> bool:
+	return hh.is_alive(hid) and hh.plan_site[hid] > 0 \
+			and (hh.plan_state[hid] == DC.Plan.SUPPLYING or hh.plan_state[hid] == DC.Plan.BUILDING)
 
 static func _goods_words(n: PackedInt64Array) -> String:
 	var what := PackedStringArray()
@@ -826,17 +887,23 @@ func _let_debts_off() -> void:
 		_stats["store_let_off"] = v
 		host.cit_news("The town store let the families off what they still owed it: %s." % DC.worth_words(v))
 
+## Every good, the cheapest first (ties: the lower good).
+static var _pay_order := _cheapest_first()
+static func _cheapest_first() -> PackedInt32Array:
+	var out: Array = range(RES)
+	out.sort_custom(func(a: int, b: int) -> bool:
+		return int(DC.BASE_VP[a]) < int(DC.BASE_VP[b]) or (int(DC.BASE_VP[a]) == int(DC.BASE_VP[b]) and a < b))
+	return PackedInt32Array(out)
+
 ## Household hid pays `due` value out of its purse to the store, the cheapest goods first (ties: the lower good), so the
 ## rounding is small. Returns the value paid (at least `due`: the caller never asks for more than the purse holds).
 func _store_paid(hid: int, purse: PackedInt64Array, due: int) -> int:
 	var paid := 0
-	while paid < due:
-		var pay := -1
-		for r in RES:
-			if purse[r] > 0 and (pay < 0 or int(DC.BASE_VP[r]) < int(DC.BASE_VP[pay])):
-				pay = r
-		if pay < 0:
+	for pay in _pay_order:
+		if paid >= due:
 			break
+		if purse[pay] <= 0:
+			continue
 		var vp: int = int(DC.BASE_VP[pay])
 		var n: int = mini(int(purse[pay]), (due - paid + vp - 1) / vp)
 		purse[pay] -= n
@@ -896,6 +963,9 @@ func _market_step(day: int, heavy: bool) -> void:
 		barter.begin(day, _mk_ids, _mk_offer, _mk_want, _mk_value)
 		_mk_state = 2
 		return
+	if _mk_state == 3:
+		_mk_sell(_mk_sale[0])
+		return
 	if barter.step():
 		_mk_finish()
 
@@ -949,24 +1019,39 @@ func _mk_heir(hid: int, heir: int) -> void:
 		_mk_to.append(hid)
 		_mk_to.append(heir)
 
+## The clearing is over: every family gets its goods back, with what it swapped. Then the town store sells.
 func _mk_finish() -> void:
 	var d: PackedInt64Array = barter.delta()
-	var moved := 0
+	var free := PackedInt64Array()             # what each family offered and no family took
+	free.resize(_mk_escrow.size())
 	for i in _mk_ids.size():
 		var hid: int = _mk_owner(_mk_ids[i])
 		for r in RES:
 			var k := i * RES + r
 			var back: int = _mk_escrow[k] + d[k]
-			if d[k] > 0:
-				moved += d[k]
+			free[k] = maxi(0, _mk_escrow[k] + mini(0, d[k]))
 			if back == 0:
 				continue
 			if hid > 0:
 				hh.add_claim(hid, r, back)
 			else:
 				pub[r] += back
-	var sold := _store_sale(d)
 	_mk_escrow.fill(0)
+	_mk_state = 3
+	_mk_i = 0
+	_mk_sell(free)
+
+## The town store's sale, as many ticks as it takes, then the end of the market day.
+func _mk_sell(d: PackedInt64Array) -> void:
+	_mk_more = false
+	var sold := _store_sale(d)
+	if _mk_more:
+		return
+	_mk_sale = []
+	_mk_i = _mk_ids.size()
+	var moved := 0
+	for x in barter.delta():
+		moved += maxi(0, x)
 	_mk_state = 0
 	_mk_to = PackedInt32Array()
 	hh.market_ids = PackedInt32Array()
@@ -2031,7 +2116,7 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"mk_to": Array(_mk_to)} if not _mk_to.is_empty() else {}).merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"mk_to": Array(_mk_to)} if not _mk_to.is_empty() else {}).merged(_sale_save()).merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
 
 ## v0.2.1 jobs: the "jobs" key only while jobs are on (a save without jobs is byte-identical to before).
 func _jobs_save() -> Dictionary:
@@ -2099,6 +2184,11 @@ func from_save(d: Dictionary) -> void:
 	_mk_want = _i64(DC.restride(d.get("mk_want", []), rows), n)
 	_mk_value = _i64(DC.restride(d.get("mk_value", []), rows), n)
 	_mk_escrow = _i64(DC.restride(d.get("mk_escrow", []), rows), n)
+	_mk_sale = []
+	var sl: Array = d.get("mk_sale", [])
+	if sl.size() == 6:
+		_mk_sale = [_i64(DC.restride(sl[0], rows), n), _i64(sl[1], 0 if sl[1].is_empty() else RES), _i64(sl[2], RES), _i64(sl[3], RES),
+			PackedInt32Array(_ints(sl[4], sl[4].size())), int(sl[5])]
 	_dry = {}
 	var dr: Array = d.get("dry", [])
 	for i in range(0, dr.size() - 1, 2):
@@ -2129,6 +2219,13 @@ static func _ints(src: Array, n: int) -> Array:
 		out[i] = int(src[i]) if i < src.size() else 0
 	return out
 
+## Lane store-fix: the store's sale while it runs over several ticks ({} = it does not).
+func _sale_save() -> Dictionary:
+	if _mk_sale.is_empty():
+		return {}
+	return {"mk_sale": [Array(_mk_sale[0]), Array(_mk_sale[1]), Array(_mk_sale[2]), Array(_mk_sale[3]), Array(_mk_sale[4]),
+		int(_mk_sale[5])]}
+
 static func _i64(src: Array, n: int) -> PackedInt64Array:
 	return PackedInt64Array(_ints(src, n))
 
@@ -2154,6 +2251,8 @@ func canonical() -> Array:
 		out.append(["debt", hh.debt_canonical()])
 	if _mk_state != 0 and _mk_ids != hh.ids():  # lane store-fix: whose goods lie in the market, once it is not simply every family
 		out.append(["mk", Array(_mk_ids), Array(_mk_to)])
+	if not _mk_sale.is_empty():                # lane store-fix: only while the store's sale takes more than one tick
+		out.append(["sale", _sale_save()["mk_sale"]])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
 		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
 		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).

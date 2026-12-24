@@ -371,6 +371,123 @@ func test_the_charter_counts_market_goods_as_the_heirs(t) -> void:
 			got = int(row.claims[STONE])
 	t.check(got == 7, "its own 3 and the 4 of the family it took in (%d)" % got)
 
+# === The store's sale over more than one tick (finding 7) =======================================================
+
+## Four families that build: two homes with stone to pay with, two workshops that can only borrow. The market is open.
+func _four(t, sales: int) -> Array:
+	var w: Array = ss._town(2000)
+	var host = w[0]
+	var cit = w[1]
+	cit.store_sales = sales
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	t.check(ids.size() >= 4, "four families (%d)" % ids.size())
+	for i in 4:
+		ss._site(host, cit, ids[i], ["shelter", "shelter", "forager", "forager"][i])
+		ss._put(host, cit, ids[i], STONE, 60 if i < 2 else 0)
+	_open_market(t, host, cit)
+	return [host, cit, ids]
+
+func _through_a_save(host, cit):
+	var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
+	var out = Citizens.new()
+	out.setup(host, 3, 1, d)
+	out.store_sales = cit.store_sales
+	host.cit = out                      # rebind only: attach() would pay the stock in a second time
+	return out
+
+func test_the_stores_sale_is_spread_over_ticks(t) -> void:
+	var ends := []
+	for way in [[100000, false], [1, false], [1, true]]:
+		var tag := "%d a tick, saved %s" % way
+		var w := _four(t, way[0])
+		var host = w[0]
+		var cit = w[1]
+		var ids: PackedInt32Array = w[2]
+		var most := 0
+		var ticks := 0
+		var guard := 0
+		while cit._mk_state != 0 and guard < 5000:
+			guard += 1
+			var had := []
+			for h in ids:
+				had.append(int(cit.held(h, LOGS)))
+			cit._market_step(DC.MARKET_FROM_DAY, false)
+			var served := 0
+			for i in ids.size():
+				served += int(int(cit.held(ids[i], LOGS)) > int(had[i]))
+			most = maxi(most, served)
+			ticks += int(served > 0)
+			t.check(cit.check_ledger() == "", "%s: the ledger holds in every tick: %s" % [tag, cit.check_ledger()])
+			if way[1]:
+				cit = _through_a_save(host, cit)
+		t.check(cit._mk_state == 0, "%s: the market ends" % tag)
+		if way[0] == 1:
+			t.check(most == 1 and ticks == 4, "%s: one family a tick, four ticks (%d, %d)" % [tag, most, ticks])
+		else:
+			t.check(most == 4 and ticks == 1, "%s: all in the tick that ends the market (%d, %d)" % [tag, most, ticks])
+		var st: Dictionary = cit.stats()
+		t.check(int(st.get("store_sold", 0)) > 0 and int(st.get("store_lent", 0)) > 0, "%s: it sold and lent (%s)" % [tag, st])
+		t.check(String(host.news[-1]).contains("sold families") and String(host.news[-1]).contains("lent families"), "%s: the news tells both: %s" % [tag, host.news[-1]])
+		ends.append([JSON.stringify(cit.canonical()).sha256_text(), st, String(host.news[-1]), host.news.size()])
+	t.check(ends[1] == ends[0], "one a tick ends like all at once: %s | %s" % [ends[1], ends[0]])
+	t.check(ends[2] == ends[0], "and through a save in every tick: %s" % [ends[2]])
+
+func test_the_running_sale_is_in_the_hash_and_the_save(t) -> void:
+	for sales in [1, DC.STORE_SALES_PER_TICK]:
+		var cit = _four(t, sales)[1]
+		var seen := 0
+		var guard := 0
+		while cit._mk_state != 0 and guard < 5000:
+			guard += 1
+			cit._market_step(DC.MARKET_FROM_DAY, false)
+			var hashed := JSON.stringify(cit.canonical())
+			t.check(hashed.contains("\"sale\"") == (cit._mk_state == 3), "state %d: in the hash only while it runs" % cit._mk_state)
+			t.check(cit.to_save().has("mk_sale") == (cit._mk_state == 3), "state %d: in the save only while it runs" % cit._mk_state)
+			if cit._mk_state != 3:
+				continue
+			seen += 1
+			cit._mk_sale[1][LOGS] += 1
+			t.check(JSON.stringify(cit.canonical()) != hashed, "what the store may still sell changes the hash")
+			cit._mk_sale[1][LOGS] -= 1
+		t.check((seen > 0) == (sales == 1), "%d a tick: ticks between which the sale waits: %d" % [sales, seen])
+
+## The first family is served, the others wait for the next tick.
+func _first_served(t, sales_done: int) -> Array:
+	var w := _four(t, 1)
+	var guard := 0
+	while guard < 5000 and (w[1]._mk_state == 2 or int(w[1].held(w[2][sales_done], LOGS)) == 0):
+		w[1]._market_step(DC.MARKET_FROM_DAY, false)
+		guard += 1
+	t.check(w[1]._mk_state == 3, "the sale goes on next tick (%d)" % w[1]._mk_state)
+	return w
+
+func test_a_family_pays_only_with_what_it_still_has(t) -> void:
+	var w := _first_served(t, 0)
+	var cit = w[1]
+	var h: int = w[2][1]
+	t.check(int(cit.held(h, STONE)) == 60, "it has its 60 stone back (%d)" % cit.held(h, STONE))
+	ss._put(w[0], cit, h, STONE, 0)
+	_end_market(cit)
+	t.check(int(cit.held(h, LOGS)) == 0, "the stone is used up: it gets no logs (%d)" % cit.held(h, LOGS))
+	t.check(cit.check_ledger() == "", "the ledger holds: %s" % cit.check_ledger())
+
+func test_the_store_keeps_its_floor_between_ticks(t) -> void:
+	var w := _first_served(t, 0)
+	var cit = w[1]
+	ss._put(w[0], cit, 0, LOGS, DC.store_base(LOGS))
+	_end_market(cit)
+	t.check(int(cit.pub[LOGS]) == DC.store_base(LOGS), "the store is down to its floor and sells nothing (%d of %d)" % [cit.pub[LOGS], DC.store_base(LOGS)])
+
+## The fourth family asked for credit; before its turn it takes in a family that owes the store.
+func test_no_second_debt_between_ticks(t) -> void:
+	var w := _first_served(t, 2)
+	var cit = w[1]
+	var ids: PackedInt32Array = w[2]
+	t.check(int(cit.hh.debt[ids[2]]) > 0 and int(cit.hh.debt[ids[3]]) == 0, "the third has its loan, the fourth waits (%d, %d)" % [cit.hh.debt[ids[2]], cit.hh.debt[ids[3]]])
+	cit.hh.debt[ids[3]] = 500
+	_end_market(cit)
+	t.check(int(cit.hh.debt[ids[3]]) == 500 and int(cit.held(ids[3], LOGS)) == 0, "it owes already: no loan (%d, %d logs)" % [cit.hh.debt[ids[3]], cit.held(ids[3], LOGS)])
+
 # === Words ======================================================================================================
 
 func test_a_rounded_worth_says_about(t) -> void:

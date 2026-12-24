@@ -388,6 +388,9 @@ const MARKET_PASSES := 2
 ## town hall (100 planks, 20 cloth, 80 cut stone), can still be placed at once after any sale.
 const STORE_BASE := {Defs.Res.LOGS: 90, Defs.Res.PLANKS: 100, Defs.Res.CUT_STONE: 80, Defs.Res.CLOTH: 20}
 const STORE_BASE_REST := 30
+## Lane store-fix: family sites the store's sale looks at in one tick, and loans (one site can be both). A town with
+## fewer is served in the tick that ends the market; 150 building families take about 19 ticks more.
+const STORE_SALES_PER_TICK := 16
 
 static func store_base(r: int) -> int:
 	return int(STORE_BASE.get(r, STORE_BASE_REST))

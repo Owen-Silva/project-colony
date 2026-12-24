@@ -26,6 +26,13 @@ OLD = [
     ("9c", "through a save", C, "_mk_to = PackedInt32Array(_ints(mt, mt.size()))", "_mk_to = PackedInt32Array()", T, "test_goods_in_the_market_go_to_the_new_family"),
     ("9d", "the heir is in the hash", C, "Array(_mk_ids), Array(_mk_to)])", "Array(_mk_ids)])", T, "test_the_heir_of_market_goods_is_in_the_hash"),
     ("9e", "the charter pays the heir", K, "cz._mk_owner(int(cz._mk_ids[i]))", "int(cz._mk_ids[i])", T, "test_the_charter_counts_market_goods_as_the_heirs"),
+    ("7a", "buyers are shared out over ticks", C, "\t\tif left <= 0:              # the other buyers: next tick\n", "\t\tif false:\n", T, "test_the_stores_sale_is_spread_over_ticks"),
+    ("7b", "loans too", C, "\t\tif left <= 0:              # the other loans: next tick\n", "\t\tif false:\n", T, "test_the_stores_sale_is_spread_over_ticks"),
+    ("7c", "who asked for credit is in the save", C, "PackedInt32Array(_ints(sl[4], sl[4].size()))", "PackedInt32Array()", T, "test_the_stores_sale_is_spread_over_ticks"),
+    ("7d", "the running sale is in the hash", C, "\t\tout.append([\"sale\", _sale_save()[\"mk_sale\"]])\n", "\t\tpass\n", T, "test_the_running_sale_is_in_the_hash_and_the_save"),
+    ("7e", "a family pays with what it still has", C, "\t\t\tpurse[r] = mini(purse[r], held(hid, r))      # it may have used some since\n", "", T, "test_a_family_pays_only_with_what_it_still_has"),
+    ("7f", "the spare is looked at again", C, "\t\t\t\tspare[r] = mini(spare[r], now[r])\n", "\t\t\t\tpass\n", T, "test_the_store_keeps_its_floor_between_ticks"),
+    ("7g", "who asked is looked at again", C, "if again and not (_store_buyer(hid) and hh.debt[hid] == 0 and DC.is_business(hh.plan_kind[hid])):", "if false:", T, "test_no_second_debt_between_ticks"),
     ("8", "a rounded worth says about", D, "\"\" if v % one == 0 else \"about \"", "\"\"", T, "test_a_rounded_worth_says_about"),
 ]
 

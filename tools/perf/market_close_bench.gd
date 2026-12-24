@@ -1,11 +1,11 @@
 extends SceneTree
 ## Lane store-fix, finding 7: what the tick that ends the families' market costs before the charter (_market_step's last
-## call: the last settle slice, _mk_finish, the town store's sale and credit). About 1,000 people in 150 families, each
+## call: the last settle slice, _mk_finish, the town store's sale and credit), or the longest of the ticks when it takes more. About 1,000 people in 150 families, each
 ## with a workshop site of its own. Runs unchanged on older trees (tools/perf/cloud_market_close.sh times two of them).
 ##   all   every family's site lacks goods, every family has something to pay with, the rest goes on credit (the worst day)
 ##   few   one family in ten has a site that lacks goods
 ##   none  no family builds
-## "MCB <case> close_ms avg= p50= max= | other steps max= | spare_ms= | sold= lent= n="   (times in ms)
+## "MCB <case> close_ms avg= p50= max= | ticks= | other steps max= | spare_ms= | sold= lent= n="   (times in ms)
 ## Usage: <godot> --headless --path . -s tools/perf/market_close_bench.gd [-- --reps=60]
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -92,6 +92,7 @@ func _morning(kase: String) -> void:
 
 func _case(kase: String) -> void:
 	var close: Array = []
+	var most := 0
 	var other := 0.0
 	var sold0: int = int(cit._stats.get("store_sold", 0))
 	var lent0: int = int(cit._stats.get("store_lent", 0))
@@ -103,16 +104,21 @@ func _case(kase: String) -> void:
 			return
 		var ms := 0.0
 		var guard := 0
+		var ticks := 0
 		while cit._mk_state != 0 and guard < 5000:
 			c.cit_host._need_tick = -1             # the need is counted fresh in the tick that asks, as in a game
 			var t0 := Time.get_ticks_usec()
 			cit._market_step(DC.MARKET_FROM_DAY, false)
-			ms = (Time.get_ticks_usec() - t0) / 1000.0
-			if cit._mk_state != 0 and _i >= 3:
-				other = maxf(other, ms)
+			var one: float = (Time.get_ticks_usec() - t0) / 1000.0
+			if cit._mk_state == 0 or cit._mk_state == 3:      # the market is cleared: the store's sale
+				ms = maxf(ms, one)
+				ticks += 1
+			elif _i >= 3:
+				other = maxf(other, one)
 			guard += 1
 		if _i >= 3:                                # three to warm up
 			close.append(ms)
+			most = maxi(most, ticks)
 	var spare := 0.0
 	for _i in reps:
 		c.cit_host._need_tick = -1
@@ -123,7 +129,7 @@ func _case(kase: String) -> void:
 	for x in close:
 		sum += x
 	close.sort()
-	print("MCB %s close_ms avg=%.3f p50=%.3f max=%.3f | other steps max=%.3f | spare_ms=%.3f | sold=%d lent=%d n=%d" % [kase,
-		sum / close.size(), close[close.size() / 2], close[-1], other, spare / reps,
+	print("MCB %s close_ms avg=%.3f p50=%.3f max=%.3f | ticks=%d | other steps max=%.3f | spare_ms=%.3f | sold=%d lent=%d n=%d" % [kase,
+		sum / close.size(), close[close.size() / 2], close[-1], most, other, spare / reps,
 		(int(cit._stats.get("store_sold", 0)) - sold0) / (reps + 3),
 		(int(cit._stats.get("store_lent", 0)) - lent0) / (reps + 3), close.size()])
