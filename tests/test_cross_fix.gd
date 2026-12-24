@@ -171,3 +171,19 @@ func test_cross_an_old_answer_does_not_end_the_new_load(t) -> void:
 	t.check(p.loads == [420], "it is used up all the same: %s" % [p.loads])
 	t.check(Session._load_answered(p, {"t": "loaded", "u": 420}, 430), "the answer to 420 does")
 	t.check(p.loads == [], "nothing left open: %s" % [p.loads])
+
+# --- words on screens ---
+
+func test_cross_a_company_farm_shows_no_worker_pace(t) -> void:
+	var w := FL._open(18)
+	var c = w[1]
+	var b = FL._put(c, "farm", w[2].x + 20, w[2].y)
+	t.check(b != null, "a farm")
+	if b == null:
+		return
+	FL._raise(c, b, 4)
+	var said := func(): return "\n".join(ColonyHud.building_lines(w[0], b))
+	t.check(said.call().contains("Each worker: "), "the town's indoor farm says the pace: %s" % said.call())
+	for eo in [5, 0]:
+		b["eo"] = eo
+		t.check(not said.call().contains("Each worker: "), "one of account %d does not: %s" % [eo, said.call()])
