@@ -1004,6 +1004,14 @@ func _mk_prepare(i: int) -> void:
 			hh.add_claim(hid, r, -offer)
 			_mk_escrow[k] = offer
 
+## Lane estate-fix: how much of good r lies in the running market (in the town's stock, in nobody's claim).
+func in_market(r: int) -> int:
+	var n := 0
+	if _mk_state != 0:
+		for i in _mk_ids.size():
+			n += _mk_escrow[i * RES + r]
+	return n
+
 ## Lane store-fix: who gets the market goods of family hid: itself, or its heir when it ended since the morning (0 = the
 ## public).
 func _mk_owner(hid: int) -> int:

@@ -934,11 +934,14 @@ func withdraw(r: int, n: int) -> int:
 ## `r` from `stock` (never below 0) and returns what it took. Thieves ignore promises: reserved goods can go too, and
 ## `stock_reserved` is left as it is, exactly like a hauler's pickup whose stock vanished (it takes mini(n, stock[r])
 ## and releases its whole reservation), so every reservation still unwinds to 0. Citizens: the public share goes
-## first, then households (Citizens.lose).
+## first, then households (Citizens.lose). What families offered in a running market is nobody's to take: it is in no
+## claim, and the market gives it back whole.
 func stock_take(r: int, want: int) -> int:
 	if r < 0 or r >= stock.size():
 		return 0
 	var got := mini(want, int(stock[r]))
+	if cit != null:
+		got = mini(got, int(stock[r]) - int(cit.in_market(r)))      # lane estate-fix: goods on offer are out of reach
 	if got <= 0:
 		return 0
 	stock[r] -= got
