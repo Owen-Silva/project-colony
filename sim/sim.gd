@@ -198,6 +198,7 @@ var army                                  # stage 5: sim/army/army.gd (unit rows
 var raids                                 # army wave 1: sim/army/raids.gd; no camps or raids = unsaved, unhashed
 var relations                             # army wave 1: sim/army/relations.gd; unhashed until relations.hashed()
 var defences                              # army wave 1: sim/army/defences.gd; none placed = unsaved, unhashed, never ticked
+var _rel_came := 0           # orbit-3: relations.came_key the tables were built for (derived, with _rel_key)
 var _rel_key := -1                        # relations.gd H3: matrix_key the army's tables were built for (derived; -1 = never synced)
 var _walls_on := false                    # army wave 1: some colony has a wall piece (derived: the army sees walls)
 var _def_gate: Array = [1]                # army-perf-n1: defences.gate (shared Array; [0] == 0 = no piece ever: step skips is_empty())
@@ -529,6 +530,11 @@ func _wire_others() -> void:
 		if p.colony != null:
 			p.colony.sync_chg()
 
+## orbit-3: whose shield clocks run here: he has a town, or soldiers of his came down from orbit.
+func _keeps_clock(pid: int) -> bool:
+	var p = player(pid)
+	return p != null and (p.colony != null or relations.came_any(pid))
+
 ## Online: the hero stands at home (_safe_spot rules) and sees again. Offline: the hero leaves the world (not
 ## moved, no health tick, no damage, not a vision source; intents cleared, pack kept).
 func set_present(pid: int, on: bool) -> void:
@@ -811,6 +817,7 @@ func _reset_survival() -> void:
 		if p.colony != null:
 			p.colony.defences = defences
 			p.colony.supply = army.supply   # wire-c H1b
+	_rel_came = 0
 	_rel_key = -1   # (the fresh army has the default tables; the first sync also sets every walls.shield_mask)
 	_walls_on = false
 	events.clear()
@@ -1520,8 +1527,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
 			set_present(pid_on, ty == "player_online" and bool(cmd.get("hero", true)))   # SPACE: "hero" false = his hero is elsewhere
-			if relations != null and player(pid_on) != null and players[pid_on].colony != null:   # (SPACE: no colony, no shield clocks)
+			if relations != null and _keeps_clock(pid_on):   # (SPACE: no colony and no soldiers from orbit, no shield clocks)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
+			if relations != null and player(pid_on) != null and players[pid_on].colony != null:
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 		"player_names":
 			var pl = player(int(cmd.get("pid", -1)))
@@ -1619,7 +1627,7 @@ func _step_multi() -> void:
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()):
+	if relations != null and (relations.active() or _rel_key > 0 or _rel_came != 0 or _dip_moved()):
 		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
@@ -3930,8 +3938,10 @@ static func _walls_used(w) -> bool:
 func _rel_sync() -> void:
 	var k: int = relations.matrix_key(tick)
 	var dk: int = _wars_on()   # civs-c1: wars with civs lie over the same tables
-	if k == _rel_key and dk == _dip_key:
+	var ck: int = relations.came_key(tick)   # orbit-3: soldiers from orbit, whose player may have no town here
+	if k == _rel_key and dk == _dip_key and ck == _rel_came:
 		return
+	_rel_came = ck
 	_rel_key = k
 	_dip_key = dk
 	if k == 0 and dk == 0:
