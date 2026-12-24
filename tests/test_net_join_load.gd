@@ -70,6 +70,10 @@ func _paced(r, done: Callable, seen: Dictionary, ms := 20000) -> bool:
 		OS.delay_usec(500)
 	return done.call()
 
+## step_ms 0 = one part a frame, whatever the machine's speed (a world this small fits into one frame's 12 ms): the
+## frame that copies it, then at least four parts (Sim.load_step) = FRAMES or more.
+const FRAMES := 5
+
 ## The rig switches the pace off, and without it a join is one long frame. Here host and clients run by the clock, so
 ## the ones already in load their world again over frames, through real sessions: a first join, a second, a healing.
 func test_net_join_load_paced_host_spreads_it(t) -> void:
@@ -77,26 +81,29 @@ func test_net_join_load_paced_host_spreads_it(t) -> void:
 	if r.h == null:
 		return
 	r.h.ls.pace = true
+	r.h.ls.step_ms = 0
 	var seen := {}
 	var a = r.client("jl-e", "Ann")
 	a.ls.pace = true
+	a.ls.step_ms = 0
 	t.check(_paced(r, func(): return r.inside(a), seen), "Ann is in: '%s'" % r.ended(a))
-	t.check(int(seen.get(r.h, 0)) > 2, "the host loaded over frames: %d" % int(seen.get(r.h, 0)))
+	t.check(int(seen.get(r.h, 0)) >= FRAMES, "the host loaded over frames: %d" % int(seen.get(r.h, 0)))
 	var goal: int = r.h.ls.turn + 15
 	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on")
 	seen.clear()
 	var b = r.client("jl-f", "Bob")
 	b.ls.pace = true
+	b.ls.step_ms = 0
 	t.check(_paced(r, func(): return r.inside(b), seen), "Bob is in: '%s'" % r.ended(b))
 	goal = r.h.ls.turn + 15
 	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on with both")
-	t.check(int(seen.get(r.h, 0)) > 2 and int(seen.get(a, 0)) > 2, "host and Ann loaded over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
+	t.check(int(seen.get(r.h, 0)) >= FRAMES and int(seen.get(a, 0)) >= FRAMES, "host and Ann loaded over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
 	seen.clear()
 	t.check(r.h.ls.host_resync(b.ls.me), "the host heals Bob")
 	t.check(_paced(r, func(): return b.ls.resyncs == 1, seen), "healed: '%s'" % r.ended(b))
 	goal = r.h.ls.turn + 15
 	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on after it")
-	t.check(int(seen.get(r.h, 0)) > 2 and int(seen.get(a, 0)) > 2, "again over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
+	t.check(int(seen.get(r.h, 0)) >= FRAMES and int(seen.get(a, 0)) >= FRAMES, "again over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
 	for c in [a, b]:
 		c.ls.pace = false          # (_same gives no time to pass)
 	_same(t, r, a, "Ann")
