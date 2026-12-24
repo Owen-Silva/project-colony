@@ -1328,6 +1328,116 @@ func test_routes_passes_by_a_chosen_pad(t) -> void:
 	rows[0].route.on = 0
 	t.check(Routes._place(u, rows[1], s) == Manifest.middle(c.building(far[0])), "stopped: the pad is free")
 
+## No ground free near the town: the ship looks again after 2 seconds, then 10, then a minute, the same on a machine that
+## joins meanwhile. A pad that gets free takes it at once.
+func test_routes_waits_for_ground(t) -> void:
+	for by_hand in [false, true]:
+		var g := _over_no_ground(1, by_hand)
+		var u = g[0]
+		var s = u.bodies[g[1]]
+		var r: Dictionary = u.fleet.rows[0]
+		t.check(not JSON.stringify(u.canonical()).contains("gnd"), "nothing of it before it waits")
+		_look(u, r.id)
+		var looks: Array = []
+		for i in 45:
+			var was: Array = r.get("gnd", [0, 0])
+			_jump(u, 60)
+			if r.get("gnd", [0, 0]) != was:
+				looks.append(int(r.gnd[1]) - u.tick)
+		t.check(int(r.ph) == Ships.Ph.WAY and looks == [300, 1800], "by hand %s: it looks less and less: %s, %s" % [by_hand, looks, r])
+		var got := RestTest._reload(u)
+		t.check(got[0] == "" and F._hash(got[1]) == F._hash(u) and got[1].fleet.rows[0].get("gnd", []) == r.gnd, "the same after a save: %s" % [got[0]])
+		TripsTest._build(s, 0, Pad.KIND)
+		for p: int in Pad.of(s, 0):
+			s.player(0).colony.building(p).erase("rk")
+		t.check(Pad.of(s, 0).size() == 1 and u.tick + 120 < int(r.gnd[1]), "a pad, and a long wait left: %s" % [r])
+		_jump(u, 60)
+		t.check(int(r.ph) != Ships.Ph.WAY and not r.has("gnd"), "by hand %s: it lands on the pad at once: %s" % [by_hand, r])
+
+## Ground gets free: found at the next look, and nothing is left of the wait. An order starts the waiting anew.
+func test_routes_finds_ground_again(t) -> void:
+	var g := _over_no_ground(1, false)
+	var u = g[0]
+	var r: Dictionary = u.fleet.rows[0]
+	_look(u, r.id)
+	_look(u, r.id)
+	t.check(r.has("gnd") and int(r.gnd[0]) == 2, "it waits: %s" % [r])
+	var plan := _rt(int(r.route.a), [[R.LOGS, 40, 0]])
+	F._do(u, Commands.space_route(0, r.id, 0, plan))
+	t.check(not r.has("gnd"), "an order: it looks at once")
+	_look(u, r.id)
+	t.check(int(r.get("gnd", [0, 0])[0]) == 1, "and waits anew: %s" % [r])
+	for k: int in g[2]:
+		u.bodies[g[1]].world.blocked.erase(k)
+	_jump(u, 60)
+	t.check(int(r.ph) != Ships.Ph.WAY and not r.has("gnd"), "down, and nothing left of the wait: %s" % [r])
+	var d: Dictionary = u.fleet.to_dict()
+	for bad in [7, "x", [1], [0, 5], ["a", 5], [1, 2, 3]]:
+		d.rows[0]["gnd"] = bad
+		var f = Ships.new()
+		f.from_dict(d)
+		t.check(not f.rows[0].has("gnd"), "no such wait in a save: %s" % [bad])
+
+## `n` ships over his town on another planet, no pad there and no free ground. -> [universe, planet, the tiles blocked]
+## cut = the ground is free, but no way leads from it to the town: the longest search there is.
+static func _over_no_ground(n: int, by_hand: bool, cut := false) -> Array:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	var s = u.bodies[to]
+	var home: Vector2i = s.player(0).colony.home
+	var keys: Array = []
+	var far: int = Manifest.NEAR + 4
+	for y in range(-far, far + 1):
+		for x in range(-far, far + 1):
+			var out := maxi(absi(x), absi(y))
+			var k: int = Defs.tkey(home.x + x, home.y + y)
+			if (out == 10 or (out < 10 and posmod(x, 3) == 0 and posmod(y, 3) == 0) if cut else posmod(x + far, 3) == 0 and posmod(y + far, 3) == 0) \
+					and not s.world.blocked.has(k):
+				s.world.blocked[k] = true
+				keys.append(k)
+	for i in n:
+		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
+		r.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + 1 + (i if by_hand else 0), "pad": 0, "load": {"goods": [[R.LOGS, 5]]}}, true)
+		if not by_hand:
+			r["route"] = _rt(g[1], [[R.LOGS, 40, 0]]).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
+	return [u, to, keys]
+
+## What 40 ships over a town without room cost: with a search every 60 ticks, as it was, and with the growing wait.
+func test_routes_crowd_cost(t) -> void:
+	for cut in [false, true]:
+		var g := _over_no_ground(40, false, cut)
+		var u = g[0]
+		var s = u.bodies[g[1]]
+		t.check(Manifest.near_town(s, 0, Routes.BARE).x < 0, "no ground (cut off %s)" % cut)
+		var from := Time.get_ticks_usec()
+		for i in 5:
+			Manifest.near_town(s, 0, Routes.BARE)
+		var one := (Time.get_ticks_usec() - from) / 5000.0
+		var got: Array = []
+		for old in [true, false]:
+			for r: Dictionary in u.fleet.rows:
+				r.erase("gnd")
+			var sum := 0
+			var most := 0
+			var n := 600 if old else 3600
+			for i in n:
+				if old:
+					for r: Dictionary in u.fleet.rows:
+						r.erase("gnd")
+				for id: int in u.bodies:
+					u.bodies[id].tick += 1
+				var a := Time.get_ticks_usec()
+				Flights.fly(u)
+				a = Time.get_ticks_usec() - a
+				sum += a
+				most = maxi(most, a)
+			got.append_array([sum / float(n), most / 1000.0])
+		print("SPACEROUTES crowd: 40 ships, %s: one search %.2f ms; every 60 ticks %.1f us a tick, worst %.2f ms; with the wait %.1f us a tick, worst %.2f ms"
+			% ["cut off" if cut else "no ground", one, got[0], got[1], got[2], got[3]])
+		t.check(u.fleet.rows.all(func(r): return int(r.ph) == Ships.Ph.WAY), "all of them wait")
+		t.check(got[2] < got[0], "the wait saves time: %s" % [got])
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:

@@ -497,7 +497,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		if p != null and p.colony != null:
 			at = Manifest.pad_at(s, pid)
 			if at.x < 0:
-				at = Manifest.near_town(s, pid, out if not out.is_empty() else Routes.BARE)
+				at = Routes.ground(u, r, s, out if not out.is_empty() else Routes.BARE)
 		if at.x < 0:
 			_ask(u, r, late)
 			return
