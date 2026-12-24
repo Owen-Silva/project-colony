@@ -840,6 +840,9 @@ func _budget_tick(c) -> void:
 		pick_spent = 0
 		scan_spent = 0
 
+func forget_tick() -> void:
+	_probe_tick = -1
+
 static func _here(a: Dictionary) -> int:
 	return Defs.tkey(int(a.x) / Defs.SUB, int(a.y) / Defs.SUB)
 
