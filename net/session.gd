@@ -546,13 +546,18 @@ func _poll_host() -> void:
 		if not _peers.has(id):
 			continue
 		st = ws.get_ready_state()
-		if st == WebSocketPeer.STATE_CLOSED or peer_late(p, now):
+		# net-left: CLOSING for a player still in the world = its game said goodbye and our answer has no room to go out:
+		# it left, nobody waits for it. A peer let go before ("closing") was logged then: its end is not news.
+		var gone: bool = st == WebSocketPeer.STATE_CLOSED or (st == WebSocketPeer.STATE_CLOSING and p.state != "closing")
+		if (gone or peer_late(p, now)) and p.state == "closing":
+			_drop(id, "left")
+		elif gone or peer_late(p, now):
 			_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
-				String(p.name), int(p.pid), String(p.state), "closed" if st == WebSocketPeer.STATE_CLOSED else "silence timer",
+				String(p.name), int(p.pid), String(p.state), "closed" if gone else "silence timer",
 				now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
 				("since %d ms" % (now - int(p.get("load_ms", 0)))) if int(p.get("load_ms", 0)) > 0 else "no",
 				gap, ws.get_close_code(), ws.get_close_reason()])
-			if st == WebSocketPeer.STATE_CLOSED or String(p.state) == "closing":
+			if gone:
 				_drop(id, "left")
 			else:
 				_time_out(id, now - int(p.seen))
@@ -1635,7 +1640,9 @@ func _flush_all() -> void:
 			_cut_off(id)
 
 ## Hands the socket what it has room for. false = net-fix B7: it does not take the next message even when empty, so that
-## player would miss a turn for good (and everyone would wait for them): the caller lets them go.
+## player would miss a turn for good (and everyone would wait for them): the caller lets them go. net-left: only while the
+## socket is open. Their game closed or their line broke: the send fails first and the socket is closed after it. That is
+## true here (nothing is owed any more), and the next poll finds it closed and takes them out as "left".
 func _flush(id: int) -> bool:
 	var p: Dictionary = _peers[id]
 	var ws: WebSocketPeer = p.ws
@@ -1657,7 +1664,7 @@ func _flush(id: int) -> bool:
 			break
 		var err: int = ws.send_text(pkt) if pkt is String else ws.send(pkt, WebSocketPeer.WRITE_MODE_BINARY)
 		if err != OK:
-			ok = full > 0               # no room just now: it stays first in line
+			ok = full > 0 or ws.get_ready_state() != WebSocketPeer.STATE_OPEN   # no room just now: it stays first in line
 			break
 		sent += 1
 	if sent > 0:

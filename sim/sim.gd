@@ -229,6 +229,8 @@ func _init() -> void:
 ## Colonies point at each other through `others` (a RefCounted cycle with two or more players): break it when the
 ## Sim goes, so a dropped multiplayer Sim frees its colonies. The army and its defences point at each other too
 ## (army.defences / defences.army): break that as well, or every Sim leaks its army, defences and world at exit.
+## net-left: with two or more players and a wall piece anywhere, defences.walls is a WallsView over all the players, and
+## each of their colonies points back at the defences.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		for p in players:
@@ -236,6 +238,7 @@ func _notification(what: int) -> void:
 				p.colony.others = []
 		if defences != null:
 			defences.set_army(null)
+			defences.set_walls(null)
 
 # --- Players (MP-CORE, net/MP_CONTRACT.md 2) ---------------------------------------------
 
