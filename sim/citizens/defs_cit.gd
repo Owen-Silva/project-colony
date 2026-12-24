@@ -376,6 +376,14 @@ const MARKET_TIME := Defs.NIGHT_START / 2      # noon of the daylight
 const MARKET_MIN_BP := 5000
 const MARKET_MAX_BP := 20000
 const MARKET_PASSES := 2
+## Lane store-sells: the stock the town store never sells to families below (on top of what its own sites, the first
+## woodcutter and the shelter grants need): the dearest building of the first days, a sawmill (90 logs, 30 stone) or a
+## town hall (100 planks, 20 cloth, 80 cut stone), can still be placed at once after any sale.
+const STORE_BASE := {Defs.Res.LOGS: 90, Defs.Res.PLANKS: 100, Defs.Res.CUT_STONE: 80, Defs.Res.CLOTH: 20}
+const STORE_BASE_REST := 30
+
+static func store_base(r: int) -> int:
+	return int(STORE_BASE.get(r, STORE_BASE_REST))
 
 # --- Starting party (plan 5; Owen 12-05: Easy 30 / Normal 20 / Hard 10). Index = Defs.Difficulty. ---------
 ## families: [adults, children, elders] each; supplies per head: logs 9, stone 2, food 7 (public, in the crate).

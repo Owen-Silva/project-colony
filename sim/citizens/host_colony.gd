@@ -2250,7 +2250,11 @@ func cit_building(bid: int) -> Dictionary:
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
 		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
 
-## Lane first-hour: units of good r on the way to site bid (view only: citizens.site_lacks).
+## Lane store-sells: what the open public sites and level ups still need of good r (counted once a tick, _site_need).
+func cit_public_need(r: int) -> int:
+	return _site_need(0, r)
+
+## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
 func cit_incoming(bid: int, r: int) -> int:
 	var b = c.building(bid)
 	return 0 if b == null else int(b.incoming[r])

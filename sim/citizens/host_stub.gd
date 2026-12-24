@@ -386,6 +386,19 @@ func cit_radius() -> int:
 func cit_stock(r: int) -> int:
 	return int(stock[r]) if r >= 0 and r < stock.size() else 0
 
+## host_colony.gd cit_public_need: what the open public sites still need of good r.
+func cit_public_need(r: int) -> int:
+	var n := 0
+	for bid in _bids:
+		var b: Dictionary = _b[bid]
+		if not bool(b.get("done", false)) and int(b.get("own", 0)) == 0:
+			n += int(b["need_res"][r])
+	return n
+
+## host_colony.gd cit_incoming: the stub delivers at once, nothing is ever on the way.
+func cit_incoming(_bid: int, _r: int) -> int:
+	return 0
+
 func cit_agent_ids() -> PackedInt32Array:
 	return _aids
 
