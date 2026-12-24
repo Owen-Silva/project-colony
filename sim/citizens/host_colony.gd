@@ -736,7 +736,7 @@ func staff(bid: int, n: int) -> String:
 	else:
 		held[bid] = want
 	_psj_tick = -1   # lane v021-crewwage: pub_staff_jobs() recounts (the crew places follow at the next sunrise)
-	if want < int(b.workers):
+	if want < int(b.workers) or (want == 0 and cit.chartered):   # lane crew-fix: his 0 ends the waiting vacancies too
 		posts.erase(bid)
 	col.set_workers(bid, want)
 	return ""
@@ -955,6 +955,12 @@ func forget_tick() -> void:
 		if not _ok_at2[i].is_empty():
 			_ok_at2[i] = []
 
+## Lane crew-fix: after the charter the crew's places are counted anew right before a decision that hires or sends home
+## (citizens: cit_crew, _crew_refill, _charter_crew_day), so an earlier order's pay in the same tick never decides.
+func recount_places() -> void:
+	_bank_tick = -1
+	_psj_tick = -1
+
 ## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
 ## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
 ## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the
@@ -1132,6 +1138,29 @@ func cit_idle_adults() -> PackedInt32Array:
 		if int(a.get("hh", 0)) > 0 and _firm_idle(a):
 			out.append(int(a.id))
 	out.sort()
+	return out
+
+## Lane crew-fix: the idle grown-ups (above) who do no work without a building either: whoever gathers by hand for the
+## family, builds its site, fills a bounty or studies is not idle. Free all the same: hungry_hands' gatherers (out of
+## work, "hg"), a gatherer who finds nothing (commons_dry) and a job whose site or bounty is gone. Ascending id.
+func cit_jobless_adults() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for aid in cit_idle_adults():
+		var a = _agent(int(aid))
+		var jt := int(a.get("jt", 0))
+		var busy := false
+		match int(a.get("job", 0)):
+			DC.Job.COMMONS:
+				busy = int(a.get("hg", 0)) != 1 and not cit.commons_dry(int(a.hh), jt)
+			DC.Job.SITE:
+				var b = c.building(jt)
+				busy = b != null and not b.done
+			DC.Job.BOUNTY:
+				busy = cit.gov.bounty_res(jt) >= 0
+			DC.Job.STUDY:
+				busy = true
+		if not busy:
+			out.append(int(aid))
 	return out
 
 ## Lane v021-crewwage: after the charter the works crew is paid in money by the economy (WAGE_PUBLIC on the state's
@@ -2101,11 +2130,13 @@ static func idle_capped(col) -> bool:
 	return false
 
 ## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
-## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse.
+## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse; after the
+## charter also at a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
 func _take_post(a: Dictionary) -> bool:
 	for bid in posts.keys():
 		var b = c.building(int(bid))
-		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b):
+		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b) \
+				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
 			continue
 		posts[bid] = int(posts[bid]) - 1

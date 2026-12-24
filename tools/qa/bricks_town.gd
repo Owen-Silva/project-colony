@@ -12,6 +12,7 @@ extends SceneTree
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
 ## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer]
+##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
 ## --save=FILE: the world as a save file at the end (tools/qa/births_oldsave.gd loads it in a newer build).
 ## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
 ## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
@@ -159,6 +160,7 @@ class TownPlayer extends S3.S3Player:
 	var broke := 0               # companies gone bankrupt since the charter
 	var broke_st := {}           # company -> true while it is being wound up
 	var trace_min := 60
+	var crewlog := 0             # --crewlog: a C line every this many days, 0 = none
 	var died_of := {}            # cause -> how many
 	var stuck_min := 40
 	var ms := {}                 # milestone -> tick
@@ -243,7 +245,32 @@ class TownPlayer extends S3.S3Player:
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			_hear()
+			if crewlog > 0 and int(s.tick) % (crewlog * DAY) == 0:
+				_crew_day()
 		return "days"
+
+	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
+	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
+	func _crew_day() -> void:
+		var c = s.colony
+		var n := {"nowork": 0, "fams": 0, "sent": 0, "other": 0}
+		for aid in c.cit_host.cit_idle_adults():
+			var a = c.agent(int(aid))
+			var k := "other"
+			match int(a.get("job", 0)):
+				0:
+					k = "nowork"
+				HostColony.DC.Job.COMMONS:
+					k = "sent" if int(a.get("hg", 0)) == 1 else "fams"
+			n[k] += 1
+		var food := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			food += int(c.cit.pub[r])
+		say("C seed=%d day=%d charter=%d people=%d crew=%d places=%d nowork=%d fams=%d sent=%d other=%d food=%d died=%s" % [seed_v,
+			int(s.tick) / DAY, int(c.cit.chartered), c.population(), c.cit.crew_ids().size(), c.cit.crew_places(), n.nowork, n.fams,
+			n.sent, n.other, food, str(died_of)])
+		c.forget_tick()                     # the answers asked here are not kept for the next step
+		say("HASH seed=%d day=%.1f hash=%d" % [seed_v, float(s.tick) / DAY, s.state_hash()])
 
 	## Each step: the colony keeps its last 20 messages only. Every death is one of them, with its cause.
 	func _hear() -> void:
@@ -1065,6 +1092,7 @@ func _initialize() -> void:
 	if p.births_days > 0:
 		p.noted = NotedFamilies.new()
 		p.noted.take(p.s)
+	p.crewlog = maxi(0, int(_arg("crewlog", "0")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
 	if p.births_days > 0:

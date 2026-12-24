@@ -347,6 +347,10 @@ func bank_places() -> int:
 func pub_staff_jobs() -> int:
 	return 0
 
+## Lane crew-fix: nothing is remembered here.
+func recount_places() -> void:
+	pass
+
 func pub_staff_rows() -> Array:
 	return []
 
@@ -358,6 +362,9 @@ func hungry_hands() -> void:
 	pass
 
 func cit_idle_adults() -> PackedInt32Array:
+	return PackedInt32Array()
+
+func cit_jobless_adults() -> PackedInt32Array:
 	return PackedInt32Array()
 
 ## Lane v021-crewsim: no public buildings, so no qualified posts to fill first.

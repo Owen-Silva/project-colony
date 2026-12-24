@@ -1383,6 +1383,7 @@ func crew_money() -> bool:
 ## idle grown-ups (no job, not on the crew), lowest id first; families no longer review after the charter, so this is
 ## how anyone joins (the public wage is at least the market wage). (3) The state's public posts follow the crew.
 func _charter_crew_day() -> void:
+	host.recount_places()
 	var places := crew_places()
 	var over: int = _crew.size() - places
 	if over > 0:
@@ -1416,6 +1417,7 @@ func _charter_crew_day() -> void:
 ## who died (100 days: a crew of 50 went to 7, the launch pad stood at 0 of 6, 58 people idle). Never more crew than the
 ## public food can pay for CREW_REFILL_DAYS days; no pay, nobody.
 func _crew_refill() -> void:
+	host.recount_places()
 	var need: int = crew_places() - _crew.size()
 	var pay: int = int(gov.crew_pay)
 	if need <= 0 or pay <= 0:
@@ -1425,12 +1427,13 @@ func _crew_refill() -> void:
 		pf += int(pub[r])
 	need = mini(need, pf / (pay * CREW_REFILL_DAYS) - _crew.size())
 	if need > 0:
-		_crew_hire(need)
+		_crew_hire(need, true)
 
 ## Lane fs-fix-econ #2: (2) of the sunrise above: the state hires `need` idle grown-ups onto the works crew (a qualified
 ## hand for a post that needs one first, then the lowest ids). Also run when Owen adds a place after the charter
 ## (cit_crew: Add crew on a building, or the Government tab), so the hand starts that tick, not the next sunrise.
-func _crew_hire(need: int) -> int:
+## jobless (lane crew-fix, _crew_refill): only people without any work; the player's own order also takes a gatherer.
+func _crew_hire(need: int, jobless := false) -> int:
 	var hired := 0
 	var took := {}
 	# Lane v021-crewsim (research hut #63 at 0 of 2 in the crewwage shots): a post that needs a qualification
@@ -1459,7 +1462,7 @@ func _crew_hire(need: int) -> int:
 			took[int(aid)] = true
 			hired += 1
 			open -= 1
-	for aid in host.cit_idle_adults():
+	for aid in (host.cit_jobless_adults() if jobless else host.cit_idle_adults()):
 		if hired >= need:
 			break
 		if household_of(int(aid)) <= 0 or _crew.has(int(aid)) or took.has(int(aid)):
@@ -1967,6 +1970,8 @@ func apply_command(cmd: Dictionary) -> String:
 	var why: String = gov.apply(cmd, self)
 	if why == "" and t == "cit_law":       # lane gov-laws: the colony reads work_day / night_work off plain fields
 		host.cit_laws_changed()
+	if t == "cit_crew" and chartered:
+		host.recount_places()
 	if why == "" and t == "cit_crew" and crew_open():
 		if crew_money():
 			# Lane fs-fix-econ #2: after the charter Add crew (one more place) hired at the next sunrise, so the panel

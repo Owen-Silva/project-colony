@@ -948,7 +948,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 const PLACES_TIP := "The places you set here. Public buildings add their own places on top while the public food can pay them."
 const PLACES_TIP_MONEY := "The places you set here. Public buildings add their own places on top (Running public buildings, below); the treasury pays them all the public wage."
 const CREW_STAYS := "this town has its charter but no wage jobs, so nobody leaves the crew."
-const PLACES_TIP_STAYS := "The places you set here. More places hire right away. Fewer places send nobody home: " + CREW_STAYS
+const PLACES_TIP_STAYS := "The places you set here. Public buildings add their own places on top while the public food can pay them. More places hire right away. Fewer places send nobody home: " + CREW_STAYS
 
 ## A chartered town without wage jobs: its families no longer review (citizens._step_chartered) and no sunrise sets
 ## the crew (_charter_crew_day needs the jobs), so fewer places send nobody home (more places do hire, in cit_crew).
