@@ -306,9 +306,9 @@ func _term_row(i: int) -> void:
 		tp.item_selected.connect(func(j):
 			q.n = ids[j]
 			refresh())
-	if k != Diplo.EMBARGO:
-		EUI.spacer(h)
 	var x := EUI.button(h, "X")
+	if k != Diplo.EMBARGO:
+		x.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END     # at the right end. A spacer would cost a gap more
 	x.name = "Remove"
 	x.tooltip_text = "Take this term out"
 	GameTheme.set_min(x, Vector2(15, 15))
