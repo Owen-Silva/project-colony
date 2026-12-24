@@ -208,7 +208,8 @@ var auto_assign := false
 # began, units in store then, ASK_TOLD + ASK_LEFT]. Hashed and saved (key "works_ask") only when not empty.
 var works_ask := {}
 # stone-dry: what the town knows of its rock running out: "low" 1 = the early warning is behind it, "x"/"y" = a place where
-# a quarry still fits at home, "none" 1 = there is no such place, "told" 1 = the way out was said. Hashed and saved
+# a quarry still fits at home, "none" 1 = there is no such place, "told" 1 = the way out was said; "look", "say" and "left"
+# only while a look is under way (_tick_look). Hashed and saved
 # (key "rock") only when not empty: a town with rock enough keeps none of it.
 var rock := {}
 var fx: Array = []
@@ -2164,6 +2165,8 @@ func step(now: int) -> void:
 		_tick_s3()
 		if prof_on:
 			prof[1] = Time.get_ticks_usec() - t0 - prof[0]
+	elif not rock.is_empty() and rock.has("look"):
+		_tick_look()                         # stone-dry: never on the second's own busy tick
 	_tick_food()
 	var t1 := Time.get_ticks_usec() if prof_on else 0
 	_idle_left = IDLE_THINKS_PER_TICK
@@ -3074,25 +3077,31 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 func _check_exhausted(b: Dictionary) -> void:
 	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
 		return
-	var what: String = GATHER_WORDS.get(b.kind, "resources")
-	var nm := Levels.name_of(b).to_lower()
-	if gather_count(b.kind, b.x, b.y, false) > 0:
-		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
-		_event("Colonists can't reach any more %s around the %s%s" % [what, nm, _dry_end(b)])
+	b["dry"] = 2 if gather_count(b.kind, b.x, b.y, false) > 0 else 1   # simfix4: 2 = some is left, but nobody can walk to it
+	if b.kind != "quarry":
+		_dry_line(b, ": build a new one elsewhere.")
 		return
-	b["dry"] = 1
-	_event("The %s has run out of %s in range%s" % [nm, what, _dry_end(b)])
+	if not rock.has("say"):          # stone-dry: a quarry's line waits for the look at the rock (a second or two)
+		rock["say"] = []
+	rock.say.append([int(b.id), 0])
+	_look_next()
 
 # --- stone-dry: rock never comes back -------------------------------------------------------------------------------
 
 const ROCK_LOW := 450        # stone still in the rock near home when the town is warned (about four quarries' worth)
 
-## How the line about an empty gatherer ends. A quarry's says "another one" only when a place for one exists.
-func _dry_end(b: Dictionary) -> String:
-	if b.kind != "quarry":
-		return ": build a new one elsewhere."
-	var o = building(claim_op(b))
-	if (o != null and quarry_place(center(o), Defs.OUTPOST_R, o).x >= 0) or _rock_home():
+## How the line about an empty gatherer goes. A quarry's says "another one" only when a place for one exists.
+func _dry_line(b: Dictionary, end: String) -> void:
+	var what: String = GATHER_WORDS.get(b.kind, "resources")
+	var nm := Levels.name_of(b).to_lower()
+	if int(b.dry) == 2:
+		_event("Colonists can't reach any more %s around the %s%s" % [what, nm, end])
+	else:
+		_event("The %s has run out of %s in range%s" % [nm, what, end])
+
+## The end of an empty quarry's line once the look has the answer.
+func _dry_end(place: bool) -> String:
+	if place:
 		return ": build another one near rock."
 	var out := ", and no rock is left near home for another one."
 	if rock.has("told"):
@@ -3127,7 +3136,8 @@ func _op_free() -> bool:
 
 ## Once a second: each of the town's quarries is looked at once an hour, on its own second (an empty one is marked and
 ## said, with or without a crew, and its crew goes free); the rock near home once a day until it runs low, and then
-## once an hour (one placement check while the place it knows is still good).
+## once an hour (one placement check while the place it knows is still good). A look is only started here: it goes on
+## one block a tick (_tick_look).
 func _tick_rock() -> void:
 	var sec := tick / 30
 	for b in _quarries():
@@ -3139,28 +3149,14 @@ func _tick_rock() -> void:
 				_check_exhausted(b)
 				if int(b.workers) > 0:
 					set_workers(int(b.id), 0)
-	if sandbox or sec % 25 != pid % 25:
+	if sandbox or sec % 25 != pid % 25 or rock.has("look"):
 		return
 	var daily := tick / 750 % 24 == pid % 24
-	if rock.is_empty():
-		if not daily or int(produced[R.STONE]) <= 0:
-			return
-		var left: int = _rock_field(home, Defs.COLONY_RADIUS)[2]
-		if left >= ROCK_LOW:
-			return
-		rock["low"] = 1
-		if _rock_home():
-			var line := "Rock near home is running low: about %d stone left. " % left
-			if _op_free():
-				_event(line + "Build a quarry at your outpost.")
-			elif op_count() == 0:
-				_event(line + "Keep %d stone for an outpost at rock farther away, and build a quarry there.%s" % [
-					int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
-	elif daily or not rock.has("none"):
-		_rock_home()
-	if rock.has("none") and not rock.has("told"):
-		rock["told"] = 1
-		_event("No place for another quarry is left near home. " + _rock_way_line())
+	if not rock.has("low"):
+		if daily and int(produced[R.STONE]) > 0:
+			rock["look"] = [LOOK_COUNT, 0, 0, 0]
+	elif (daily or not rock.has("none")) and not _rock_known():
+		rock["look"] = [LOOK_PLACE, 0, 0, 0]
 
 ## The town's quarries, id order, kept until the building list changes (a big town has hundreds of other buildings).
 func _quarries() -> Array:
@@ -3173,83 +3169,195 @@ func _quarries() -> Array:
 				_quar.append(b)
 	return _quar
 
-## Is there a place for a quarry at home? Notes the answer once the town's rock runs low (never in a sandbox).
-func _rock_home() -> bool:
-	if rock.has("x") and placement_error("quarry", int(rock.x), int(rock.y)) == "":
-		return true
-	var p := quarry_place(home, Defs.COLONY_RADIUS)
+const LOOK_COUNT := 0        # a look that counts the stone left in the rock near home
+const LOOK_PLACE := 1        # a look for a place for a quarry
+const LOOK_COUNT_B := 51     # tiles a side of the block one tick counts
+const LOOK_PLACE_B := 16     # places a side of the block one tick tries
+const LOOK_TRIES := 6        # full placement checks a tick
+
+## One tick of the look that is under way. rock.look = [LOOK_*, outpost id (0 = home), where it goes on, stone so far];
+## rock.say = [quarry id, 1 = its outpost has no place] for each empty quarry whose line waits for the answer.
+func _tick_look() -> void:
+	var l: Array = rock.look
+	var o = building(int(l[1])) if int(l[1]) > 0 else null
+	if int(l[0]) == LOOK_COUNT:
+		var part := _count_step(home, Defs.COLONY_RADIUS, null, int(l[2]))
+		l[2] = part[0]
+		l[3] = int(l[3]) + int(part[1])
+		if int(l[3]) >= ROCK_LOW:
+			rock.erase("look")               # enough: nothing to note
+		elif int(l[2]) < 0:
+			rock["low"] = 1
+			rock["left"] = int(l[3])
+			rock["look"] = [LOOK_PLACE, 0, 0, 0]
+			return
+	else:
+		var gone: bool = int(l[1]) > 0 and o == null
+		var part := [-1, Vector2i(-1, -1)] if gone else _place_step(center(o) if o != null else home,
+			Defs.OUTPOST_R if o != null else Defs.COLONY_RADIUS, o, int(l[2]))
+		l[2] = part[0]
+		if int(l[2]) >= 0:
+			return
+		rock.erase("look")
+		if int(l[1]) == 0:
+			_rock_note(part[1])
+		_look_answer(int(l[1]), part[1].x >= 0)
+	_look_next()
+
+## A look for a place has ended: the quarry it was for gets its line, then the town.
+func _look_answer(op: int, found: bool) -> void:
+	if rock.has("say"):
+		var e: Array = rock.say[0]
+		if op > 0 and not found:
+			e[1] = 1
+		elif op > 0 or int(e[1]) == 1:
+			_say_dry(found)
+	if op > 0:
+		return
+	if rock.has("left"):
+		var line := "Rock near home is running low: about %d stone left. " % int(rock.left)
+		rock.erase("left")
+		if found and _op_free():
+			_event(line + "Build a quarry at your outpost.")
+		elif found and op_count() == 0:
+			_event(line + "Keep %d stone for an outpost at rock farther away, and build a quarry there.%s" % [
+				int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
+	if rock.has("none") and not rock.has("told"):
+		rock["told"] = 1
+		_event("No place for another quarry is left near home. " + _rock_way_line())
+
+## The first waiting quarry's line (none if the quarry is gone or has rock again).
+func _say_dry(found: bool) -> void:
+	var b = building(int(rock.say[0][0]))
+	if b != null and int(b.get("dry", 0)) != 0:
+		_dry_line(b, _dry_end(found))
+	rock.say.remove_at(0)
+	if rock.say.is_empty():
+		rock.erase("say")
+
+## Starts the look the next waiting quarry needs, if any.
+func _look_next() -> void:
+	while rock.has("say") and not rock.has("look"):
+		var e: Array = rock.say[0]
+		var b = building(int(e[0]))
+		var op: int = claim_op(b) if b != null else 0
+		if op > 0 and int(e[1]) == 0:
+			rock["look"] = [LOOK_PLACE, op, 0, 0]
+		elif b == null or _rock_known():
+			_say_dry(true)
+		else:
+			e[1] = 1
+			rock["look"] = [LOOK_PLACE, 0, 0, 0]
+
+## The place for a quarry the town noted is still good.
+func _rock_known() -> bool:
+	return rock.has("x") and placement_error("quarry", int(rock.x), int(rock.y)) == ""
+
+## Notes what a look for a place near home found, once the town's rock runs low (never in a sandbox).
+func _rock_note(p: Vector2i) -> void:
 	if sandbox:
-		return p.x >= 0
+		return
 	if p.x < 0:
 		rock["low"] = 1
 		rock["none"] = 1
 		rock.erase("x")
 		rock.erase("y")
-		return false
-	if rock.has("low"):
+	elif rock.has("low"):
 		rock.erase("none")
 		rock["x"] = p.x
 		rock["y"] = p.y
-	return true
 
-## The rock a quarry placed within r tiles (a square) of c could work, of the tiles joined to building `from` on foot
-## (null = the supply crate): [the terrain bytes of the square r + a quarry's range, 1 per rock tile, tiles, stone in
-## them, the reach bytes]. A few ms: never every tick.
-func _rock_field(c: Vector2i, r: int, from = null) -> Array:
-	var m := r + int(def("quarry").radius)
-	var w := 2 * m + 1
-	var terr := _tile_rect(c.x - m, c.y - m, w, w)
-	var starts: Array = []
-	if from == null and not buildings.is_empty():
-		from = buildings[0]
-	if from != null:
-		for k in _ring_goals(from):
-			starts.append(Defs.key_tile(k))
-	var reach := Pathfind.reach_area(world, starts, Rect2i(c.x - m, c.y - m, w, w))
+## The rock in the w x h tiles from (x0, y0) that can be worked from building `from` on foot (null = the supply crate):
+## [1 per such tile, tiles, stone in them]. Land without rock costs no reach.
+func _rock_part(x0: int, y0: int, w: int, h: int, from) -> Array:
+	var terr := _tile_rect(x0, y0, w, h)
 	var on := PackedByteArray()
-	on.resize(w * w)
+	var reach := PackedByteArray()
 	var tiles := 0
 	var stone := 0
 	for k: int in def("quarry").gather:
 		var each := int(Defs.GATHER[k][1])
 		var i := terr.find(k)
 		while i >= 0:
+			if reach.is_empty():
+				var starts: Array = []
+				if from == null and not buildings.is_empty():
+					from = buildings[0]
+				if from != null:
+					for g in _ring_goals(from):
+						starts.append(Defs.key_tile(g))
+				reach = Pathfind.reach_area(world, starts, Rect2i(x0, y0, w, h))
+				on.resize(w * h)
 			if reach[i] == 1:
 				on[i] = 1
 				tiles += 1
 				stone += each
 			i = terr.find(k, i + 1)
-	return [on, tiles, stone, reach]
+	return [on, tiles, stone]
 
-## The first place (top-left tile, row by row) within r tiles of c where a quarry may be built now, (-1, -1) = none.
-## Only spots with enough rock in range are asked (a running sum over the square), so the full check runs a few times.
-func quarry_place(c: Vector2i, r: int, from = null) -> Vector2i:
-	var f := _rock_field(c, r, from)
-	if int(f[1]) < Defs.GATHER_MIN_TILES:
-		return Vector2i(-1, -1)
+## Block `at` of the square a quarry within r tiles of c could work: [the next block, -1 = that was all; stone in it].
+func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
+	var m := r + int(def("quarry").radius)
+	var side := 2 * m + 1
+	var nb := (side + LOOK_COUNT_B - 1) / LOOK_COUNT_B
+	var x := at % nb * LOOK_COUNT_B
+	var y := at / nb * LOOK_COUNT_B
+	var f := _rock_part(c.x - m + x, c.y - m + y, mini(LOOK_COUNT_B, side - x), mini(LOOK_COUNT_B, side - y), from)
+	return [at + 1 if at + 1 < nb * nb else -1, int(f[2])]
+
+## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
+## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
+## full, LOOK_TRIES of them at most.
+func _place_step(c: Vector2i, r: int, from, at: int) -> Array:
+	var none := Vector2i(-1, -1)
+	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
+	var bi := at >> 8
+	var bx := bi % nb * LOOK_PLACE_B
+	var by := bi / nb * LOOK_PLACE_B
+	var next := (bi + 1) << 8 if bi + 1 < nb * nb else -1
 	var q := int(def("quarry").radius)
-	var w := 2 * (r + q) + 1
+	var d := 2 * q + 1
+	var w := LOOK_PLACE_B + d - 1
+	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from)
+	if int(f[1]) < Defs.GATHER_MIN_TILES:
+		return [next, none]
 	var on: PackedByteArray = f[0]
-	var reach: PackedByteArray = f[3]
 	var v := w + 1
 	var sum := PackedInt32Array()       # sum[y * v + x] = rock tiles above and left of (x, y)
 	sum.resize(v * v)
 	for y in w:
 		var row := 0
-		var at := (y + 1) * v + 1
+		var to := (y + 1) * v + 1
 		for x in w:
 			row += on[y * w + x]
-			sum[at + x] = sum[at + x - v] + row
-	var d := 2 * q + 1
-	for y in 2 * r:
-		for x in 2 * r:
-			var a := (y + 1) * v + x + 1
-			if sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < Defs.GATHER_MIN_TILES \
-					or reach[(y + q) * w + x + q] == 0:
-				continue
-			var p := Vector2i(posmod(c.x - r + x, Defs.WORLD_W), c.y - r + y)
-			if world.passable(p.x, p.y) and placement_error("quarry", p.x, p.y) == "":
-				return p
+			sum[to + x] = sum[to + x - v] + row
+	var tries := 0
+	for i in range(at & 255, LOOK_PLACE_B * LOOK_PLACE_B):
+		var x := i % LOOK_PLACE_B
+		var y := i / LOOK_PLACE_B
+		var a := y * v + x
+		if bx + x >= 2 * r or by + y >= 2 * r \
+				or sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < Defs.GATHER_MIN_TILES:
+			continue
+		var p := Vector2i(posmod(c.x - r + bx + x, Defs.WORLD_W), c.y - r + by + y)
+		if not world.passable(p.x, p.y):
+			continue
+		if tries == LOOK_TRIES:
+			return [(bi << 8) + i, none]
+		tries += 1
+		if placement_error("quarry", p.x, p.y) == "":
+			return [-1, p]
+	return [next, none]
+
+## A place (top-left tile) within r tiles of c where a quarry may be built now, (-1, -1) = none. The whole look at once
+## (tools and tests): the town itself looks one step a tick.
+func quarry_place(c: Vector2i, r: int, from = null) -> Vector2i:
+	var at := 0
+	while at >= 0:
+		var part := _place_step(c, r, from, at)
+		at = part[0]
+		if part[1].x >= 0:
+			return part[1]
 	return Vector2i(-1, -1)
 
 ## Nearest gatherable, unreserved tile around a building (fixed ring order = deterministic).
@@ -4676,7 +4784,7 @@ func to_dict(lend := false) -> Dictionary:
 	if not works_ask.is_empty():
 		out["works_ask"] = works_ask.duplicate(true)  # v0.3.1 (optional key: absent = the town asks for none of the three)
 	if not rock.is_empty():
-		out["rock"] = rock.duplicate()                # stone-dry (optional key: absent = rock enough near home)
+		out["rock"] = rock.duplicate(true)                # stone-dry (optional key: absent = rock enough near home)
 	if relief > 0:
 		out["relief"] = relief                        # v0.3.1 away (optional key: absent = someone lives here)
 	if sandbox:

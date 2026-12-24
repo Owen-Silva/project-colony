@@ -2,16 +2,12 @@ extends SceneTree
 ## Lane stone-dry: what Colony._tick_rock costs in the big late city (sim/dev_city.gd), for a town that is not low on
 ## rock, one that is low and one with none left (tools only). Cloud: tools/qa/cloud_rock_bench.sh.
 ##   "RB second state=S avg_us=A max_us=M old_walk_us=W": one call each on 200 seconds without a look
-##   "RB look state=S field_ms=F place_ms=P home_ms=H": the three parts of a look, median of 9
+##   "RB look state=S count|place first|again ticks=N all_ms=A max_ms=M": a whole look, and its dearest tick
 ##   "RB tick state=S max_ms=M": the dearest single call over one whole day, looks and lines included
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const DevCity = preload("res://sim/dev_city.gd")
 const T := Defs.Terrain
-
-func _med(a: Array) -> int:
-	a.sort()
-	return int(a[a.size() / 2])
 
 func _old_walk(c) -> int:                      # the walk before the kept list
 	var n := 0
@@ -36,36 +32,48 @@ func _clear(s, r: int, keep: int) -> void:     # rock within r of home becomes g
 func _row(s, state: String) -> void:
 	var c = s.colony
 	var base: int = c.tick
-	var fs := []
-	var ps := []
-	var hs := []
-	for i in 9:
-		var t0 := Time.get_ticks_usec()
-		var f: Array = c._rock_field(c.home, Defs.COLONY_RADIUS)
-		var t1 := Time.get_ticks_usec()
-		var p: Vector2i = c.quarry_place(c.home, Defs.COLONY_RADIUS)
-		var t2 := Time.get_ticks_usec()
-		c._rock_home()
-		var t3 := Time.get_ticks_usec()
-		fs.append(t1 - t0)
-		ps.append(t2 - t1)
-		hs.append(t3 - t2)
-		if i == 0:
-			print("RB state=%s buildings=%d quarries=%d tiles=%d stone=%d place=%s rock=%s" % [state, c.buildings.size(),
-				c._quarries().size(), int(f[1]), int(f[2]), p, c.rock])
-	print("RB look state=%s field_ms=%.2f place_ms=%.2f home_ms=%.2f" % [state, _med(fs) / 1000.0, _med(ps) / 1000.0, _med(hs) / 1000.0])
+	print("RB state=%s buildings=%d quarries=%d" % [state, c.buildings.size(), c._quarries().size()])
+	for what in ["count", "place"]:
+		for turn in ["first", "again"]:            # first = nothing of the world kept yet
+			if turn == "first":
+				s.world.path_cache = null
+			var at := 0
+			var n := 0
+			var all := 0
+			var top := 0
+			var stone := 0
+			var p := Vector2i(-1, -1)
+			while at >= 0 and p.x < 0 and stone < c.ROCK_LOW:
+				var t0 := Time.get_ticks_usec()
+				var part: Array = c._count_step(c.home, Defs.COLONY_RADIUS, null, at) if what == "count" \
+					else c._place_step(c.home, Defs.COLONY_RADIUS, null, at)
+				var dt := Time.get_ticks_usec() - t0
+				at = part[0]
+				if what == "count":
+					stone += int(part[1])
+				else:
+					p = part[1]
+				n += 1
+				all += dt
+				top = maxi(top, dt)
+			print("RB look state=%s %s %s ticks=%d all_ms=%.2f max_ms=%.2f stone=%d at=%s" % [state, what, turn, n, all / 1000.0, top / 1000.0, stone, p])
 	var sum := 0
 	var mx := 0
 	var walk := 0
 	var n := 0
 	var day := 0
 	var day_at := 0
+	var look_top := 0
 	for i in 600:                              # one whole day, a call a second
 		c.tick = base + i * 30
 		var sec: int = c.tick / 30
 		var t0 := Time.get_ticks_usec()
 		c._tick_rock()
 		var dt := Time.get_ticks_usec() - t0
+		while c.rock.has("look"):
+			var t2 := Time.get_ticks_usec()
+			c._tick_look()
+			look_top = maxi(look_top, Time.get_ticks_usec() - t2)
 		if dt > day:
 			day = dt
 			day_at = i
@@ -78,7 +86,7 @@ func _row(s, state: String) -> void:
 			n += 1
 	c.tick = base
 	print("RB second state=%s avg_us=%.1f max_us=%d old_walk_us=%.1f" % [state, float(sum) / n, mx, float(walk) / n])
-	print("RB tick state=%s max_ms=%.2f at_second=%d rock=%s" % [state, day / 1000.0, day_at, c.rock])
+	print("RB tick state=%s max_ms=%.2f at_second=%d look_max_ms=%.2f rock=%s" % [state, day / 1000.0, day_at, look_top / 1000.0, c.rock])
 
 func _initialize() -> void:
 	Sim.citizens_new_worlds = true

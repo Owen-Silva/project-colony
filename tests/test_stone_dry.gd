@@ -16,6 +16,7 @@ const T := Defs.Terrain
 const R := Defs.Res
 
 const HOUR := 750
+const LOOK := 200                       # ticks a look at the rock near home may take (one block a tick)
 const NEAR := Defs.COLONY_RADIUS + 14    # past the last tile a quarry on home land reaches
 
 # --- Helpers ---
@@ -86,7 +87,7 @@ static func _dry_town(t, left := 0, cit := false) -> Dictionary:
 
 static func _next_day(s) -> void:
 	s.tick = (s.tick / Defs.DAY_TICKS + 1) * Defs.DAY_TICKS - 1
-	_steps(s, 3)
+	_steps(s, 3 + LOOK)
 
 # --- 1: true words, once ---
 
@@ -95,7 +96,7 @@ func test_empty_quarry_without_a_crew_says_so_once(t) -> void:
 	var s = d.s
 	var b = d.c.building(d.q)
 	t.check(int(b.workers) == 0, "no crew")
-	_steps(s, HOUR + 60)
+	_steps(s, HOUR + LOOK)
 	t.check(int(b.get("dry", 0)) == 1, "marked dry without a crew")
 	t.check(_count(s, "The quarry has run out of rock in range: build another one near rock.") == 1, "another near rock: %s" % _said(s))
 	_steps(s, 2 * HOUR)
@@ -104,7 +105,7 @@ func test_empty_quarry_without_a_crew_says_so_once(t) -> void:
 func test_empty_quarry_with_no_rock_near_home(t) -> void:
 	var d := _dry_town(t, 0)
 	var s = d.s
-	_steps(s, HOUR + 60)
+	_steps(s, HOUR + LOOK)
 	t.check(_count(s, "run out of rock in range, and no rock is left near home for another one") == 1, "no rock left: %s" % _said(s))
 	t.check(_count(s, "Build an outpost at rock farther away and a quarry there.") == 1, "and the way out: %s" % _said(s))
 	t.check(_count(s, "near rock.") == 0, "never 'another one near rock' when there is no place")
@@ -125,7 +126,7 @@ func test_empty_quarry_lets_its_crew_go(t) -> void:
 					a.b = int(d.q)
 					b.workers += 1
 		t.check(int(b.workers) > 0, "citizens %s: it has a crew (%d)" % [cit, int(b.workers)])
-		_steps(s, HOUR + 60)
+		_steps(s, HOUR + LOOK)
 		t.check(int(b.workers) == 0, "citizens %s: the crew is free again (%d)" % [cit, int(b.workers)])
 		var on := 0
 		for a in c.agents:
@@ -161,25 +162,25 @@ func test_rich_town_keeps_no_trace(t) -> void:
 func test_place_comes_back(t) -> void:
 	var d := _dry_town(t, 0)
 	var s = d.s
-	_steps(s, HOUR + 60)
+	_steps(s, HOUR + LOOK)
 	t.check(int(d.c.rock.get("none", 0)) == 1, "none left")
 	var b = d.c.building(d.q)
 	_paint(s, Vector2i(b.x, b.y), 60)
 	_next_day(s)
 	t.check(int(d.c.rock.get("none", 0)) == 0, "rock again: the note goes")
-	_steps(s, HOUR + 60)                             # each quarry is looked at once an hour
+	_steps(s, HOUR + LOOK)                             # each quarry is looked at once an hour
 	t.check(int(b.get("dry", 0)) == 0, "and the quarry works again")
 
 func test_store_line_says_the_same(t) -> void:
 	var d := _dry_town(t, 60)
 	var c = d.c
-	_steps(d.s, HOUR + 60)
+	_steps(d.s, HOUR + LOOK)
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
 	t.check(SH.short_text(c, R.STONE).ends_with("The quarry has no rock left in reach: build a new one on grey rock."), "'%s'" % SH.short_text(c, R.STONE))
 	d = _dry_town(t, 0)
 	c = d.c
-	_steps(d.s, HOUR + 60)
+	_steps(d.s, HOUR + LOOK)
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
 	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: build an outpost at rock farther away and a quarry there."), "'%s'" % SH.short_text(c, R.STONE))
@@ -206,7 +207,7 @@ func test_outpost_in_logs_only_when_there_is_no_other_way(t) -> void:
 		TW._set_town(c, R.STONE, 40)
 		var p := _op_site(s)
 		t.check(p.x != -1, "%s: a site for an outpost" % tag)
-		_steps(s, HOUR + 60)
+		_steps(s, HOUR + LOOK)
 		TW._set_town(c, R.LOGS, 200)
 		TW._set_town(c, R.STONE, 20)
 		var base: Array = Defs.bdef("outpost").cost
@@ -257,7 +258,7 @@ func test_outpost_in_logs_cancelled_gives_the_logs_back(t) -> void:
 		TW._set_town(c, R.STONE, 40)
 		var p := _op_site(s)
 		t.check(p.x != -1, "%s: a site for an outpost" % tag)
-		_steps(s, HOUR + 60)
+		_steps(s, HOUR + LOOK)
 		TW._set_town(c, R.LOGS, 90)
 		TW._set_town(c, R.STONE, 0)
 		var id: int = c.place("outpost", p.x, p.y)
@@ -288,7 +289,7 @@ func test_outpost_in_logs_is_finished_with_logs_alone(t) -> void:
 	TW._set_town(c, R.LOGS, 200)
 	TW._set_town(c, R.STONE, 40)
 	var p := _op_site(d.s)
-	_steps(d.s, HOUR + 60)
+	_steps(d.s, HOUR + LOOK)
 	TW._set_town(c, R.LOGS, 200)
 	TW._set_town(c, R.STONE, 0)
 	var b = c.building(c.place("outpost", p.x, p.y))
@@ -328,11 +329,29 @@ func test_note_is_saved_and_a_loaded_town_goes_on_the_same(t) -> void:
 		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 		t.check(s2.colony.rock == d.c.rock, "%d: loaded %s, was %s" % [left, s2.colony.rock, d.c.rock])
 		t.check(s2.state_hash() == s.state_hash(), "%d: the same hash after loading" % left)
-		_steps(s, HOUR + 60)
-		_steps(s2, HOUR + 60)
+		_steps(s, HOUR + LOOK)
+		_steps(s2, HOUR + LOOK)
 		t.check(s2.state_hash() == s.state_hash(), "%d: and an hour later" % left)
 		d.c.rock["low"] = 7
 		t.check(s2.state_hash() != s.state_hash(), "%d: the note is in the hash" % left)
+
+## Saved in the middle of a look, with the quarry's line still to come: the loaded town says the same at the same time.
+func test_saved_in_the_middle_of_a_look(t) -> void:
+	for left in [60, 0]:
+		var s = _dry_town(t, left).s
+		var n := 0
+		while n < HOUR + LOOK and not (s.colony.rock.has("look") and int(s.colony.rock.look[2]) > 0):
+			s.step()
+			n += 1
+		t.check(s.colony.rock.has("say") and _count(s, "run out of rock") == 0, "%d: the line waits: %s" % [left, s.colony.rock])
+		var s2 = Sim.new()
+		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		t.check(s2.state_hash() == s.state_hash(), "%d: the same hash after loading" % left)
+		_steps(s, LOOK)
+		_steps(s2, LOOK)
+		t.check(_count(s, "run out of rock") == 1 and _count(s2, "run out of rock") == 1, "%d: said in both: %s | %s" % [left, _said(s), _said(s2)])
+		t.check(not s.colony.rock.has("look") and not s.colony.rock.has("say"), "%d: the look is over: %s" % [left, s.colony.rock])
+		t.check(s2.state_hash() == s.state_hash(), "%d: and the same hash" % left)
 
 # --- What it costs ---
 
@@ -345,11 +364,17 @@ func test_what_the_look_costs(t) -> void:
 			s = _dry_town(t, left).s
 		var c = s.colony
 		var t0 := Time.get_ticks_usec()
-		var f: Array = c._rock_field(c.home, Defs.COLONY_RADIUS)
+		var at := 0
+		var stone := 0
+		while at >= 0:
+			var part: Array = c._count_step(c.home, Defs.COLONY_RADIUS, null, at)
+			at = part[0]
+			stone += int(part[1])
 		var t1 := Time.get_ticks_usec()
 		var p: Vector2i = c.quarry_place(c.home, Defs.COLONY_RADIUS)
 		var t2 := Time.get_ticks_usec()
-		print("STONEDRY cost left=%d tiles=%d count=%d us place=%d us at=%s" % [left, int(f[1]), t1 - t0, t2 - t1, p])
+		print("STONEDRY cost left=%d stone=%d count=%d us place=%d us at=%s" % [left, stone, t1 - t0, t2 - t1, p])
+		t.check((stone >= c.ROCK_LOW) == (left < 0), "left %d: stone %d" % [left, stone])
 		t.check((p.x >= 0) == (left != 0), "left %d: place %s" % [left, p])
 		if p.x >= 0:
 			t.check(c.placement_error("quarry", p.x, p.y) == "", "left %d: and it is one: '%s'" % [left, c.placement_error("quarry", p.x, p.y)])
