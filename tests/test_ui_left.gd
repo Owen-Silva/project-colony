@@ -786,6 +786,24 @@ func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## An open building card lies over the squad buttons too; without a card they are there as before.
+func scene_test_card_lies_over_the_squad_buttons(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in ALL_SIZES:
+		var m = _main_at(t, vp)
+		_squads(t, m)
+		var card: Control = m.hud_colony.panel
+		t.check(m.squad_chips.root.is_visible_in_tree() and _over(card, m.squad_chips._chips[0]), "%s: the card is drawn over the squad buttons" % vp)
+		m.hud_hidden = true
+		m._process(0.3)
+		t.check(m.squad_chips.strip_rects().is_empty(), "%s: F1 hides them" % vp)
+		m.hud_hidden = false
+		m._process(0.3)
+		m.squad_chips.refresh()
+		t.check(m.squad_chips.strip_rects().size() >= 3, "%s: and brings them back" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
 ## else beside it, and never on the resource box, the STORAGE FULL banner or the map's key card.
 func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:

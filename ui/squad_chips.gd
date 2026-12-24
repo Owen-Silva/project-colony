@@ -154,6 +154,13 @@ func _place() -> void:
 	_row.position = Vector2(best[2], best[1] - best[4])
 	_row.size = Vector2(best[3] - best[2], best[4])
 
+## An open building card lies over the strip, as over the hero's bars: the strip is drawn in the card's own HUD, just
+## under it (this layer is higher, so the buttons stood on the card's lines in a small window).
+func under(card: Control) -> void:
+	remove_child(root)
+	card.get_parent().add_child(root)
+	card.get_parent().move_child(root, card.get_index())
+
 ## Lane own-levers: the buttons of the strip on screen now (the wall card keeps off them; the row itself is as wide as
 ## the room it was given). Empty while the strip is hidden.
 func strip_rects() -> Array[Rect2]:

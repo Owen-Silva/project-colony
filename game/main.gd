@@ -3588,6 +3588,7 @@ func _army_ui_init() -> void:
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)
+	squad_chips.under(hud_colony.panel)
 	squad_chips.command.connect(_enqueue_ui_command)
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
