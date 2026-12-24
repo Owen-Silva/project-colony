@@ -312,10 +312,10 @@ func _owner(b: CanvasItem) -> void:
 			var at := Vector2(x + 130 + foe * 230, 250)
 			_big(b, at, 6.0)
 			OA.ship(b, k, Vector2.ZERO, 1 - foe * 2, 0.1, 0)
-			_under(b, at + Vector2(0, 108), ["yours", "enemy"][foe])
+			_under(b, at + Vector2(0, 113), ["yours", "enemy"][foe])
 	_card(b, Rect2(40, 450, 490, 310), "The sign on the flag", ["It shows what a ship was told to do."])
 	for i in 3:
-		_big(b, Vector2(135 + i * 150, 590), 5.0)
+		_big(b, Vector2(135 + i * 150, 590), 4.0)
 		OA.ship(b, 1, Vector2.ZERO, 1, 0.1, i)
 		_under(b, Vector2(135 + i * 150, 672), TASK_NAMES[i])
 	_card(b, Rect2(555, 450, 490, 310), "Sky launcher", ["Stands on the ground and shoots rockets", "at enemy ships in the sky."])
@@ -352,7 +352,7 @@ func _owner(b: CanvasItem) -> void:
 	_sky(b, Vector2(760, 270), 2.0, Vector2(40, 1150))
 	_say(b, Vector2(64, 1186), "your ships", P.CLOTH_TEAL[3], 20)
 	_say(b, Vector2(1430, 1186), "enemy ships", P.CLOTH_RED[3], 20)
-	_under(b, Vector2(800, 1650), "sky launchers on your planet", P.WHITE, 18)
+	_under(b, Vector2(800, 1614), "sky launchers on the ground", P.WHITE, 18)
 
 ## The platform beside the warships of our navy, on the water both could be seen on.
 func _navy(b: CanvasItem) -> void:
