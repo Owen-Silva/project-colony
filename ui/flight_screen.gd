@@ -310,7 +310,7 @@ func _process(delta: float) -> void:
 static func _rnd(i: int, k: int) -> float:
 	return float(hash(i * 7919 + k * 104729) & 0xffff) / 65536.0
 
-## Old planet, dots, new planet, and the little rocket between them.
+## Old planet, dots, new planet, and the little ship between them.
 func _draw_strip(s: Control) -> void:
 	if ship.is_empty() or _gal == null:
 		return
@@ -330,9 +330,10 @@ func _draw_strip(s: Control) -> void:
 		if absf(x - at) > 9.0:
 			s.draw_rect(Rect2(x, y - 1, 2, 2), GT.INK if x > at else Color(0.72, 0.42, 0.16))
 		x += 6.0
-	var t := Art.rocket()
-	s.draw_set_transform(Vector2(at, y) * k, PI * 0.5, Vector2(k, k))
-	s.draw_texture(t, -Vector2(t.get_size() / 2).floor())
+	var kind := int(ship.get("kind", 0))
+	var t := Art.craft(kind)
+	s.draw_set_transform(Vector2(at, y) * k, 0.0 if kind == Ships.Kind.PLATFORM else PI * 0.5, Vector2(k, k))   # nose to the right
+	s.draw_texture(t, -(t.get_size() / 2.0).floor())
 	s.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 ## The ship flies to the right, each kind with its own picture; stars go by, the old planet falls behind, the new one comes up ahead.

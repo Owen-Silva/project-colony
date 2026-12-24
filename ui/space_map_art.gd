@@ -218,19 +218,31 @@ static func dot(star: int, r: int) -> Texture2D:
 					break
 	return _keep(key, im)
 
-## A little rocket: a ship on its way (9 x 13, white body, red nose and fins, a flame).
-static func rocket() -> Texture2D:
-	if _cache.has("rocket"):
-		return _cache["rocket"]
-	var rows := ["....#....", "...#r#...", "..#rrr#..", "..#www#..", "..#wbw#..", "..#www#..", ".##www##.", "#r#www#r#", "#r#www#r#",
-		"#########", "...yyy...", "...yyy...", "....y...."]
-	var ink := {"#": P.INK, "r": P.HEALTH[2], "w": P.WHITE, "b": P.WATER[2], "y": P.BRASS[3]}
-	var im := Image.create_empty(9, rows.size(), false, Image.FORMAT_RGBA8)
+## The little ships by Ships.Kind, nose up: a rocket with red fins, a fighter with teal wings, a platform between its two
+## glass panels (that one has no flame and no nose: draw it upright).
+const CRAFT := [
+	["....#....", "...#r#...", "..#rrr#..", "..#www#..", "..#wbw#..", "..#www#..", ".##www##.", "#r#www#r#", "#r#www#r#",
+		"#########", "...yyy...", "...yyy...", "....y...."],
+	["....#....", "...#w#...", "...#w#...", "..#wbw#..", "..#wbw#..", "..#www#..", ".#twwwt#.", ".#twwwt#.", "#ttwwwtt#",
+		"#ttwwwtt#", "###yyy###", "...yyy...", "....y...."],
+	["....###....", "...#sss#...", "###.#s#.###", "#g###w###g#", "#g#wwwww#g#", "#g#wlwlw#g#", "#g###w###g#", "###.#s#.###",
+		"....###...."],
+]
+
+static func craft(kind: int) -> Texture2D:
+	var k := clampi(kind, 0, CRAFT.size() - 1)
+	var key := "craft%d" % k
+	if _cache.has(key):
+		return _cache[key]
+	var rows: Array = CRAFT[k]
+	var ink := {"#": P.INK, "r": P.HEALTH[2], "w": P.WHITE, "b": P.WATER[2], "y": P.BRASS[3], "t": P.CLOTH_TEAL[2],
+		"g": P.GLASS[3], "s": P.METAL[3], "l": P.BRASS[2]}
+	var im := Image.create_empty(String(rows[0]).length(), rows.size(), false, Image.FORMAT_RGBA8)
 	for y in rows.size():
-		for x in 9:
+		for x in im.get_width():
 			if ink.has(rows[y][x]):
 				im.set_pixel(x, y, ink[rows[y][x]])
-	return _keep("rocket", im)
+	return _keep(key, im)
 
 ## A little house: the home mark (7 x 7, amber with an ink edge).
 static func house() -> Texture2D:

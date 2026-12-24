@@ -17,6 +17,9 @@ const Manifest = preload("res://sim/space/manifest.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
+const MpConfirm = preload("res://ui/mp_confirm.gd")
+const SpaceMapArt = preload("res://ui/space_map_art.gd")
+const Px = preload("res://game/art/px.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 
 const NO := "The stand-in says no."
@@ -629,3 +632,35 @@ func scene_test_orbit_view_picker_as_before(t) -> void:
 		t_.check(not ui.picker.done.is_valid(), "it sends through chosen")
 		t_.check(ui.picker.ground.size_flags_horizontal == Control.SIZE_FILL, "the ground beside its list")
 		ui.picker.close())
+
+## Every question of the game, not only the orbit's: 22 px were too low for a finger, and on a phone all of them were.
+func scene_test_orbit_view_question_buttons(t) -> void:
+	var before: int = OrbitView.GT.ui_scale
+	for w in [[1280, 24.0], [393, 28.0]]:
+		var v := SubViewport.new()
+		v.size = Vector2i(w[0], 720)
+		t.root.add_child(v)
+		var ask := MpConfirm.new()
+		v.add_child(ask)
+		for sc in ask.find_children("ThemeScaler", "", true, false):
+			sc._check()
+		ask.ask("Stop the server?", "", "Stop it", "Keep it running", Callable(), Callable())
+		var k := float(OrbitView.GT.ui_scale)
+		for b: Button in [ask.yes_btn, ask.no_btn]:
+			var art: float = b.get_meta(&"gt_min").y
+			t.check(art * k >= w[1] and (w[0] < 480 or art >= 24.0), "%s in a window of %d: %s art px, %s on the screen" % [b.name, w[0], art, art * k])
+		v.free()
+	OrbitView.GT.ui_scale = before
+
+## The map and the flight's strip drew the little rocket for a fighter and a platform too.
+func test_orbit_view_each_kind_its_icon(t) -> void:
+	var seen := {}
+	for kind in Ships.Kind.size():
+		var tex: Texture2D = SpaceMapArt.craft(kind)
+		var im: Image = tex.get_image()
+		seen[Px.digest(im)] = true
+		t.check(tex == SpaceMapArt.craft(kind), "kept, not painted again")
+		t.check(im.get_width() <= 11 and im.get_height() <= 13 and im.get_width() % 2 == 1, "kind %d: small, with a middle: %s" % [kind, im.get_size()])
+	t.check(seen.size() == Ships.Kind.size() and seen.size() == 3, "three kinds, three pictures")
+	for f in [["res://ui/space_map.gd", "Art.craft(int(s.get(\"kind\", 0)))"], ["res://ui/flight_screen.gd", "Art.craft(kind)"]]:
+		t.check(FileAccess.get_file_as_string(f[0]).contains(f[1]), "%s draws the ship's own kind" % f[0])

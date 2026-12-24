@@ -913,7 +913,7 @@ func _draw_system() -> void:
 			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text])
 	_draw_names(marks, [])
 
-## A ship on its way: a dotted line between the two planets, bright where it has been, the rocket on it and the time left.
+## A ship on its way: a dotted line between the two planets, bright where it has been, the ship on it and the time left.
 func _draw_ship(s: Dictionary, marks: Array) -> void:
 	var a := Vector2.INF
 	var b := Vector2.INF
@@ -933,8 +933,8 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 	if int(s.phase) == 2:
 		at = b + Vector2(0, -20)
 	elif int(s.phase) == 5:              # in orbit: a few side by side
-		at = b + Vector2((int(s.id) % 3 - 1) * 9, -20)
-	var tex := Art.rocket()
+		at = b + Vector2((int(s.id) % 3 - 1) * 12, -20)
+	var tex := Art.craft(int(s.get("kind", 0)))
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 	if int(s.phase) == 1:
 		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])

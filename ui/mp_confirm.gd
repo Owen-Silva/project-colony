@@ -5,6 +5,9 @@ extends CanvasLayer
 ## ask() shows it; a button hides it and calls that answer's Callable (Esc only closes it: never an answer).
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const LandingPicker = preload("res://ui/landing_picker.gd")
+
+const LEAST := 24                              # no answer is lower than this, art px; on a phone LandingPicker.thumb()
 
 var panel: PanelContainer
 var title_label: Label
@@ -66,7 +69,7 @@ func _btn(parent: Node, n: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.name = n
 	b.theme_type_variation = &"GameButton"
-	GameTheme.set_min(b, Vector2(110, 22))
+	GameTheme.set_min(b, Vector2(110, LEAST))
 	GameTheme.set_font(b, 1)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(cb)
@@ -86,6 +89,8 @@ func ask(title: String, body: String, yes_text: String, no_text: String, on_yes:
 	_on_no = on_no
 	_on_esc = on_esc
 	visible = true
+	for b: Button in [yes_btn, no_btn]:
+		GameTheme.set_min(b, Vector2(110, maxi(LEAST, LandingPicker.thumb(b))))
 	yes_btn.grab_focus()
 
 func is_open() -> bool:
