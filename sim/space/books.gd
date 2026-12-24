@@ -571,6 +571,11 @@ class Diary extends RefCounted:
 			c.moved.clear()
 		return any
 
+	## This player's town is gone. -> whether there was anything of it
+	func drop(pid: int) -> bool:
+		var had := _rows.erase(pid)
+		return _out.erase(pid) or had
+
 	static func _none() -> Array:
 		return Defs.zeros() + [0]
 

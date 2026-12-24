@@ -93,10 +93,22 @@ static func _note(u, id: int) -> void:
 	if u.fleet.next_id <= 1:
 		return
 	var w := _row(u, id)
+	_ended(w, u.bodies[id])
 	var d: int = w.diary._day
 	w.diary.note(u.bodies[id])
 	if w.diary._day != d:
 		w.sum = w.diary.canonical()
+
+## A town that is gone takes its rows and its old books with it, or his next town there would work by them in its sleep.
+## Every tick, after the planets have stepped and before a ship can land and found the next one.
+static func _ended(w: Dictionary, s) -> void:
+	for p in s.players:
+		if p.colony != null:
+			continue
+		if w.diary.drop(int(p.pid)):
+			w.sum = w.diary.canonical()
+		if not Books._town_of(w.last, int(p.pid)).is_empty():
+			w.last = w.last.merged({"towns": w.last.towns.filter(func(t): return int(t.pid) != int(p.pid))}, true)
 
 ## What was carried in and out of the towns belongs to the diaries. At the end of every tick and of every turn's orders
 ## (universe.gd), never in a hash or a save: those only read, or a computer that saves would play another game.
