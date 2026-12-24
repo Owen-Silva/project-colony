@@ -154,6 +154,8 @@ func test_tech_modern_kind_unlocked(t) -> void:
 		if at == "":
 			t.check(tech.kind_unlocked(kind), "army %s open (no tech)" % kind)
 		else:
+			if not Tech.NODES.any(func(n): return n.id == at):
+				tech.levels_switch_on()                     # a space node (Rocketry) is only there in a game with levels
 			t.check(not tech.kind_unlocked(kind), "army %s locked before %s" % [kind, at])
 			_research(tech, at)
 			t.check(tech.kind_unlocked(kind), "army %s open after %s" % [kind, at])
