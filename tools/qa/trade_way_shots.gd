@@ -10,6 +10,7 @@ const Transport = preload("res://sim/transport/transport.gd")
 const TradeWay = preload("res://ui/transport/trade_way.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Prewarm = preload("res://game/prewarm.gd")
+const LandingCover = preload("res://game/landing_cover.gd")
 const Reach = preload("res://tests/test_reach3.gd")
 const SEEDS := [4242, 77, 6330]
 const BID := 9001
@@ -33,7 +34,11 @@ func _fail(what: String) -> void:
 	fails += 1
 	print("TW FAIL %s" % what)
 
+## Is one of the two "Loading world..." covers still up?
 func _covered() -> bool:
+	for n in main.find_children("*", "Node", true, false):
+		if n.get_script() == LandingCover:
+			return true
 	for n in main.get_children():
 		if n.get_script() == Prewarm and n.cover != null and is_instance_valid(n.cover):
 			return true
@@ -99,7 +104,9 @@ func _run() -> void:
 		if main.title != null:
 			main.title.visible = false
 		await qa.wait(4.0)
-		await qa.until(func(): return not _covered(), 60.0)
+		await qa.until(func(): return not _covered(), 90.0)
+		if _covered():
+			_fail("the loading cover is still up")
 		berth = Reach._berth(main.sim.world, main.sim.colony.home)
 		print("TW seed %d berth %s" % [sd, berth])
 		if berth.x >= 0:
