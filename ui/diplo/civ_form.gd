@@ -245,7 +245,7 @@ func _term_row(i: int) -> void:
 	var row := EUI.vbox(terms_box, 2)
 	row.name = "Row_%d" % i
 	var h := EUI.hbox(row, 2)
-	var kp := _option(h, "Kind", 97)
+	var kp := _option(h, "Kind", 105)       # "Duty on goods"
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
@@ -253,7 +253,7 @@ func _term_row(i: int) -> void:
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
 		_changed())
-	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 78)     # "They share" is the longest, and its row has no amount; 75 cut "They give" at scale 1
+	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 83)     # "They share" is the longest, and its row has no amount; then "They stop"
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
@@ -279,7 +279,7 @@ func _term_row(i: int) -> void:
 	if k == Diplo.TRIBUTE:
 		var h2 := EUI.hbox(row, 2)      # its own line: beside the amount it would cut the words
 		EUI.cell(h2, "Paid each day in", 96)
-		var rp := _option(h2, "Good", 90)
+		var rp := _option(h2, "Good", 110)
 		for r in Diplo.PAY:
 			var res := Defs.res_index(r)
 			rp.add_icon_item(Inventory.good_icon(res), LettersView.res_name(res).capitalize())
@@ -288,7 +288,7 @@ func _term_row(i: int) -> void:
 			q.res = Diplo.PAY[j]
 			refresh())
 	elif k == Diplo.MAP:
-		var mp := _option(h, "Often", 78)
+		var mp := _option(h, "Often", 83)
 		mp.add_item("Once")
 		mp.add_item("Every day")
 		mp.select(int(q.n))
@@ -296,7 +296,7 @@ func _term_row(i: int) -> void:
 			q.n = j
 			refresh())
 	elif k == Diplo.EMBARGO:
-		var tp := _option(h, "With", 112)
+		var tp := _option(h, "With", 104)
 		tp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var ids := targets()
 		for c in ids:

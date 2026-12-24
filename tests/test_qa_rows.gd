@@ -38,10 +38,25 @@ static func _desk_at(t, s, size: Vector2i):
 	GameTheme.ui_scale = GameTheme.scale_for(size)
 	var at := At.new()
 	at.root = vp
-	return TCD._solo(at, s)
+	var c = TCD._solo(at, s)
+	_scaled(c.desk)
+	return c
+
+## A themed page takes the scale of the main window while it is made (64 x 64 in the tests: 1) and its own window's one
+## frame later. Give it that now, or every window here would be looked at with the text of a phone.
+static func _scaled(n: Node) -> void:
+	if n is GameTheme.Scaler:
+		n._check()
+	for ch in n.get_children():
+		_scaled(ch)
 
 static func _shut(c, keep: int) -> void:
-	c.host.get_parent().queue_free()
+	_gone(c.host.get_parent(), keep)
+
+## Out of the tree at once: its pages would set their own scale again at the end of this frame, for the next test.
+static func _gone(vp: Node, keep: int) -> void:
+	vp.get_parent().remove_child(vp)
+	vp.queue_free()
 	GameTheme.ui_scale = keep
 
 ## Lay a tree out now, the way the engine does before a frame (a test never gets that frame).
@@ -105,7 +120,7 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 			f._build()
 			_see(c)
 			var row = c.find("Row_0")
-			for nm in ["Kind", "Side", "Often"]:
+			for nm in ["Kind", "Side", "Often", "Good"]:
 				var o = row.find_child(nm, true, false) as OptionButton
 				if o == null:
 					continue
@@ -427,8 +442,10 @@ func scene_test_desk_civ_page_fits_a_phone(t) -> void:
 		TCD._calm(s, c, cid)
 		TCD._show(t, c, cid)
 		var other: int = s.civs.civ_ids().filter(func(x): return x != cid)[0]
-		TCD._theirs(s, c, cid, Diplo.TRADE, other)
+		var d: Dictionary = TCD._theirs(s, c, cid, Diplo.TRADE, other)
 		_fits(t, c, "%s, an offer of theirs" % size)
+		TCD._press(t, c, "DeclineCiv", c.card(d.id))      # one offer at a time between us
+		TCD._calm(s, c, cid)
 		TCD._press(t, c, "OfferAgreement")
 		TCD._press(t, c, "AddTerm")
 		_fits(t, c, "%s, the agreement form" % size)
@@ -452,6 +469,7 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 		var at := At.new()
 		at.root = vp
 		var c = TDS._client(at, s, 0)
+		_scaled(vp)
 		c.ui.open_deals(1)
 		_fits(t, c, "%s, players" % size)
 		TDS._press(t, c, "OfferDeal")
@@ -474,7 +492,7 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 			c.desk.show_tab(tab)
 			_fits(t, c, "%s, %s" % [size, tab])
 		c.ui.detach()
-		vp.queue_free()
+		_gone(vp, keep)
 	GameTheme.ui_scale = keep
 
 ## Row 20's game hours made the trip line longer than "about 4 min": the card, and with it the desk, grew over the minimap.
@@ -498,6 +516,7 @@ func scene_test_r20_a_long_trip_keeps_the_desk_its_width(t) -> void:
 		TD._do(s, 1, TD.Commands.deal_counter(s.tick, 1, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
 		TD._walk_all(s)
 		var c = TDS._client(at, s, 0)
+		_scaled(vp)
 		c.ui.open_deals(1)
 		_see(c)
 		var trip: Label = c.card(2).find_child("Trip", true, false)
@@ -507,7 +526,7 @@ func scene_test_r20_a_long_trip_keeps_the_desk_its_width(t) -> void:
 			var wide: float = c.desk.panel.get_combined_minimum_size().x
 			t.check(trip.text != "" and wide <= 516.0 * GameTheme.ui_scale, "%s: the desk needs %d px for '%s'" % [size, wide, words])
 		c.ui.detach()
-		vp.queue_free()
+		_gone(vp, keep)
 	GameTheme.ui_scale = keep
 
 ## A computer's window has the desk as it always was, also after a turn as a narrow one.
@@ -517,6 +536,7 @@ func scene_test_desk_is_the_same_on_a_computer(t) -> void:
 		var s = TC._world()
 		var c = _desk_at(t, s, size)
 		var k: int = GameTheme.ui_scale
+		t.check(k == GameTheme.scale_for(size), "%s: drawn at scale %d" % [size, k])
 		var cid: int = TC._easy(s)
 		TCD._calm(s, c, cid)
 		TCD._show(t, c, cid)
