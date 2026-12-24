@@ -79,14 +79,29 @@ func _run() -> void:
 	s.add_player("Kai", "", 1)
 	to = uni.target()
 	check("the pictures are ready", await qa.until(func(): return SpaceView.ready(), 30.0))
+	await _bare(true)
+	await qa.wait(7.0)                                   # the first news is over
 	await _pads()
 	await _launcher()
+	await _bare(false)
 	await _questions()
 	await _icons()
 	await _drop()
 	_end()
 
 # --- The town --------------------------------------------------------------------------------------------------------
+
+## Nothing lies over the ship in a picture: no goal cards (half of a phone), no name over the hero's head, and the pointer
+## stands on the grass, so the pad has no frame.
+func _bare(on: bool) -> void:
+	var goals = main.get_node_or_null(^"GoalCards")
+	if goals != null:
+		goals.visible = not on
+	var names = main.colony_view._names if main.get("colony_view") != null else null
+	if check("the name plates can be hidden", names != null):
+		names.visible = not on
+	if on:
+		await qa.point(Vector2(root.size.x * 0.5, root.size.y * 0.8))
 
 func _pads() -> void:
 	var s = main.sim
@@ -140,9 +155,6 @@ func _launcher() -> void:
 		for x in range(spot.x - 8, spot.x + 22):
 			if s.world.tile(x, y) in [Defs.Terrain.FOREST, Defs.Terrain.BUSH, Defs.Terrain.BOULDER]:
 				s.world.set_tile(posmod(x, Defs.WORLD_W), y, Defs.Terrain.GRASS)
-	var goals = main.get_node_or_null(^"GoalCards")
-	if goals != null:
-		goals.visible = false                            # they lie over half of a phone
 	var gun := _put(Walls.SKY_LAUNCHER, spot + Vector2i(4, 9))
 	var post := _put(Walls.RADAR, spot + Vector2i(7, 9))
 	check("a launcher and a radar post stand in the town", gun.x >= 0 and post.x >= 0, "%s %s" % [gun, post])
@@ -157,8 +169,6 @@ func _launcher() -> void:
 	main._set_zoom(2.0)
 	await qa.wait(1.2)
 	await qa.shot("launcher_town_near")
-	if goals != null:
-		goals.visible = true
 	main._set_zoom(1.0)
 
 # --- The question boxes ------------------------------------------------------------------------------------------------
