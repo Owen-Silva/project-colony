@@ -1,0 +1,109 @@
+extends RefCounted
+## Lane small-screens (after v0.3.2): clicks that got lost, and small layout faults on phones.
+
+const HC = preload("res://tests/test_held_clicks.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
+const Overview = preload("res://ui/overview.gd")
+const PlayersPanel = preload("res://ui/players_panel.gd")
+const ArmyScreen = preload("res://ui/army_screen.gd")
+const MarketScr = preload("res://sim/army/arms_market.gd")
+const Sim = preload("res://sim/sim.gd")
+const AS = preload("res://tests/test_army_screen.gd")
+const AM = preload("res://tests/test_arms_market_ui.gd")
+const MT = preload("res://tests/test_mp_title.gd")
+const MU = preload("res://tests/test_mp_ui.gd")
+
+# --- Rows that fold on a narrow window ----------------------------------------------------------------------------
+
+## A row that is too wide for a phone: a button and a long figure. `hits` counts the clicks that arrive.
+class WideRow extends HBoxContainer:
+	var hits := 0
+	var btn := Button.new()
+	func _init() -> void:
+		btn.text = "Do it"
+		btn.pressed.connect(func(): hits += 1)
+		add_child(btn)
+		for i in 2:
+			var room := Control.new()
+			room.custom_minimum_size = Vector2(300, 10)
+			add_child(room)
+	func folded() -> bool:
+		return get_child_count() == 1 and get_child(0) is HFlowContainer
+
+## The row is on the screen, its button is held, the window looks again twice, the button is let go, the window looks.
+static func _hold_and_fold(t, row: WideRow, look: Callable, what: String) -> void:
+	var h: Dictionary = HC._down(t, row.btn, what)
+	look.call()
+	look.call()
+	t.check(not row.folded(), "%s: the row stays as it is while its button is held" % what)
+	HC._up(h)
+	t.check(row.hits == 1, "%s: the click arrives (%d)" % [what, row.hits])
+	row.btn.top_level = false
+	look.call()
+	t.check(row.folded(), "%s: after letting go the row folds" % what)
+
+func scene_test_fold_waits_for_a_held_button(t) -> void:
+	var st := HC.Stage.new(t)
+	var row := WideRow.new()
+	st.root.add_child(row)
+	_hold_and_fold(t, row, func(): EconPhone.settle(row, 200.0), "fold")
+	st.done()
+
+func scene_test_fold_waits_on_the_talks_desk(t) -> void:
+	var st := HC.Stage.new(t)
+	var panel := PanelContainer.new()
+	var col := VBoxContainer.new()
+	var head := HBoxContainer.new()
+	var body := VBoxContainer.new()
+	st.root.add_child(panel)
+	panel.add_child(col)
+	col.add_child(head)
+	col.add_child(body)
+	var desk := DeskPhone.new(panel, head, [body], [], [])
+	desk.place(true, 393.0)
+	desk.step()
+	desk.step()
+	var row := WideRow.new()
+	body.add_child(row)
+	desk.due = true                       # in the game the grown page says so itself, at the end of its frame
+	_hold_and_fold(t, row, func(): desk.step(), "talks desk")
+	st.done()
+
+func scene_test_fold_waits_on_the_overview(t) -> void:
+	var st := HC.Stage.new(t)
+	st.root.size = Vector2i(393, 852)
+	var s = Sim.new()
+	s.new_game(424242)
+	var ov = Overview.new()
+	st.root.add_child(ov)
+	ov.open(s)
+	t.check(ov.phone, "overview: the phone layout")
+	for i in 3:
+		ov._fit()
+	var row := WideRow.new()
+	ov._cards.add_child(row)
+	_hold_and_fold(t, row, func(): ov._fit(), "overview")
+	st.done()
+
+func scene_test_fold_waits_on_the_players_list(t) -> void:
+	var st := HC.Stage.new(t)
+	st.root.size = Vector2i(393, 852)
+	var p = PlayersPanel.new()
+	st.root.add_child(p)
+	p.open(MU.new()._three())
+	t.check(p.phone, "players: the phone layout")
+	var row := WideRow.new()
+	p._page.add_child(row)
+	var h: Dictionary = HC._down(t, row.btn, "players")
+	p._fit_phone()
+	p._process(0.01)
+	t.check(not row.folded(), "players: the row stays as it is while its button is held")
+	HC._up(h)
+	t.check(row.hits == 1, "players: the click arrives (%d)" % row.hits)
+	row.btn.top_level = false
+	p._process(0.01)
+	t.check(row.folded(), "players: after letting go the row folds by itself")
+	p.queue_free()
+	MU._done()
+	st.done()
