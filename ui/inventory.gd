@@ -646,7 +646,7 @@ func _pack_blocks(cw: float, k: int) -> void:
 		var seen := {}
 		var narrow := INF
 		for cap in [n, mini(n, 5), maxi(2, ceili(n / 2.0))]:
-			var w := _cap_width(ws, cap)
+			var w := _tight_width(ws, _cap_width(ws, cap))
 			narrow = minf(narrow, w)
 			if seen.has(w) or w > cw:          # wider than the catalog would force the panel wider
 				continue
@@ -710,6 +710,25 @@ static func _cap_width(ws: Array, cap: int) -> float:
 		w = maxf(w, row)
 		i += cap
 	return w
+
+## The narrowest flow that puts tiles `ws` in no more rows than one `w` wide does. Lane nits-2: rows filled from the
+## front leave a short last row, so Power (3 tiles) took 162 where 140 does; beside the wider locked Industry tiles it
+## no longer fitted, went to a line of its own and fell below the fold.
+static func _tight_width(ws: Array, w: float) -> float:
+	var rows := _flow_rows(ws, w)
+	var widest := 0.0
+	for x in ws:
+		widest = maxf(widest, float(x))
+	var best := w
+	for i in ws.size():
+		var run := -4.0
+		for j in range(i, ws.size()):          # the answer is as wide as one of its rows: a run of tiles
+			run += 4.0 + float(ws[j])
+			if run >= best:
+				break
+			if run >= widest and _flow_rows(ws, run) <= rows:
+				best = run
+	return best
 
 ## Rows the HFlowContainer makes for tiles `ws` in a flow `w` wide (greedy, like the container).
 static func _flow_rows(ws: Array, w: float) -> int:

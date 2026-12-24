@@ -182,6 +182,13 @@ func scene_test_uifix_overview_fits_and_buildings_scroll(t) -> void:
 
 # --- V-3: Build picker ------------------------------------------------------------------------------------
 
+## Lane nits-2: a group of tiles is as narrow as its rows allow, so two groups stand side by side where they can.
+func test_picker_groups_are_as_narrow_as_their_rows_allow(t) -> void:
+	for c: Array in [[[87, 71, 65], 162, 140], [[51, 48, 48, 48, 48], 155, 152], [[53, 70], 127, 127], [[60], 60, 60]]:
+		var w: float = Inventory._tight_width(c[0], float(c[1]))
+		t.check(w == float(c[2]), "tiles %s in %d: %.0f wide, want %d" % [c[0], c[1], w, c[2]])
+		t.check(Inventory._flow_rows(c[0], w) == Inventory._flow_rows(c[0], float(c[1])), "tiles %s: as many rows as before" % [c[0]])
+
 func scene_test_uifix_picker_every_group_visible_with_big_stock(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var s = _rich_sim()
