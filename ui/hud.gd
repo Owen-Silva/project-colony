@@ -692,7 +692,8 @@ func _desk_panel() -> Control:
 ## for it under its title row. No desk = the strip closes.
 var _news_room: Control
 func _desk_room(desk: Control, h: float) -> void:
-	var strip: Control = desk.find_child("NewsRoom", true, false) as Control if desk != null else null
+	var strip: Control = _news_room if desk != null and is_instance_valid(_news_room) and desk.is_ancestor_of(_news_room) \
+		else (desk.find_child("NewsRoom", true, false) as Control if desk != null else null)      # looked for once per desk
 	if _news_room != null and is_instance_valid(_news_room) and _news_room != strip:
 		_news_room.visible = false
 	_news_room = strip

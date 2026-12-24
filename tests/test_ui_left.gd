@@ -472,6 +472,27 @@ func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
 
+## Lane nits-2b: the strip is looked for once, not through the whole desk every frame the news stands there (renamed here,
+## a second search would not find it).
+func test_nits2_news_strip_is_looked_for_once(t) -> void:
+	var h = load("res://ui/hud.gd").new()
+	var desk := Control.new()
+	var page := Control.new()
+	desk.add_child(page)
+	var strip := Control.new()
+	strip.name = "NewsRoom"
+	strip.visible = false
+	page.add_child(strip)
+	h._desk_room(desk, 10.0)
+	t.check(strip.visible and strip.custom_minimum_size.y == 10.0, "the strip opens, 10 high (%s)" % strip.custom_minimum_size)
+	strip.name = "Known"
+	h._desk_room(desk, 20.0)
+	t.check(strip.visible and strip.custom_minimum_size.y == 20.0, "the same strip again, 20 high (%s)" % strip.custom_minimum_size)
+	h._desk_room(null, 0.0)
+	t.check(not strip.visible, "no desk: the strip closes")
+	desk.free()
+	h.free()
+
 static func _layer(n: Node) -> int:
 	while n != null and not (n is CanvasLayer):
 		n = n.get_parent()
