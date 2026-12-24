@@ -1115,6 +1115,7 @@ static func _idle_adults(s) -> int:
 
 const PUB_HEAD := "Running public buildings"
 const PUB_STOPPED := "Stopped: no staff"
+const PUB_NO_PLACES := "No places now"      # rock-path: a quarry with no rock to cut: nobody is hired for it
 const PUB_FIRE_ALL := "Fire all building staff"
 const PUB_ROWS_MAX := 3    # lane v021-govfix C1: building rows shown before the list scrolls
 const PUB_COUNT_PHONE := 92.0      # lane gov-phone: the count's width on a phone held upright (110 on the desktop)
@@ -1152,6 +1153,16 @@ static func pub_staff_text(staff: int, want: int, cap: int) -> String:
 	if want < cap:
 		return "%d of %d (keep %d)" % [staff, cap, want]   # fs-fix-ui 11: a lowered count shows, so + reads right
 	return "%d of %d" % [staff, cap]
+
+## Lane rock-path: the words of one row of UiApi.pub_staff. A quarry the town hires nobody for (places 0) says so, so
+## the counts in the list add up to the crew's places.
+static func pub_row_text(r: Dictionary) -> String:
+	if _pub_no_places(r):
+		return PUB_NO_PLACES + (" (%d still there)" % int(r.staff) if int(r.staff) > 0 else "")
+	return pub_staff_text(int(r.staff), int(r.want), int(r.cap))
+
+static func _pub_no_places(r: Dictionary) -> bool:
+	return int(r.want) > 0 and int(r.get("places", r.want)) <= 0
 
 ## fs-fix-ui 11 (Owen saw "1 of 2" with + greyed while 14 people idled): + is off only when every place is already
 ## kept, and its tooltip says so; the short row says why (pub_staff_why: crew busy, nobody qualified, stocked...).
@@ -1208,10 +1219,12 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 		if e.is_empty():
 			continue
 		var want := int(r.want)
-		_put(e.staff, pub_staff_text(int(r.staff), want, int(r.cap)))
-		(e.down as Button).disabled = want <= 0
-		(e.up as Button).disabled = want >= int(r.cap)
-		(e.up as Button).tooltip_text = pub_up_tip(want, int(r.cap))
+		var none := _pub_no_places(r)
+		_put(e.staff, pub_row_text(r))
+		(e.down as Button).disabled = want <= 0 or none
+		(e.up as Button).disabled = want >= int(r.cap) or none
+		(e.up as Button).tooltip_text = String(r.why) if none else pub_up_tip(want, int(r.cap))
+		(e.down as Button).tooltip_text = String(r.why) if none else ""
 		var why := String(r.get("why", "")) if int(r.staff) < want else ""
 		_put(e.why, pub_why_face(why))
 		(e.why as Label).tooltip_text = why

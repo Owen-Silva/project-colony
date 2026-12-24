@@ -985,7 +985,7 @@ func t_pub_staff() -> void:
 	var shown: Array = []
 	for r in rows:
 		var t := txt(pg, "PubStaff_%d" % int(r.id))
-		if t != GovScreen.pub_staff_text(int(r.staff), int(r.want), int(r.cap)):
+		if t != GovScreen.pub_row_text(r):
 			shown.append("#%d '%s'" % [int(r.id), _short(t)])
 	check(shown.is_empty(), "crew", "PubStaff_*", "each row's staff text = the sim (%d rows)" % rows.size(),
 		"all match" if shown.is_empty() else ", ".join(shown))
