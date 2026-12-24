@@ -15,6 +15,7 @@ const LettersView = preload("res://ui/letters/letters_view.gd")
 const Words = preload("res://ui/diplo/deal_words.gd")
 const CW = preload("res://ui/diplo/civ_words.gd")
 const CivForm = preload("res://ui/diplo/civ_form.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 
 const LEFT_ART := 142.0
 const TEXT_ART := 312.0
@@ -99,6 +100,7 @@ func _init(parent: Control) -> void:
 	list.name = "Papers"
 	GameTheme.set_sep(list, 3)
 	scroll = list.get_parent()
+	WholeRows.watch_deep(list)
 	why = Words.wrap(part, "", TEXT_ART)
 	why.name = "CivWhy"
 	letters = _muted(Words.wrap(part, T_LETTERS, TEXT_ART))
@@ -245,6 +247,8 @@ func refresh() -> void:
 		_seen = now
 		_build()
 		scroll.set_deferred(&"scroll_vertical", keep)
+		for b in WholeRows._boxes(list):      # the new cards: no line of theirs is ever drawn cut in half
+			(b as Container).sort_children.connect(WholeRows._soon.bind(list, true))
 	live()
 
 # --- Drawing -----------------------------------------------------------------------------------------------------------
@@ -389,8 +393,11 @@ func _card(d: Dictionary, under: bool) -> void:
 	var id := int(d.id)
 	var holder: Control = list
 	if under:
-		holder = EUI.hbox(list, 0)
-		GameTheme.set_min(EUI.hbox(holder), Vector2(UNDER_ART, 0))
+		holder = MarginContainer.new()       # (a box to WholeRows: its card's lines are rows like the others')
+		holder.mouse_filter = Control.MOUSE_FILTER_PASS
+		holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		holder.add_theme_constant_override(&"margin_left", int(GameTheme.px(UNDER_ART)))
+		list.add_child(holder)
 	var card := EUI.card(holder)
 	var pc := card.get_parent() as Control
 	pc.name = "Paper_%d" % id

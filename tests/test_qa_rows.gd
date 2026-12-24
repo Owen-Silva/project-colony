@@ -18,6 +18,39 @@ const Levels = preload("res://sim/levels.gd")
 const Tech = preload("res://sim/tech.gd")
 const LV = preload("res://tests/test_levels_sim.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
+
+## Where TCD._solo hangs its desk: a window of our own size.
+class At extends RefCounted:
+	var root
+
+## The desk in a window of `size`, at the scale the game gives that window. Free it with _shut.
+static func _desk_at(t, s, size: Vector2i):
+	var vp := SubViewport.new()
+	vp.size = size
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	t.root.add_child(vp)
+	GameTheme.ui_scale = GameTheme.scale_for(size)
+	var at := At.new()
+	at.root = vp
+	return TCD._solo(at, s)
+
+static func _shut(c, keep: int) -> void:
+	c.host.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## Lay a tree out now, the way the engine does before a frame (a test never gets that frame).
+static func _lay(n: Node, times := 4) -> void:
+	for i in times:
+		_sort(n)
+
+static func _sort(n: Node) -> void:
+	if n is Container:
+		(n as Control).get_minimum_size()      # a ScrollContainer learns its length here
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		(n as Container).sort_children.emit()
+	for ch in n.get_children():
+		_sort(ch)
 
 # --- row 19: "Sheltered 81/86" with 5 soldiers, while the Sleep card says everyone is sheltered ---
 
@@ -50,7 +83,8 @@ func scene_test_r19_sheltered_counts_who_needs_a_bed(t) -> void:
 
 func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 	var s = TC._world()
-	var c = TCD._solo(t, s)
+	var keep_k: int = GameTheme.ui_scale
+	var c = _desk_at(t, s, Vector2i(1280, 720))
 	var cid: int = TC._easy(s)
 	TCD._calm(s, c, cid)
 	TCD._show(t, c, cid)
@@ -64,6 +98,7 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 		f.terms = [q]
 		f._build()
 		c.tick()
+		_lay(c.desk.panel)
 		var row = c.find("Row_0")
 		for nm in ["Kind", "Side", "Often"]:
 			var o = row.find_child(nm, true, false) as OptionButton
@@ -80,7 +115,7 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 			o.clip_text = true
 		t.check(row.get_combined_minimum_size().x <= f.scroll.size.x, "%s: the row fits its list (%d of %d)" % [Diplo.KINDS[k], row.get_combined_minimum_size().x, f.scroll.size.x])
 	t.check(seen > 20, "%d choices looked at" % seen)
-	c.host.queue_free()
+	_shut(c, keep_k)
 
 # --- row 20: one letter card said "10 min ago", "It runs for 5 days" and "13 game hours" ---
 
@@ -184,3 +219,53 @@ static func _army_words(s, cid: int, far: int) -> String:
 	var said := ArmyBanner.words(s, 0, info)
 	s.colony.home = home
 	return said
+
+# --- row 26: the list of earlier offers was cut through a line of text at its bottom edge ---
+
+func scene_test_r26_no_offer_is_cut_through_its_text(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var s = TC._world()
+	var c = _desk_at(t, s, Vector2i(1280, 720))
+	var cid: int = TC._easy(s)
+	TCD._calm(s, c, cid)
+	TCD._show(t, c, cid)
+	var other: int = s.civs.civ_ids().filter(func(x): return x != cid)[0]
+	for k in [Diplo.PEACE, Diplo.TRADE, Diplo.MAP]:       # three offers of theirs, each answered with other terms
+		TCD._calm(s, c, cid)
+		var d: Dictionary = TCD._theirs(s, c, cid, k, other)
+		TCD._press(t, c, "CounterCiv", c.card(d.id))
+		TCD._press(t, c, "DaysLess1")
+		TCD._press(t, c, "SendAgreement")
+		TCD._press(t, c, "TakeBackCiv", c.card(TCD._last(s, c, cid).id))
+	var list: Container = c.desk.civs.list
+	var sc := list.get_parent() as ScrollContainer
+	_lay(c.desk.panel)
+	WholeRows.flush()
+	var far := int(sc.get_v_scroll_bar().max_value - sc.size.y)
+	t.check(sc.size.y > 40.0 and far > 40, "a list %d px high that scrolls %d px" % [sc.size.y, far])
+	var cut := {}
+	var least := 9999
+	for at in range(0, maxi(far, 0) + 1, 3):
+		sc.scroll_vertical = at
+		WholeRows.flush()
+		var drawn := 0
+		for l: Label in list.find_children("*", "Label", true, false):
+			if not l.is_visible_in_tree() or l.text == "":
+				continue
+			var y := 0.0
+			var a := 1.0
+			var n: Control = l
+			while n != list:
+				y += n.position.y
+				a *= n.modulate.a
+				n = n.get_parent()
+			y -= at
+			if a <= 0.0 or y + l.size.y <= 0.5 or y >= sc.size.y - 0.5:
+				continue
+			drawn += 1
+			if y < -0.5 or y + l.size.y > sc.size.y + 0.5:
+				cut["'%s' at scroll %d" % [l.text, at]] = true
+		least = mini(least, drawn)
+	t.check(cut.is_empty(), "%d lines drawn cut in half: %s" % [cut.size(), cut.keys().slice(0, 4)])
+	t.check(least > 0, "at every place something is shown (%d lines at least)" % least)
+	_shut(c, keep)
