@@ -21,6 +21,8 @@ const SS = preload("res://tests/test_space_ship.gd")
 const Rel = preload("res://sim/army/relations.gd")
 const Drops = preload("res://sim/space/drops.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Census = preload("res://sim/space/census.gd")
+const Supply = preload("res://sim/army/supply.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
@@ -362,6 +364,33 @@ func test_down_up_home(t) -> void:
 	for u in c.mil.sol:
 		var q := int(a.army.squad[u])
 		t.check(not a.army.supply.is_away(q) and a.army.supply.amount(q, "food", a.tick) == a.army.supply.cap_of(q, "food"), "home and fed: man %d" % u)
+
+## The rounds in the packs come out of the town's armoury, one for one: nothing is made and nothing is lost.
+func test_rounds_come_from_the_armoury(t) -> void:
+	var a = SS._world(9101, true, true)
+	SS._step(a, 60)
+	SS._grow(a, 1, 16)
+	var c = a.player(1).colony
+	var cls := -1
+	for i in SS.B.CLASSES.size():
+		if cls < 0 and Supply.kind_ammo_row(AD.kind_index(SS.B.CLASSES[i].unit)) == "shot":
+			cls = i
+	t.check(cls >= 0, "a soldier who shoots")
+	var sq := SS._squad(a, 1, cls, 4, -1, [])
+	t.check(sq >= 0 and c.arms != null, "a squad and an armoury")
+	var room := 0
+	for u in _men(a, sq):
+		room += int(a.army.ammomax[u])
+	c.arms.add(AD.Arm.SHOT, 0, room / 2)
+	var had: int = c.arms.count(AD.Arm.SHOT, 0)
+	var was := Census.of_sim(a)
+	t.check(int(was.get("supply room shot", 0)) == room and had > 0 and had < room, "room for %d, counted before they go: %d" % [room, int(was.get("supply room shot", 0))])
+	var load_ := {}
+	var why := Manifest.lift(a, 1, {"squads": [sq]}, load_)
+	t.check(why == "", "aboard: '%s'" % why)
+	t.check(int(c.arms.count(AD.Arm.SHOT, 0)) == 0 and int(_food(load_.squads).get("shot", 0)) == had, "%d rounds went into the packs: %d" % [had, int(_food(load_.squads).get("shot", 0))])
+	var now := Census.add(Census.of_sim(a), Census.of_load(load_))
+	t.check(Census.diff(was, now).is_empty(), "nothing made or lost: %s" % str(Census.diff(was, now)))
 
 ## With a town of his own there they join its army: no row, no war of their own.
 func test_own_town_there(t) -> void:

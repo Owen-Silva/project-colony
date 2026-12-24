@@ -607,20 +607,7 @@ func _fit(h: int, sq: int) -> void:
 	var A = _army_w.get_ref()
 	if A == null or not ("kind" in A) or sq < 0 or sq >= A.squads.members.size():
 		return
-	var want := PackedInt32Array()
-	want.resize(AMMO_LAST - AMMO_FIRST + 1)
-	var tank := 0
-	var modern := false
-	var has_fuel: bool = "fuelmax" in A
-	for u in A.squads.members[sq]:
-		var a := kind_ammo(A.kind[u])
-		if a >= AMMO_FIRST:
-			want[a - AMMO_FIRST] += maxi(0, A.ammomax[u])
-			if a > AMMO_FIRST:
-				modern = true
-		if has_fuel and A.fuelmax[u] > 0:
-			tank += A.fuelmax[u]
-			modern = true
+	var want := fit_caps(A, sq)
 	var old := {}   # row id -> amount held (only rows fitted before; read before any restride)
 	for g in range(2, REG.size()):
 		var r0 := res_index(String(REG[g][0]))
@@ -628,12 +615,12 @@ func _fit(h: int, sq: int) -> void:
 			old[String(REG[g][0])] = amt[h * R + r0]
 			cap[h * R + r0] = 0
 			amt[h * R + r0] = 0
-	if not modern:
+	if want.is_empty():
 		return
 	var pid := _sq_pid(sq)
 	for g in range(2, REG.size()):   # REG order: fuel, then the ammo goods
 		var id := String(REG[g][0])
-		var c := tank if id == "fuel" else want[g - 3] if g >= 3 else 0
+		var c := want[g]
 		if c <= 0:
 			continue
 		var r := ensure_res(id)
@@ -641,6 +628,24 @@ func _fit(h: int, sq: int) -> void:
 		cap[i] = c
 		amt[i] = mini(c, int(old.get(id, 0)))
 		amt[i] += _stock_units(pid, r, c - amt[i])
+
+## What squad sq packs when it leaves home, one number per REG row (fuel, then the ammo goods; the first two rows stay 0):
+## one reload per gun and one tank of fuel. Empty = nobody in it needs a modern row.
+static func fit_caps(A, sq: int) -> PackedInt32Array:
+	var want := PackedInt32Array()
+	want.resize(REG.size())
+	var modern := false
+	var has_fuel: bool = "fuelmax" in A
+	for u in A.squads.members[sq]:
+		var a := kind_ammo(A.kind[u])
+		if a >= AMMO_FIRST:
+			want[a - AMMO_FIRST + 3] += maxi(0, A.ammomax[u])
+			if a > AMMO_FIRST:
+				modern = true
+		if has_fuel and A.fuelmax[u] > 0:
+			want[2] += A.fuelmax[u]
+			modern = true
+	return want if modern else PackedInt32Array()
 
 func is_away(sq: int) -> bool:
 	var h: int = _sq.get(sq, -1)

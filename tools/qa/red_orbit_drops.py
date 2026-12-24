@@ -6,12 +6,17 @@ import os, re, subprocess, sys
 
 DROPS, ARMY, REL = "sim/space/drops.gd", "sim/army/army.gd", "sim/army/relations.gd"
 SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
+CENSUS = "sim/space/census.gd"
 T = "test_orbit_drops"
 # name, [(file, line, old line, how often)], test file, tests
 RULES = [
     ("a dead target's place is not read", [(ARMY, "!= AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:", "!= AD.St.FIGHT or v < 0:", 2),
         (ARMY, "if v >= 0 and state[v] != AD.St.FREE:\n\t\t\t\tvar dvx", "if v >= 0:\n\t\t\t\tvar dvx", 1)],
         "test_army_dead_target", ["front_after_the_target_fell"]),
+    ("a tile of two sides", [(ARMY, "if o != 0 and ((o >> 16) != fac + 1 or _mix.has(k)):", "if false:", 1)],
+        "test_army_dead_target", ["two_sides_on_one_tile", "the_first_one_there_falls"]),
+    ("rounds in the packs are the armoury's", [(CENSUS, "if src >= Supply.SRC_ARMS else", "if false else", 1)], T, ["rounds_come_from_the_armoury"]),
+    ("room is what they would pack", [(CENSUS, "if home and g >= 2:", "if false:", 1)], T, ["rounds_come_from_the_armoury"]),
     ("a player with no town gives orders", [(SIM, " or (ty in SOLDIER_CMDS and _has_men(who))", "", 1)], T, ["twelve_men_without_a_town"]),
     ("no town here = in the field", [(ARMY, "\t\telif p != null:\n\t\t\tinside = false\n", "", 1)], T, ["they_live_on_what_they_carry"]),
     ("they eat what they robbed", [(DROPS, "\t\t\teat(sim, r)\n", "\t\t\tpass\n", 1)], T, ["they_live_on_what_they_carry"]),
