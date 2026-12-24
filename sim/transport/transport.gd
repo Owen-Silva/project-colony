@@ -515,6 +515,59 @@ func apply_line_del(sim, p: int, cmd: Dictionary) -> int:
 	last_reason = Lines.R_OK
 	return last_reason
 
+## reach-3: may player p take one vessel off line `lid`? (the lines window asks the same function)
+func vessel_del_code(p: int, lid: int) -> int:
+	if not lines.has(lid):
+		return Lines.R_NO_LINE
+	if int(lines[lid].pid) != p:
+		return Lines.R_NOT_YOURS
+	var n := 0
+	for vid in vessels:
+		if int(vessels[vid].line) == lid:
+			n += 1
+	return Lines.R_LAST if n <= 1 else Lines.R_OK
+
+## The vessel that leaves line `lid`: a docked one (lowest id), else the one that gets home first: those bound for their
+## home port by arrival, then those on the way out by arrival (they all still have the way back to go). 0 = none.
+func vessel_to_go(lid: int) -> int:
+	var best := 0
+	var bh := 0
+	var bt := 0
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if int(v.line) != lid:
+			continue
+		if int(v.st) != Vessel.ST_SAILING:
+			if ports.has(int(v.at)):
+				return int(vid)
+			continue
+		var h := 0 if int(v.to) == int(v.home) else 1
+		if best == 0 or h < bh or (h == bh and int(v.t1) < bt):
+			best = int(vid)
+			bh = h
+			bt = int(v.t1)
+	return best
+
+## reach-3: one vessel off a line, treated as "Delete line" treats each of its vessels: a docked one unloads where it is
+## and goes, one under way finishes its leg, unloads, then goes. Like there, nothing of its price comes back.
+func apply_vessel_del(sim, p: int, cmd: Dictionary) -> int:
+	var lid := int(cmd.get("line", 0))
+	last_reason = vessel_del_code(p, lid)
+	if last_reason != Lines.R_OK:
+		return last_reason
+	var vid := vessel_to_go(lid)
+	if vid == 0:                                       # cannot happen: a vessel is under way or at a port
+		last_reason = Lines.R_NO_PORT
+		return last_reason
+	var v: Dictionary = vessels[vid]
+	if int(v.st) == Vessel.ST_SAILING:
+		v.line = 0
+	else:
+		_unload_and_remove(sim, v, ports[int(v.at)])
+	version += 1
+	_refresh_due()
+	return last_reason
+
 func set_line_operator(line_id: int, op: int) -> void:
 	if lines.has(line_id):
 		lines[line_id].op = op
@@ -874,6 +927,10 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 			v.t1 = FAR
 			return
 		v.wait = 0                              # cleared while coming back (or the line went): carry on
+		if bl.is_empty() and Vessel.hold_units(v) > 0:   # reach-3: no line any more: unload like any arrival, the
+			v.st = Vessel.ST_UNLOADING                    # goods were lost with the vessel before
+			v.t1 = now + Vessel.load_ticks(Vessel.hold_units(v))
+			return
 		v.st = Vessel.ST_SLEEPING
 		_begin(sim, v, now)
 		return

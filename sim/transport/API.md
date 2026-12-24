@@ -91,6 +91,9 @@ Every apply_* validates fully and changes nothing on refusal. Each returns a rea
 - `"line_del"` -> `func apply_line_del(sim, p: int, cmd: Dictionary) -> int` cmd `{"line": id}`. Docked vessels unload
   their hold at their port (stock or buffer) and are removed; underway vessels finish the leg, unload, then are removed.
 - `"vessel"` -> `func apply_vessel(sim, p: int, cmd: Dictionary) -> int` cmd `{"line": id}` builds one more vessel on a line.
+- `"vessel_del"` -> `func apply_vessel_del(sim, p: int, cmd: Dictionary) -> int` cmd `{"line": id}` takes one vessel off a
+  line: a docked one first, else the one that gets home first. It goes as with `line_del` (cargo unloaded, nothing of
+  its price back). Refusals: R_NO_LINE, R_NOT_YOURS, R_LAST (`vessel_del_code(p, line id)` asks without doing it).
 - `"board"` -> `func apply_board(sim, p: int, cmd: Dictionary, hero_tile: Vector2i) -> int` cmd `{"port": id, "to": port id}`.
   `hero_tile` = the acting hero's tile (sim passes `Vector2i(hero_x / SUB, hero_y / SUB)`). Needs the hero within
   BOARD_R (4) tiles of the port's land or berth tile and a vessel of p's line port -> to docked at port. The vessel

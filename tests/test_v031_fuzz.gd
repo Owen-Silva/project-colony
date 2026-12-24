@@ -64,7 +64,7 @@ static func _good(x: int, y: int, at: Dictionary) -> Array:
 		{"type": "bridge", "x": x + 20, "y": y, "x2": x + 27, "y2": y, "kind": "bridge_wood"},
 		{"type": "bridge_upgrade", "id": bid, "to": "bridge_stone"},
 		{"type": "line", "a": 1, "b": 2, "v": 2, "res": [0, 1], "dir": 2, "pts": pts, "n": 1, "op": 0},
-		{"type": "line_del", "line": 1}, {"type": "vessel", "line": 1}, {"type": "board", "port": 1, "to": 2},
+		{"type": "line_del", "line": 1}, {"type": "vessel", "line": 1}, {"type": "vessel_del", "line": 1}, {"type": "board", "port": 1, "to": 2},
 		{"type": "waypoint", "op": "add", "x": x + 4, "y": y + 4, "name": "here", "color": 1, "hidden": false},
 		{"type": "waypoint", "op": "edit", "id": 1, "x": x + 5, "y": y + 4, "name": "there", "color": 2},
 		{"type": "waypoint", "op": "hide", "id": 1, "on": true}, {"type": "waypoint", "op": "ko_auto", "on": true},

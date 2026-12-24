@@ -41,6 +41,7 @@ const R_FREIGHT_CAP := 30       # the freight price cap is under this carrier's 
 const R_FREIGHT_COST := 31      # the freight price is under this carrier's costs (WHY_COST)
 const R_FREIGHT_COVER := 32     # a town line under the cap, and the town does not cover the loss (WHY_COVER)
 const R_FREIGHT_UNPAID := 33    # the town cannot pay the carrier for this load
+const R_LAST := 35              # reach-3: taking one vessel off a line that has only this one
 const R_NO_CREW := 34           # v023-freight4: a citizens town has not hired this vessel's whole crew yet
 
 ## v023-freight4: the honest wait line of a vessel short of crew ("Waiting for crew: 1 of 3").
@@ -116,6 +117,8 @@ static func reason_text(code: int, vkind: int = 0) -> String:
 			return "Walk to the dock first"
 		R_NO_LINE:
 			return "That line is gone"
+		R_LAST:
+			return "The last %s: delete the line instead" % ("plane" if bool(vd.get("air", false)) else "boat")
 		R_GIFT:
 			return "Gift too big for a %s (limit %d)" % [vname, int(DT.GIFT_CAP.get(_mode_of(vkind), 0))]
 		R_THEIR_PORT:
