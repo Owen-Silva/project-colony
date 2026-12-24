@@ -213,13 +213,13 @@ func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
 			if r.is_empty():
 				_shut(see[0], view)
 				continue
-			var high: float = view.ride_spot(id).rise
+			var high: float = view.ride_spot(id).get("rise", -1.0)     # (not in the air: -1, so that the checks speak and not a crash)
 			t.check(high > 700.0 and r.rocket.modulate.a < 0.4, "%s: from far up, %.0f px" % [n, high])
 			t.check(open or not pad.rk.visible, "%s: the pad is still empty" % n)
 			R._steps(u, 60)
 			cv._update_building(b)
 			view.step(1.0)
-			var low: float = view.ride_spot(id).rise
+			var low: float = view.ride_spot(id).get("rise", -1.0)
 			t.check(low > 60.0 and low < high / 2 and r.flame.visible and r.rocket.modulate.a == 1.0, "%s: 2 seconds later %.0f px" % [n, low])
 			t.check(open or not pad.rk.visible, "%s: and the pad is empty" % n)
 			R._steps(u, 62)
@@ -227,7 +227,7 @@ func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
 				cv._update_building(b)
 				view.step(0.0)
 			t.check(open or (pad.rk.visible and not r.rocket.visible), "%s: down, and the pad's own picture shows it" % n)
-			t.check(not open or (r.rocket.visible and view.ride_spot(id).rise == 0.0), "%s: down, and it stands there" % n)
+			t.check(not open or (r.rocket.visible and view.ride_spot(id).get("rise", -1.0) == 0.0), "%s: down, and it stands there" % n)
 			R._steps(u, 70)
 			view.step(1.0)
 			t.check(open == view.busy() and (not open or r.mode == ShipView.STAND), "%s: the smoke is gone" % n)
