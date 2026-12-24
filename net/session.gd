@@ -78,7 +78,12 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 17                   # 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
+const PROTO := 20                   # 20: v0.3.2: before the charter the town store sells and lends families what their sites lack (lane
+									#    store-sells: saved key "debt" in hh), with wage jobs off idle people take empty crew places every
+									#    day after the charter (lane space-crew), and a soldier or letter carrier keeps his family after a
+									#    load (lane hh-index): the same turns give other results on 17. 18 and 19 are the space and orbit
+									#    test builds, never released; the space line takes 21 when it joins
+									# 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
 									#    v031-away: "until" below 0 in deals and pacts, saved keys "relief", "lost_at", "away"), tribute rests
 									#    while a player is away, a town office buys goods 24 to 26 too, the first woodcutter's wood is kept
 									#    (lane first-hour), a command with a missing or odd field is refused (lane orders-hard, sim/cmd_check.gd):

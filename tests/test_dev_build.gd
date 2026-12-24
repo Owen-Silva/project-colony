@@ -83,7 +83,7 @@ func test_dev_build_mp_who_updates(t) -> void:
 	t.check(DevBuild.channel_mismatch_text("v0.2.2", "0.2.3").contains("You need to update"), "a leading v still parses")
 	t.check(not DevBuild.channel_mismatch_text("0.2.3", "0.2.3").contains("needs to update"), "same version (protocol differs): neither side is named the old one")
 	t.check(DevBuild.channel_mismatch_text("0.2.x", "0.2.3").ends_with("Update the game first."), "unreadable: neutral words")
-	t.check(Session.PROTO == 17, "protocol 17 since v0.3.1")
+	t.check(Session.PROTO == 20, "protocol 20 since v0.3.2")
 	t.check(Session.close_why(4001, older, false, false) == older, "close frame: the new line is shown as is")
 
 ## v0.2.5 (lane updater-dl): a joiner from before the slow-link updater fix is told to download once, by a link that
