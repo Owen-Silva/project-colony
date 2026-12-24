@@ -34,7 +34,7 @@ func _run() -> void:
 		print("ORDERCOST no ocean run found")
 		quit(1)
 		return
-	print("ORDERCOST ocean start=%s tiles=%d" % [far, pts[1].x - pts[0].x])
+	print("ORDERCOST ocean start=%s tiles=%d" % [far, WaterRoute.length_of(s.world, pts)])
 	_validate(pts)
 	_ships(pts)
 	_line_and_trade(pts)
@@ -44,21 +44,37 @@ func _run() -> void:
 	print("ORDERCOST DONE")
 	quit(0)
 
-## The first straight west to east ocean run of LONG tiles that a ship may sail: [start, end], [] when there is none.
+## The longest straight west to east ocean run a ship may sail, gone back and forth until the way is about LONG tiles:
+## its waypoints, [] when there is no run of 200 tiles.
 func _ocean() -> Array:
 	var w = s.world
-	var need := LONG / STEP
-	for y in range(600, Defs.WORLD_H - 600, 96):
+	var runs: Array = []                  # [length, x, y]
+	for y in range(600, Defs.WORLD_H - 600, 32):
 		var run := 0
-		for i in Defs.WORLD_W / STEP:
-			run = run + 1 if w.terrain_peek(i * STEP, y) == Defs.Terrain.WATER else 0
-			if run > need:
-				var a := Vector2i((i - need) * STEP + 4, y)
-				var b := Vector2i(a.x + LONG, y)
-				if b.x < Defs.WORLD_W and WaterRoute.validate(w, [a, b], true, WaterRoute.SHIP_RANGE) == 0:
-					far = a
-					return [a, b]
-				run = need / 2
+		for i in Defs.WORLD_W / STEP + 1:
+			if i < Defs.WORLD_W / STEP and w.terrain_peek(i * STEP, y) == Defs.Terrain.WATER:
+				run += 1
+				continue
+			if run * STEP >= 232:
+				runs.append([run * STEP, (i - run) * STEP, y])
+			run = 0
+	runs.sort_custom(func(p, q): return p[0] > q[0] if p[0] != q[0] else p[2] < q[2])
+	print("ORDERCOST ocean runs=%d longest=%s" % [runs.size(), runs[0] if not runs.is_empty() else []])
+	for r in runs.slice(0, 400):
+		var n: int = mini(int(r[0]) - 32, LONG)
+		var a := Vector2i(int(r[1]) + 16, int(r[2]))
+		var b := Vector2i(a.x + n, a.y)
+		if WaterRoute.validate(w, [a, b], true, WaterRoute.SHIP_RANGE) != 0:
+			continue
+		far = a
+		var out: Array = [a]
+		var legs: int = maxi(1, LONG / n)
+		if legs % 2 == 0:
+			legs -= 1                     # it ends at the far end
+		for k in legs:
+			out.append(b if k % 2 == 0 else a)
+		print("ORDERCOST way of %d legs, %d tiles each" % [legs, n])
+		return out
 	return []
 
 func _say(name: String, us: Array) -> void:
@@ -81,9 +97,11 @@ func _time(name: String, cmd: Dictionary, reps := REPS) -> void:
 ## `pts` with a waypoint every `every` tiles.
 func _dense(pts: Array, every: int) -> Array:
 	var out: Array = []
-	for x in range(pts[0].x, pts[1].x, every):
-		out.append(Vector2i(x, pts[0].y))
-	out.append(pts[1])
+	for i in pts.size() - 1:
+		var d: int = signi(pts[i + 1].x - pts[i].x)
+		for x in range(pts[i].x, pts[i + 1].x, every * d):
+			out.append(Vector2i(x, pts[i].y))
+	out.append(pts[pts.size() - 1])
 	return out
 
 func _validate(pts: Array) -> void:
@@ -102,7 +120,7 @@ func _ships(pts: Array) -> void:
 	var u: int = a.spawn_ship("destroyer", fac, pts[0].x, pts[0].y, sq)
 	var lc: int = a.spawn_ship("landing_craft", fac, pts[0].x, pts[0].y + 3, sq)
 	print("ORDERCOST ships %d %d squad %d" % [u, lc, sq])
-	_time("ship_order_2pts", Commands.ship_order(0, sq, pts))
+	_time("ship_order_few_pts", Commands.ship_order(0, sq, pts))
 	_time("ship_order_%dpts" % _dense(pts, 3).size(), Commands.ship_order(0, sq, _dense(pts, 3)))
 	# a landing far away with no waypoints: the simulation plans the way itself
 	var worst := 0
@@ -142,9 +160,9 @@ func _line_and_trade(pts: Array) -> void:
 		s.transport = Transport.new()
 	var pid: int = s.trade.pid
 	var a: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9001, pts[0], pts[0], 0, false)
-	var b: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9002, pts[1], pts[1], 0, false)
+	var b: int = s.transport.add_port(s, pid, DT.P_HARBOUR, 9002, pts[pts.size() - 1], pts[pts.size() - 1], 0, false)
 	# the colony cannot pay the ship: the whole route is checked first, so the same order costs the same every time
-	_time("line_2pts", Commands.line(0, a, b, 2, [], 2, pts))
+	_time("line_few_pts", Commands.line(0, a, b, 2, [], 2, pts))
 	_time("line_%dpts" % _dense(pts, 3).size(), Commands.line(0, a, b, 2, [], 2, _dense(pts, 3)))
 	var cid := -1
 	for c in s.civs.civ_ids():
@@ -156,7 +174,7 @@ func _line_and_trade(pts: Array) -> void:
 	var was := [cap.x, cap.y]
 	cap.x = pts[0].x
 	cap.y = pts[0].y
-	_time("trade_route_2pts", Trade.cmd_route(cid, DT.M_SHIP, b, pts, false))
+	_time("trade_route_few_pts", Trade.cmd_route(cid, DT.M_SHIP, b, pts, false))
 	_time("trade_route_%dpts" % _dense(pts, 3).size(), Trade.cmd_route(cid, DT.M_SHIP, b, _dense(pts, 3), false))
 	cap.x = was[0]
 	cap.y = was[1]
