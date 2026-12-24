@@ -378,6 +378,44 @@ func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## nits-2d: 1024x768 is 512 art px wide: the Overview's phone page, with room for two cards side by side.
+func scene_test_g5_small_window_overview_stands_two_cards_side_by_side(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	var vp := Vector2i(1024, 768)
+	var m = help._main_at(t, vp)
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
+	t.check(GameTheme.ui_scale == 2, "1024x768 is drawn at scale 2 (%d)" % GameTheme.ui_scale)
+	var ov = m.overview
+	ov.open(m.sim)
+	for i in 5:
+		ov.refresh(m.sim)
+		help._sort(ov.root)
+	t.check(ov.phone, "1024x768: the Overview takes its phone page")
+	var people: Control = ov.values["People"]
+	while people.get_parent() != null and not (people.get_parent() is HFlowContainer or people.get_parent() == ov._cards):
+		people = people.get_parent()
+	var stock: Control = ov._stock_box
+	while stock.get_parent() != null and not (stock.get_parent() is HFlowContainer or stock.get_parent() == ov._cards):
+		stock = stock.get_parent()
+	var a := people.get_global_rect()
+	var b := stock.get_global_rect()
+	print("SAY g5 1024 overview: people %s stock %s cards %s" % [a, b, ov._cards.get_global_rect()])
+	t.check(people != stock, "People and Stock stand in columns of their own")
+	t.check(b.position.x >= a.end.x and absf(b.position.y - a.position.y) < 1.0, "Stock %s stands beside People %s, not below" % [b, a])
+	var out: Array = _past_sides(ov.panel, vp.x, [])
+	t.check(out.is_empty(), "1024x768 Overview: nothing past the sides: %s" % [out.slice(0, 5)])
+	t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(ov.panel.get_global_rect()), "1024x768 Overview: the panel %s is on screen" % ov.panel.get_global_rect())
+	var fits: int = ov.phone_fits
+	for i in 5:
+		ov.refresh(m.sim)
+		help._sort(ov.root)
+	t.check(ov.phone_fits == fits, "1024x768 Overview: five refreshes worked the layout out %d times more" % (ov.phone_fits - fits))
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The window at scale k, as the game sets it.
 func _at_scale(s, k: int) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")

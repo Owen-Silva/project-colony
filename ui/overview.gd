@@ -487,6 +487,8 @@ func _set_phone(on: bool) -> void:
 	_tight_vp = Vector2.ZERO
 	WholeRows.release(_cards)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+	# nits-2d: the cards get the page's whole width, so two stand side by side where they fit (a 1024x768 window)
+	_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
 	clock_label.get_parent().remove_child(clock_label)      # a line of its own under the title
 	(_top.get_parent() if on else _top).add_child(clock_label)
 	clock_label.get_parent().move_child(clock_label, 1 if on else 2)
