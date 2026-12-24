@@ -28,6 +28,7 @@ CUTS = {
 	"news": ("scene_test_space_news_waits_for_the_screen", "game/space_ui.gd", "main.hud.more_screens = [load_screen, space_map, picker, route_screen]", "pass"),
 	"hintwait": ("scene_test_space_hints_once", "game/space_ui.gd", "main.selected_id != 0 or card.is_open()", "false"),
 	"hintgone": ("scene_test_space_hints_once", "game/space_ui.gd", "main.hud.drop_notice(HINTS[_hint_up][0])", "pass"),
+	"packbar": ("scene_test_space_pad_panel_off_the_pack_bar", "ui/colony_hud.gd", "elif pad_row != null and pad_row.visible and", "elif false and"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]

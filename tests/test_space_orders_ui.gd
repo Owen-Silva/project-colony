@@ -520,6 +520,28 @@ func _strip(t, m, s, pad: int) -> void:
 	var over := _strip_over(m)
 	t.check(over.is_empty() and chips.strip_rects().size() >= 4, "all squads show and none is over the panel: %s over %s" % [over, panel.get_global_rect()])
 
+## The longest panel of a pad (a ship on it, nobody works, no power) ends above the pack bar, and scrolls to its last line.
+func scene_test_space_pad_panel_off_the_pack_bar(t) -> void:
+	_with_town(t, "space_pad_panel/", _pad_panel)
+
+func _pad_panel(t, m, _s, pad: int) -> void:
+	_on_a_pad(t, m, pad)
+	var hc = m.hud_colony
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+		(m.get_viewport() as SubViewport).size = vp
+		ClicksRig.settle(m)
+		ClicksRig.settle(m)
+		var panel: Rect2 = hc.panel.get_global_rect()
+		var pack: Rect2 = hc.pack_box.get_global_rect()
+		t.check(hc.panel.is_visible_in_tree() and hc.pad_row.route_btn.is_visible_in_tree() and pack.has_area(), "%s setup: the pad's panel is open" % vp)
+		t.check(not panel.intersects(pack) and not panel.intersects(hc._hotbar_rect()), "%s: the panel %s lies on the pack bar %s" % [vp, panel, pack])
+		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(panel) and panel.encloses(hc._hint.get_global_rect()), "%s: all of it on the screen: %s" % [vp, panel])
+		var full: float = hc._mid.get_combined_minimum_size().y
+		t.check(hc._mid_box.size.y >= full - 0.5 or (hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+			and hc._mid_box.get_v_scroll_bar().max_value >= full - 0.5), "%s: the middle %s scrolls to its last line (%d)" % [vp, hc._mid_box.size, int(full)])
+		ClicksRig.settle(m)
+		t.check(hc.panel.get_global_rect() == panel, "%s: it stays where it is: %s, then %s" % [vp, panel, hc.panel.get_global_rect()])
+
 ## Main hands the panel to the strip.
 func scene_test_space_strip_knows_the_panel(t) -> void:
 	_with_town(t, "space_strip_main/", func(t2, m, _s, _pad): t2.check(m.squad_chips.beside.has(m.hud_colony.panel), "the strip keeps clear of the building panel"))

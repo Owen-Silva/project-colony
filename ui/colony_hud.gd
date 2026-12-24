@@ -1471,6 +1471,9 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 		var above := floorf(bottom.position.y - gap - top - rest)
 		if above >= minf(full, GameTheme.px(INFO_MIN)):
 			room = minf(room, above)
+		elif pad_row != null and pad_row.visible and floorf(bottom.position.y - gap - top - pinned) >= GameTheme.px(MID_CLEAR):
+			# SPACE: a launch pad with a ship on it has the longest panel: its middle part scrolls, off the pack bar.
+			return _scroll_mid(top + pinned, x, sz, bottom, on)
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (minf(full, GameTheme.px(INFO_MIN)) if _info.visible else 0.0):
