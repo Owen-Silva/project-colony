@@ -130,6 +130,7 @@ static func build() -> String:
 		_diplomacy(),
 		_army(),
 		_first_trip(),
+		_in_orbit(),
 		_why(),
 		_sandbox_saves(),
 		_multiplayer(),
@@ -1009,6 +1010,9 @@ const SpaceShip = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
 const NapCard = preload("res://ui/nap_card.gd")
+const PadPanel = preload("res://ui/pad_panel.gd")
+const OrbitView = preload("res://ui/orbit_view.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
 
 static func _amounts(goods: Array) -> String:
 	var out: Array = []
@@ -1050,6 +1054,27 @@ static func _first_trip() -> String:
 	out.append("- Going home: the ship has fuel for one flight home. Click the ship to load it and launch it again.")
 	out.append("- Two planets: once you have two, a button with the planet's name stands by the minimap and changes which one you see. Your hero is on one planet at a time, so things only the hero can do say where the hero is.")
 	out.append("- A town on a planet nobody is on or looks at goes to sleep. When it wakes, what it made and used up in that time is worked out at once. After %s or more a card called \"While you were away\" lists it." % _days(NapCard.MIN_DAYS))
+	return lines(out)
+
+## Ships that stay in orbit and fight there: the screen's own help lines, so guide and game never say two things.
+static func _in_orbit() -> String:
+	var out: Array = ["## Ships in orbit (worlds with other players)", ""]
+	out.append("- A launch pad builds three kinds of ship; its panel has a button for each.")
+	for k in PadPanel.KINDS.size():
+		var steps: Array = []
+		for st in Pad.KINDS[k]:
+			var goods: Array = []
+			for g in st["in"]:
+				goods.append([int(g[0]), int(g[1]) * int(st.n)])
+			steps.append("%s (%s)" % [String(st.name).to_lower(), _amounts(goods)])
+		out.append("- %s (\"%s\"): %s It is put together in this order: %s." % [PadPanel.KINDS[k][0], PadPanel.KINDS[k][1], PadPanel.KINDS[k][2], ", ".join(steps)])
+	out.append("- One player can have at most %d ships over one planet, and at most %d platform." % [Orbit.MOST_SHIPS, Orbit.MOST_PLATFORMS])
+	out.append("- The orbit screen shows a planet with the ships over it: \"Show orbit\" on the space map opens it. What its buttons do:")
+	for line in OrbitView.help().slice(1):
+		out.append("- " + line)
+	out.append("- After a fight nobody can start a new one against that player over that planet for %d minutes." % (Orbit.REST / (60 * Defs.TICK_RATE)))
+	var sky := Defs.bdef("sky_launcher")
+	out.append("- To defend a town: %s (%s research). %s" % [String(sky.name).to_lower(), _tech_name(String(sky.tech)), String(sky.desc)])
 	return lines(out)
 
 static func _days(n: int) -> String:
