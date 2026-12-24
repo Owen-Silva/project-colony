@@ -1077,6 +1077,7 @@ func _draw_sky() -> void:
 		sky.draw_texture(tex, (mid - tex.get_size() * 0.5).round())
 	else:
 		sky.draw_circle(mid, PLANET_R, Map.DISC[2])
+	sky.draw_rect(Rect2(0, h - 4, w, 4), Map.SPACE)      # no strip of the planet under the lowest card
 	var top := mid.y - PLANET_R
 	_draw_ships(Rect2(area.position + Vector2(4, 12), Vector2(area.size.x - 8, maxf(20.0, top - 12.0 - area.position.y - 12.0))))
 	_draw_ground(mid)

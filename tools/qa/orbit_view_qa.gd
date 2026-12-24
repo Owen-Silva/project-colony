@@ -12,6 +12,7 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const OrbitView = preload("res://ui/orbit_view.gd")
+const SpaceMap = preload("res://ui/space_map.gd")
 const MeView = preload("res://game/me_view.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -298,6 +299,14 @@ func _quiet() -> void:
 	same("whose ships", _words("OrbitFoeHead"), "Kai's ships")
 	_secrets("Fighter, 1,200 of 2,400, standing by")
 	await _look("quiet", "a2_quiet")
+	var under: Rect2 = QA.rect_of(qa.node("OrbitFoot"))
+	var img := root.get_texture().get_image()
+	var y := int((under.end.y + QA.rect_of(o.sky).end.y) * 0.5)
+	var other := 0
+	for x in range(int(under.position.x), int(under.end.x)):
+		if not img.get_pixel(x, y).is_equal_approx(SpaceMap.SPACE):
+			other += 1
+	check("no planet under the lowest card", other == 0, "%d pixels at y %d" % [other, y])
 	await _press("OrbitHelp")
 	await _look("help", "a3_help")
 	var help := _all(qa.node("OrbitHelpCard"))
