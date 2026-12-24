@@ -7,6 +7,9 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Citizens = preload("res://sim/citizens/citizens.gd")
 const StoreSells = preload("res://tests/test_store_sells.gd")
+const Sim = preload("res://sim/sim.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Levels = preload("res://sim/levels.gd")
 
 const LOGS := Defs.Res.LOGS
 const STONE := Defs.Res.STONE
@@ -74,3 +77,77 @@ func test_whose_goods_lie_in_the_market_is_in_the_hash(t) -> void:
 	cit._mk_ids[i] -= 1
 	_end_market(cit)
 	t.check(not JSON.stringify(cit.canonical()).contains("\"mk\""), "the market is over: nothing extra again")
+
+# === On a real colony ===========================================================================================
+
+## A landed Chill world with families and without citizens' wage jobs (so a family's site can be cancelled).
+func _world():
+	var was_c: bool = Sim.citizens_new_worlds
+	var was_j: bool = HostColony.jobs_new_worlds
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = false
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = was_c
+	HostColony.jobs_new_worlds = was_j
+	s.enqueue({"type": "difficulty", "tick": 0, "value": Defs.Difficulty.CHILL})
+	for _i in 3:
+		s.step()
+	return s
+
+## The first of `kinds` that fits near the landing, an unfinished site of `own` (0 = public). 0 = none.
+func _place(s, own: int, kinds: Array) -> int:
+	var c = s.colony
+	for kind in kinds:
+		for off: Vector2i in c._rings(16):
+			if maxi(absi(off.x), absi(off.y)) < 3:
+				continue
+			var x: int = posmod(c.home.x + off.x, Defs.WORLD_W)
+			var y: int = c.home.y + off.y
+			if c.placement_error(kind, x, y) != "":
+				continue
+			var id: int = c.place_for(kind, x, y, own)
+			if id > 0:
+				return id
+	return 0
+
+const WORKSHOPS := ["farm", "woodcutter", "forager", "quarry"]
+
+# === The store's floor ==========================================================================================
+
+func test_the_store_keeps_goods_for_a_public_site_out_of_reach(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var host = c.cit_host
+	host._need_tick = -1
+	var before: int = host.cit_public_need(LOGS)
+	var id := _place(s, 0, WORKSHOPS)
+	t.check(id > 0, "a public site (%d)" % id)
+	if id <= 0:
+		return
+	var b = c.building(id)
+	var cost: int = int(Defs.cost_of(b)[LOGS])
+	for away in [false, true]:
+		b.unreach = int(c.tick) + 1000 if away else 0
+		host._need_tick = -1
+		t.check(cost > 0 and host.cit_public_need(LOGS) == before + cost, "site, out of reach %s: %d logs kept for it (%d)" % [away, cost, host.cit_public_need(LOGS) - before])
+	t.check(host._site_need(0, LOGS) == before, "nobody is sent there meanwhile, as before (%d)" % host._site_need(0, LOGS))
+	# A level up of a finished public building.
+	b.unreach = 0
+	c.debug_complete(id)
+	var dl: Array = []
+	dl.resize(Defs.RES_COUNT)
+	dl.fill(0)
+	b["up"] = 2
+	b["up_dl"] = dl
+	c._upg.append(id)
+	var step: Array = Levels.step_cost(String(b.kind), 2)
+	var r := 0
+	while r < step.size() and int(step[r]) <= 0:
+		r += 1
+	t.check(r < step.size(), "its level up costs something")
+	host._need_tick = -1
+	var near: int = host.cit_public_need(r)
+	b.unreach = int(c.tick) + 1000
+	host._need_tick = -1
+	t.check(near >= int(step[r]) and host.cit_public_need(r) == near, "level up: %d kept in reach, %d out of reach" % [near, host.cit_public_need(r)])

@@ -274,7 +274,7 @@ per participant |value received - value given| <= the largest market_vp of a goo
 only): a family with an unfinished site of its own buys what the site still lacks (held and on the way counted) from the
 public stock and pays with goods it offered that morning and no family took. Base values (`BASE_VP`) both ways, rounded
 up for the store by less than one unit of the last good paid. The store never sells food, and never goes below
-`DC.store_base(r)` + what open public sites and level ups need (`host.cit_public_need`) + the first woodcutter's logs +
+`DC.store_base(r)` + what open public sites and level ups need, within reach or not (`host.cit_public_need`) + the first woodcutter's logs +
 the shelter grants still owed. The families' own prices and the shortage list do not see the sale. Nothing is saved or
 hashed for the sale; `stats.store_sold` counts the units. Order: household id, then good.
 

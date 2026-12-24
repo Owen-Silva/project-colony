@@ -105,6 +105,11 @@ var _need_up2 := [{}, {}]
 var _need_up: Dictionary:
 	get: return _need_up2[Look.on]
 	set(v): _need_up2[Look.on] = v
+## derived with _need (lane store-fix): res -> what public sites and level ups nobody can walk to just now still need
+var _need_far2 := [{}, {}]
+var _need_far: Dictionary:
+	get: return _need_far2[Look.on]
+	set(v): _need_far2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -1621,26 +1626,35 @@ func _site_need(own: int, r: int) -> int:
 		_need_tick = t
 		_need.clear()
 		_need_up.clear()
+		_need_far.clear()
 		var col = c
 		for s in col.buildings:
-			if s.done or col._skip_unreachable(s):
+			if s.done:
+				continue
+			var far: bool = col._skip_unreachable(s)
+			var so := int(s.get("own", 0)) * Defs.RES_COUNT
+			if far and so != 0:
 				continue
 			var cost: Array = Defs.cost_of(s)
-			var so := int(s.get("own", 0)) * Defs.RES_COUNT
 			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
 				var rem: int = int(cost[q]) - int(s.delivered[q])
-				if rem > 0:
+				if rem > 0 and far:
+					_need_far[q] = int(_need_far.get(q, 0)) + rem
+				elif rem > 0:
 					_need[so + q] = int(_need.get(so + q, 0)) + rem
 		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
 		# steel put in for a level 4 storage went on the market) and the workshops use them up.
 		for id in col._upg:
 			var u = col.building(int(id))
-			if u == null or not u.has("up") or int(u.get("own", 0)) != 0 or col._skip_unreachable(u):
+			if u == null or not u.has("up") or int(u.get("own", 0)) != 0:
 				continue
+			var away: bool = col._skip_unreachable(u)
 			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
 			for q in mini(step.size(), Defs.RES_COUNT):
 				var left: int = int(step[q]) - int(u.up_dl[q])
-				if left > 0:
+				if left > 0 and away:
+					_need_far[q] = int(_need_far.get(q, 0)) + left
+				elif left > 0:
 					_need[q] = int(_need.get(q, 0)) + left
 					_need_up[q] = int(_need_up.get(q, 0)) + left
 	if _need.is_empty():
@@ -2278,8 +2292,9 @@ func cit_building(bid: int) -> Dictionary:
 		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
 
 ## Lane store-sells: what the open public sites and level ups still need of good r (counted once a tick, _site_need).
+## Lane store-fix: those nobody can walk to just now count too (they are tried again after Defs.UNREACH_RETRY_TICKS).
 func cit_public_need(r: int) -> int:
-	return _site_need(0, r)
+	return _site_need(0, r) + int(_need_far.get(r, 0))
 
 ## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
 func cit_incoming(bid: int, r: int) -> int:

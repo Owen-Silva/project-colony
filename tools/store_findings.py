@@ -12,6 +12,8 @@ OLD = [
     ("1b", "it waits after a load too", C, "\thh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()\n", "", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
     ("1c", "with the market over it is free", C, "\t_mk_state = 0\n\thh.market_ids = PackedInt32Array()\n\t_short", "\t_mk_state = 0\n\t_short", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
     ("1d", "whose goods they are is in the hash", C, "\t\tout.append([\"mk\", Array(_mk_ids)])\n", "\t\tpass\n", T, "test_whose_goods_lie_in_the_market_is_in_the_hash"),
+    ("2a", "a public site out of reach keeps its goods", P, "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + rem\n", "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
+    ("2b", "a level up out of reach too", P, "\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + left\n", "\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
 ]
 
 
