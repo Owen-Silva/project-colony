@@ -174,7 +174,8 @@ func _give(u) -> void:
 			if u == n.host.uni:
 				given += 1
 		for r: Dictionary in mine:
-			if int(r.kind) == Ships.Kind.TRANSPORT and int(r.ph) == Ships.Ph.ORBIT and r.load.is_empty():
+			if int(r.kind) == Ships.Kind.TRANSPORT and int(r.ph) == Ships.Ph.ORBIT and r.load.get("squads", []).is_empty() \
+					and not _down(u, int(r.to), pid):            # (whose men are down there keeps room to take them up again)
 				Away._laden(r)
 
 func _orders(gone: int) -> void:
@@ -198,9 +199,13 @@ func _orders(gone: int) -> void:
 			dice = 66 + rng.randi() % 34                         # his attack is announced or on: he sees it through
 		if dice < 22:
 			what = "go"
-			cmd = Commands.orbit_go(0, int(r.id), places[rng.randi() % 4])
+			# mostly to where all his ships are going just now: a fleet of fighters and transports, not one ship on each planet
+			cmd = Commands.orbit_go(0, int(r.id), places[(pid + u.tick / 7000) % 4 if rng.randi() % 4 > 0 else rng.randi() % 4])
 		elif dice < 52:
 			what = "attack"
+			if rng.randi() % 5 > 0:                              # with a fighter, for without one it is refused
+				r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.FIGHTER)
+				here = mine.filter(func(q): return int(q.to) == int(r.to)).map(func(q): return int(q.id))
 			cmd = Commands.orbit_task(0, here, Orbit.Task.ATTACK, foe, rng.randi() % 3)
 		elif dice < 58:
 			what = "block"
@@ -213,17 +218,18 @@ func _orders(gone: int) -> void:
 			cmd = Commands.orbit_task(0, here, Orbit.Task.RUN)
 		elif dice < 78:
 			what = "drop"
-			r = _one(mine, r, Ships.Kind.TRANSPORT)
+			r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.TRANSPORT and _fights_now(u, q) and not q.load.get("squads", []).is_empty())
+			spot = _spot(u, int(r.to), pid)
 			cmd = Commands.orbit_drop(0, int(r.id), spot.x, spot.y)
 		elif dice < 90:
 			what = "fire"
-			r = _one(mine, r, Ships.Kind.FIGHTER)
+			r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid))
 			body = int(r.to)
 			spot = _by_men(u, body, pid, spot)
 			cmd = Commands.orbit_fire(0, int(r.id), spot.x, spot.y)
 		else:
 			what = "lift"
-			r = _one(mine, r, Ships.Kind.TRANSPORT)
+			r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.TRANSPORT and _down(u, int(q.to), pid))
 			cmd = Commands.orbit_lift(0, int(r.id), _row(u, int(r.to), pid))
 		var no: String = u.orbit_why(pid, cmd.duplicate(true))
 		if no != "":
@@ -234,10 +240,19 @@ func _orders(gone: int) -> void:
 			continue                                             # and some that are refused, for they too go everywhere
 		(n.host if pid == 0 else n.cls[pid]).uni.send(body, cmd)
 
-## A ship of his of that kind over the same planet as `r`, else `r` itself.
-func _one(mine: Array, r: Dictionary, kind: int) -> Dictionary:
-	var some: Array = mine.filter(func(q): return int(q.to) == int(r.to) and int(q.kind) == kind)
+## One of his ships that `fits`, else `r` itself (its order is then refused: that is to be tried too).
+func _pick(mine: Array, r: Dictionary, fits: Callable) -> Dictionary:
+	var some: Array = mine.filter(fits)
 	return r if some.is_empty() else some[rng.randi() % some.size()]
+
+## Is the ship in an attack whose warning is over?
+func _fights_now(u, r: Dictionary) -> bool:
+	return not Orbit._attack_of(u, r).is_empty()
+
+## Has he soldiers down on planet `id` who came from orbit?
+func _down(u, id: int, pid: int) -> bool:
+	var s = u.bodies.get(id)
+	return s != null and s.drops != null and s.drops.rows.any(func(w): return int(w.pid) == pid)
 
 ## A place a few tiles from a soldier of his on planet `id`: from there he can point out what to shoot at.
 func _by_men(u, id: int, pid: int, other: Vector2i) -> Vector2i:

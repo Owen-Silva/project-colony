@@ -8,6 +8,9 @@ const Universe = preload("res://sim/space/universe.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
 const EVERY := 500
+## What a planet asleep remembers since there are ships in orbit (whose town is still new and safe, who has a pact): kept and
+## hashed on purpose (04477f386, d3ab644ad), so it is left out here and said in the KEPT lines. All else must be the same.
+const SINCE := ["new", "pact"]
 
 func _initialize() -> void:
 	var ticks := 20000
@@ -39,9 +42,36 @@ func _initialize() -> void:
 func _play(nm: String, u, ticks: int) -> void:
 	for i in ticks + 1:
 		if i % EVERY == 0:
-			print("SAME %s %d v%d %s save=%d" % [nm, i, SaveSystem.save_version_for(u), F._hash(u), hash(JSON.stringify(u.to_dict()))])
+			var kept := _hide(u)
+			var d: Dictionary = u.to_dict()
+			for e: Array in d.get("space", {}).get("naps", []):
+				for k: String in SINCE:
+					e[1].erase(k)
+			print("SAME %s %d v%d %s save=%d" % [nm, i, SaveSystem.save_version_for(u), F._hash(u), hash(JSON.stringify(d))])
+			_show(u, kept)
 		if i == ticks / 2:                    # and through a save half way
 			var got := R._reload(u)
 			u = got[1]
+			var kept := _hide(u)
 			print("SAME %s reloaded '%s' %s" % [nm, got[0], F._hash(u)])
+			_show(u, kept)
 		u.step()
+
+## Empties what older trees do not know in every planet asleep, and hands it back for _show().
+func _hide(u) -> Array:
+	var kept: Array = []
+	for id: int in u.naps:
+		for k: String in SINCE:
+			if u.naps[id].has(k):
+				kept.append([id, k, u.naps[id][k]])
+				u.naps[id][k] = []
+	return kept
+
+func _show(u, kept: Array) -> void:
+	for e: Array in kept:
+		u.naps[e[0]][e[1]] = e[2]
+		if not e[2].is_empty() and not _said.has(str(e)):
+			_said[str(e)] = true
+			print("KEPT planet %d asleep: %s %s" % e)
+
+var _said := {}

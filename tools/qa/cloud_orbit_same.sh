@@ -39,6 +39,7 @@ for s in old new; do
 	echo "$s: $(wc -l <"$OUT/$s.lines.log") lines, digest $(sha256sum "$OUT/$s.lines.log" | cut -c1-24)"
 	grep -aE "SAME [a-z]+ (reloaded|$TICKS )" "$OUT/$s.lines.log" | cut -c1-200
 done
+grep -a "^KEPT" "$OUT/new.log"
 [ "$(wc -l <"$OUT/new.lines.log")" -ge 9 ] && cmp "$OUT/old.lines.log" "$OUT/new.lines.log" || { echo "old and new DIFFER"; bad=1; }
 SAVE=$OUT/orbit_save.log
 [ $OSN = windows ] && SAVE=$(cygpath -m "$SAVE")
