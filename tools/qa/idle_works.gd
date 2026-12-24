@@ -14,8 +14,9 @@ extends SceneTree
 ##   BV   (with ST) a building finished, or finished one level more, after the charter: its goods at base value (DC.BASE_VP)
 ##   VAL  since the charter: value built in per owner, value made by the town (BASE_VP) and by companies (DE.base_prices)
 ##   JX   some people without work, one by one       EC   the economy's people and posts (after the charter)
-## --neutral=N (town): the scripted player's first order after the charter goes out N ticks later and nothing else differs,
-## so two such games show how far equal games drift apart.
+## --neutral=N (town): every order of the scripted player after the charter goes out N ticks later and nothing else differs,
+## so two such games show how far equal games drift apart. (Only the first order late was too small: it ended in the very
+## same HASH in 11 of 14 towns.)
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
 const BT = preload("res://tools/qa/bricks_town.gd")
@@ -662,8 +663,9 @@ class Probe extends RefCounted:
 
 class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
-	var shift := 0               # --neutral: ticks the first order after the charter waits
+	var shift := 0               # --neutral: ticks each order after the charter waits
 	var due := -1
+	var told := false
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -680,9 +682,9 @@ class ProbedTown extends BT.TownPlayer:
 			due = -1
 			var n: int = s.pending_count()
 			super._think()
-			if s.pending_count() > n:
-				print("NEUTRAL first order after the charter %d ticks late, at day %.4f" % [shift, float(s.tick) / DAY])
-				shift = 0
+			if s.pending_count() > n and not told:
+				told = true
+				print("NEUTRAL orders after the charter %d ticks late, the first at day %.4f" % [shift, float(s.tick) / DAY])
 		if probe != null:
 			probe.step()
 

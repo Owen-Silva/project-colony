@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane idle-works: why workplaces stand empty while people have no work (tools/qa/idle_works.gd), in the released game
 # (BASE, "old") and in this tree ("new"). Measures only.
-# A side may end in a number: "old1" is the old game whose scripted player gives the first order after the charter one
+# A side may end in a number: "old1" is the old game whose scripted player gives every order after the charter one
 # tick late, and nothing else; old against old1 shows how far two equal games drift apart.
 #   SEEDS="1 2 3 4" MODE=town DAYS=40 bash tools/qa/cloud_idle_works.sh
 # First a short pair with the probe off and on: the HASH must be the same, or the probe changes the town.
