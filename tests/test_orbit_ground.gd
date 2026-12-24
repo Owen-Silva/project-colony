@@ -82,7 +82,7 @@ static func _kind() -> int:
 	return Walls.kind_id(LAUNCHER)
 
 static func _const(id: String) -> int:
-	return int(Defences.get_script_constant_map().get(id, -1))
+	return int((Defences as Script).get_script_constant_map().get(id, -1))
 
 ## Defences over an empty wall layer (no supply: rounds live in t_ammo).
 static func _defences(a) -> Defences:
