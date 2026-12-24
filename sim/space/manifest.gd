@@ -479,6 +479,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 		for s in load_.get("squads", []):
 			i = _put_squad(sim, c, pid, s, tiles, i, fam)
 		load_.erase("squads")
+		sim.note_away(pid, "came", i, "")
 		unload(sim, pid, load_)
 	if how & QUIET == 0:
 		sim.event("Your ship has landed.", pid)
