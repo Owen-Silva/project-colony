@@ -188,8 +188,16 @@ func test_orbit_lost_ship(t) -> void:
 	var c := Away._ship(u, 0, to, FIGHTER)
 	c["hp"] = 1
 	theirs[0]["hp"] = 1
+	for s in u.bodies.values():
+		s.events.clear()
+		s.event_to.clear()
 	_ticks(u, Orbit.ROUND)
 	t.check(u.fleet.ship(int(c.id)).is_empty() and Away._up_there(u, 1)[0] == 2 and _hp(u, theirs[0]) == 0, "both shots count when two ships fall at once: %s" % [u.fleet.rows])
+	var told := []
+	for s in u.bodies.values():
+		told.append_array(s.events.filter(func(e): return String(e).contains("lost a ship over")))
+	var sams := told.map(func(e): return String(e).contains("%s lost a ship" % Orbit._name(u, 1)))
+	t.check(sams == [true, true, false, false], "told in the order of the ships' numbers, Sam's first: %s" % [told])
 
 func test_orbit_who_is_shot_at(t) -> void:
 	var g := Away._war(true)
