@@ -61,16 +61,28 @@ func _map_stamp() -> Array:
 ## True while the way `got` still stands. Looked at only after the map changed. On foot the host's own road check says it
 ## (the sim's refusal knows nothing of buildings: a road through one was refused at every press). Bridges and other
 ## edits of the ground can also open or close a way on water, or one there was no way at all before: those are searched
-## again.
+## again. So is a missing way on foot once a building went (it may have closed the road); a new building opens none.
 func _stands(got: Dictionary, mode: int, from: Vector2i) -> bool:
 	var now := _map_stamp()
 	var was: Array = got.map
 	if now == was:
 		return true
 	got.map = now
-	if mode == DT.M_FOOT and int(got.st) == OK:
-		return CourierRoute.land_ok(_world, from, String(got.route)) == ""
+	if mode == DT.M_FOOT:
+		if int(got.st) == OK:
+			return CourierRoute.land_ok(_world, from, String(got.route)) == ""
+		return now[1] == was[1] and not _gone_since(int(was[0]))
 	return now[1] == was[1]
+
+## True when a building went after change number `n`, or when the world's log no longer goes back that far.
+func _gone_since(n: int) -> bool:
+	var at := n - int(_world.chg_base)
+	if at < 0:
+		return true
+	for i in range(at, (_world.chg as Array).size()):
+		if not bool(_world.chg[i][4]):
+			return true
+	return false
 
 func busy() -> bool:
 	return _run != null

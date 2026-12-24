@@ -544,3 +544,56 @@ func scene_test_a_building_on_the_road_is_walked_round(t) -> void:
 		_end(r)
 		return
 	t.check(false, "no seed had a road on foot")
+
+## Walls all round my home: no way on foot. A wall more somewhere costs no search; the walls gone, the desk looks again
+## by itself (it kept saying there was no way).
+func scene_test_a_way_opens_when_the_buildings_in_it_go(t) -> void:
+	for seed: int in [751, 752, 753, 754, 755, 756]:
+		var r := _setup(t, seed)
+		if r.is_empty():
+			continue
+		var s = r[0]
+		var b: Client = r[2]
+		TD._offer(s, 0, 1, "logs", 10, "stone", 10)
+		_road(s)
+		b.desk.finder.job_fn = Callable()
+		b.ui.open_deals(0)
+		b.tick()
+		_find_way(b)
+		if int(b.desk.finder.ask(s, 1, 0, 0).st) != 1:
+			print("SAY nits2 seed %d: no road on foot, the next one" % seed)
+			_end(r)
+			continue
+		var home: Vector2i = s.players[1].colony.home
+		var mine: Array = []
+		for dy in range(-1, 2):
+			for dx in range(-1, 2):
+				var k := Defs.tkey(posmod(home.x + dx, Defs.WORLD_W), home.y + dy)
+				if (dx != 0 or dy != 0) and not s.world.blocked.has(k):
+					_wall(s, k)
+					mine.append(k)
+		b.tick()
+		_find_way(b)
+		t.check(not mine.is_empty() and int(b.desk.finder.ask(s, 1, 0, 0).st) == 2, "%d walls round my home: no way on foot" % mine.size())
+		var n: int = b.desk.finder.searches
+		for dx in range(5, 40):
+			var k := Defs.tkey(posmod(home.x + dx, Defs.WORLD_W), home.y)
+			if not s.world.blocked.has(k):
+				_wall(s, k)
+				break
+		b.tick()
+		b.desk.finder.ask(s, 1, 0, 0)
+		t.check(b.desk.finder.searches == n and not b.desk.finder.busy(), "a wall more opens no way: no new search")
+		var col = s.players[0].colony
+		for k: int in mine:
+			var at := Defs.key_tile(k)
+			s.world.blocked.erase(k)
+			col._note_change({"x": at.x, "y": at.y, "w": 1, "h": 1}, false, true, col.buildings[0])
+		b.tick()
+		b.desk.finder.ask(s, 1, 0, 0)
+		t.check(b.desk.finder.searches == n + 1, "the walls went: the desk looks again (%d searches, was %d)" % [b.desk.finder.searches, n])
+		_find_way(b)
+		t.check(int(b.desk.finder.ask(s, 1, 0, 0).st) == 1, "and finds the way")
+		_end(r)
+		return
+	t.check(false, "no seed had a road on foot")
