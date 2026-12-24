@@ -34,7 +34,8 @@ OLD = [
     ("24", "the look farther out is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"look\")\n", T, "test_saved_in_the_middle_of_the_look_farther_out"),
     ("25", "an old save gets the answer", C, "\telif _out_due():\n\t\t_out_start()\n", "\telif false:\n\t\t_out_start()\n", T, "test_old_save_without_the_answer"),
     ("26", "a place nobody gets to is none", C, " and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\"", "", T, "test_rock_nobody_gets_to_is_not_told"),
-    ("27", "a poor place is none", C, "if ex == null else OUT_STONE / int(Defs.GATHER[Defs.Terrain.ROCK][1])", "* (1 if ex == null else 2)", T, "test_poor_rock_farther_out_is_not_told"),
+    ("27", "a poor place is none", C, "if ex == null else OUT_STONE   #", "if ex == null else 48   #", T, "test_poor_rock_farther_out_is_not_told"),
+    ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
 ]
 
 

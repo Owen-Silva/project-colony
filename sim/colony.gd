@@ -3380,7 +3380,7 @@ func _rock_note(p: Vector2i) -> void:
 
 ## The rock in the w x h tiles from (x0, y0) that can be worked from building `from` on foot (null = the supply crate):
 ## [1 per such tile, tiles, stone in them]. Land without rock costs no reach. With `ex` (the player's exploration) the
-## rock he has seen counts instead, reached or not.
+## rock he has seen counts instead, reached or not, and the first list holds the stone in each tile.
 func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 	var terr := _tile_rect(x0, y0, w, h)
 	var on := PackedByteArray()
@@ -3395,7 +3395,7 @@ func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 		while i >= 0:
 			if ex != null:
 				if ex.is_explored(x0 + i % w, y0 + i / w):
-					on[i] = 1
+					on[i] = each
 					tiles += 1
 					stone += each
 				i = terr.find(k, i + 1)
@@ -3429,7 +3429,7 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
 ## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
-## OUT_STONE in rock tiles in one quarry's range, and a place found gives where it is instead of -1.
+## OUT_STONE in one quarry's range (a rock tile gives 2, a boulder 3), and a place found gives where it is instead of -1.
 func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
@@ -3440,13 +3440,13 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var q := int(def("quarry").radius)
 	var d := 2 * q + 1
 	var w := LOOK_PLACE_B + d - 1
-	var need: int = Defs.GATHER_MIN_TILES if ex == null else OUT_STONE / int(Defs.GATHER[Defs.Terrain.ROCK][1])
+	var need: int = Defs.GATHER_MIN_TILES if ex == null else OUT_STONE   # tiles near home, stone farther out
 	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from, ex)
-	if int(f[1]) < need:
+	if int(f[1 if ex == null else 2]) < need:
 		return [next, none]
 	var on: PackedByteArray = f[0]
 	var v := w + 1
-	var sum := PackedInt32Array()       # sum[y * v + x] = rock tiles above and left of (x, y)
+	var sum := PackedInt32Array()       # sum[y * v + x] = rock tiles (stone with `ex`) above and left of (x, y)
 	sum.resize(v * v)
 	for y in w:
 		var row := 0

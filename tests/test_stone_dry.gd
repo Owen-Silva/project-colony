@@ -45,14 +45,14 @@ static func _clear(s, p: Vector2i, r: int) -> void:
 				s.world.set_tile(posmod(x, Defs.WORLD_W), y, T.GRAVEL)
 
 ## Up to n rock tiles round p on open free ground, every third column, so a colonist can stand beside each of them.
-static func _paint(s, p: Vector2i, n: int) -> int:
+static func _paint(s, p: Vector2i, n: int, kind: int = T.ROCK) -> int:
 	var got := 0
 	for dy in range(-11, 12):
 		for dx in range(-9, 10, 3):
 			var q := Vector2i(posmod(p.x + 1 + dx, Defs.WORLD_W), p.y + 1 + dy)
 			if got >= n or (absi(dx) <= 2 and absi(dy) <= 2) or not s.world.passable(q.x, q.y):
 				continue
-			s.world.set_tile(q.x, q.y, T.ROCK)
+			s.world.set_tile(q.x, q.y, kind)
 			got += 1
 	return got
 
@@ -229,22 +229,23 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % SEEN), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
 	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
 
-## Rock seen farther out counts from a quarry's worth on (112 stone, 56 rock tiles); less is not worth an outpost.
+## Rock seen farther out counts from a quarry's worth on (112 stone; a rock tile gives 2, a boulder 3): less is not worth
+## an outpost, and the words stay "explore".
 func test_poor_rock_farther_out_is_not_told(t) -> void:
 	var d := _dry_town(t, 0)
 	var s = d.s
 	var c = d.c
 	var p := _far(t, s, true)
-	_clear(s, p, 60)
-	t.check(_paint(s, p, 50) == 50, "a poor place, 100 stone")
-	_steps(s, HOUR + LOOK)
-	t.check(int(c.rock.get("out", -1)) == 0, "100 stone is not told: %s" % [c.rock])
-	t.check(c.rock_way() == GO, "'%s'" % c.rock_way())
-	_clear(s, p, 60)
-	t.check(_paint(s, p, 60) == 60, "a rich place, 120 stone")
-	_next_day(s)
-	t.check(int(c.rock.get("out", -1)) == 1, "120 stone is: %s" % [c.rock])
-	t.check(c.rock_way() == SEEN, "'%s'" % c.rock_way())
+	for row in [[50, T.ROCK, 0], [60, T.ROCK, 1], [36, T.BOULDER, 0], [40, T.BOULDER, 1]]:
+		var what := "%d tiles of %d stone" % [row[0], Defs.GATHER[row[1]][1]]
+		_clear(s, p, 60)
+		t.check(_paint(s, p, row[0], row[1]) == row[0], "painted: %s" % what)
+		if not c.rock.has("out"):
+			_steps(s, HOUR + LOOK)
+		else:
+			_next_day(s)
+		t.check(int(c.rock.get("out", -1)) == row[2], "%s: %s" % [what, c.rock])
+		t.check(c.rock_way() == (SEEN if row[2] == 1 else GO), "%s: '%s'" % [what, c.rock_way()])
 
 ## The land beside the rock is explored, the rock itself is not.
 func test_rock_in_the_dark_is_not_told(t) -> void:
