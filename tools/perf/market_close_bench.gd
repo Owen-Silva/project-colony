@@ -2,7 +2,8 @@ extends SceneTree
 ## Lane store-fix, finding 7: what the tick that ends the families' market costs before the charter (_market_step's last
 ## call: the last settle slice, _mk_finish, the town store's sale and credit), or the longest of the ticks when it takes more. About 1,000 people in 150 families, each
 ## with a workshop site of its own. Runs unchanged on older trees (tools/perf/cloud_market_close.sh times two of them).
-##   all   every family's site lacks goods, every family has something to pay with, the rest goes on credit (the worst day)
+##   all   every family's site lacks goods and every family can pay for them: the store sells, it lends nothing
+##   owe   every family's site lacks goods and no family has anything to pay with: the store lends to all of them
 ##   few   one family in ten has a site that lacks goods
 ##   none  no family builds
 ## "MCB <case> close_ms avg= p50= max= | ticks= | other steps max= | spare_ms= | sold= lent= n="   (times in ms)
@@ -33,7 +34,7 @@ func _initialize() -> void:
 		print("MCB BAD no town")
 		quit(1)
 		return
-	for kase in ["none", "few", "all"]:
+	for kase in ["none", "few", "all", "owe"]:
 		_case(kase)
 	quit()
 
@@ -77,11 +78,11 @@ func _morning(kase: String) -> void:
 		var h: int = hids[n]
 		for r in Defs.RES_COUNT:
 			var want := 0
-			if int(DC.GOOD_TIER[r]) != DC.Tier.FOOD and int(DC.BASE_VP[r]) > 0 and r != Defs.Res.LOGS:
+			if int(DC.GOOD_TIER[r]) != DC.Tier.FOOD and int(DC.BASE_VP[r]) > 0 and r != Defs.Res.LOGS and kase != "owe":
 				want = 1 + (h * 7 + r * 3) % 3
 			cit.hh.add_claim(h, r, want - cit.hh.claim(h, r))
 		cit.hh.debt[h] = 0
-		var builds: bool = sites.has(h) and (kase == "all" or (kase == "few" and n % 10 == 0))
+		var builds: bool = sites.has(h) and (kase == "all" or kase == "owe" or (kase == "few" and n % 10 == 0))
 		cit.hh.plan_site[h] = int(sites[h][0]) if builds else 0
 		cit.hh.plan_kind[h] = String(sites[h][1]) if builds else ""
 		cit.hh.plan_state[h] = DC.Plan.SUPPLYING if builds else DC.Plan.NONE
