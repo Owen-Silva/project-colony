@@ -7,6 +7,7 @@ extends RefCounted
 ## 4. saved in the middle of the fight; nothing in the save while nobody is down.
 ## 5. what they rob waits for the ship; anti-air on the way down; left behind and sent home.
 ## 6. a player who is out of the game for 20,000 ticks loses nobody and nothing. What it costs.
+## 7. they live on what they carry and what they rob, guard the place they came down on, and a new town is left alone.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -21,6 +22,9 @@ const Rel = preload("res://sim/army/relations.gd")
 const Drops = preload("res://sim/space/drops.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const R = preload("res://tests/test_space_rest.gd")
+const OF = preload("res://tests/test_orbit_frame.gd")
 
 const SEED := 424242
 
@@ -355,6 +359,9 @@ func test_down_up_home(t) -> void:
 	t.check(c.population() == people - 1 or c.population() == people - 8, "the town counts them: %d, %d before" % [c.population(), people])
 	SS._step(a, 800)
 	t.check(c.mil.sol.values().all(func(r): return int(r[3]) == -1), "their training ends at home")
+	for u in c.mil.sol:
+		var q := int(a.army.squad[u])
+		t.check(not a.army.supply.is_away(q) and a.army.supply.amount(q, "food", a.tick) == a.army.supply.cap_of(q, "food"), "home and fed: man %d" % u)
 
 ## With a town of his own there they join its army: no row, no war of their own.
 func test_own_town_there(t) -> void:
@@ -367,6 +374,8 @@ func test_own_town_there(t) -> void:
 	t.check(Drops.land(s, 1, 0, _whole_people(squads), spot) == "", "they land")
 	t.check(s.drops.is_empty() and s.relations.came == 0, "no row")
 	t.check(s.player(1).colony.mil != null and s.player(1).colony.mil.sol.size() == 3, "they are the town's soldiers")
+	for u in s.player(1).colony.mil.sol:
+		t.check(s.army.orders.pvp_intent(int(s.army.squad[u])) and s.army.supply.is_away(int(s.army.squad[u])), "man %d guards the place, out of town" % u)
 	NC._round_trip(t, s, "joined the town's army")
 
 ## The colonists behind made-up soldiers, as a town writes them.
@@ -673,3 +682,142 @@ func test_away_20000_ticks(t) -> void:
 		TF._steps(s, 3000)
 		cost.append((Time.get_ticks_usec() - t0) / 3000)
 	print("  us a tick: 12 men without a row %d, with one %d" % cost)
+
+# --- 7. Food, their first order, a new town, unit 0 ------------------------------------------------------------------
+
+func test_they_live_on_what_they_carry(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	var spot := NC._land(s, w[1], 60)
+	var squads := [_made(6)]
+	for f: Array in squads[0].food:
+		f[1] = int(f[1]) / 3
+		if String(f[0]) == "food":
+			f[1] = 100
+			t.check(int(f[2]) == 3000, "a squad carries three days: %d" % int(f[2]))
+	var had := _food(squads)
+	t.check(had.get("food", 0) == 100, "packs: %s" % str(had))
+	Drops.land(s, 1, 0, squads, spot)
+	var sq := int(s.army.squad[_row_men(s, 0)[0]])
+	var P = s.army.supply
+	t.check(_food([Manifest.squad_out(s, sq, [])]) == had, "nothing for free on the way down: %s of %s" % [str(_food([Manifest.squad_out(s, sq, [])])), str(had)])
+	t.check(P.is_away(sq), "in the field from the first tick")
+	TF._steps(s, 900)
+	var half: int = P.amount(sq, "food", s.tick)
+	NC._round_trip(t, s, "eating")
+	TF._steps(s, 1000)
+	print("  packs: 100, %d after 900 ticks, %d after 1960; hungry %d" % [half, P.amount(sq, "food", s.tick), int(s.army.squads.hungry[sq])])
+	t.check(P.is_away(sq) and half >= 49 and half <= 51, "a day's food lasts a day: %d of 100 after 900 ticks" % half)
+	t.check(P.amount(sq, "food", s.tick) == 0 and int(s.army.squads.hungry[sq]) == 1, "the packs are empty and they are hungry")
+	NC._round_trip(t, s, "hungry")
+
+	# What they rob and can eat fills the packs, never over the top; what nobody eats stays for the ship.
+	var r: Dictionary = s.drops.rows[0]
+	r["goods"] = [[Defs.Res.BREAD, 5], [0, 7]]
+	Drops.eat(s, r)
+	var got: int = P.amount(sq, "food", s.tick)
+	var day: int = 6 * Drops.MEALS
+	t.check(r.goods == [[0, 7]] and got == 5 * int(Defs.MEAL_VALUE[Defs.Res.BREAD]) * Drops.PACK_DAY / day, "five loaves: %d, goods %s" % [got, str(r.goods)])
+	TF._steps(s, 90)
+	t.check(int(s.army.squads.hungry[sq]) == 0, "fed")
+	NC._round_trip(t, s, "fed")
+	r["goods"] = [[Defs.Res.BREAD, 390]]
+	Drops.eat(s, r)
+	var full: int = P.amount(sq, "food", s.tick)
+	t.check(full <= 3000 and full > 2000 and r.has("goods") and Manifest.goods_in(r) < 390, "full packs %d, %d loaves left" % [full, Manifest.goods_in(r)])
+	var left := Manifest.goods_in(r)
+	Drops.eat(s, r)
+	t.check(Manifest.goods_in(r) == left, "nobody eats with full packs")
+
+## They guard the place until told otherwise; a town still under its first protection can't be picked as a foe.
+func test_first_order_and_a_new_town(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	var spot := NC._land(s, w[1], 60)
+	t.check(Drops.error(s, 1, spot.x, spot.y, 0) == Drops.E_SAFE and Drops.error(s, 1, spot.x, spot.y) == "", "a new town: '%s'" % Drops.error(s, 1, spot.x, spot.y, 0))
+	_open(s, [0])
+	t.check(Drops.error(s, 1, spot.x, spot.y, 0) == "", "no longer new: '%s'" % Drops.error(s, 1, spot.x, spot.y, 0))
+	Drops.land(s, 1, 0, [_made(4), _made(4)], spot)
+	var us := _row_men(s, 0)
+	t.check(us.size() == 8 and us.all(func(u): return s.army.orders.pvp_intent(int(s.army.squad[u]))), "both squads guard the place")
+	var foes: Array = _men(s, TF._troops(s, 6, spot.x + 2, spot.y, 0)[0])
+	var h := _hp(s, foes)
+	TF._steps(s, 120)
+	t.check(_hp(s, foes) < h, "they defend it without a word from their player: %d -> %d" % [h, _hp(s, foes)])
+
+## The first soldier on a planet has the number 0, and he is as good as any.
+func test_unit_number_0(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	Drops.land(s, 1, 0, [_made(2)], NC._land(s, w[1], 60))
+	t.check(_row_men(s, 0).has(0), "numbers %s" % str(_row_men(s, 0)))
+	t.check(Drops.problem(JSON.parse_string(JSON.stringify(s.drops.to_dict()))) == "", "his save is fine")
+	NC._round_trip(t, s, "man number 0")
+	s.army.kill(0)
+	t.check(not _row_men(s, 0).has(0) and _row_men(s, 0).size() == 1, "he falls like any other")
+
+# --- 8. The day change -----------------------------------------------------------------------------------------------
+
+static func _to_day(u, less := 0) -> void:
+	R._steps(u, Defs.DAY_TICKS - int(u.tick) % Defs.DAY_TICKS - less)
+
+func test_day_change_sends_home(t) -> void:
+	var g := R._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var squads := _whole_people([_made(3)])
+	var near: Vector2i = s.player(0).colony.home if s.player(0).colony != null else Vector2i(s.hero_x / Defs.SUB, s.hero_y / Defs.SUB)
+	var spot := NC._land(s, near, 60)
+	R._steps(u, 10)
+	t.check(Drops.land(s, 1, 0, squads.duplicate(true), spot, {"name": "Sam"}) == "", "they land")
+	t.check(s.online(1), "he is in the game, on another planet")
+	var sq := int(s.army.squad[_row_men(s, 0)[0]])
+	Manifest.packs_in(s.army, sq, [["food", 0, 3000]], s.tick)
+	s.drops.rows[0]["goods"] = [[Defs.Res.BREAD, 2], [0, 9]]
+	_to_day(u, 1)
+	t.check(Manifest.goods_in(s.drops.rows[0]) == 11, "not before the day change")
+	u.step()
+	t.check(s.drops.rows.size() == 1 and Manifest.goods_in(s.drops.rows[0]) == 9, "the day change: they ate, and stay for their first day")
+
+	# A day later: what still holds them there, one by one.
+	for m in s.drops.rows[0].men.values():
+		m.down = int(m.down) - Defs.DAY_TICKS
+	t.check(Drops.stranded(u, to, 0), "nothing holds them")
+	var ship := OF._up(u, 1, to)
+	t.check(not Drops.stranded(u, to, 0), "his ship is up there")
+	ship.ph = Drops.Ships.Ph.WAY
+	t.check(not Drops.stranded(u, to, 0), "his ship is on its way")
+	ship.pid = 0
+	t.check(Drops.stranded(u, to, 0), "somebody else's ship")
+	u.fleet.rows.erase(ship)
+	for f in [[5, 0, 0], [0, 50, 0], [0, 0, 50]]:
+		var row := OF._row(to, 1, 0, f[0], int(u.tick) + f[1] if f[1] > 0 else 0)
+		row.rest = int(u.tick) + f[2] if f[2] > 0 else 0
+		u.orbit.rows.append(row)
+		t.check(not Drops.stranded(u, to, 0), "the attack or the day after it still runs: %s" % str(f))
+		row.by = 0
+		row.foe = 1
+		t.check(Drops.stranded(u, to, 0), "somebody else's attack: %s" % str(f))
+		u.orbit.rows.erase(row)
+	_to_day(u, 1)
+	var n := _row_men(s, 0).size()
+	var c = u.home.player(1).colony
+	var had: int = 0 if c.mil == null else c.mil.sol.size()
+	u.step()
+	print("  day change: %d men on the planet, %d soldiers at home before, %d after" % [n, had, 0 if c.mil == null else c.mil.sol.size()])
+	t.check(n == 3 and s.drops.is_empty() and s.relations.came == 0 and c.mil != null and c.mil.sol.size() == had + n, "the day change sends them home")
+	var b := R._reload(u)
+	t.check(String(b[0]) == "" and F._hash(b[1]) == F._hash(u), "saved there: '%s'" % b[0])
+
+	# Out of the game for over five minutes: the next day change, though his ship is up there.
+	R._steps(u, 10)
+	Drops.land(s, 1, 0, squads.duplicate(true), spot)
+	OF._up(u, 1, to)
+	u.enqueue_net(Core._by(Commands.player_offline(u.tick, 1), -1))
+	_to_day(u, 1)
+	t.check(not s.online(1) and s.drops.rows.size() == 1, "he left; they wait")
+	n = _row_men(s, 0).size()
+	had = c.mil.sol.size()
+	u.step()
+	t.check(n > 0 and s.drops.is_empty() and c.mil.sol.size() == had + n, "gone home without him: %d and %d, %d" % [had, n, c.mil.sol.size()])
