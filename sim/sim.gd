@@ -4428,6 +4428,8 @@ func _rel_rob() -> void:
 			if got <= 0:
 				continue
 			_take_split(c, got, total, bag)
+			if pa.colony == null:
+				Drops.eat(self, bag.r)
 			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
 			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
 

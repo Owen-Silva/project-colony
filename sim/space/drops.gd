@@ -2,7 +2,8 @@ extends RefCounted
 ## Soldiers who came down from orbit onto one planet, kept with that planet's Sim (sim.drops) on its own tick: who sent
 ## them, against whom, where they landed, and what a town would know about each of them (rank paid for, kit, the
 ## colonist he is), so he goes home as he came. Only for a player with no town there: with one, they join its army.
-## No rows = {}. Nothing here runs per tick: land() and lift() on an order, on_dead() when a man falls.
+## No rows = {}. Nothing here runs per tick: land() and lift() on an order, on_dead() when a man falls. They are in the
+## field, not at home: their packs run down (army.gd _sup_home), and then they eat what they robbed (eat()).
 ## A row's number is its place in `rows`: it goes down when a row before it is gone. Who else fights whom is
 ## relations.came (sim/army/relations.gd); what they rob waits in the row ("goods") for the ship.
 
@@ -10,6 +11,7 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Relations = preload("res://sim/army/relations.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Ships = preload("res://sim/space/ship.gd")
 
 const MAX_PID := 6
 const MAX_ROWS := 4096
@@ -18,6 +20,8 @@ const LIFT_NEAR := 8                                # tiles from the pick-up pla
 const RINGS := 6                                    # tiles round the place the soldiers may step out on
 const GUNS := 5                                     # guns that hit a fall, at most
 const GUN_PCT := 10                                 # of a soldier's full health, for each
+const PACK_DAY := 1000                              # of a squad's food for one day in the field (supply.gd REG "food")
+const MEALS := Defs.DAY_TICKS / Defs.EAT_INTERVAL   # food a man eats a day, as a townsman does
 
 const E_EDGE := "That is off the map."
 const E_WATER := "That is water. Pick dry land."
@@ -27,6 +31,7 @@ const E_NEAR_CIV := "Too close to a town. Pick a place %d tiles away."
 const E_NOBODY := "There are no soldiers to drop."
 const E_ROW := "Those soldiers are not yours or are gone."
 const E_FIGHT := "Your soldiers are fighting. Call them back first."
+const E_SAFE := "That town is still new. Nobody can attack it yet."
 
 var rows: Array = []                                # {pid, foe, x, y, men: unit id -> record, goods: [[res, n]] if any}, in landing order
 # record: {cls, t0, grad, kit, who, lo, down}: the first three as in colony.mil.sol, on this planet's ticks; lo = his
@@ -37,8 +42,11 @@ func is_empty() -> bool:
 
 # --- Down --------------------------------------------------------------------------------------------------------------
 
-## Why player `pid` can't drop soldiers on tile (x, y) of planet `sim`, "" = he can. Only looks.
-static func error(sim, _pid: int, x: int, y: int) -> String:
+## Why player `pid` can't drop soldiers on tile (x, y) of planet `sim` to fight player `foe` (-1 = asks about the place
+## only), "" = he can. Only looks.
+static func error(sim, _pid: int, x: int, y: int, foe := -1) -> String:
+	if foe >= 0 and sim.relations.protected(foe, sim.tick):
+		return E_SAFE
 	if y < 0 or y >= Defs.WORLD_H:
 		return E_EDGE
 	x = posmod(x, Defs.WORLD_W)
@@ -82,12 +90,15 @@ static func land(sim, pid: int, foe: int, squads: Array, at: Vector2i, who := {}
 	if p.colony != null:                            # his own town is here: they are its soldiers, under the usual rules
 		var fam := {}
 		var i := 0
+		var had := _squads(sim.army, pid)
 		for s: Dictionary in squads:
 			i = Manifest._put_squad(sim, p.colony, pid, _wounded(s, hurt), tiles, i, fam)
+		_stand_guard(sim, pid, _squads(sim.army, pid).filter(func(sq: int) -> bool: return not had.has(sq)), spot)
 		return ""
 	var A = sim.army
 	var fac: int = AD.player_faction(pid)
 	var men := {}
+	var fresh := []
 	var k := 0
 	for s0: Dictionary in squads:
 		if (s0.men as Array).is_empty():
@@ -96,6 +107,7 @@ static func land(sim, pid: int, foe: int, squads: Array, at: Vector2i, who := {}
 		var sq: int = A.squads.create(fac)
 		A.squads.form[sq] = int(s.form)
 		A.squads.stance[sq] = int(s.stance)
+		fresh.append(sq)
 		for v: Dictionary in s.men:
 			var q: Vector2i = tiles[k % tiles.size()]
 			k += 1
@@ -103,11 +115,21 @@ static func land(sim, pid: int, foe: int, squads: Array, at: Vector2i, who := {}
 			men[u] = {"cls": int(v.cls), "t0": int(sim.tick) - int(v.ago), "grad": -1 if int(v.left) < 0 else int(sim.tick) + int(v.left),
 				"kit": (v.kit as Array).duplicate(), "who": (v.who as Dictionary).duplicate(true), "lo": (s.lo as Array).duplicate(),
 				"down": int(sim.tick)}
-		Manifest.packs_in(A, sq, s.food)
+		Manifest.packs_in(A, sq, s.food, int(sim.tick))
 	sim.drops.rows.append({"pid": pid, "foe": foe, "x": spot.x, "y": spot.y, "men": men})
 	sim.relations.came_down(pid, foe, sim.online(pid), sim.tick)
 	sim._rel_sync()
+	_stand_guard(sim, pid, fresh, spot)
 	return ""
+
+## They guard the place where they came down until their player says otherwise.
+static func _stand_guard(sim, pid: int, sqs: Array, at: Vector2i) -> void:
+	if not sqs.is_empty():
+		sim.army.orders.apply_order(sim.army, {"op": "guard", "squads": sqs, "x": at.x, "y": at.y}, pid)
+
+static func _squads(A, pid: int) -> Array:
+	return range(A.squads.n).filter(func(sq: int) -> bool:
+		return A.squads.is_live(sq) and int(A.squads.faction[sq]) == AD.player_faction(pid))
 
 ## Up to n open tiles round the place, nearest first; the place itself when there is none.
 static func _tiles(sim, at: Vector2i, n: int) -> Array:
@@ -204,7 +226,7 @@ static func _take(sim, r: Dictionary, us: Array) -> Array:
 					var goes: int = int(f[1]) * by[sq].size() / size
 					left.append([f[0], int(f[1]) - goes, f[2]])
 					f[1] = goes
-				Manifest.packs_in(A, sq, left)
+				Manifest.packs_in(A, sq, left, now)
 		else:
 			s = {"men": [], "food": [], "lo": [], "form": 0, "stance": 0}
 		for u: int in by[sq]:
@@ -255,6 +277,34 @@ func bag(us) -> Bag:
 				return Bag.new(r)
 	return null
 
+## The men of row r eat what they robbed once their packs are a day short: whole goods only, never more than the packs hold.
+static func eat(sim, r: Dictionary) -> void:
+	if not r.has("goods"):
+		return
+	var A = sim.army
+	var now := int(sim.tick)
+	var by := {}
+	for u: int in _ids(r.men):
+		if A.is_live(u) and int(A.squad[u]) >= 0:
+			by[int(A.squad[u])] = true
+	for sq: int in _ids(by):
+		var top: int = A.supply.cap_of(sq, "food")
+		var has: int = A.supply.amount(sq, "food", now)
+		if top - has < PACK_DAY:
+			continue
+		var day: int = maxi(1, int(A.squads.size(sq))) * MEALS
+		for res: int in Defs.FOOD_EAT_ORDER:
+			var worth: int = int(Defs.MEAL_VALUE[res]) * PACK_DAY
+			for g: Array in r.goods:
+				if int(g[0]) == res:
+					var n := mini(int(g[1]), (top - has) * day / worth)
+					g[1] = int(g[1]) - n
+					has += n * worth / day
+		r.goods = r.goods.filter(func(g: Array) -> bool: return int(g[1]) > 0)
+		Manifest.packs_in(A, sq, [["food", has, top]], now)
+	if r.goods.is_empty():
+		r.erase("goods")
+
 ## A row's robbed goods, filled like a town's store.
 class Bag extends RefCounted:
 	var r: Dictionary
@@ -289,6 +339,40 @@ static func overdue(sim) -> Array:
 		if int(sim.tick) >= since + Relations.OFFLINE_GRACE_TICKS:
 			out.append(i)
 	return out
+
+## At each day change of the galaxy (universe.gd _step, after Orbit.tick), for the planets awake: the men eat what they
+## robbed, and who is left behind goes home. One who has no town anywhere stays where he is.
+static func day(u) -> void:
+	if int(u.tick) % Defs.DAY_TICKS != 0:
+		return
+	for id: int in u.ids.duplicate():
+		var sim = u.bodies[id]
+		if sim.drops == null or sim.drops.is_empty():
+			continue
+		for r: Dictionary in sim.drops.rows:
+			eat(sim, r)
+		var late := overdue(sim)
+		for i in range(sim.drops.rows.size() - 1, -1, -1):
+			if late.has(i) or stranded(u, id, i):
+				send_home(u.gal(), u.bodies, id, i)
+
+## Row `row` on planet `id` has had no way off for a game day: they came down a day ago or more, their player's attack and
+## the day of rest after it are over (orbit.gd rows), and none of his transports is over the planet or on its way there.
+static func stranded(u, id: int, row: int) -> bool:
+	var sim = u.bodies[id]
+	var r: Dictionary = sim.drops.rows[row]
+	for m: Dictionary in r.men.values():
+		if int(sim.tick) - int(m.get("down", 0)) < Defs.DAY_TICKS:
+			return false
+	for f: Dictionary in u.orbit.rows:
+		if int(f.body) == id and int(f.by) == int(r.pid) and int(f.foe) == int(r.foe) \
+				and (int(f.warn) > 0 or maxi(int(f.end), int(f.rest)) > int(u.tick)):
+			return false
+	for s: Dictionary in u.fleet.rows:
+		if int(s.pid) == int(r.pid) and int(s.kind) == Ships.Kind.TRANSPORT and int(s.to) == id \
+				and (int(s.ph) == Ships.Ph.ORBIT or int(s.ph) == Ships.Ph.WAY):
+			return false
+	return true
 
 ## Everyone of row `row` on planet `id` is back in his player's nearest town, without what they robbed. "" or why not:
 ## then they are still where they were. sims: {body id: Sim}.

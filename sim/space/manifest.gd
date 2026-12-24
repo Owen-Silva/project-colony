@@ -359,20 +359,33 @@ static func unit_in(A, unit: Dictionary, fac: int, px: int, py: int, sq: int) ->
 		A.set(f, col)
 	return u
 
-## The packs of squad sq hold what they held in the load, not a free refill.
-static func packs_in(A, sq: int, food: Array) -> void:
+## The packs of squad sq hold what they held in the load, not a free refill, and the squad is in the field from tick
+## `now` on: in its own town it is home, and full again, within a second (army.gd _sup_home).
+static func packs_in(A, sq: int, food: Array, now: int) -> void:
+	var P = A.supply
+	var h: int = P._sq[sq]
+	P._settle(h, now)
 	for row in food:
 		var id := String(row[0])
-		if A.supply.ensure_res(id) >= 0:
-			var k: int = A.supply._sq[sq] * A.supply.R + A.supply.res_index(id)
-			A.supply.cap[k] = int(row[2])
-			A.supply.amt[k] = int(row[1])
-	A.supply._write_squad(A.supply._sq[sq])
+		if P.ensure_res(id) >= 0:
+			var k: int = h * P.R + P.res_index(id)
+			P.cap[k] = int(row[2])
+			P.amt[k] = int(row[1])
+	if P.away_t[h] < 0:
+		P.away_t[h] = now
+		P._ins(P._away, sq)
+	P.stamp[h] = now
+	P.out[h] = 0
+	P.out_t[h] = -1
+	P._mark_out(h, now)
+	P._write_squad(h)
 
-## A whole squad: each soldier's row, training, kit and colonist, and what the squad's packs hold.
+## A whole squad: each soldier's row, training, kit and colonist, and what the squad's packs hold. It packs as for a march
+## (supply.set_home): the rounds its guns need come out of the town's store.
 static func _lift_squad(sim, c, s: int) -> Dictionary:
 	var A = sim.army
 	var m = c.mil
+	A.supply.set_home(s, false, int(sim.tick))
 	var out := squad_out(sim, s, m.lo.get(s, []))
 	for u in (A.squads.members[s] as PackedInt32Array).duplicate():
 		var r: Array = m.sol[u]
@@ -662,7 +675,7 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		var u := unit_in(A, v.unit, AD.player_faction(pid), int(a.x), int(a.y), sq)
 		c.mil.sol[u] = [int(v.cls), 0, int(sim.tick) - int(v.ago),
 			-1 if int(v.left) < 0 else int(sim.tick) + int(v.left), a, (v.kit as Array).duplicate(), []]
-	packs_in(A, sq, s.food)
+	packs_in(A, sq, s.food, int(sim.tick))
 	if not (s.lo as Array).is_empty():
 		c.mil.lo[sq] = (s.lo as Array).duplicate()
 	c.mil._refresh_grad()

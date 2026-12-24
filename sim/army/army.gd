@@ -1234,7 +1234,8 @@ func _act_garrison(u: int, dt: int) -> void:
 	_strikes(u, v, d2, false, dt)
 
 ## wire-c H3 (once a second per live player squad): home = its leader within Defs.COLONY_RADIUS tiles of its
-## colony's home (wrap-aware); no Sim or no colony = home (no burn). Leaving starts the burn; coming back refills the
+## colony's home (wrap-aware); no Sim = home (no burn); a player with no colony on this planet (soldiers from orbit) has
+## no home here, so his squads are in the field. Leaving starts the burn; coming back refills the
 ## squad (supply.set_home) and tops the members' own rounds up for free (top_up_units). A live squad supply does not
 ## track yet (an older save) is tracked here, at home and full. navy-n5b: a ship squad in an own port is home too and
 ## takes its FUEL where that port is fed from: an outpost port's store, else the colony stock; and while it stays in
@@ -1256,6 +1257,8 @@ func _sup_home(sq: int) -> void:
 			elif mover[l] == AD.Mover.FLY and base[l] != 0:   # navy-n3: planes parked on an own airport are home
 				ob = Air.parked_ob(self, sq)
 				inside = ob >= 0     # (flying over the colony is not home: no refuel in the air)
+		elif p != null:
+			inside = false
 	var away: bool = supply.is_away(sq)
 	if inside == away:
 		supply.set_home(sq, inside, now, maxi(ob, 0))   # navy-n6: an outpost port refills from its own store
