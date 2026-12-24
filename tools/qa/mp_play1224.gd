@@ -4,7 +4,7 @@ extends "res://tools/qa/mp_play2.gd"
 ##   - the late joiner leaves through Save & Quit, stays away AWAY_S seconds, comes back from the Recent list;
 ##   - the host's game keeps everybody's birth ticks of her town, so "nobody grows older" and the away card are measured.
 
-const AWAY_S := 1620.0        # 5 min grace + 2 game days of rest at 1x
+var AWAY_S := float(OS.get_environment("AWAY")) if OS.get_environment("AWAY") != "" else 1620.0   # 5 min grace + 2 game days of rest at 1x
 const GRACE := 9000
 
 func _town(pid: int):
