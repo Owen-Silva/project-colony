@@ -152,6 +152,17 @@ func test_orbit_art_capsule(t) -> void:
 	t.check(glass >= 3, "a window of %d px" % glass)
 	t.check(door >= 6, "a door of %d px" % door)
 
+## The platform is a station, not a ship of the sea: a wing stands free of its hull on both sides.
+func test_orbit_art_platform_wings(t) -> void:
+	for foe in 2:
+		var im: Image = OA.image("ship.2.%d.0" % foe)
+		var tall := []
+		for x in OA.BOX[2].x:
+			tall.append(range(11, OA.BOX[2].y).filter(func(y): return _solid(im, x, y)).size())
+		var last: int = OA.BOX[2].x - 1
+		for e: Array in [[tall.slice(0, 5).max(), tall.slice(5, 11).min(), "left"], [tall.slice(last - 4, last + 1).max(), tall.slice(last - 10, last - 4).min(), "right"]]:
+			t.check(e[0] >= 6 and e[1] <= 3, "side %d: the %s wing (%d px high) hangs on a thin arm (%d px)" % [foe, e[2], e[0], e[1]])
+
 ## The clear pixels that hang together with `from`.
 static func _flood(im: Image, from: Vector2i) -> Dictionary:
 	var got := {}
