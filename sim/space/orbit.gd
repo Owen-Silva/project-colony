@@ -128,6 +128,7 @@ static func _flat(list: Array, keys: Array) -> Array:
 ## before: a row must name a planet the save has, and a fall a ship that is over that planet.
 static func problem(sp: Dictionary) -> String:
 	const BAD := "bad orbit in the save"
+	const BAD_SHIP := "bad ships in the save"
 	var d = sp.get("orbit", {})
 	if typeof(d) != TYPE_DICTIONARY:
 		return BAD
@@ -138,9 +139,16 @@ static func problem(sp: Dictionary) -> String:
 			if typeof(e) == TYPE_ARRAY and not e.is_empty() and _whole(e[0]):
 				known[int(e[0])] = true
 	var over := {}                                  # ship id -> the planet it is over
+	var many := {}                                  # [planet, player, is it a platform] -> how many there
 	for r: Dictionary in sp.get("fleet", {}).get("rows", []):
+		if not _ship_ok(r):
+			return BAD_SHIP
 		if int(r.ph) == Ships.Ph.ORBIT:
 			over[int(r.id)] = int(r.to)
+			var one := [int(r.to), int(r.pid), int(r.kind) == Ships.Kind.PLATFORM]
+			many[one] = many.get(one, 0) + 1
+			if many[one] > (MOST_PLATFORMS if one[2] else MOST_SHIPS):
+				return "too many ships over one planet in the save"
 	if not _rows_ok(d.get("rows", []), ROW, ["body", "by", "foe"], known) \
 			or not _rows_ok(d.get("falls", []), FALLS, ["ship"], known) \
 			or not _rows_ok(d.get("marks", []), MARKS, ["body", "t", "by", "x", "y"], known):
@@ -152,6 +160,14 @@ static func problem(sp: Dictionary) -> String:
 		if over.get(int(f.ship), -1) != int(f.body):
 			return BAD
 	return ""
+
+## The numbers a ship has only since there is orbit. Whole ones: save_system.gd looked before.
+static func _ship_ok(r: Dictionary) -> bool:
+	if int(r.ph) == Ships.Ph.ORBIT or r.has("hp") or r.has("sh"):
+		if r.kind < 0 or r.kind >= Ships.HP_MAX.size() or r.get("hp", 1) < 1 or r.get("hp", 1) > Ships.HP_MAX[int(r.kind)] or r.get("sh", 0) < 0:
+			return false
+	return r.get("task", 0) >= 0 and r.get("task", 0) < Task.RUN and r.get("foe", -1) >= -1 and r.get("foe", -1) < MAX_PID \
+			and r.get("aim", 0) >= 0 and r.get("aim", 0) <= 1
 
 ## A list of rows with exactly these keys, whole numbers from 0, real players and planets, rising by `by_keys`.
 static func _rows_ok(list, keys: Array, by_keys: Array, known: Dictionary) -> bool:

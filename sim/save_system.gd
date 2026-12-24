@@ -29,16 +29,22 @@ extends RefCounted
 ## Pre-weather builds read 1..8, so they refuse it. This build reads v9 only with a "wx" key.
 ## v10 (SPACE): written ONLY when the game has an away planet: the "sim" then carries "space" (sim/space/universe.gd),
 ## so older builds refuse it (they would lose the planets). With home alone the text is what it always was.
+## v11 (ships in orbit): written ONLY while a ship stands in orbit, a warning, a fight, a fall or a mark is over a planet
+## (sim/space/orbit.gd), or soldiers from orbit are on the ground (drops.gd). Older builds refuse it. When all that is over
+## the next save is a v7 to v10 one again.
 ## Every function here takes a Universe or a lone Sim; a lone Sim cannot load a v10 save.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Drops = preload("res://sim/space/drops.gd")
 
 const SAVE_FORMAT := "project-colony-save"
 const SAVE_VERSION := 7
 const SUN_SAVE_VERSION := 8   # a sun world's version; see the v8 note above
 const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or off); see the v9 note above
 const SPACE_SAVE_VERSION := 10   # SPACE: a game with an away planet (home's sun and weather on or off); see the v10 note
+const ORBIT_SAVE_VERSION := 11   # ships in orbit or soldiers down from one; see the v11 note
 const MAX_PID := 6         # Player.MAX
 const MAX_BODY := 1000000   # a planet's id is below this
 const QUICK_PATH := "user://saves/quick.json"
@@ -70,12 +76,23 @@ static func to_text(d: Dictionary) -> String:
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
 static func save_version_for(w) -> int:
+	if _orbits(w):
+		return ORBIT_SAVE_VERSION
 	if w.has_method("add_body") and w.has_away():   # SPACE
 		return SPACE_SAVE_VERSION
 	var sim = _home(w)
 	if sim.weather_on or sim.wx_pending:   # lane sun-l3
 		return WEATHER_SAVE_VERSION
 	return SUN_SAVE_VERSION if (sim.sun_on or sim.sun_pending) else SAVE_VERSION
+
+## Is there anything in `w` that only a build with orbit can read?
+static func _orbits(w) -> bool:
+	var sims := [w]
+	if w.has_method("add_body"):
+		if not w.orbit.is_empty() or w.fleet.rows.any(func(r): return int(r.ph) == Ships.Ph.ORBIT):
+			return true
+		sims = w.bodies.values()
+	return sims.any(func(s): return s.get("drops") != null and not s.drops.is_empty())   # (no Sim has drops before lane O3)
 
 ## Returns "" on success, else an error message. sim (a Universe or a lone Sim) is filled in place.
 static func from_json(text: String, sim) -> String:
@@ -98,13 +115,16 @@ static func unpack(parsed) -> Array:
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
 	var space_save: bool = v == SPACE_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("space")
-	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save and not space_save:
+	var orbit_save: bool = v == ORBIT_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and (d["sim"].has("space") or d["sim"].has("drops"))
+	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save and not space_save and not orbit_save:
 		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
 		return ["no sim data in the save", {}]     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	var ds: Dictionary = d["sim"]
 	var why := _planet_problem(ds)   # SPACE: checked before from_dict too
+	if why == "":
+		why = Drops.problem(ds.get("drops", {}))
 	if why == "" and ds.has("space"):
 		why = _space_problem(ds["space"])
 	return [why, ds if why == "" else {}]
@@ -129,6 +149,8 @@ static func _space_problem(sp) -> String:
 			return "bad planets in the save"
 		last = int(e[0])
 		var why := _planet_problem(e[1])
+		if why == "":
+			why = Drops.problem(e[1].get("drops", {}))
 		if why != "":
 			return why
 	for e in _list(sp, "away"):   # who is not at home: [[pid, planet or minus ship, 1 / 0], ...]
@@ -141,9 +163,11 @@ static func _space_problem(sp) -> String:
 		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
 				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
 				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or not _whole(r.get("apart", 0)) or r.pid < 0 or r.pid >= MAX_PID \
-				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole):
+				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole) \
+				or r.ph < 0 or r.ph > Ships.Ph.ORBIT or not (["hp", "sh"] + Ships.ORBIT_KEYS).all(func(k): return _whole(r.get(k, 0))):
 			return "bad ships in the save"
-	return load("res://sim/space/rest.gd").problem(sp, MAX_BODY)   # the planets asleep
+	var no := String(load("res://sim/space/rest.gd").problem(sp, MAX_BODY))   # the planets asleep
+	return no if no != "" else String(load("res://sim/space/orbit.gd").problem(sp))
 
 ## d[key] when it is a list, [] when it is missing, [null] (refused by every check above) when it is anything else.
 static func _list(d: Dictionary, key: String) -> Array:

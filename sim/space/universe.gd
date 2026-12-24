@@ -696,7 +696,8 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods,
 		"kind": kind, "hp": int(r.get("hp", Ships.HP_MAX[kind])), "hp_max": int(Ships.HP_MAX[kind]),
-		"task": int(r.get("task", 0)) if ph == Ships.Ph.ORBIT else -1, "shots": int(Ships.SHOTS[kind]) - int(r.get("sh", 0)), "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
+		"task": int(r.get("task", 0)) if ph == Ships.Ph.ORBIT else -1, "shots": int(Ships.SHOTS[kind]) - int(r.get("sh", 0)),
+		"load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:
 	var all: Array = ids + naps.keys()
