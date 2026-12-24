@@ -107,3 +107,29 @@ func scene_test_fold_waits_on_the_players_list(t) -> void:
 	p.queue_free()
 	MU._done()
 	st.done()
+
+# --- The title's Host list ----------------------------------------------------------------------------------------
+
+func scene_test_host_list_waits_for_a_held_row(t) -> void:
+	var st := HC.Stage.new(t)
+	var mt = MT.new()
+	var c: Dictionary = mt._menu(st, 1)
+	var m = c.m
+	m.store.create_world("Alpha", 7, 1, "Veyra")
+	m.store.create_world("Beta", 8, 1, "Veyra")
+	m.show_page("multiplayer")
+	var other := ""
+	for id in m._host_rows:
+		if id != m._host_sel:
+			other = id
+	var late := []
+	var change := func(): late.append(String(m.store.create_world("Gamma", 9, 1, "Veyra").id))
+	HC._across(t, m._host_rows.get(other), "host list", change, func(): m.refresh_hosts())
+	t.check(m._host_sel == other, "host list: the click picks the world (%s, wanted %s)" % [m._host_sel, other])
+	if m.has_method("_hosts_again"):      # the next frame's call: all tests share one frame
+		t.check(m.get_tree().process_frame.is_connected(m._hosts_again), "host list: it looks again by itself")
+		m._hosts_again()
+	t.check(m._host_rows.has(late[0]), "host list: after letting go the list is the new one")
+	t.check(m._host_sel == other and m._host_rows[other].button_pressed, "host list: the picked world stays picked")
+	mt._done(c)
+	st.done()
