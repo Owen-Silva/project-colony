@@ -238,7 +238,7 @@ class Around:
 	var tick := 0
 	var at := -1                                 # uni.where(me)
 	var row := {"id": 1, "phase": 1, "from": 0, "to": 1, "start": 0, "end": 900, "hero": true, "people": 0, "soldiers": 0,
-		"goods": [[6, 30]]}
+		"goods": [[6, 30]], "route": {}}
 	var rows := [1]
 	var bodies := {}
 	var colony = null
