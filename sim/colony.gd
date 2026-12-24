@@ -3168,12 +3168,12 @@ func _way_line(r: int) -> String:
 		return ""
 	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") else _op_lock())
 
-## The deposits the town's mines (sites too) stand on.
+## The deposits the town's mines (sites too) stand on, each with its mine.
 func _dug(kind: String) -> Dictionary:
 	var on := {}
 	for b in buildings:
 		if b.kind == kind:
-			on[int(b.get("dep", -1))] = true
+			on[int(b.get("dep", -1))] = b
 	return on
 
 ## A mine dug the last of good `ore` out of its deposit. Its line waits for the look that finds the next step.
@@ -3265,7 +3265,11 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 			if not d.is_empty():
 				var units := deposit_left(int(d.id))
 				if on.has(int(d.id)):
-					l[4 if o == null else 5] += units
+					var b: Dictionary = on[int(d.id)]
+					if o == null:
+						l[4] += units
+					elif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:
+						l[5] += units            # an outpost's land may reach over a mine at home
 				elif o == null or l.size() == 6:
 					while int(l[3]) < d.tiles.size() * 4:
 						if tries == 0:
