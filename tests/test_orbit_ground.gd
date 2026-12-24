@@ -50,6 +50,7 @@ class FakeSim:
 	extends RefCounted
 	var relations = FakeRel.new()
 	var players: Array = []
+	var tick := 0                   # army.gd stamps a gun turret's supply with it when it is placed
 	var gone: Array = []            # pids out of the game
 	func player(pid: int):
 		return players[pid] if pid >= 0 and pid < players.size() else null
