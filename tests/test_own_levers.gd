@@ -211,8 +211,15 @@ func scene_test_school_page_without_numbers(t) -> void:
 		s.players[1].colony = null
 		if Contract.colony(s) == null:
 			g.refresh()
-			t.check(g.info.text == GovScreen.NO_TOWN, "no town: the head line says so ('%s')" % g.info.text)
-			_grey(t, m, g, GovScreen.NO_TOWN, "no town")
+			# space: the whole page gives way to one line (ui/no_colony.gd), so no row can be seen or pressed
+			var line = g.panel.get_child(0).get_node_or_null("NoColonyLine")
+			t.check(line != null and line.is_visible_in_tree() and line.text == Contract.NO_COLONY, "no town: one line says so")
+			t.check(g.school_why(s) == GovScreen.NO_TOWN, "no town: the reason is '%s'" % g.school_why(s))
+			for row in GovScreen.SCHOOL_ROWS:
+				for name in ["SchoolUp_", "SchoolDown_"]:
+					t.check(not _btn(g, name + String(row[0])).is_visible_in_tree(), "no town: %s%s is not on the screen" % [name, row[0]])
+				g._step_school(String(row[0]), 1)
+			t.check(_queue_of(m, "econ_set_school").is_empty(), "no town: nothing is sent")
 			g._refresh_school(s)
 		else:
 			t.check(false, "test setup: the guest still has a town")
