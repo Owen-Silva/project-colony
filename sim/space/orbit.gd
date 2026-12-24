@@ -31,6 +31,7 @@ const MOST_SHIPS := 8                               # one player's, over one pla
 const MOST_PLATFORMS := 1
 
 const DMG := [0, 42, 84]                            # a second, by kind
+const NO_SHIPS := [0, 0, 0]                         # by kind
 const HIT_BP := 7000                                # seven shots of ten hit
 const SKY_DMG := 630                                # one shot of a sky launcher
 const SHELL_DMG := 45                               # one shot at the ground
@@ -112,34 +113,40 @@ static func tick(u) -> void:
 			_shoot(u, id, fights[id], ix)
 
 ## The fleet as one round needs it, looked through once: {"ship": id -> row, "over": planet -> ships in orbit, "through":
-## planet -> ships that run past a blockade or left under fire, "jobs": [planet, player, task, foe] -> [with guns, fighters]}.
+## planet -> ships that run past a blockade or left under fire, "guns" and "fighters": _job_key -> how many of them}.
 ## Made anew each round and never kept.
 static func _index(u) -> Dictionary:
 	var ship := {}
 	var over := {}
 	var through := {}
-	var jobs := {}
+	var guns := {}
+	var fighters := {}
 	for s: Dictionary in u.fleet.rows:
 		ship[int(s.id)] = s
-		if int(s.ph) == Ships.Ph.ORBIT:
-			if not over.has(int(s.to)):
-				over[int(s.to)] = []
-			over[int(s.to)].append(s)
-			if DMG[int(s.kind)] > 0:
-				var job := _job_key(s)
-				if not jobs.has(job):
-					jobs[job] = [0, 0]
-				jobs[job][0] += 1
-				jobs[job][1] += 1 if int(s.kind) == Ships.Kind.FIGHTER else 0
-		elif int(s.ph) == Ships.Ph.WAY and int(s.get("exit", 0)) > u.tick:
+		var ph := int(s.ph)
+		if ph == Ships.Ph.ORBIT:
+			var to := int(s.to)
+			var there = over.get(to)
+			if there == null:
+				over[to] = [s]
+			else:
+				there.append(s)
+			var kind := int(s.kind)
+			if DMG[kind] > 0:
+				var job := _job_key(to, int(s.pid), int(s.get("task", 0)), int(s.get("foe", -1)))
+				guns[job] = guns.get(job, 0) + 1
+				if kind == Ships.Kind.FIGHTER:
+					fighters[job] = fighters.get(job, 0) + 1
+		elif ph == Ships.Ph.WAY and int(s.get("exit", 0)) > u.tick:
 			var id := int(s.to if int(s.t1) <= u.tick else s.from)
 			if not through.has(id):
 				through[id] = []
 			through[id].append(s)
-	return {"ship": ship, "over": over, "through": through, "jobs": jobs}
+	return {"ship": ship, "over": over, "through": through, "guns": guns, "fighters": fighters}
 
-static func _job_key(s: Dictionary) -> Array:
-	return [int(s.to), int(s.pid), int(s.get("task", 0)), int(s.get("foe", -1))]
+## Planet, player, task and foe as one number: players are 0 to 5, a foe may be -1.
+static func _job_key(id: int, by: int, task: int, foe: int) -> int:
+	return ((id * 8 + by) * 4 + task) * 8 + foe + 1
 
 ## Ships whose time to leave has come fly off. The mark of a ship that ran through goes once it has done its work.
 static func _exits(u) -> void:
@@ -302,7 +309,7 @@ static func _span(ticks: int) -> String:
 static func _has_ship(u, r: Dictionary, fighter := false, ix := {}) -> bool:
 	var task: int = Task.ATTACK if int(r.end) > 0 else Task.BLOCK
 	if not ix.is_empty():
-		return ix.jobs.get([int(r.body), int(r.by), task, int(r.foe)], [0, 0])[1 if fighter else 0] > 0
+		return (ix.fighters if fighter else ix.guns).get(_job_key(int(r.body), int(r.by), task, int(r.foe)), 0) > 0
 	for s: Dictionary in u.fleet.rows:
 		if _does(s, int(r.body), int(r.by), task, int(r.foe)) and (int(s.kind) == Ships.Kind.FIGHTER if fighter else DMG[int(s.kind)] > 0):
 			return true
@@ -378,63 +385,78 @@ static func _can_wake(u, id: int) -> bool:
 static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 	var over: Array = ix.over.get(id, [])
 	var through: Array = ix.through.get(id, [])
-	var attacks := {}                               # [by, foe] of each attack that runs and may do harm
+	var attacks := {}                               # _pair(by, foe) of each attack that runs and may do harm
 	var blocks := {}
-	var hunted := {}                                # foe -> who attacks him and may do him harm, rising
+	var hunted := {}                                # _pair(by, foe) of each attack whose foe may shoot back
 	for r: Dictionary in fights:
 		var by := int(r.by)
 		var foe := int(r.foe)
 		if int(r.end) > 0:
 			if may_hurt(u, id, by, foe):
-				attacks[[by, foe]] = true
+				attacks[_pair(by, foe)] = true
 			if may_hurt(u, id, foe, by):
-				if not hunted.has(foe):
-					hunted[foe] = []
-				hunted[foe].append(by)
+				hunted[_pair(by, foe)] = true
 		elif may_hurt(u, id, by, foe):
-			blocks[[by, foe]] = true
+			blocks[_pair(by, foe)] = true
 	var fleets := {}                                # player -> his ships there
 	var against := {}                               # player -> the ships that attack him and may be shot at for it
-	for s: Dictionary in over:
-		if not fleets.has(int(s.pid)):
-			fleets[int(s.pid)] = []
-		fleets[int(s.pid)].append(s)
+	var groups := {}                                # ships of one player with one task shoot at the same one: _job_key and aim
+	for s: Dictionary in over:                      # -> [player, task, foe, aim, how many of each kind]
+		var pid := int(s.pid)
+		var task := int(s.get("task", 0))
 		var foe := int(s.get("foe", -1))
-		if int(s.get("task", 0)) == Task.ATTACK and int(s.pid) in hunted.get(foe, []):
+		var own = fleets.get(pid)
+		if own == null:
+			fleets[pid] = [s]
+		else:
+			own.append(s)
+		if task == Task.ATTACK and hunted.has(_pair(pid, foe)):
 			if not against.has(foe):
 				against[foe] = []
 			against[foe].append(s)
-	var hurt := {}                                  # ship id -> damage, in 1/FAIR of a point
-	var hits := {}                                  # [who, whom]
-	var aims := {}                                  # ships of one player with one task shoot at the same one
-	for s: Dictionary in over:
 		var kind := int(s.kind)
 		if DMG[kind] == 0:
 			continue
-		var pid := int(s.pid)
-		var key := [pid, int(s.get("task", 0)), int(s.get("foe", -1)), int(s.get("aim", 0))]
-		if not aims.has(key):
-			var at := {}
-			if key[1] == Task.ATTACK and attacks.has([pid, key[2]]):
-				at = _pick(fleets.get(key[2], []), key[3])
-			elif key[1] == Task.BLOCK and blocks.has([pid, key[2]]):
-				at = _pick(through.filter(func(o): return int(o.pid) == key[2]), key[3])
-			if at.is_empty():                       # else it shoots back at those who attack its owner
-				at = _pick(against.get(pid, []), key[3])
-			aims[key] = at
-		var to: Dictionary = aims[key]
-		if not to.is_empty():
-			hurt[int(to.id)] = hurt.get(int(to.id), 0) + Combat.damage_q(DMG[kind] * 1000, HIT_BP, 100, 0, 1000, Ships.HP_MAX[int(to.kind)] * 1000)
-			hits[[pid, int(to.pid)]] = true
+		var aim := int(s.get("aim", 0))
+		var key := _job_key(0, pid, task, foe) * 2 + aim
+		var g = groups.get(key)
+		if g == null:
+			g = [pid, task, foe, aim, NO_SHIPS.duplicate()]
+			groups[key] = g
+		g[4][kind] += 1
+	var hurt := {}                                  # ship id -> damage, in 1/FAIR of a point
+	var hits := {}                                  # _pair(who, whom)
+	for g: Array in groups.values():
+		var pid: int = g[0]
+		var foe: int = g[2]
+		var aim: int = g[3]
+		var to := {}
+		if g[1] == Task.ATTACK and attacks.has(_pair(pid, foe)):
+			to = _pick(fleets.get(foe, []), aim)
+		elif g[1] == Task.BLOCK and blocks.has(_pair(pid, foe)):
+			to = _pick(through.filter(func(o): return int(o.pid) == foe), aim)
+		if to.is_empty():                           # else they shoot back at those who attack their owner
+			to = _pick(against.get(pid, []), aim)
+		if to.is_empty():
+			continue
+		var sum: int = hurt.get(int(to.id), 0)
+		for kind in DMG.size():
+			if g[4][kind] > 0:
+				sum += g[4][kind] * Combat.damage_q(DMG[kind] * 1000, HIT_BP, 100, 0, 1000, Ships.HP_MAX[int(to.kind)] * 1000)
+		hurt[int(to.id)] = sum
+		hits[_pair(pid, int(to.pid))] = true
 	_launchers(u, id, against, hurt, hits)
 	var pairs := hits.keys()
 	pairs.sort()
-	for p: Array in pairs:
-		u.home.relations.pvp_hit(p[0], p[1], u.tick)
+	for p: int in pairs:
+		u.home.relations.pvp_hit(p / 8, p % 8, u.tick)
 	var ids := hurt.keys()
 	ids.sort()
 	for ship: int in ids:
 		_take(u, ix.ship[ship], hurt[ship] / FAIR, id, ix)
+
+static func _pair(a: int, b: int) -> int:
+	return a * 8 + b
 
 ## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
 static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, hits: Dictionary) -> void:
@@ -450,20 +472,25 @@ static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, hits: 
 			if to.is_empty():
 				break
 			hurt[int(to.id)] = hurt.get(int(to.id), 0) + SKY_DMG * FAIR
-			hits[[pid, int(to.pid)]] = true
+			hits[_pair(pid, int(to.pid))] = true
 			if hurt[int(to.id)] >= health(to) * FAIR:
 				left.erase(to)
 
 ## The one to shoot at: the wanted kind first, then the weakest, then the oldest. {} = nobody.
 static func _pick(list: Array, aim: int) -> Dictionary:
 	var best := {}
-	var least := []
+	var other := true                               # is the best so far of the kind that is not wanted, its health and id
+	var hp := 0
+	var ship := 0
 	for s: Dictionary in list:
-		var armed: bool = DMG[int(s.kind)] > 0
-		var n := [1 if armed == (aim == 1) else 0, health(s), int(s.id)]
-		if best.is_empty() or n < least:
+		var kind := int(s.kind)
+		var o: bool = (DMG[kind] > 0) == (aim == 1)
+		var h := int(s.get("hp", Ships.HP_MAX[kind]))
+		if best.is_empty() or (h < hp or (h == hp and int(s.id) < ship) if o == other else other):
 			best = s
-			least = n
+			other = o
+			hp = h
+			ship = int(s.id)
 	return best
 
 static func health(s: Dictionary) -> int:
@@ -487,10 +514,11 @@ static func _take(u, s: Dictionary, n: int, id: int, ix := {}) -> void:
 	if not ix.is_empty():
 		ix.ship.erase(ship)
 		ix.over.get(id, []).erase(s)
-		var job: Array = ix.jobs.get(_job_key(s), [0, 0])
+		var job := _job_key(id, pid, int(s.get("task", 0)), int(s.get("foe", -1)))
 		if DMG[int(s.kind)] > 0:
-			job[0] -= 1
-			job[1] -= 1 if int(s.kind) == Ships.Kind.FIGHTER else 0
+			ix.guns[job] = ix.guns.get(job, 0) - 1
+		if int(s.kind) == Ships.Kind.FIGHTER:
+			ix.fighters[job] = ix.fighters.get(job, 0) - 1
 	for p in u.home.players:
 		if u.online(int(p.pid)):
 			Flights.tell(u, int(p.pid), -1, "%s lost a ship over %s." % [_name(u, pid), u.body_name(id)])
@@ -530,7 +558,7 @@ static func may_hurt(u, id: int, a: int, b: int) -> bool:
 
 static func _new_there(u, id: int, b: int) -> bool:
 	var s = u.bodies.get(id)
-	return s != null and id != u.HOME and u.population(b, id) >= 0 and s.relations.protected(b, s.tick)
+	return s != null and id != u.HOME and s.relations.protected(b, s.tick) and u.population(b, id) >= 0
 
 # --- Orders (lanes O1, O3, O4) -----------------------------------------------------------------------------------------
 
