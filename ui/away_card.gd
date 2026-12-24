@@ -114,8 +114,9 @@ static func text(sim, me: int) -> String:
 					out.append("   " + ", ".join(by.slice(i, i + 2)))
 	if out.size() == 1:
 		out.append("Your town is as you left it.")
-	if int(b.get("rest", 0)) >= Defs.DAY_TICKS:
-		out.append("Nobody grew older while you were away.")
+	var rest: int = int(b.get("rest", 0)) / Defs.DAY_TICKS      # cross-fix c8: not all of the time away has to be rest
+	if rest > 0:
+		out.append("Nobody grew older for %d %s while you were away." % [rest, "day" if rest == 1 else "days"])
 	var ways := offers(sim, me)
 	if ways > 0:
 		out.append("Offers waiting for you: %d" % ways)

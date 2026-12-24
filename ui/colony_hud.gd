@@ -38,6 +38,7 @@ const AutomationPanel = preload("res://ui/automation_panel.gd")
 const Automation = preload("res://sim/automation.gd")       # read-only (in_cap)
 const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
+const Growth = preload("res://sim/levels_growth.gd")          # cross-fix c4: is a company working in it
 const CitizenView = preload("res://game/citizen_view.gd")   # nits-1224: tip_spot (the build tip steps off labels)
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -2108,7 +2109,8 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
 			"crop":   # lane farm-levels: an indoor farm
 				var wheat: bool = c.grows_wheat()
-				lines.append("Each worker: %s every %.0f s" % [_nres((Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * bt, Defs.Res.WHEAT if wheat else Defs.Res.FOOD), secs])
+				if not b.has("eo") and Growth.company_of(Growth._econ(c), b) < 0:   # cross-fix c4: a company's farm sells by the day
+					lines.append("Each worker: %s every %.0f s" % [_nres((Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * bt, Defs.Res.WHEAT if wheat else Defs.Res.FOOD), secs])
 			_:
 				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n) * bt, int(cr.out)), secs])
 		if not waiting.is_empty():

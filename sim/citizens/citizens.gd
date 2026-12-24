@@ -752,7 +752,6 @@ func _store_sale(d: PackedInt64Array) -> String:
 		var purse := PackedInt64Array()
 		purse.resize(RES)
 		var worth := 0
-		var nr: Array = b.get("need_res", [])
 		for r in RES:
 			purse[r] = d[i * RES + r]
 			if purse[r] <= 0:
@@ -760,9 +759,7 @@ func _store_sale(d: PackedInt64Array) -> String:
 			purse[r] = mini(purse[r], held(hid, r))      # it may have used some since
 			if r == Defs.Res.FOOD:      # lane estate-fix: and its food for DC.RESERVE_FOOD_DAYS stays, counted now
 				purse[r] = clampi(held(hid, r) - _eat_half(hid) * DC.MEALS_PER_DAY / 2 * DC.RESERVE_FOOD_DAYS, 0, purse[r])
-			if r < nr.size() and int(nr[r]) > 0:      # never what its own site needs (lane store-fix)
-				var keep: int = maxi(0, int(nr[r]) - int(host.cit_incoming(hh.plan_site[hid], r)))
-				purse[r] = clampi(held(hid, r) - keep, 0, purse[r])
+			purse[r] = clampi(held(hid, r) - _sites_need(hid, r), 0, purse[r])      # never what its sites need (lane store-fix; cross-fix a5: also one it inherited)
 			worth += purse[r] * int(DC.BASE_VP[r])
 		for e in lacks:
 			var r: int = int(e[0])

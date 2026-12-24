@@ -1164,6 +1164,7 @@ func cit_idle_adults() -> PackedInt32Array:
 ## Lane crew-fix: the idle grown-ups (above) who do no work without a building either: whoever gathers by hand for the
 ## family, builds its site, fills a bounty or studies is not idle. Free all the same: hungry_hands' gatherers (out of
 ## work, "hg"), a gatherer who finds nothing (commons_dry) and a job whose site or bounty is gone. Ascending id.
+## Cross-fix a4: whoever is raising the family's home a level right now is at work too.
 func cit_jobless_adults() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for aid in cit_idle_adults():
@@ -1180,7 +1181,7 @@ func cit_jobless_adults() -> PackedInt32Array:
 				busy = cit.gov.bounty_res(jt) >= 0
 			DC.Job.STUDY:
 				busy = true
-		if not busy:
+		if not busy and not a.task.has("up"):
 			out.append(int(aid))
 	return out
 
@@ -2215,15 +2216,20 @@ static func idle_capped(col) -> bool:
 		col._idle_left = int(col._idle_left) - 1
 	return false
 
-## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
-## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse; after the
-## charter also at a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
+## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes a
+## public job one who left the crew left open, at the lowest building id first (cross-fix a1: a load gives the keys in
+## another order than they were filled in). Posts at gone, unfinished or full buildings lapse; after the charter also at
+## a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
 func _take_post(a: Dictionary) -> bool:
-	for bid in posts.keys():
+	var ids: Array = posts.keys()
+	ids.sort()
+	for bid in ids:
 		var b = c.building(int(bid))
 		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b) \
 				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
+			continue
+		if b.kind == "quarry" and int(b.get("dry", 0)) != 0:   # cross-fix a6: no work there now; the job waits
 			continue
 		posts[bid] = int(posts[bid]) - 1
 		if int(posts[bid]) <= 0:
@@ -2485,6 +2491,8 @@ func cit_home_beds(bid: int) -> int:
 	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
 
 ## [beds in all finished public buildings, [[id, beds] ...] of the public homes among them, lowest id first].
+## Cross-fix a2: a company's or the state economy's home is not public, no family is given it. Its beds still count:
+## people without a home sleep in them.
 func cit_public_homes() -> Array:
 	var beds := 0
 	var out: Array = []
@@ -2495,7 +2503,7 @@ func cit_public_homes() -> Array:
 			var n: int = int(Levels.row(b).get("beds", 0))
 			if n > 0:
 				beds += n
-				if DC.is_home(b.kind):
+				if DC.is_home(b.kind) and not b.has("eo"):   # cross-fix a2
 					out.append([int(b.id), n])
 					up = up and int(b.id) > last
 					last = int(b.id)

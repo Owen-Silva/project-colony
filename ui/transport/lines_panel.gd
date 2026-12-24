@@ -635,8 +635,23 @@ func _process(_dt: float) -> void:
 	if _sent_until >= 0 and (int(sim.tick) >= _sent_until or sim.transport.lines_of(pid).size() != _sent_lines):
 		_sent_until = -1
 		_restate()                        # berths, line count and stock moved
+	var was := _list_key
 	_refresh_list()
+	if _list_key != was:
+		_open_moved()
 	_size_list()
+
+## Cross-fix c3: one more vessel on a line takes a berth and its price: the "Open line" half follows (looked at when the
+## list is drawn anew, not every frame; the planned route is kept).
+func _open_moved() -> void:
+	if not [Lines.R_OK, Lines.R_BERTHS, Lines.R_COST].has(code):
+		return
+	var vd := DT.vdef(vkind())
+	var rc := _precheck(_port_at(from_pick), _port_at(to_pick), vkind(), vd)
+	if rc == Lines.R_OK and not _affords(vd):
+		rc = Lines.R_COST
+	if rc != code:
+		_restate()
 
 ## The list is as tall as its rows up to _list_cap, so one line does not leave a tall empty window.
 func _size_list() -> void:
