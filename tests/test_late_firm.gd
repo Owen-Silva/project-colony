@@ -46,8 +46,10 @@ static func _signed() -> Dictionary:
 	CitT._send(s, CE.charter(s.tick))
 	return {"s": s, "c": c, "e": c.econ}
 
-static func _to(s, tick: int) -> void:
-	while s.tick < tick:
+## Over the economy's next day end (its hours count from the signing, not from midnight).
+static func _day_end(s, e) -> void:
+	var h0 := int(e.h)
+	while int(e.h) == h0 or int(e.h) % DE.HOURS_PER_DAY != 0 or int(e.phase_next) != 0:
 		s.step()
 
 func test_late_family_workplace_gets_its_company(t) -> void:
@@ -65,7 +67,7 @@ func test_late_family_workplace_gets_its_company(t) -> void:
 	var pub := _build(s, "sawmill", 0)
 	var site := _build(s, "farm", int(hids[2]), false)
 	t.check(a > 0 and b > a and pub > b and site > pub, "four new buildings (%d %d %d %d)" % [a, b, pub, site])
-	_to(s, DAY + 12)                       # the first day end
+	_day_end(s, e)
 	var ra := _row(e, a)
 	t.check(not ra.is_empty(), "the first family workplace has its company at the day end")
 	t.check(_row(e, b).is_empty() and _rows(e).size() == n0 + 1, "one company a day (%d rows, %d at the signing)" % [_rows(e).size(), n0])
@@ -83,12 +85,14 @@ func test_late_family_workplace_gets_its_company(t) -> void:
 	var s2 = Sim.new()
 	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
 	t.check(s2.state_hash() == s.state_hash(), "hash after load")
-	_to(s, 2 * DAY + 12)
-	_to(s2, 2 * DAY + 12)
+	_day_end(s, e)
+	_day_end(s2, s2.colony.econ)
 	t.check(s2.state_hash() == s.state_hash(), "the loaded town goes the same way")
 	t.check(not _row(e, b).is_empty(), "the second one the day after")
 	t.check(_row(e, pub).is_empty() and _row(e, site).is_empty(), "no company for a public building or an open site")
-	_to(s, 3 * DAY + 60)
+	_day_end(s, e)
+	for i in 750:
+		s.step()
 	var fb := int(e.firm_of_building(b))
 	print("LATEFIRM farm people=%d sawmill people=%d heads=%d/%d" % [CitT._firm_workers(e, fid),
 		CitT._firm_workers(e, fb) if fb >= 0 else -1, int(c.building(a).workers), int(c.building(b).workers)])
@@ -116,8 +120,7 @@ func test_late_firm_not_twice(t) -> void:
 		"its capital is a logged charter grant")
 	e.firms._bankrupt(e, fid, DE.Cause.BANKRUPTCY)
 	var n := _rows(e).size()
-	while w.s.tick < DAY + 12:             # over a day end
-		w.s.step()
+	_day_end(w.s, e)
 	e._late_family_firm(c.econ_charter_input())
 	var again := 0
 	for row in _rows(e):
