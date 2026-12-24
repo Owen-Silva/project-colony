@@ -27,6 +27,8 @@ else:
               for i in sorted(range(1, n), key=lambda i: -lo[i])[:12]))
     print('CMP most added: ' + ' '.join('t%d(m750=%d)=%d/%d' % (tick[i], tick[i] % 750, blo[i], hlo[i])
           for i in sorted(range(1, n), key=lambda i: blo[i] - hlo[i])[:12]))
+    print('CMP most saved: ' + ' '.join('t%d(m750=%d)=%d/%d' % (tick[i], tick[i] % 750, blo[i], hlo[i])
+          for i in sorted(range(1, n), key=lambda i: hlo[i] - blo[i])[:16]))
     first = [i for i in range(n) if tick[i] in (750, 1500, 18000)]
     pick = first + sorted(range(1, n), key=lambda i: -hlo[i])[:4] + sorted(range(1, n), key=lambda i: blo[i] - hlo[i])[:3]
     open(want, 'w').write(','.join(str(i) for i in dict.fromkeys(pick)))
