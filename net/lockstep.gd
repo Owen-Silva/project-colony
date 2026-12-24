@@ -93,6 +93,7 @@ const WAIT_TURNS := 10 * TURN_HZ
 # at most BYTES_BURST a turn (or one single order), so every bundle fits the send buffer (Session.WS_BUNDLES).
 const BYTES_PER_TURN := 8192
 const BYTES_BURST := 524288
+const BYTES_MSG := 256   # every message costs this on top of its size, an empty one too: one a turn is 3 % of what comes back
 const BYTES_WAIT := 2 * BYTES_BURST   # what may wait of one player: a whole burst, numbers written longer ("5" is "5.0")
 # Lane fix-1222: lists inside lists in one command. Godot reads JSON to a fixed depth, and a bundle holds a command two
 # levels deeper than the message it came in: one at the limit parsed here and then made the whole turn unreadable, for
@@ -366,16 +367,14 @@ func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 
 ## net-fix A3: the commands of one input that may go on: well-formed ones, as long as this player has credit. The credit
 ## fills by CMD_PER_TURN each turn up to CMD_BURST; what is over it is dropped, never kept for later. net-fix B7: so does
-## a credit for the message's size (`bytes`); a message over it loses its commands, never its turn.
+## a credit for the message's size (`bytes`, and BYTES_MSG); a message over it loses its commands, never its turn.
 func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
-	if cmds.is_empty():
-		return cmds
 	var b: Array = _cmd_credit.get(slot, [CMD_BURST, turn, BYTES_BURST])
 	var credit := mini(CMD_BURST, int(b[0]) + maxi(0, turn - int(b[1])) * CMD_PER_TURN)
 	var room := mini(BYTES_BURST, int(b[2]) + maxi(0, turn - int(b[1])) * BYTES_PER_TURN)
-	if bytes > room:
+	if bytes + BYTES_MSG > room:
 		_cmd_credit[slot] = [credit, turn, room]
-		input_refused.emit(slot, "%d KB of commands at once" % (bytes / 1024))
+		input_refused.emit(slot, "too many messages at once" if cmds.is_empty() else "%d KB of commands at once" % (bytes / 1024))
 		return []
 	var out: Array = []
 	var over := 0
@@ -391,7 +390,7 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 			out.append(c)
 		else:
 			over += 1
-	_cmd_credit[slot] = [credit, turn, room - bytes]
+	_cmd_credit[slot] = [credit, turn, room - bytes - BYTES_MSG]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
 	if unfit > 0:
