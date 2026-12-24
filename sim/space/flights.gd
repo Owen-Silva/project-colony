@@ -512,6 +512,9 @@ static func _arrive(u, r: Dictionary) -> void:
 	elif out.is_empty():                 # a ship on a route came empty: nothing to put down, but the ship needs its ground
 		if pad == 0 and p != null and p.colony != null:
 			why = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)
+		elif pad == 0:                   # no town: put_error would ask for people to found one, only the ground counts
+			var rep: Dictionary = Manifest.Landing.report(s, at.x, at.y, p)
+			why = "" if rep.ok else String(rep.why)
 		if why == "":
 			r.ph = Ships.Ph.LANDED
 	else:
