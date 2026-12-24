@@ -640,6 +640,7 @@ func scene_test_space_storage_box_is_as_tall_as_its_words(t) -> void:
 func _box(t, m, s, pad: int) -> void:
 	var hs = m.hud_survival
 	var ls = m.space_ui.load_screen
+	s.player(0).colony.sandbox = false    # a sandbox's storage never fills
 	s.player(0).colony.stock[Defs.Res.LOGS] += 215000
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
 		(m.get_viewport() as SubViewport).size = vp
