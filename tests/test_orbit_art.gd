@@ -189,6 +189,11 @@ func test_orbit_art_capsule(t) -> void:
 			door += 1 if im.get_pixel(x, y) in [Color(OA.P.METAL[1]), Color(OA.P.METAL[2]), Color(OA.P.METAL[3])] else 0
 	t.check(glass >= 3, "a window of %d px" % glass)
 	t.check(door >= 6, "a door of %d px" % door)
+	for i in 2:   # the lines of the parachute are the lowest rows; the sky they are seen on is almost black
+		var chute: Image = OA.image("pod.chute%d" % i)
+		for y in range(chute.get_height() - 2, chute.get_height()):
+			for x in chute.get_width():
+				t.check(not _solid(chute, x, y) or chute.get_pixel(x, y).get_luminance() > 0.4, "parachute %d: a dark line at %d, %d" % [i, x, y])
 
 ## The platform is a station, not a ship of the sea: a wing stands free of its hull on both sides. A row of windows, not
 ## two: two look like the eyes of a face.
