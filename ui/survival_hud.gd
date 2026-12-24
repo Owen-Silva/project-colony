@@ -1174,7 +1174,7 @@ static func waiting_text(c, r: int) -> String:
 		var nm := String(Defs.bdef(String(b.kind)).name).to_lower()
 		if r < cost.size() and int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]) and not names.has(nm):
 			names.append(nm)
-	return "%s for %s: %s." % ["1 site waits" if n == 1 else "%d sites wait" % n, "it" if r == Defs.Res.STONE else "them",
+	return "%s for it: %s." % ["1 site waits" if n == 1 else "%d sites wait" % n,
 		", ".join(names) if names.size() <= 3 else ", ".join(names.slice(0, 3)) + " and more"]
 
 ## The basic good to speak about: food with none left at all, else stone, logs or planks at 0 with sites waiting.
