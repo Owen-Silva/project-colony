@@ -31,6 +31,10 @@ CUTS = {
 	"packbar": ("scene_test_space_pad_panel_off_the_pack_bar", "ui/colony_hud.gd", "elif pad_row != null and pad_row.visible and", "elif false and"),
 	"hintline": ("scene_test_space_hint_off_the_red_line", "game/main.gd", "hud.notice_off_banner()", "pass"),
 	"tip": ("scene_test_space_rename_ship", "game/space_ui.gd", 'card.title.tooltip_text = ""', "pass"),
+	"stay": ("scene_test_space_stay_behind", "game/space_ui.gd", "if not _left_behind(id, body, to):", "if true:"),
+	"short": ("scene_test_space_pack_says_short", "ui/load_screen.gd", "_short = short_line(plan)", '_short = ""'),
+	"padlost": ("test_flights_a_lost_pad_leaves_the_way_home", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', "if false:", "test_space_flights"),
+	"guide": ("test_helper_guide_tells_who_stays_behind", "tools/helper_guide_text.gd", "without your hero, the game asks first", "without your hero", "test_helper_guide"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]
