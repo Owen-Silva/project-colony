@@ -21,6 +21,7 @@ extends CanvasLayer
 signal closed
 signal place_pressed(body: int)      # travel, opened from a pad: "Choose a place to land"
 signal visit_pressed(body: int)      # travel: "Look at this planet" (a town of mine is there)
+signal orbit_pressed(body: int)      # travel: "Show orbit", the ships over the picked planet
 signal ship_pressed(id: int)         # travel, a ship's button: "Pick a place", "Send it back" or "Show ship"
 
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -46,6 +47,8 @@ const ZOOMS := [1.0, 1.5, 2.0, 3.0, 4.0]
 const MARGIN := 4                    # art px between the panel and the screen edge
 const CARD_W := 176
 const LABEL_W := 58
+const NARROW := 480                  # art px: in a window under this (a phone) the card is under the map
+const THUMB := 28                    # art px: the least height of a button for a finger
 const GAL_EDGE := 16
 const TILT := 0.62                   # the galaxy disc is seen at a slant
 const DRAG := 3.0                    # art px the mouse moves before a press counts as a drag
@@ -79,8 +82,12 @@ var card_grid: GridContainer
 var card_note: Label
 var open_btn: Button
 var hint: Label
+var orbit_btn: Button                # travel: the ships in orbit over the picked planet
 var go_btn: Button                   # travel: the one thing to do with the picked planet
 var ship_list: VBoxContainer         # travel: my ships and how long they still need
+var halves: BoxContainer              # the map and the card, side by side or one under the other
+var side_col: VBoxContainer
+var narrow := false
 
 var gal: Galaxy = null
 var known := {}
@@ -216,9 +223,13 @@ static func progress(ship: Dictionary, tick: int) -> float:
 ## One line for the list: "Star Hopper to Oru: 3 min 20 s left".
 static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 	match int(ship.phase):
+		5:
+			return "%s is in orbit over %s." % [ship.name, to_name]
 		1:   # on the way (Ships.PH_NAME)
 			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
 		2:   # waiting for a place
+			if ship.get("blocked", "") != "":
+				return "%s waits over %s. %s" % [ship.name, to_name, ship.blocked]
 			if ship.get("full", false):
 				return "%s waits over %s because the town there is full. It lands as soon as there is room." % [ship.name, to_name]
 			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
@@ -226,6 +237,8 @@ static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 
 ## What I can do about a ship from here ("" = nothing).
 static func ship_do(ship: Dictionary) -> String:
+	if int(ship.phase) == 5 or ship.get("blocked", "") != "":
+		return "Show orbit"
 	if int(ship.phase) == 2:
 		if not ship.get("full", false):
 			return "Pick a place"
@@ -234,7 +247,7 @@ static func ship_do(ship: Dictionary) -> String:
 
 ## The planet a ship's line names: where it goes, or where it stands.
 static func ship_body(ship: Dictionary) -> int:
-	return int(ship.to) if int(ship.phase) in [1, 2] else int(ship["from"])
+	return int(ship.to) if int(ship.phase) in [1, 2, 5] else int(ship["from"])
 
 # ---------------------------------------------------------------- where things sit (art px from the map's middle)
 
@@ -333,10 +346,10 @@ func _init() -> void:
 	back_btn.name = "Back"
 	back_btn.pressed.connect(back)
 
-	var mid := HBoxContainer.new()
-	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	GameTheme.set_sep(mid, 6)
-	col.add_child(mid)
+	halves = BoxContainer.new()
+	halves.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(halves, 6)
+	col.add_child(halves)
 	map = Control.new()
 	map.name = "Map"
 	map.clip_contents = true
@@ -348,18 +361,18 @@ func _init() -> void:
 	map.gui_input.connect(_map_input)
 	map.resized.connect(_relayout)
 	map.mouse_exited.connect(_hover.bind(-1))
-	mid.add_child(map)
+	halves.add_child(map)
 
-	var side := VBoxContainer.new()
-	side.name = "Card"
-	GameTheme.set_min(side, Vector2(CARD_W, 0))
-	GameTheme.set_sep(side, 4)
-	mid.add_child(side)
+	side_col = VBoxContainer.new()
+	side_col.name = "Card"
+	GameTheme.set_min(side_col, Vector2(CARD_W, 0))
+	GameTheme.set_sep(side_col, 4)
+	halves.add_child(side_col)
 	card_scroll = ScrollContainer.new()
 	card_scroll.name = "CardScroll"
 	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	side.add_child(card_scroll)
+	side_col.add_child(card_scroll)
 	card = VBoxContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -392,18 +405,22 @@ func _init() -> void:
 	card_note.name = "CardNote"
 	card_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card_note.modulate = Color(1, 1, 1, 0.8)
-	open_btn = _button(side, "Open system")
+	open_btn = _button(side_col, "Open system")
 	open_btn.name = "OpenSystem"
 	open_btn.pressed.connect(func(): open_system(selected))
-	go_btn = _button(side, "")
+	go_btn = _button(side_col, "")
 	go_btn.name = "TravelGo"
 	go_btn.visible = false
 	go_btn.pressed.connect(_go)
+	orbit_btn = _button(side_col, "Show orbit")
+	orbit_btn.name = "TravelOrbit"
+	orbit_btn.visible = false
+	orbit_btn.pressed.connect(func(): orbit_pressed.emit(selected))
 	ship_list = VBoxContainer.new()
 	ship_list.name = "ShipList"
 	ship_list.visible = false
 	GameTheme.set_sep(ship_list, 2)
-	side.add_child(ship_list)
+	side_col.add_child(ship_list)
 
 	hint = _label(col, "")
 	hint.name = "Hint"
@@ -429,9 +446,25 @@ func _button(parent: Control, text: String) -> Button:
 	b.theme_type_variation = &"GameButton"
 	b.focus_mode = Control.FOCUS_NONE
 	GameTheme.set_font(b, 1)
-	GameTheme.set_min(b, Vector2(0, 17))
+	GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
 	parent.add_child(b)
 	return b
+
+## On a phone the card goes under the map, the ships into its list, the hint takes two lines and buttons fit a finger.
+func _shape(art_w: float) -> void:
+	if narrow == (art_w < NARROW):
+		return
+	narrow = not narrow
+	halves.vertical = narrow
+	GameTheme.set_min(side_col, Vector2(0 if narrow else CARD_W, 0))
+	side_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side_col.size_flags_stretch_ratio = 1.4 if narrow else 1.0
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+	ship_list.reparent(card if narrow else side_col, false)
+	if narrow:
+		card.move_child(ship_list, card_sub.get_index() + 1)
+	for b in panel.find_children("*", "Button", true, false):
+		GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
 
 ## The panel fills the screen above the menu bar.
 func _fit() -> void:
@@ -441,6 +474,7 @@ func _fit() -> void:
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
+	_shape(vp.x / k)
 	panel.custom_minimum_size = (vp - Vector2(0, reserve) - Vector2.ONE * 2.0 * MARGIN * k).max(Vector2.ZERO)
 	if _open:
 		_fill_card()
@@ -611,6 +645,13 @@ func travel_offer() -> Array:
 		return ["No town here yet", false, "", "A rocket can fly here in %s." % trip_text(int(travel.get("trip", 0)))]
 	return [NO_WAY, false, "", ""]
 
+## Can ships of mine be over the picked planet: the one in reach, one with a town of mine, or one where a ship of mine is.
+func _has_orbit() -> bool:
+	if travel.is_empty() or level_system < 0 or selected < 0:
+		return false
+	return selected == int(travel.get("target", -1)) or selected in travel.get("mine", []) \
+		or travel.get("ships", []).any(func(s): return int(s.phase) == 5 and int(s.to) == selected)
+
 func _go() -> void:
 	match String(travel_offer()[2]):
 		"place":
@@ -624,6 +665,7 @@ func _fill_travel() -> void:
 	if go_btn.text != o[0]:
 		go_btn.text = o[0]
 	go_btn.disabled = not o[1]
+	orbit_btn.visible = _has_orbit()
 	if not travel.is_empty() and level_system >= 0 and selected >= 0:
 		var note: String = card_now().note
 		var words := (note + " " + String(o[3])).strip_edges() if o[1] or o[3] != "" else note
@@ -734,9 +776,12 @@ func _hover(id: int) -> void:
 
 # ---------------------------------------------------------------- input
 
+## Set by who puts another screen over the map (game/space_ui.gd): () -> is one there now? Then the keys are its own.
+var covered := Callable()
+
 ## Esc and right-click work anywhere on the screen, so they are taken before the buttons and the map see them.
 func _input(event: InputEvent) -> void:
-	if not _open:
+	if not _open or (covered.is_valid() and covered.call()):
 		return
 	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT
@@ -881,12 +926,14 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 		return
 	var t := progress(s, int(travel.tick))
 	var n := maxi(1, int(a.distance_to(b) / 5.0))
-	for i in range(1, n):
+	for i in range(1, n if int(s.phase) != 5 else 0):
 		var f := i / float(n)
 		map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
 	var at := a.lerp(b, clampf(t, 0.06, 1.0)).floor()
 	if int(s.phase) == 2:
 		at = b + Vector2(0, -20)
+	elif int(s.phase) == 5:              # in orbit: a few side by side
+		at = b + Vector2((int(s.id) % 3 - 1) * 9, -20)
 	var tex := Art.rocket()
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 	if int(s.phase) == 1:

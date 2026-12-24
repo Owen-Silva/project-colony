@@ -34,6 +34,10 @@ const FOG := Color("#8d7a62")
 const RED := Color(0.62, 0.12, 0.08)
 const GREEN := Color(0.12, 0.36, 0.14)
 const HAND := Vector2i(-1, -1)
+const GOOD := "A ship can land here."
+const NARROW := 500                   # art px: below this the list stands over the ground
+const PHONE_W := 480                   # screen px: a narrower window is a phone's
+const THUMB := 28                     # and a button in it at least this big
 const LOOKING := "Looking for good places..."
 const NONE := "No good place was found from here. Click on the ground to pick one yourself."
 
@@ -51,6 +55,7 @@ var spot := HAND                      # the picked tile
 var why := ""                         # "" = a ship may land on `spot`
 var spots: Array = []
 var lines: Array = []                 # one plain line per spot ("" = not looked at yet)
+var view := VIEW                      # the ground's size here: smaller where VIEW has no room
 var centre := Vector2.ZERO            # the tile in the middle of the view
 
 var _to := -1
@@ -63,6 +68,11 @@ var _explore = null
 var _check := Callable()
 var _mine: Array = []
 var _open := false
+var done := Callable()                # an order from orbit (ui/orbit_view.gd): it takes the tile, `chosen` stays quiet
+var _good := GOOD                     # the line for a tile that will do
+var _mid: BoxContainer
+var _side: VBoxContainer
+var _tip: Label
 var _tex := {}                        # Vector2i chunk (x unwrapped) -> ImageTexture
 var _press := Vector2.INF
 var _dragged := false
@@ -102,10 +112,12 @@ func _init() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_btn = _button(top, "Back", "LandingBack")
 	close_btn.pressed.connect(close)
-	var mid := HBoxContainer.new()
+	var mid := BoxContainer.new()
+	_mid = mid
 	GT.set_sep(mid, 6)
 	col.add_child(mid)
 	var side := VBoxContainer.new()
+	_side = side
 	GT.set_min(side, Vector2(LIST_W, 0))
 	GT.set_sep(side, 4)
 	mid.add_child(side)
@@ -140,6 +152,7 @@ func _init() -> void:
 	var tip := _label(foot, "LandingHint")
 	tip.text = "Click: pick a tile   Drag: move the view   Esc: back"
 	tip.modulate = Color(1, 1, 1, 0.75)
+	_tip = tip
 	root.visible = false
 	set_process(false)
 
@@ -165,10 +178,30 @@ func _button(parent: Control, text: String, nm: String) -> Button:
 	parent.add_child(b)
 	return b
 
+## The least size of a button for a finger, art px; 0 where a mouse does it.
+static func thumb(c: Control) -> int:
+	return ceili(float(THUMB) / GT.ui_scale) if c.is_inside_tree() and c.get_viewport_rect().size.x < PHONE_W else 0
+
+## How much ground there is room for, art px: `room` = the window without the panel's edge.
+static func view_in(room: int, narrow: bool) -> Vector2i:
+	return Vector2i(mini(VIEW.x, room if narrow else room - LIST_W - 6), VIEW.y)      # 6 = the gap between list and ground
+
 func _fit() -> void:
 	if root == null or not root.is_inside_tree():
 		return
 	root.offset_bottom = -GameMenuBar.reserve_px(root.get_viewport().get_visible_rect().size)
+	var narrow := root.get_viewport().get_visible_rect().size.x / GT.ui_scale < NARROW
+	_mid.vertical = narrow
+	var edge := panel.get_theme_stylebox(&"panel").get_minimum_size().x + 4.0 * GT.ui_scale
+	view = view_in(floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale), narrow)
+	GT.set_min(ground, Vector2(view))
+	GT.set_min(line_lbl, Vector2(view.x, 0))
+	var t := thumb(root)
+	GT.set_min(ok_btn, Vector2(150, maxi(22, t)))
+	GT.set_min(close_btn, Vector2(0, t))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+	_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_FILL
 	ground.queue_redraw()
 
 func _ready() -> void:
@@ -180,6 +213,8 @@ func _ready() -> void:
 func is_open() -> bool:
 	return _open
 
+## `what`: to, planet, ship, at; for an order from orbit also title, ok and good (its words), centre (the tile to look at
+## first), no_list (no good places to offer) and done (takes the tile).
 func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> void:
 	_to = int(what.to)
 	_ship = int(what.get("ship", 0))
@@ -195,10 +230,15 @@ func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> vo
 	_tex = {}
 	_press = Vector2.INF
 	_open = true
-	title.text = "Pick a place to land on %s" % String(what.planet)
-	ok_btn.text = "Land here" if _ship > 0 else "Choose this place"
+	done = what.get("done", Callable())
+	_good = String(what.get("good", GOOD))
+	_side.visible = not what.get("no_list", false)
+	ground.size_flags_horizontal = Control.SIZE_FILL if _side.visible else Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER
+	title.text = String(what.get("title", "Pick a place to land on %s" % String(what.planet)))
+	ok_btn.text = String(what.get("ok", "Land here" if _ship > 0 else "Choose this place"))
 	_make_rows()
 	centre = Vector2(_want if _want != HAND else (_mine[0] if not _mine.is_empty() else Vector2i(Defs.WORLD_W / 2, Defs.WORLD_H / 2)))
+	centre = Vector2(what.get("centre", centre))
 	root.visible = true
 	_fit()
 	pick(HAND)
@@ -247,6 +287,7 @@ func close() -> void:
 	_world = null
 	_explore = null
 	_check = Callable()
+	done = Callable()
 	_tex = {}
 	closed.emit()
 
@@ -282,7 +323,7 @@ func _say() -> void:
 	var i := spots.find(spot)
 	var t := why
 	if why == "":
-		t = "A ship can land here." + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
+		t = _good + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
 	if line_lbl.text != t:
 		line_lbl.text = t
 	line_lbl.add_theme_color_override("font_color", GREEN if why == "" else RED)
@@ -297,6 +338,12 @@ func _choose() -> void:
 	why = String(_check.call(spot.x, spot.y))     # somebody may have built there meanwhile
 	if why != "":
 		_say()
+		return
+	if done.is_valid():
+		var take := done
+		var at := spot
+		close()
+		take.call(at)
 		return
 	var i := spots.find(spot)
 	var words: String = "place %d. %s" % [i + 1, lines[i]] if i >= 0 else "a place you picked yourself."
@@ -347,20 +394,20 @@ func _k() -> float:
 
 ## Tile -> art px in the view, the tile's top left corner.
 func _art(t: Vector2) -> Vector2:
-	return ((t - centre) * TILE + Vector2(VIEW) * 0.5).floor()
+	return ((t - centre) * TILE + Vector2(view) * 0.5).floor()
 
 ## Screen px in the view -> the tile there.
 func tile_at(p: Vector2) -> Vector2i:
-	return Vector2i(((p / _k() - Vector2(VIEW) * 0.5) / TILE + centre).floor())
+	return Vector2i(((p / _k() - Vector2(view) * 0.5) / TILE + centre).floor())
 
 ## Where a tile's middle is on the screen (the qa clicks there).
 func screen_pos(t: Vector2i) -> Vector2:
 	var d := Vector2(t) - centre
 	d.x = fposmod(d.x + Defs.WORLD_W * 0.5, Defs.WORLD_W) - Defs.WORLD_W * 0.5
-	return ground.global_position + ((d + Vector2(0.5, 0.5)) * TILE + Vector2(VIEW) * 0.5) * _k()
+	return ground.global_position + ((d + Vector2(0.5, 0.5)) * TILE + Vector2(view) * 0.5) * _k()
 
 func _chunks_in_view() -> Array:
-	var half := Vector2(VIEW) * 0.5 / TILE
+	var half := Vector2(view) * 0.5 / TILE
 	var a := Vector2i(((centre - half) / N).floor())
 	var b := Vector2i(((centre + half) / N).floor())
 	var out: Array = []

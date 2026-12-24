@@ -24,6 +24,7 @@ const ShipCard = preload("res://ui/ship_card.gd")
 const ShipView = preload("res://game/ship_view.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
 const NapCard = preload("res://ui/nap_card.gd")
+const OrbitView = preload("res://ui/orbit_view.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
@@ -46,6 +47,8 @@ var picker
 var picks := {}                      # "body:pad" -> {"to", "spot": Vector2i, "line"}
 var map_pad := 0                     # the pad the travel map was opened from (0 = from the big map, minus a ship's id = that ship)
 var flight                           # ui/flight_screen.gd: my hero is on board
+var orbit                            # ui/orbit_view.gd: the ships over one planet
+var alarm                            # its card: somebody's ships attack mine or a town of mine
 var card                             # ui/ship_card.gd: a ship of mine that stands in the open
 var away                             # ui/nap_card.gd: "While you were away", for a town whose planet slept
 var _watched := 0                    # my hero's flight: 1 = I saw it start, 2 = I am looking at where it lands
@@ -57,6 +60,18 @@ var _trips := {}                     # my ships in the air: id -> [planet they f
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
 var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
+
+## The ground to pick a tile on when no good places are looked for (game/landing_search.gd has the same face).
+class Ground:
+	var world
+	var spots: Array = []
+	var done := true
+
+	func _init(w) -> void:
+		world = w
+
+	func step() -> void:
+		pass
 
 static func attach(p_main) -> Node:
 	var n: Node = load("res://game/space_ui.gd").new()
@@ -85,8 +100,10 @@ func _ready() -> void:
 	flight = FlightScreen.new()
 	add_child(flight)
 	flight.setup(main.hud_colony)
+	flight.goals_fn = func() -> Rect2: return main.hud._goal_cards_rect()
 	flight.pick_pressed.connect(_ship_do)
-	for scr in [load_screen, space_map, picker, flight]:
+	_add_orbit()
+	for scr in [load_screen, space_map, picker, flight, orbit]:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
 	var row = main.hud_colony.pad_row
@@ -106,14 +123,41 @@ func _ready() -> void:
 	main.map_view.show_space = has_space
 	banner(main.hud.army_banner)       # main._add_screens() made it before this object
 
+func _add_orbit() -> void:
+	orbit = OrbitView.new()
+	add_child(orbit)
+	orbit.command.connect(send_home)
+	orbit.ask_wanted.connect(func(head: String, words: String, yes: String, go: Callable):
+		main.mp_confirm.ask(head, words, yes, "Not now", go, Callable())
+		for b: Button in [main.mp_confirm.yes_btn, main.mp_confirm.no_btn]:      # 22 as ever, more for a finger
+			LandingPicker.GT.set_min(b, Vector2(110, maxi(22, LandingPicker.thumb(b))))
+		main.mp_confirm.no_btn.grab_focus())
+	orbit.spot_wanted.connect(_orbit_spot)
+	orbit.turn_pressed.connect(_turn_back)
+	orbit.back_pressed.connect(orbit.close)
+	orbit.close_pressed.connect(func():
+		orbit.close()
+		space_map.close())
+	space_map.orbit_pressed.connect(open_orbit)
+	space_map.covered = orbit.is_open
+	flight.blocked_fn = _blockade
+	flight.back_pressed.connect(_turn_back)
+	flight.run_pressed.connect(func(id: int): orbit.run(id))
+	alarm = OrbitView.Alarm.new()
+	alarm.hud = main.hud
+	alarm.map_fn = func(): return main.minimap
+	main.hud.root.add_child(alarm)
+	alarm.show_orbit.connect(open_orbit)
+	alarm.rang.connect(func(): main.ui_sound("bandit_shout"))
+
 # ---------------------------------------------------------------- open and closed
 
 func is_open() -> bool:
-	return load_screen.is_open() or space_map.is_open() or picker.is_open() or flight.is_open()
+	return load_screen.is_open() or space_map.is_open() or picker.is_open() or flight.is_open() or orbit.is_open()
 
 ## Esc: the top one goes. false = none was open.
 func escape() -> bool:
-	for scr in [picker, space_map, load_screen, flight]:
+	for scr in [picker, orbit, space_map, load_screen, flight]:
 		if scr.is_open():
 			scr.close()
 			return true
@@ -140,6 +184,8 @@ func reset() -> void:
 	main.hud_survival.box_waits = false
 	ships.reset()
 	flight.reset()
+	orbit.reset()
+	alarm.tell([])
 	away.reset()
 	_watched = 0
 	view.reset()
@@ -159,6 +205,7 @@ func refresh() -> void:
 			card.close()
 		else:
 			card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
+	_orbits()
 	_landings()
 	var own: bool = main.hud_survival.away_card.visible   # one card at a time: my own absence first
 	away.aside(own)
@@ -181,6 +228,52 @@ func refresh() -> void:
 		_watched = 0
 		flight.landed()
 	flight.show_flight(main.uni, mine, not main._modal() and not main.map_view.visible, ShipView.LOOK_AWAY_S, _watched == 2)
+
+# ---------------------------------------------------------------- ships in orbit
+
+func open_orbit(body: int) -> void:
+	main._release_hands()
+	orbit.open(main.uni, main.me, body)
+
+func _orbits() -> void:
+	if orbit == null:                     # a SpaceUi without its screens (tests/test_space_map.gd)
+		return
+	orbit.refresh()
+	var all: Array = []
+	for r: Dictionary in main.uni.orbit_alarms(main.me):
+		var t := OrbitView.alarm_text(r, orbit.DealWords.sim_name(main.uni.home, int(r.by)), main.uni.body_name(int(r.body)), main.uni.tick)
+		if t != "":
+			all.append([int(r.body), int(r.by), t])
+	alarm.tell(all)
+
+## The ships that stand in the way of ship `id`, {} = none (ui/orbit_view.gd blockade()).
+func _blockade(id: int) -> Dictionary:
+	if not orbit.is_open():
+		orbit.uni = main.uni
+		orbit.me = main.me
+	return orbit.blockade(id)
+
+func _turn_back(id: int) -> void:
+	var r: Dictionary = main.uni.ship(id)
+	if not r.is_empty() and _can_go_back(r):
+		_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
+
+## Drop, fire and land: the ground opens over the orbit and answers `done`. A shot is only possible near my own soldiers, so
+## the view starts there and offers no landing places.
+func _orbit_spot(what: Dictionary, check: Callable, done: Callable) -> void:
+	var to := int(what.to)
+	what.merge({"planet": main.uni.body_name(to), "done": done})
+	if not what.get("fire", false):
+		_open_picker(what, _find(to), check)
+		return
+	what["no_list"] = true
+	var s = main.uni.bodies.get(to)
+	var drops = s.get("drops") if s != null else null
+	for d: Dictionary in (drops.rows if drops != null and "rows" in drops else []):
+		if int(d.pid) == main.me:
+			what["centre"] = Vector2i(int(d.x), int(d.y))
+			break
+	_open_picker(what, Ground.new(ground_of(to)), check)
 
 ## My hero flies: my eyes are at the pad when it starts, and where it comes down when it lands (a planet nobody is awake on
 ## has no ground to look at yet: ui/flight_screen.gd stays until he stands there).
@@ -293,6 +386,9 @@ func open_ship(id: int) -> void:
 func _ship_do(id: int) -> void:
 	var r: Dictionary = main.uni.ship(id)
 	if r.is_empty():
+		return
+	if int(r.phase) == Ships.Ph.ORBIT or (int(r.phase) == Ships.Ph.WAITING and not _blockade(id).is_empty()):
+		open_orbit(int(r.to))
 		return
 	if int(r.phase) == 2:
 		if not r.full:
@@ -477,8 +573,10 @@ func _travel() -> Dictionary:
 	var uni = main.uni
 	var to := goal() if map_pad != 0 else int(uni.target())
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad != 0 else {}
-	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and int(s.pad) < 0))
+	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2, 5] or (int(s.phase) == 0 and int(s.pad) < 0))
 	for r: Dictionary in rows:
+		if int(r.phase) == Ships.Ph.WAITING:
+			r["blocked"] = String(_blockade(int(r.id)).get("line", ""))
 		if r.full:
 			r["can_go"] = _can_go_back(r)
 	return {"target": to, "pad": map_pad != 0, "ships": rows,
@@ -492,9 +590,19 @@ func _pick_place(to: int) -> void:
 
 ## `ship` > 0: a ship that waits above the planet and still needs a place.
 func pick_place(to: int, ship: int) -> void:
-	var uni = main.uni
+	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
+	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
+	_open_picker({"to": to, "planet": main.uni.body_name(to), "ship": ship, "at": at}, _find(to),
+		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship))
+
+func _find(to: int):
 	if not _finds.has(to):
-		_finds[to] = LandingSearch.new(uni, to, main.me)
+		_finds[to] = LandingSearch.new(main.uni, to, main.me)
+	return _finds[to]
+
+func _open_picker(what: Dictionary, search, check: Callable) -> void:
+	var uni = main.uni
+	var to := int(what.to)
 	var ex = null
 	var towns: Array = []
 	if uni.bodies.has(to):
@@ -502,10 +610,7 @@ func pick_place(to: int, ship: int) -> void:
 		var c = MeView.colony(uni.bodies[to], main.me)
 		if c != null and not c.buildings.is_empty():
 			towns.append(c.center(c.buildings[0]))
-	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
-	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
-	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
-		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
+	picker.open(what, search, ex, check, towns)
 
 ## The ground of planet `id` to look at: the real one while it is awake, else the one the landing window
 ## had made, else a fresh copy from the galaxy's word.
