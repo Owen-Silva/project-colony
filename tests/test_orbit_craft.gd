@@ -276,9 +276,11 @@ func test_craft_an_empty_one_in_the_open_at_home(t) -> void:
 	_go(u, g[1], 0)
 	F._arrive(u, 1)
 	var steel := int(u.home.colony.stock[Defs.Res.STEEL])
-	var at := _home_spot(u)
+	var at: Vector2i = u.good_spots(u.HOME, 0).back()       # the first is the pad it left, and there it would stay whole
+	t.check(Flights.Manifest.pad_under(u.home, 0, at) <= 0, "no pad under it")
 	F._do(u, Commands.space_land(0, 1, at.x, at.y))
 	Flights.fly(u)
+	t.check(u.fleet.rows.is_empty() and not Rig._pad(u.home).has("rk"), "it is down, and nobody's rocket")
 	var want := 0
 	for e in Pad.parts(Ships.Kind.FIGHTER):
 		if int(e[0]) == Defs.Res.STEEL:
