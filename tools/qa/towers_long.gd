@@ -101,9 +101,9 @@ func run() -> int:
 	t0 = Time.get_ticks_msec()
 	Colony.prof_on = false
 	Sim.prof_on = false
-	makers = {R.LOGS: [80, "woodcutter", 9], R.STONE: [60, "quarry", 6], R.COAL: [80, "mine", 6], R.IRON_ORE: [30, "mine", 6],
-		R.PLANKS: [120, "sawmill", 5], R.CUT_STONE: [40, "mason", 4], R.IRON: [40, "smelter", 3], R.PARTS: [20, "machine_shop", 3],
-		R.BRICKS: [40, "kiln", 1], R.STEEL: [60, "steel_mill", 3], R.CONCRETE: [60, "cement_works", 1], R.GLASS: [20, "glassworks", 1],
+	makers = {R.LOGS: [80, "woodcutter", 12], R.STONE: [60, "quarry", 8], R.COAL: [80, "mine", 6], R.IRON_ORE: [30, "mine", 6],
+		R.PLANKS: [120, "sawmill", 8], R.CUT_STONE: [40, "mason", 6], R.IRON: [40, "smelter", 3], R.PARTS: [20, "machine_shop", 3],
+		R.BRICKS: [40, "kiln", 2], R.STEEL: [60, "steel_mill", 3], R.CONCRETE: [60, "cement_works", 1], R.GLASS: [20, "glassworks", 1],
 		R.ELECTRONICS: [30, "electronics_plant", 2], R.ALLOY: [20, "alloy_foundry", 2]}
 	s = Sim.new()
 	Sim.citizens_new_worlds = true
@@ -121,6 +121,10 @@ func run() -> int:
 	if not towers:
 		c.tech.done.erase("skyscrapers")
 		c.tech.done.erase("arcologies")
+	for k in ["house", "warehouse", "farm", "ranch", "sawmill", "coal_generator", "mine", "research_hut"]:
+		for lv in range(1, 6):               # every tech a level up to 5 asks for, on every side
+			for g in Levels.gate_techs(k, lv):
+				c.tech.done[g] = true
 	c.tech.done["power"] = true
 	say("START seed=%d side=%s families=%d people=%d buildings=%d missed=%s L6=%s L7=%s setup_ms=%d" % [seed_v, side, fams,
 		e.households.pop_total(), c.buildings.size(), str(made.get("missed", [])).left(120), c.tech.level_unlocked(6),
@@ -184,6 +188,8 @@ func _stand(kind: String, lv: int) -> void:
 	var id: int = c.place_checked(kind, p.x, p.y, lv) if p.x >= 0 else 0
 	if id > 0:
 		c.debug_complete(id)
+		if Levels.family(kind) == "power" and lv >= 6:
+			_no_crew(c.building(id))
 	say("RAISED %s new public %s L%d: %s" % [tag(), kind, lv, "stands" if id > 0 else "no free spot"])
 
 
@@ -309,20 +315,26 @@ func _up(b) -> bool:
 	if not b.has("up"):
 		add(refuse, "raise %s to L%d: command did nothing" % [b.kind, to])
 		return false
+	if to >= 6 and Levels.family(b.kind) == "power":
+		_no_crew(b)
 	add(did, "raise %s to L%d" % [b.kind, to])
 	return true
 
 
 ## The lowest public building of these kinds is raised a level, else a new one is placed (at most `most` stand).
-func _more(kind: String, most: int) -> int:
+func _more(kind: String, most: int, at_once: int = 1) -> int:
 	var low = null
 	var n := 0
+	var busy := 0
 	for b in c.buildings:
 		if b.kind != kind or not _public(b):
 			continue
 		n += 1
 		if not b.done or b.has("up"):
-			return 0
+			busy += 1
+			if busy >= at_once:
+				return 0
+			continue
 		if low == null or Levels.lv(b) < Levels.lv(low):
 			low = b
 	if low != null and n >= mini(3, most) and _up(low):
@@ -430,9 +442,12 @@ func _gens() -> int:
 
 func _food() -> int:
 	var need: int = c.population() * Defs.DAY_TICKS / Defs.EAT_INTERVAL
-	if c.food_meals() >= need * 4:
+	var bad := false                     # the shops run short of food or bread, or the store holds under 10 days
+	for g in ["food", "bread"]:
+		bad = bad or int(e.market.short_bp[DE.good(g)]) >= 2000
+	if not bad and c.food_meals() >= need * 10:
 		return 0
-	return _more("farm", 24)
+	return _more("farm", 24, 3)
 
 
 func _store() -> int:
@@ -513,13 +528,19 @@ func _mine(r: int) -> bool:
 	return false
 
 
+## The - button of the building's window: nobody works there.
+func _no_crew(b) -> void:
+	var had := int(b.workers)
+	s._apply({"type": "cit_staff", "tick": int(s.tick), "id": int(b.id), "n": 0})
+	unstaffed += 1
+	if unstaffed <= 6:
+		say("CREW %s %s %d L%d had %d workers, set to 0, has %d" % [tag(), b.kind, int(b.id), Levels.lv(b), had, int(b.workers)])
+
+
 func _post() -> void:
 	for b in c.buildings:                # a worker at a power station of level 6 or 7 raises an error every time he thinks
-		if Levels.family(b.kind) == "power" and Levels.lv(b) >= 6 and int(b.workers) > 0:
-			unstaffed += 1
-			if unstaffed <= 5:
-				say("CREW %s %s %d L%d had %d workers, sent away" % [tag(), b.kind, int(b.id), Levels.lv(b), int(b.workers)])
-			s._apply(Commands.set_workers(s.tick, int(b.id), 0))
+		if Levels.family(b.kind) == "power" and (Levels.lv(b) >= 6 or int(b.get("up", 0)) >= 6) and int(b.workers) > 0:
+			_no_crew(b)
 	var free := []
 	for aid in c.cit.crew_ids():
 		var a = c.agent(int(aid))
@@ -697,6 +718,17 @@ func _report() -> void:
 			pf[fk][1] += int(b.workers)
 	say("F %s town_farms(farms,crew)=%s town_made_meals_per_day=%d eaten_per_day=%d" % [tag(), _d(pf),
 		int(_meals(c.produced, produced0) / dd), pop * 5])
+	var free := 0                       # town crew without work
+	for aid in c.cit.crew_ids():
+		var a2 = c.agent(int(aid))
+		if a2 != null and HostColony._free_crew(a2):
+			free += 1
+	var ps := ""
+	for b in c.buildings:
+		if b.done and Levels.family(b.kind) == "power" and ps.length() < 500:
+			ps += " %s:L%d,%s,crew%d/%d,fuel%d,coal%d,net%d,makes%d" % [b.kind, Levels.lv(b), "town" if _public(b) else "private", int(b.workers),
+				Levels.crew_max(b), int(b.get("fuel", 0)), int(b.inp[R.COAL]) if b.has("inp") else -1, c.power.net_of(int(b.id)), int(b.get("pw", 0))]
+	say("Q %s crew=%d crew_free=%d stations:%s" % [tag(), c.cit.crew_ids().size(), free, ps])
 	var lv := {}
 	for f in FAMS:
 		lv[f] = [0, 0, 0, 0, 0, 0, 0, 0]
