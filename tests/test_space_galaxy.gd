@@ -171,7 +171,8 @@ func test_planet_params_text(t) -> void:
 			var rows := Params.lines(g.body(id).params)
 			for r in rows:
 				labels[r[0]] = true
-				bad += 1 if r[1] == "" or (r[1].length() > 32 and r[0] != "Biomes") else 0
+				# (Air may be 50 letters: the toxic one names the held towns too, and the card wraps it)
+				bad += 1 if r[1] == "" or (r[1].length() > (50 if r[0] == "Air" else 32) and r[0] != "Biomes") else 0
 			bad += 0 if rows.size() == (10 if g.body(id).landable else 8) else 1
 	t.check(bad == 0 and labels.size() == 11, "every field has one short line (%d bad, %d labels)" % [bad, labels.size()])
 	var over := home.duplicate()
