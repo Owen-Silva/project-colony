@@ -72,6 +72,34 @@ func _round(t, m, s, pad: int) -> void:
 	m._enq({"type": "speed", "tick": s.tick, "speed": 1})
 	t.check(s._queue.size() == q + 1, "any other order is in the planet's queue")
 
+## "Pack for a new base" in a town that has too little: it says of what, until the plan is changed by hand.
+func scene_test_space_pack_says_short(t) -> void:
+	_with_town(t, "space_pack/", _pack)
+
+func _pack(t, m, s, pad: int) -> void:
+	var ls = m.space_ui.load_screen
+	ls.open(m.uni, s, m.me, pad, m.uni.target())
+	_press(t, m, "PackBase")
+	t.check(ls.short_lbl.text == "" and not ls.short_lbl.visible, "a town with enough: no red words, not '%s'" % ls.short_lbl.text)
+	ls.close()
+	var stock = s.colony.stock.duplicate()
+	for r in ls.FOODS:
+		s.colony.stock[r] = 0
+	s.colony.stock[Defs.Res.BREAD] = 40
+	s.colony.stock[Defs.Res.LOGS] = 10
+	ls.open(m.uni, s, m.me, pad, m.uni.target())
+	t.check(not ls.short_lbl.visible, "nothing is said before the button")
+	_press(t, m, "PackBase")
+	t.check(ls.short_lbl.is_visible_in_tree() and ls.short_lbl.text == "Not enough in town. Food: 40 of 100. Logs: 10 of 80.", "it says what is short: '%s'" % ls.short_lbl.text)
+	t.check(int(ls.plan.goods.get(Defs.Res.BREAD, 0)) == 40 and int(ls.plan.goods.get(Defs.Res.LOGS, 0)) == 10, "all there is goes along: %s" % [ls.plan])
+	ls.refresh(m.uni, s)
+	t.check(ls.short_lbl.visible, "it stays")
+	_press(t, m, "CrewMinus")
+	t.check(not ls.short_lbl.visible, "a change by hand takes it away")
+	ls.close()
+	for r in stock.size():
+		s.colony.stock[r] = stock[r]
+
 ## Launch on the planet away, with settlers aboard and the hero beside the ship: it asks before it leaves him there.
 func scene_test_space_stay_behind(t) -> void:
 	_with_town(t, "space_stay/", _stay)
