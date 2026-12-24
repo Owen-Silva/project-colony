@@ -546,9 +546,17 @@ static func _words(n: Control) -> Array:
 			out.append([String(c.get("text")), r])
 	return out
 
+## A wrapped text learns its new height only when it is drawn, and nothing is drawn in a headless test: ask it.
+static func _rewrap(n: Node) -> void:
+	if (n is Label and n.autowrap_mode != TextServer.AUTOWRAP_OFF) or (n is RichTextLabel and n.fit_content):
+		n.update_minimum_size()
+	for c in n.get_children():
+		_rewrap(c)
+
 ## A page measures itself again once its wrapped lines have their width, as the running game's refreshes do. A headless
 ## test opens a page in one frame: the first measure sees lines one word wide, and the page stays far too tall.
 static func _refit(scr) -> void:
+	_rewrap(scr.root)
 	for f in ["_relayout", "_fit"]:
 		if scr.has_method(f):
 			scr.call(f)

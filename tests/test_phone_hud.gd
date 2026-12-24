@@ -158,6 +158,10 @@ func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
 			m.squad_chips.refresh()
 			_calm(m)
 			m.squad_chips.refresh()
+			# The game hears the row's sort_children signal; the sort by hand here sends none. The picture run
+			# (tools/qa/cloud_phone_hud.sh) checks the same line in real frames.
+			if m.has_method("_small_window_moved"):
+				m._small_window_moved()
 			_calm(m)
 			var line: Label = m.hud.status_label
 			var r: Rect2 = line.get_global_rect()
