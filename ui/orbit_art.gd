@@ -29,6 +29,9 @@ const SHOTS := ["shell", "bomb", "rocket"]
 const DIRS := 16                 # a shot is baked in this many directions
 const HITS := 5
 const RINGS := 7
+## The closing ring, step by step: half its width, half its height, how long the ticks are across and down.
+const RING_STEPS := [[12, 8, 6, 4], [11, 7, 6, 4], [10, 7, 5, 4], [9, 6, 5, 3], [8, 5, 4, 3], [7, 5, 4, 3], [6, 4, 3, 2]]
+const NEXT := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const PIECES := 5                # a wreck breaks into this many
 const FLAMES := 3
 const CHUTE_AT := 0.6            # share of the fall where the parachute opens
@@ -694,21 +697,33 @@ static func _hit_image(i: int) -> Image:
 			_ball(im, c + e[0], e[1], smoke, 13)
 	return im
 
-## The closing ring, 27 x 19, seen flat on the ground: thick, red, four wedges that point in; the last ones have the
-## point of the hit in the middle.
+## The closing ring, 27 x 19, seen flat on the ground, and four ticks that point in: a red line, a white one inside it
+## (one of the two is seen on any ground), the ink only outside. Its inside stays free at every step.
 static func _ring_image(i: int) -> Image:
 	var im := Px.img(27, 19)
-	var p := i / float(RINGS - 1)
-	var rx := lerpf(11.6, 5.0, p)
-	for y in 19:
-		for x in 27:
-			var d := Vector2(x + 0.5 - 13.5, (y + 0.5 - 9.5) / 0.66)
-			var l := d.length()
-			var a := absf(wrapf(d.angle() * 4.0 / TAU, -0.5, 0.5))   # 0 at the four points, 0.5 between them
-			var inner := rx - 2.3 - maxf(0.0, 0.16 - a) / 0.16 * 3.2 * (1.0 - p * 0.6)
-			if l <= rx and l >= inner:
-				im.set_pixel(x, y, P.CLOTH_RED[3] if d.x + d.y < -rx * 0.35 else (P.CLOTH_RED[2] if d.x + d.y < rx * 0.75 else P.CLOTH_RED[1]))
-			elif p > 0.6 and l < 1.7:
-				im.set_pixel(x, y, P.CLOTH_RED[3])
-	Px.outline(im, P.INK)
+	var c := Vector2i(13, 9)
+	var rx: int = RING_STEPS[i][0]
+	var ry: int = RING_STEPS[i][1]
+	var left := {}
+	for y in range(-ry, ry + 1):
+		var half := int((rx + 0.5) * sqrt(1.0 - pow(y / (ry + 0.5), 2.0)))
+		for x in range(-half, half + 1):
+			left[Vector2i(x, y)] = true
+	for q: Vector2i in left:
+		for d: Vector2i in NEXT:
+			if not left.has(q + d):
+				Px.put(im, c.x + q.x + d.x, c.y + q.y + d.y, P.INK)
+	for n in 2:
+		var line := left.keys().filter(func(q): return NEXT.any(func(d): return not left.has(q + d)))
+		for q: Vector2i in line:
+			left.erase(q)
+			im.set_pixelv(c + q, P.CERAMIC[4] if n == 1 else (P.CLOTH_RED[3] if q.x + q.y <= -2 else P.CLOTH_RED[2]))
+	for e: Array in [[rx, RING_STEPS[i][2], 3, Vector2i.RIGHT], [ry, RING_STEPS[i][3], 2, Vector2i.DOWN]]:
+		for s: int in [1, -1]:
+			for n in e[1]:
+				var q: Vector2i = c + e[3] * s * (e[0] - 1 - n)
+				im.set_pixelv(q, P.CLOTH_RED[2])
+				if n < e[1] - e[2]:   # thicker at the ring
+					im.set_pixelv(q + Vector2i(e[3].y, e[3].x), P.CLOTH_RED[2])
+					im.set_pixelv(q - Vector2i(e[3].y, e[3].x), P.CLOTH_RED[2])
 	return im

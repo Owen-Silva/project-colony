@@ -18,6 +18,8 @@ const TABLE := {
 	"mark": ["ci", "at", "p"],
 }
 
+const SIDES := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+
 static func _solid(im: Image, x: int, y: int) -> bool:
 	return x >= 0 and y >= 0 and x < im.get_width() and y < im.get_height() and im.get_pixel(x, y).a > 0.5
 
@@ -99,6 +101,59 @@ func test_orbit_art_shots(t) -> void:
 		for e: Array in [[0, 1], [0, 2], [1, 2]]:
 			var d := _apart(OA.image("shot.%d.%d" % [e[0], a]), OA.image("shot.%d.%d" % [e[1], a]))
 			t.check(d >= 0.3, "direction %d: shots %d and %d only %.2f apart" % [a, e[0], e[1], d])
+
+## The mark of a shot from the sky: at every step one clean ring with four ticks, never a face (two holes with ink round
+## them), smaller each time.
+func test_orbit_art_mark(t) -> void:
+	var was := 999
+	for i in OA.RINGS:
+		var im: Image = OA.image("ring.%d" % i)
+		var w := im.get_width()
+		var h := im.get_height()
+		var c := Vector2i(w / 2, h / 2)
+		var wide := im.get_used_rect().size.x
+		t.check(wide < was, "step %d: %d px wide after %d" % [i, wide, was])
+		was = wide
+		# the clear pixels one can reach from the edge are outside, the others are the inside of the ring
+		var out := _flood(im, Vector2i.ZERO)
+		for e: Vector2i in [Vector2i(w - 1, 0), Vector2i(0, h - 1), Vector2i(w - 1, h - 1)]:
+			out.merge(_flood(im, e))
+		var inside := _flood(im, c)
+		t.check(out.size() > 0 and not out.has(c), "step %d: the ring is closed" % i)
+		var clear := 0
+		var ink := 0
+		for y in h:
+			for x in w:
+				clear += 0 if _solid(im, x, y) else 1
+				if im.get_pixel(x, y) == Color(OA.P.INK) and SIDES.any(func(d): return inside.has(Vector2i(x, y) + d)):
+					ink += 1
+		t.check(clear == out.size() + inside.size() and inside.size() >= 24, "step %d: one open inside of %d px (%d clear px are cut off)" % [i, inside.size(), clear - out.size() - inside.size()])
+		t.check(ink == 0, "step %d: %d px of ink on the inside" % [i, ink])
+		for d: Vector2i in SIDES:
+			var half := (im.get_used_rect().size.x if d.y == 0 else im.get_used_rect().size.y) / 2
+			var free := _reach(im, c, d)
+			t.check(free >= 2 and half - 2 - free >= (2 if d.y == 0 else 1), "step %d: a tick points in from %s (%d px free of %d)" % [i, d, free, half - 2])
+
+## The clear pixels that hang together with `from`.
+static func _flood(im: Image, from: Vector2i) -> Dictionary:
+	var got := {}
+	var todo := [from]
+	while not todo.is_empty():
+		var q: Vector2i = todo.pop_back()
+		if got.has(q) or q.x < 0 or q.y < 0 or q.x >= im.get_width() or q.y >= im.get_height() or _solid(im, q.x, q.y):
+			continue
+		got[q] = true
+		for d: Vector2i in SIDES:
+			todo.append(q + d)
+	return got
+
+## Steps from `from` in direction d to the first painted pixel.
+static func _reach(im: Image, from: Vector2i, d: Vector2i) -> int:
+	for n in 30:
+		var q := from + d * n
+		if q.x < 0 or q.y < 0 or q.x >= im.get_width() or q.y >= im.get_height() or _solid(im, q.x, q.y):
+			return n
+	return 30
 
 func test_orbit_art_ground_launcher(t) -> void:
 	for st in 2:
