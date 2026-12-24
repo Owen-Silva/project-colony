@@ -9,13 +9,11 @@ const TF = preload("res://tests/test_town_fight.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const SEED := 424242
 
-## A world with a guest's colony 60 tiles from home, so both sides can stand there: [sim, home].
-static func _guest() -> Array:
+## [sim, home] of a new world. The fights stand on free ground 60 tiles from home.
+static func _new() -> Array:
 	var s = Sim.new()
 	s.new_game(SEED)
-	var home: Vector2i = s.colony.home
-	s.add_visitor("Sam", "Free Folk", 1, _land(s, home, 60))
-	return [s, home]
+	return [s, s.colony.home]
 
 static func _land(s, at: Vector2i, dx: int) -> Vector2i:
 	return s.find_landing(posmod(at.x + dx, Defs.WORLD_W), at.y)
@@ -56,10 +54,10 @@ static func _apart(s, q) -> String:
 	return ", ".join(out)
 
 func test_front_after_the_target_fell(t) -> void:
-	var w := _guest()
+	var w := _new()
 	var s = w[0]
 	var spot := _land(s, w[1], 60)
-	var men: Array = _men(s, TF._troops(s, 4, spot.x, spot.y, 1)[0])
+	var men: Array = _men(s, TF._troops(s, 4, spot.x, spot.y)[0])
 	var sq := _bandits(s, 12, spot)
 	TF._steps(s, 40)
 	var a = s.army
@@ -85,10 +83,10 @@ func test_front_after_the_target_fell(t) -> void:
 ## A landing sets a man down on the tile where a foe stands. Whose tile it is must follow from who stands there: it used
 ## to stay with whoever came first, also after he fell, so his foes stood stuck round an empty tile until a load.
 func test_two_sides_on_one_tile(t) -> void:
-	var w := _guest()
+	var w := _new()
 	var s = w[0]
 	var spot := _land(s, w[1], 60)
-	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
+	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y)[0])[0]
 	var them: Array = _men(s, _bandits(s, 3, spot))
 	var a = s.army
 	var k := Defs.tkey(spot.x, spot.y)
@@ -118,10 +116,10 @@ func test_two_sides_on_one_tile(t) -> void:
 
 ## The first one there falls: his foes may step onto the tile at once.
 func test_the_first_one_there_falls(t) -> void:
-	var w := _guest()
+	var w := _new()
 	var s = w[0]
 	var spot := _land(s, w[1], 60)
-	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
+	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y)[0])[0]
 	var them: Array = _men(s, _bandits(s, 3, spot))
 	s.army.kill(man)
 	t.check(TF._copy(s).army.occ == s.army.occ, "the same tiles taken after a load")
