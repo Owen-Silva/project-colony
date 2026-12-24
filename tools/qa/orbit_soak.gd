@@ -183,6 +183,12 @@ func _orders(gone: int) -> void:
 	for pid in FRIENDS + 1:
 		if pid == gone or not u.online(pid) or rng.randi() % 3 == 0:
 			continue
+		var caught: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and Orbit.blocked(u, r))
+		if not caught.is_empty() and rng.randi() % 3 == 0:       # a ship that waits before a blockade is still on its way
+			var out := Commands.orbit_task(0, [int(caught[rng.randi() % caught.size()].id)], Orbit.Task.RUN)
+			if u.orbit_why(pid, out.duplicate(true)) == "":
+				did["run"] = int(did.get("run", 0)) + 1
+			(n.host if pid == 0 else n.cls[pid]).uni.send(0, out)
 		var mine: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and int(r.ph) == Ships.Ph.ORBIT)
 		if mine.is_empty():
 			continue
@@ -197,6 +203,8 @@ func _orders(gone: int) -> void:
 		var busy: bool = u.orbit.rows.any(func(q): return int(q.by) == pid and int(q.body) == int(r.to) and int(q.warn) > 0)
 		if busy and dice < 66 and rng.randi() % 400 > 0:
 			dice = 66 + rng.randi() % 34                         # his attack is announced or on: he sees it through
+			if rng.randi() % 3 == 0 and mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)):
+				dice = 78                                        # his soldiers are down there: help them from above
 		if dice < 22:
 			what = "go"
 			# mostly to where all his ships are going just now: a fleet of fighters and transports, not one ship on each planet
