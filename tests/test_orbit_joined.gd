@@ -512,6 +512,10 @@ func scene_test_joined_army_screen_without_a_town(t) -> void:
 		if b != null:
 			b.pressed.emit()
 			t.check(int(s.army.squads.stance[sq]) == k, "stance %d pressed, he keeps to %d" % [k, int(s.army.squads.stance[sq])])
+	var was: int = scr.builds
+	s.army.squads.form[sq] = 1
+	scr._process(1.0)
+	t.check(scr.builds > was, "his squad changed under the open page, and the page did not")
 	for no: String in ["Discharge_%d" % sq, "Loadout_%d" % sq, "PickRow"]:
 		t.check(scr.root.find_child(no, true, false) == null, "%s is there, and needs a town" % no)
 	for u: int in Fights._row_men(s, 0):

@@ -499,7 +499,7 @@ func _signature() -> int:
 				for v in mk.want_list():
 					h = _mix(h, v)
 			h = _mix(h, market_slot.get_child_count())
-	if tab == T_SQUADS and c.mil != null:
+	if tab == T_SQUADS and c != null and c.mil != null:
 		h = _mix(h, _pick)
 		for s in c.mil.lo:
 			h = _mix(h, int(s))
