@@ -174,7 +174,7 @@ func test_fuzz_every_order_has_its_fields(t) -> void:
 	for ty in CmdCheck.FIELDS:
 		t.check(types.has(ty), "\"%s\" in CmdCheck.FIELDS is an order type" % ty)
 		for f in CmdCheck.fields(ty):
-			t.check(String(CmdCheck.fields(ty)[f]) in ["N", "X", "F", "W", "T", "A", "L", "P", "D"], "%s.%s has a known kind" % [ty, f])
+			t.check(String(CmdCheck.fields(ty)[f]) in ["N", "I", "X", "F", "W", "T", "A", "L", "P", "D"], "%s.%s has a known kind" % [ty, f])
 
 ## Good orders pass as the screen makes them and as JSON brings them; a list, a dictionary, a null or a huge number where
 ## it does not belong never does.
@@ -203,6 +203,28 @@ func test_fuzz_wrong_kinds_are_refused(t) -> void:
 	t.check(CmdCheck.refusal({"type": "move", "tick": []}) != "", "a list for a tick is refused")
 	t.check(CmdCheck.refusal({"type": "squad_set", "sq": 0, "key": "rally", "value": [1, []]}) != "", "half a rally point is refused")
 	t.check(CmdCheck.refusal({"type": "squad_set", "sq": 0, "key": "rally", "value": [-1, -1]}) == "", "clearing the rally point is not")
+
+## Lane reach-fix: 1.5 for the number of a thing (a line, a building, a squad...) quietly meant thing 1. Every such field
+## of every order says the order is broken; the double JSON makes of a whole number still passes.
+func test_fuzz_half_a_thing_is_refused(t) -> void:
+	var n := 0
+	var took: Array = []
+	for c in _good(100, 100, {}):
+		var row := CmdCheck.fields(c.type)
+		for f in row:
+			if row[f] not in ["I", "L"]:
+				continue
+			n += 1
+			var d: Dictionary = c.duplicate(true)
+			d[f] = 1.5 if row[f] == "I" else [1, 1.5]
+			if CmdCheck.refusal(d) != CmdCheck.T_BROKEN:
+				took.append("%s.%s" % [c.type, f])
+			d[f] = 1.0 if row[f] == "I" else [1.0, 2.0]
+			t.check(CmdCheck.refusal(d) == "", "%s with %s = %s passes" % [c.type, f, d[f]])
+	t.check(took.is_empty(), "1.5 is refused as the number of a thing, but not by: %s" % ", ".join(took))
+	t.check(n > 60, "every order was asked (%d fields)" % n)
+	for ty in ["line_del", "vessel", "vessel_del"]:
+		t.check(CmdCheck.refusal({"type": ty, "line": 1.5}) == CmdCheck.T_BROKEN, "%s of line 1.5 is refused" % ty)
 
 ## Both sims take the same broken orders, type after type, with a step after each good one.
 func _fuzz_world(t, what: String, text: String) -> void:

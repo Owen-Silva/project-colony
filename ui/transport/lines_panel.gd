@@ -6,8 +6,9 @@ extends CanvasLayer
 ##   Vessel         the vessel kinds the From port can base (DT.VESSELS "ports")
 ##   Goods          all goods (or all light goods for planes) or one resource
 ##   Way            both ways, there only, back only (dir 2 / 0 / 1)
-##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the same
-##                  Lines.check_route the sim runs; air: AirRoute.route. "Route N tiles, about half an hour each way" (the
+##   preview        water: the real WaterRoute planner, a.berth -> b.berth, run a slice a frame, then the check of
+##                  Lines.check_route the sim runs, a slice a frame too; air: AirRoute.route.
+##                  "Route N tiles, about half an hour each way" (the
 ##                  sim's line len and Vessel.leg_ticks = len x tpt), or the sim's own refusal text
 ##                  ("%s." % Lines.reason_text(code, v), the very event the sim posts), checked in the sim's order
 ##   Open line      Commands.line(tick, a, b, v, res, dir, pts) with the planned waypoints
@@ -28,6 +29,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
+const TradeWay = preload("res://ui/transport/trade_way.gd")
 const WATER_ROUTE := "res://sim/transport/water_route.gd"
 
 const WIDE := 230                    # art px on a wide screen
@@ -65,9 +67,14 @@ var route_len := 0
 var eta := 0
 var _plan = null
 var _plan_key := ""
+var _check = null                    # TradeWay.CheckJob: the planned way being followed, a piece a frame
+var _check_of = null                 # the plan it belongs to
+var _check_ver: Array = []           # ... and the water (TradeWay._ver_of) its answer is for
+var _check_done := false
 var _sent_until := -1
 var _sent_lines := 0
 var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had, word]: "Add/Remove boat" pressed, not yet done
+var _ports_ver := -1        # transport.version when the pickers were last compared with my ports
 var _list_key := ""
 var _list_cap := 150                 # art px: the list scrolls past this
 var _list_h := -1
@@ -246,6 +253,8 @@ func close() -> void:
 	visible = false
 	_plan = null
 	_plan_key = ""
+	_check = null
+	_check_of = null
 	closed.emit()
 
 func _input(ev: InputEvent) -> void:
@@ -265,22 +274,44 @@ func _fit() -> void:
 	_list_h = -1
 	_list_key = ""
 
-func _load_ports(from_port: int) -> void:
+## A port built, taken down or taken over while the window is open: the pickers follow, and what was picked stays
+## picked where it can.
+func _ports_moved() -> void:
+	var ver = sim.transport.get("version") if sim.transport != null else null
+	if ver == null or int(ver) == _ports_ver:
+		return
+	_ports_ver = int(ver)
+	var ids := func(a: Array) -> Array: return a.map(func(q): return int(q.id))
+	if ids.call(sim.transport.ports_of(pid)) == ids.call(ports):
+		return
+	_plan = null
+	_plan_key = ""
+	_load_ports(int(_port_at(from_pick).get("id", 0)), int(_port_at(to_pick).get("id", 0)))
+	_list_key = ""
+
+func _load_ports(from_port: int, to_port: int = 0) -> void:
 	ports = []
 	if sim != null and sim.transport != null:
 		ports = (sim.transport.ports_of(pid) as Array).duplicate()
 	from_pick.clear()
 	to_pick.clear()
-	var at := 0
+	var at := -1
+	var to := -1
 	for i in ports.size():
 		var nm := port_label(sim, int(ports[i].id))
 		from_pick.add_item(nm, i)
 		to_pick.add_item(nm, i)
 		if int(ports[i].id) == from_port:
 			at = i
+		elif int(ports[i].id) == to_port:
+			to = i
 	if ports.size() > 0:
+		if at < 0:
+			at = 1 if to == 0 and ports.size() > 1 else 0
+		if to < 0:
+			to = 1 if at == 0 and ports.size() > 1 else 0
 		from_pick.select(at)
-		to_pick.select(1 if at == 0 and ports.size() > 1 else 0)
+		to_pick.select(to)
 	_ports_changed(true)
 
 func _port_at(o: OptionButton) -> Dictionary:
@@ -411,7 +442,13 @@ func _restate() -> void:
 				rc = int(_plan.reason)           # water_route R_* 1..5 are the same numbers as Lines.R_*
 			else:
 				route_pts = (_plan.result as Array).duplicate()
-				rc = Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+				rc = _followed(vk)
+				if rc == TradeWay.UNKNOWN:
+					route_pts = []
+					preview.text = "Planning the water route..."
+					preview.remove_theme_color_override("font_color")
+					_send_state()
+					return
 		if rc == Lines.R_OK and not _affords(vd):
 			rc = Lines.R_COST
 	else:
@@ -427,6 +464,18 @@ func _restate() -> void:
 		preview.text = refusal(rc, vk)
 		preview.add_theme_color_override("font_color", RED)
 	_send_state()
+
+## Lines.check_route for the planned way without following all of it in one frame: UNKNOWN until _process is through.
+## The answer is kept for this plan while the water stays as it is.
+func _followed(vk: int) -> int:
+	if sim.transport.water != load(WATER_ROUTE):
+		return Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
+	if _check == null or _check_of != _plan or _check_ver != TradeWay._ver_of(sim.world):
+		_check = TradeWay.CheckJob.new(sim.world, route_pts, vk)
+		_check_of = _plan
+		_check_ver = TradeWay._ver_of(sim.world)
+		_check_done = false
+	return int(_check.rc) if _check_done else TradeWay.UNKNOWN
 
 func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 	if pa.is_empty() or pb.is_empty():
@@ -449,12 +498,9 @@ func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 		return Lines.R_BERTHS
 	return Lines.R_OK
 
+## The payment's own check: goods the families own are not the town's to spend.
 func _affords(vd: Dictionary) -> bool:
-	var c = Cargo.col(sim, pid)
-	for e in vd.get("cost", []):
-		if Cargo.stock_free(c, int(e[0])) < int(e[1]):
-			return false
-	return true
+	return Cargo.can_pay(sim, pid, vd.get("cost", []), 1)
 
 func _send_state() -> void:
 	var pending: bool = sim != null and _sent_until >= 0 and int(sim.tick) < _sent_until
@@ -501,7 +547,7 @@ func _line(id: int) -> Dictionary:
 func vessels_on(id: int) -> int:
 	var n := 0
 	for v in sim.transport.vessels_of(pid):
-		if int(v.line) == id:
+		if sim.transport.works_on(v, id):
 			n += 1
 	return n
 
@@ -576,10 +622,15 @@ func _state_add(row: Control, l: Dictionary) -> void:
 func _process(_dt: float) -> void:
 	if not visible or sim == null:
 		return
+	_ports_moved()
 	if _plan != null and not _plan.done:
 		_plan.step(PLAN_USEC)
 		if _plan.done:
 			_restate()
+	elif _plan != null and _check != null and _check_of == _plan and not _check_done and _check.step(TradeWay.CHECK_US):
+		_check_done = true
+		_check_ver = TradeWay._ver_of(sim.world)      # water changed meanwhile: not followed for ever, the sim judges the command
+		_restate()
 	if _sent_until >= 0 and (int(sim.tick) >= _sent_until or sim.transport.lines_of(pid).size() != _sent_lines):
 		_sent_until = -1
 		_restate()                        # berths, line count and stock moved
@@ -604,7 +655,7 @@ func line_text(l: Dictionary) -> String:
 	var sail := 0
 	var dock := 0
 	for v in sim.transport.vessels_of(pid):
-		if int(v.line) != int(l.id):
+		if not sim.transport.works_on(v, int(l.id)):
 			continue
 		if int(v.st) == Vessel.ST_SAILING:
 			sail += 1
@@ -623,7 +674,7 @@ func line_text(l: Dictionary) -> String:
 		t += "\nStopped: " + refusal(int(l.reason), vk)
 	else:
 		for v in sim.transport.vessels_of(pid):   # v023-freight4: a vessel short of crew says so ("Waiting for crew: 1 of 3")
-			if int(v.line) == int(l.id) and sim.transport.has_method("wait_text"):
+			if sim.transport.works_on(v, int(l.id)) and sim.transport.has_method("wait_text"):
 				var wt: String = sim.transport.wait_text(sim, v)
 				if wt != "":
 					t += "\n%s at %s: %s." % [vessel_name(vk), port_label(sim, int(v.at)), wt]

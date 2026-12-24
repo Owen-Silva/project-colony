@@ -49,7 +49,7 @@ static func _redraw(p) -> void:
 static func _on_line(s, lid: int) -> int:
 	var n := 0
 	for v in s.transport.vessels_of(0):
-		n += 1 if int(v.line) == lid else 0
+		n += 1 if s.transport.works_on(v, lid) else 0
 	return n
 
 ## What the sim posts when the same command reaches it now.
@@ -127,6 +127,104 @@ func scene_test_reach2_add_boat(t) -> void:
 
 func scene_test_reach2_add_plane(t) -> void:
 	_add_on(t, DT.P_AIRPORT, DT.V_CARGO_PLANE, "plane")
+
+## Lane reach-fix: goods the families own are in the stores but not the town's to spend. `short` units of every material
+## of `vk` are missing from the town's own share, and the families hold plenty.
+static func _share(s, vk: int, short: int) -> void:
+	var c = s.colony
+	var hid := int(c.cit.hh.ids()[0])
+	for e in DT.vdef(vk).cost:
+		var r := int(e[0])
+		c.cit.pub[r] = int(e[1]) - short
+		c.cit.hh.add_claim(hid, r, 500 - int(c.cit.hh.claim(hid, r)))
+		var all: int = c.cit.pub[r]
+		for h in c.cit.hh.ids():
+			all += int(c.cit.hh.claim(h, r))
+		c.stock[r] = all
+		c.stock_reserved[r] = 0
+
+func scene_test_only_the_towns_share_pays(t) -> void:
+	var vk := DT.V_CARGO_PLANE
+	var s = Sim.new()
+	Sim.citizens_new_worlds = true
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	s.step()                                         # the landing party arrives on the first step
+	t.check(s.colony.cit != null and s.colony.cit.hh.ids().size() > 0, "a town with families")
+	if s.colony.cit == null or s.colony.cit.hh.ids().size() == 0:
+		return
+	s.transport = Transport.new()
+	var a: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 0, A, A + Vector2i(0, 1), 0, false)
+	var b: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 0, B, B + Vector2i(0, 1), 0, false)
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.command.connect(func(c): s.enqueue(c))
+	var cost := "%s." % Lines.reason_text(Lines.R_COST, vk)
+	# Open line
+	_share(s, vk, 1)
+	t.check(s.colony.cit.check_ledger() == "", "the ledger adds up")
+	p.open(s, a)
+	p.v_pick.select(p.vkinds.find(vk))
+	p._vessel_changed()
+	t.check(p.send_btn.disabled and p.preview.text == cost, "one short in the town's share: Open line is grey ('%s')" % p.preview.text)
+	_share(s, vk, 0)
+	p._restate()
+	t.check(not p.send_btn.disabled, "just enough: Open line is lit ('%s')" % p.preview.text)
+	p.send()
+	s.step()
+	var ls: Array = s.transport.lines_of(0)
+	t.check(ls.size() == 1 and int(ls[0].b) == b, "and the sim opens it")
+	if ls.is_empty():
+		p.free()
+		return
+	# Add plane
+	var lid := int(ls[0].id)
+	_share(s, vk, 1)
+	_redraw(p)
+	var add: Button = p.list_box.get_node("Line_%d/Buttons/Add" % lid)
+	var note: Label = p.list_box.get_node("Line_%d/AddNote" % lid)
+	t.check(add.disabled and note.text.ends_with(cost), "one short in the town's share: Add plane is grey ('%s')" % note.text)
+	t.check(_sim_says(s, lid, cost) and _on_line(s, lid) == 1, "the sim refuses with the same words")
+	_share(s, vk, 0)
+	_redraw(p)
+	t.check(not add.disabled, "just enough: Add plane is lit ('%s')" % note.text)
+	add.pressed.emit()
+	s.step()
+	t.check(_on_line(s, lid) == 2, "and the sim adds it (%d)" % _on_line(s, lid))
+	p.free()
+
+## Lane reach-fix: a port taken down while the window is open leaves the pickers, one built joins them.
+func scene_test_port_gone_while_open(t) -> void:
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.transport = Transport.new()
+	var ids: Array = []
+	for i in 3:
+		var at := A + Vector2i(200 * i, 0)
+		ids.append(s.transport.add_port(s, 0, DT.P_AIRPORT, 9101 + i, at, at + Vector2i(0, 1), 0, false))
+	_stock(s, DT.V_CARGO_PLANE, 1)
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.open(s, ids[2])
+	p.to_pick.select(1)
+	p._ports_changed(false)
+	p._process(0.0)
+	t.check(int(p._port_at(p.from_pick).id) == ids[2] and int(p._port_at(p.to_pick).id) == ids[1], "third to second is picked")
+	s.transport.remove_port(s, 9102)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 2 and p.to_pick.item_count == 2, "the port that is gone is no longer offered (%d, %d)" % [p.from_pick.item_count, p.to_pick.item_count])
+	t.check(int(p._port_at(p.from_pick).get("id", 0)) == ids[2], "From stays")
+	t.check(int(p._port_at(p.to_pick).get("id", 0)) == ids[0], "To is a port that stands")
+	var cmd: Dictionary = p.build_cmd()
+	t.check(int(cmd.a) == ids[2] and int(cmd.b) == ids[0], "and so is the line it would open (%s)" % cmd)
+	s.transport.remove_port(s, 9103)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 1 and p.send_btn.disabled and p.preview.text == "Build a second port to open a line.", "one left: '%s'" % p.preview.text)
+	var c := A + Vector2i(700, 0)
+	var fresh: int = s.transport.add_port(s, 0, DT.P_AIRPORT, 9110, c, c + Vector2i(0, 1), 0, false)
+	p._process(0.0)
+	t.check(p.from_pick.item_count == 2 and int(p._port_at(p.to_pick).get("id", 0)) == fresh, "a new one joins")
+	p.free()
 
 ## A press the sim never answers (the other machine refused it) does not leave the button waiting for ever.
 func scene_test_reach2_add_wait_ends(t) -> void:

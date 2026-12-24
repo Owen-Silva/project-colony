@@ -26,7 +26,7 @@ static func _two(t, logs: int) -> Array:
 static func _ids(tr, lid: int) -> Array:
 	var out: Array = []
 	for v in tr.vessels_of(0):
-		if int(v.line) == lid:
+		if tr.works_on(v, lid):
 			out.append(int(v.id))
 	return out
 
@@ -104,6 +104,50 @@ func test_turned_back_keeps_goods(t) -> void:
 	TR._run_to(s, tr, 4000)
 	t.check(tr.vessels.size() == 1 and int(tr.buffer_of(w[2])[LOGS]) == 120, "its 120 logs are at the dock (%d)" % int(tr.buffer_of(w[2])[LOGS]))
 	t.check(TR._total(s, tr) == before, "no goods made or lost")
+
+## Lane reach-fix: taken off at sea first, the bridge built after. It turns back like the one still on the line (it used
+## to sail on through the bridge), also when the game was saved and loaded in between.
+func test_taken_off_then_bridge(t) -> void:
+	for k in 2:
+		var w := _two(t, 240)
+		var s = w[0]
+		var tr = w[1]
+		var before := TR._total(s, tr)
+		TR._run_to(s, tr, 700)
+		var was := _ids(tr, w[4])
+		t.check(was.size() == 2 and not str(tr.to_dict()).contains("\"go\""), "nobody taken off: nothing extra in the save")
+		t.check(_del(w) == Lines.R_OK, "one taken off at sea")
+		var off := int(was[0]) if not _ids(tr, w[4]).has(int(was[0])) else int(was[1])
+		if k == 1:
+			tr = TR._reload(tr)
+		s.world.decks[Defs.tkey(80, 100)] = true
+		TR._run_to(s, tr, 1201)     # the lines are looked at every 600 ticks
+		var back := 0
+		for id in was:
+			back += 1 if int(tr.vessel(id).wait) != 0 else 0
+		t.check(back == 2, "both turn back at the new bridge (%d of 2)" % back)
+		t.check(int(tr.vessel(off).to) == int(w[2]), "the one taken off sails back to its dock")
+		TR._run_to(s, tr, 5000)
+		t.check(tr.vessel(off).is_empty() and tr.vessels.size() == 1, "it is gone once it lands")
+		t.check(TR._total(s, tr) == before and int(tr.buffer_of(w[3])[LOGS]) == 0, "no goods made or lost, none passed the bridge")
+		var ids := []
+		for v in tr.vessels_of(0):
+			ids.append(int(v.line))
+			t.check(not v.has("go"), "no mark left")
+		t.check(ids == [int(w[4])], "the other one still has its line")
+
+## Taken off, then the line is deleted: no vessel keeps the id of a line that is no more, no goods lost by the mark.
+func test_taken_off_then_line_gone(t) -> void:
+	var w := _two(t, 240)
+	var s = w[0]
+	var tr = w[1]
+	TR._run_to(s, tr, 700)
+	t.check(_del(w) == Lines.R_OK, "one taken off at sea")
+	t.check(tr.apply_line_del(s, 0, {"line": w[4]}) == Lines.R_OK, "then the whole line")
+	for v in tr.vessels_of(0):
+		t.check(int(v.line) == 0 and not v.has("go"), "no line, no mark")
+	TR._run_to(s, tr, 6000)
+	t.check(tr.vessels.is_empty() and int(tr.buffer_of(w[3])[LOGS]) == 240, "both land their loads and go")
 
 func test_refusals(t) -> void:
 	var w := _two(t, 0)

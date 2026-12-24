@@ -1437,7 +1437,8 @@ func wants(sim, cid: int) -> Array:
 	return out
 
 ## One met civ for the Trade screen: name, mood/cause line, distance, offers/wants, caravan state, last deals.
-func summary_of(sim, cid: int) -> Dictionary:
+## now = mode_for when the caller knows it already (it can follow a whole sea way), -2 = ask here.
+func summary_of(sim, cid: int, now := -2) -> Dictionary:
 	var s: Dictionary = sim.civs.summary(cid) if sim.civs != null else {}
 	var cv = null
 	for c in caravans:
@@ -1451,7 +1452,7 @@ func summary_of(sim, cid: int) -> Dictionary:
 	elif cv == null:
 		state = "no caravan on the road"
 		if routes.has(cid):
-			var m := mode_for(sim, cid)
+			var m := mode_for(sim, cid) if now == -2 else now
 			state = {DT.M_SHIP: "no trading ship on the way", DT.M_PLANE: "no trading plane on the way", -1: "nobody can come now"}.get(m, state)
 	elif cv.has("mode"):
 		state = _trip_state(sim, cv)

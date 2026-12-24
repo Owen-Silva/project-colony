@@ -16,6 +16,10 @@ const LinesPanel = preload("res://ui/transport/lines_panel.gd")
 const TradeWay = preload("res://ui/transport/trade_way.gd")
 const TradeScreen = preload("res://ui/trade_screen.gd")
 const Sea = preload("res://tests/test_trade_sea.gd")
+const WR = preload("res://tests/test_water_route.gd")
+const World = preload("res://sim/world.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BID2 := 9002
 
@@ -182,6 +186,38 @@ func scene_test_ship_not_answered(t) -> void:
 	t.check(_marked(g) == [DT.M_FOOT], "still by land")
 	_close(t, g)
 
+## Lane reach-fix: two civs asked in the same tick, one refused. The refusal stands on that civ's card only, whichever
+## of the two the sim answered last.
+func scene_test_refusal_on_its_own_card(t) -> void:
+	for k in 2:
+		var g := _open(t, 2)
+		var s = g.s
+		var tr = g.tr
+		var other := -1
+		var bd := 1 << 30
+		for id in s.civs.civ_ids():
+			var d: int = tr.dist_of(id)
+			if int(id) != int(g.cid) and s.civs.life.civ[id].alive and d >= 0 and d < bd:
+				bd = d
+				other = int(id)
+		tr.meet(s, other, "explored")
+		var h: Dictionary = g.duplicate()
+		h.cid = other
+		var far_port := int(TradeWay.ports(s, tr, DT.M_SHIP)[1][1])
+		g.scr._port_of[[other, DT.M_SHIP]] = far_port
+		_frames(g, 12)
+		for one in ([g, h] if k == 0 else [h, g]):
+			_press(t, one, DT.M_SHIP)
+		t.check(g.sent.size() == 2, "both asked (%d)" % g.sent.size())
+		s.transport.remove_port(s, BID2)
+		s.apply_due()
+		_frames(g, 1)
+		t.check(tr.routes.has(g.cid) and not tr.routes.has(other), "one taken, one refused")
+		var why: String = Trade.route_reason_text(Lines.R_NO_PORT, DT.M_SHIP)
+		t.check(_note(h).contains("By ship: %s." % why), "%d: the refused one says why (%s)" % [k, _note(h)])
+		t.check(not _note(g).contains("By ship"), "%d: the other one says nothing about it (%s)" % [k, _note(g)])
+		_close(t, g)
+
 func scene_test_two_harbours(t) -> void:
 	var g := _open(t, 2)
 	_frames(g, 6)
@@ -201,9 +237,10 @@ func scene_test_two_harbours(t) -> void:
 	t.check(int(g.tr.routes[g.cid].port) == o.get_item_id(0), "the nearest one is used")
 	o.select(1)
 	o.item_selected.emit(1)
+	t.check(g.sent.size() == 1 and _note(g).contains("Looking for a way to %s..." % LinesPanel.port_label(s, o.get_item_id(1))),
+		"its way is looked for first, and the card says so (%s)" % _note(g))
 	_frames(g, 6)
-	if g.sent.size() < 2:                 # its way had to be looked for first: press again
-		_press(t, g, DT.M_SHIP)
+	t.check(g.sent.size() == 2 and int(g.sent[1].port) == o.get_item_id(1), "found: sent by itself, once (%d)" % g.sent.size())
 	s.apply_due()
 	_frames(g, 2)
 	t.check(g.sent.size() == 2 and int(g.tr.routes[g.cid].port) == o.get_item_id(1) and o.selected == 1, "the other harbour is used (%d sent)" % g.sent.size())
@@ -215,6 +252,47 @@ func scene_test_two_harbours(t) -> void:
 	t.check(_note(g).contains("By ship does not work now: ") and _note(g).contains("They come by land."), "the card says so (%s)" % _note(g))
 	t.check(not (_part(g).ways[DT.M_SHIP] as Button).disabled, "my other harbour can still be used")
 	_close(t, g)
+
+## Lane reach-fix: a pick is sent once its way is known, unless the player changed his mind before that.
+func scene_test_picked_away_again(t) -> void:
+	for k in 4:
+		var g := _open(t, 2)
+		_frames(g, 6)
+		var s = g.s
+		var o: OptionButton = _part(g).ports[DT.M_SHIP]
+		var near := o.get_item_id(0)
+		var other := o.get_item_id(1)
+		_press(t, g, DT.M_SHIP)
+		if k < 3:
+			s.apply_due()
+			_frames(g, 1)
+		o.select(1)
+		o.item_selected.emit(1)
+		match k:
+			0:                                    # back to the one in use
+				o.select(0)
+				o.item_selected.emit(0)
+				_frames(g, 8)
+				t.check(g.sent.size() == 1 and g.scr._want.is_empty() and not _note(g).contains("Looking"), "back again: nothing is sent (%d, %s)" % [g.sent.size(), _note(g)])
+			1:                                    # by land instead
+				_press(t, g, DT.M_FOOT)
+				s.apply_due()
+				_frames(g, 8)
+				t.check(g.sent.size() == 2 and int(g.sent[1].mode) == DT.M_FOOT and not g.tr.routes.has(g.cid), "by land: only that is sent (%d)" % g.sent.size())
+			2:                                    # the screen closed at once
+				g.scr.close()
+				for i in 6:
+					g.scr._process(0.0)
+				t.check(g.sent.size() == 2 and int(g.sent[1].port) == other, "closed: still sent (%d)" % g.sent.size())
+			3:                                    # picked while the first press waits for the sim
+				_frames(g, 8)
+				t.check(g.sent.size() == 1 and int(g.sent[0].port) == near, "the first press first (%d)" % g.sent.size())
+				s.apply_due()
+				_frames(g, 8)
+				s.apply_due()
+				_frames(g, 1)
+				t.check(g.sent.size() == 2 and int(g.tr.routes[g.cid].port) == other, "then the pick (%d)" % g.sent.size())
+		_close(t, g)
 
 func scene_test_by_plane(t) -> void:
 	var g := _open(t, 0)
@@ -320,6 +398,7 @@ func test_real_water_routes(t) -> void:
 	var worst_sim := 0
 	var all_steps := 0
 	var slow_steps := 0                              # over 4 ms
+	var bench := {"whole": [], "step": 0, "steps": 0, "slow": 0, "ask": 0, "tiles": 0, "pts": 0}
 	for seed in [4242, 6330, 77]:
 		var s = Sim.new()
 		s.new_game(seed, -1, -1, Sim.GEN_GAME)       # the kind of world the game makes: continents and seas
@@ -369,6 +448,11 @@ func test_real_water_routes(t) -> void:
 				worst_sim = maxi(worst_sim, Time.get_ticks_usec() - t2)
 				t.check(int(tr.last_reason) == 0 and tr.routes.has(cid), "seed %d civ %d: the sim takes the route (%d)" % [seed, cid, tr.last_reason])
 				_water_edit(t, s, tr, cid)
+				_pieces(t, s, tr, cid, bench)
+	bench.whole.sort()
+	print("reach3 following a known way again: %d ways, in one go %d..%d us (middle %d), in pieces the longest %d us, %d of %d steps over 3.5 ms, longest question %d us, longest way %d tiles, %d points" % [
+		bench.whole.size() / 4, bench.whole[0], bench.whole[-1], bench.whole[bench.whole.size() / 2], bench.step, bench.slow, bench.steps, bench.ask, bench.tiles, bench.pts])
+	t.check(bench.step < 16000 and bench.ask < 16000, "following it in pieces holds no frame up (%d, %d us)" % [bench.step, bench.ask])
 	print("reach3 found %d routes, longest step %d us, %d of %d steps over 4 ms, longest search %d us, asking again %d us, mode_for %d us" % [
 		found, worst, slow_steps, all_steps, worst_all, worst_ask, worst_sim])
 	t.check(found > 0, "some civs can come by ship (%d)" % found)
@@ -376,6 +460,200 @@ func test_real_water_routes(t) -> void:
 	t.check(slow_steps * 100 <= all_steps, "a step stays under 4 ms (%d of %d did not)" % [slow_steps, all_steps])
 	t.check(worst_ask < 16000, "asking with the way known holds no frame up (%d us)" % worst_ask)
 	t.check(worst_sim < 4000, "the sim does not follow the way again each time it is asked (%d us)" % worst_sim)
+
+## Lane reach-fix: the shore nearest their capital has a way that is too long, a shore further on has a shorter one.
+## The search goes on to it (it used to stop at the first one), at most TRIES shores in all.
+func test_too_long_from_the_nearest_shore(t) -> void:
+	var w := World.new(7)
+	WR.paint(w, 1040, 4000, 1200, 4120, Defs.Terrain.GRASS)
+	WR.paint(w, 1094, 4040, 1096, 4082, Defs.Terrain.WATER)
+	WR.paint(w, 1094, 4080, 1160, 4082, Defs.Terrain.WATER)
+	var cap := Vector2i(1100, 4050)
+	var berth := Vector2i(1158, 4081)
+	var first = _shore_job(w, cap, berth, -1)
+	t.check(first.pts.size() >= 2 and first.tries == 1, "the nearest shore has a way (%s, %d tries)" % [first.pts, first.tries])
+	if first.pts.size() < 2:
+		return
+	var full: int = WaterRoute.length_of(w, first.pts)
+	var next = _shore_job(w, cap, berth, full - 1)
+	t.check(next.pts.size() >= 2 and next.pts[0] != first.pts[0], "one tile too long: the next shore is used (%s)" % [next.pts])
+	t.check(next.tries >= 2 and next.tries <= TradeWay.TRIES, "tries %d" % next.tries)
+	if next.pts.size() >= 2:
+		t.check(WaterRoute.length_of(w, next.pts) < full and next.reason == Lines.R_OK, "and it is short enough")
+	var none = _shore_job(w, cap, berth, 5)
+	t.check(none.pts.is_empty() and none.reason == Lines.R_FAR, "too long from every shore: still says so (%d)" % none.reason)
+	t.check(none.tries <= TradeWay.TRIES, "and the search ends (%d tries)" % none.tries)
+
+static func _shore_job(w, cap: Vector2i, berth: Vector2i, longest: int):
+	var j := TradeWay.SeaJob.new(w, cap, berth)
+	if longest >= 0:
+		j._range = longest
+	for i in 20000:
+		if j.step(TradeWay.STEP_US):
+			break
+	return j
+
+## Lane reach-fix: the screen never follows a whole way in one go, and gets the sim's answer: for the way as it is, with
+## land in it, with a tight spot in it, and with both (land counts first, also when it comes later).
+func _pieces(t, s, tr, cid: int, bench: Dictionary) -> void:
+	var r: Dictionary = tr.routes[cid]
+	var tiles := WaterRoute.tiles_of(r.pts)
+	bench.tiles = maxi(bench.tiles, tiles.size())
+	bench.pts = maxi(bench.pts, r.pts.size())
+	var tight := Defs.key_tile(tiles[tiles.size() / 3])
+	var land := Defs.key_tile(tiles[tiles.size() * 3 / 4])
+	for k in 4:
+		var was := []
+		var put := []
+		if k & 1:
+			put.append(land)
+		if k & 2:
+			for q: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+				put.append(Sea._wrap(tight + q))
+		for v: Vector2i in put:
+			was.append(s.world.terrain_peek(v.x, v.y))
+			s.world.set_tile(v.x, v.y, Defs.Terrain.GRASS)
+		tr._water_seen = []
+		tr._water_ok = {}
+		var tw := TradeWay.new()
+		var got := TradeWay.UNKNOWN
+		var asked := 0
+		while got == TradeWay.UNKNOWN and asked < 2000:
+			var t0 := Time.get_ticks_usec()
+			got = tw.check(s, tr, cid, r)
+			bench.ask = maxi(bench.ask, Time.get_ticks_usec() - t0)
+			asked += 1
+			if got == TradeWay.UNKNOWN:
+				tw.worst_us = 0
+				tw.step()
+				bench.step = maxi(bench.step, tw.worst_us)
+				bench.steps += 1
+				bench.slow += 1 if tw.worst_us > 3500 else 0
+		t.check(asked > 1 and tr._water_ok.is_empty(), "civ %d, %d: not followed in the question itself, nothing written into the sim" % [cid, k])
+		var mode := tw.mode_now(s, tr, cid)
+		var t1 := Time.get_ticks_usec()
+		var want: int = tr.route_check(s, cid, r)
+		bench.whole.append(Time.get_ticks_usec() - t1)
+		t.check(got == want, "civ %d, %d: in pieces %d, the sim %d" % [cid, k, got, want])
+		t.check((want == 0) == (k == 0) and mode == int(tr.mode_for(s, cid)), "civ %d, %d: the way is judged (%d), mode %d" % [cid, k, want, mode])
+		for i in range(put.size() - 1, -1, -1):
+			s.world.set_tile(put[i].x, put[i].y, was[i])
+
+## Lane reach-fix: the Trade screen opened on a loaded game (the sim remembers no way yet): it fills by itself without
+## one frame that follows the whole way, and a press in the first frame is not lost.
+func scene_test_known_way_followed_in_pieces(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var tr = s.trade
+	s.transport = Transport.new()
+	var port: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, _berth(s.world, s.colony.home), s.colony.home)
+	var tw := TradeWay.new()
+	var cid := -1
+	for id in s.civs.civ_ids():
+		if cid != -1 or not s.civs.life.civ[id].alive:
+			continue
+		tr.meet(s, id, "explored")
+		var w: Dictionary = tw.way(s, tr, id, DT.M_SHIP, port)
+		while int(w.st) == TradeWay.FINDING:
+			tw.step()
+			w = tw.way(s, tr, id, DT.M_SHIP, port)
+		if int(w.st) == TradeWay.OK:
+			cid = int(id)
+			s.enqueue(Trade.cmd_route(id, DT.M_SHIP, port, w.rec.pts, true))
+			s.apply_due()
+	t.check(tr.routes.has(cid), "a civ comes by ship")
+	if not tr.routes.has(cid):
+		return
+	tr._water_seen = []
+	tr._water_ok = {}
+	var scr = TradeScreen.new()
+	scr.sim = s
+	t.root.add_child(scr)
+	var g := {"s": s, "tr": tr, "cid": cid, "scr": scr, "sent": []}
+	scr.open(s)
+	t.check(_note(g).contains("Checking the ways here...") and _marked(g) == [], "first it is being checked (%s)" % _note(g))
+	var n := 0
+	while not _part(g).has("full") and n < 5000:
+		n += 1
+		scr.ways.worst_us = 0
+		_frames(g, 1)
+	_frames(g, 1)
+	t.check(n > 0 and _marked(g) == [DT.M_SHIP] and not _note(g).contains("Checking"), "then by ship is marked (%d frames, %s)" % [n, _note(g)])
+	t.check((_part(g).times as Label).text.contains("by ship"), "with its time (%s)" % (_part(g).times as Label).text)
+	t.check(tr._water_ok.is_empty(), "no frame followed it in one go")
+	_close(t, g)
+
+## Lane reach-fix: the lines window too: the planned way is followed over some frames, with the sim's answer, and land put
+## in it since is seen the next time the window judges it.
+func scene_test_lines_window_follows_in_pieces(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var tr = s.trade
+	s.transport = Transport.new()
+	s.transport.water = WaterRoute
+	var home := _berth(s.world, s.colony.home)
+	var a: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, home, s.colony.home)
+	var tw := TradeWay.new()
+	var far := []                                    # the longest of a few ways: its other end gets a harbour of mine
+	var n := 0
+	for id in s.civs.civ_ids():
+		if n >= 6 or not s.civs.life.civ[id].alive:
+			continue
+		n += 1
+		tr.meet(s, id, "explored")
+		var w: Dictionary = tw.way(s, tr, id, DT.M_SHIP, a)
+		while int(w.st) == TradeWay.FINDING:
+			tw.step()
+			w = tw.way(s, tr, id, DT.M_SHIP, a)
+		if int(w.st) == TradeWay.OK and (far.is_empty() or WaterRoute.length_of(s.world, w.rec.pts) > WaterRoute.length_of(s.world, far)):
+			far = w.rec.pts
+	t.check(not far.is_empty(), "a way over the sea")
+	if far.is_empty():
+		return
+	s.transport.add_port(s, tr.pid, DT.P_HARBOUR, BID2, far[0], far[0])
+	for e in DT.vdef(DT.V_SHIP).cost:
+		s.colony.stock[int(e[0])] = int(e[1]) + int(s.colony.stock_reserved[int(e[0])])
+	var p = LinesPanel.new()
+	t.root.add_child(p)
+	p.open(s, a)
+	p.v_pick.select(p.vkinds.find(DT.V_SHIP))
+	p._vessel_changed()
+	var run := func() -> Array:                      # [frames it was followed over, the longest of them in us]
+		var out := [0, 0]
+		for i in 20000:
+			if p.code != -1:
+				break
+			var follows: bool = p._plan != null and p._plan.done
+			var t0 := Time.get_ticks_usec()
+			p._process(0.0)
+			if follows:
+				out = [out[0] + 1, maxi(out[1], Time.get_ticks_usec() - t0)]
+		return out
+	var got: Array = run.call()
+	var pts: Array = p.route_pts.duplicate()
+	t.check(p.code == Lines.R_OK and not p.send_btn.disabled and pts.size() > 1, "the way is found and good (%d, '%s')" % [p.code, p.preview.text])
+	t.check(got[0] > 0, "it is not followed in the frame that ends the search")
+	if pts.size() > 1:
+		var t1 := Time.get_ticks_usec()
+		var whole: int = Lines.check_route(s.world, WaterRoute, DT.V_SHIP, pts)
+		print("reach3 lines window: %d tiles, in one go %d us, now %d frames, the longest %d us" % [
+			WaterRoute.length_of(s.world, pts), Time.get_ticks_usec() - t1, got[0], got[1]])
+		t.check(whole == p.code, "as the sim says (%d)" % whole)
+		p._restate()
+		t.check(p.code == Lines.R_OK, "another good picked: known at once")
+		var tiles := WaterRoute.tiles_of(pts)
+		var v := Defs.key_tile(tiles[tiles.size() / 2])
+		var was: int = s.world.terrain_peek(v.x, v.y)
+		s.world.set_tile(v.x, v.y, Defs.Terrain.GRASS)
+		p._restate()
+		run.call()
+		t.check(p.code == Lines.R_BLOCKED and p.send_btn.disabled and p.preview.text == LinesPanel.refusal(Lines.R_BLOCKED, DT.V_SHIP),
+			"land in the way shuts it (%d, '%s')" % [p.code, p.preview.text])
+		s.world.set_tile(v.x, v.y, was)
+		p._restate()
+		run.call()
+		t.check(p.code == Lines.R_OK and not p.send_btn.disabled, "water again opens it (%d)" % p.code)
+	p.free()
 
 ## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
 func _water_edit(t, s, tr, cid: int) -> void:
@@ -414,3 +692,115 @@ func test_sliced_water_ids(t) -> void:
 		waters[want] = true
 		t.check(got == want, "%s: water %d, in slices %d (%d calls)" % [v, want, got, calls])
 	t.check(n >= 10 and waters.size() >= 2, "enough waters looked at (%d tiles, %d waters)" % [n, waters.size()])
+
+## How many lines of text stand whole in the civ list, scrolled to its top.
+static func _lines_seen(scr) -> int:
+	var list: Rect2 = scr.civ_scroll.get_global_rect()
+	var tops := []
+	for l: Label in scr.civ_box.find_children("*", "Label", true, false):
+		if not l.is_visible_in_tree() or l.text == "":
+			continue
+		var r := l.get_global_rect()
+		var n := maxi(1, l.get_line_count())
+		var h := r.size.y / n
+		for i in n:
+			var y := r.position.y + i * h
+			if y < list.position.y - 1.0 or y + h > list.end.y + 1.0:
+				continue
+			if not tops.any(func(o): return absf(o - y) < h * 0.6):
+				tops.append(y)
+	return tops.size()
+
+## The panel and every shown button in it: what the desktop page must keep.
+static func _sizes(scr) -> Array:
+	var out := [Rect2i(scr.panel.get_global_rect())]
+	for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
+		if b.is_visible_in_tree():
+			out.append(Rect2i(b.get_global_rect()))
+	return out
+
+## The phone page's buttons a thumb can hit, and Sell / Buy over theirs.
+func _thumb_checks(t, scr, vp: Vector2i) -> void:
+	var least := 24.0 * GameTheme.ui_scale
+	var small := []
+	for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
+		if b.is_visible_in_tree() and (b.size.x < least or b.size.y < least):
+			small.append("%s %s" % [b.get("text"), b.size])
+	t.check(small.is_empty(), "%s: too small for a thumb: %d, %s" % [vp, small.size(), small.slice(0, 4)])
+	for word: String in ["Sell", "Buy"]:
+		var b: Button = scr.levers[0][word.to_lower()]
+		for l: Label in scr.panel.find_children("*", "Label", true, false):
+			if l.text == word and l.is_visible_in_tree():
+				var off := l.get_global_rect().get_center().x - b.get_global_rect().get_center().x
+				t.check(absf(off) <= 2.0, "%s: '%s' stands %d px off its buttons" % [vp, word, off])
+
+## Lane reach-fix: the game started on a phone: the page is narrow before its first scaling, which sets every least size.
+func scene_test_phone_from_the_start(t) -> void:
+	var nits = load("res://tests/test_nits_3.gd").new()
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 640)]:
+		GameTheme.ui_scale = 1
+		var m = nits._main_at(t, vp)
+		var s = m.sim
+		var met := 0
+		for id in s.civs.civ_ids():
+			if met < 3 and s.civs.life.civ[id].alive:
+				s.trade.meet(s, id, "explored")
+				met += 1
+		t.check(met == 3, "%s: %d civs met" % [vp, met])
+		var scr = m.trade_screen
+		scr.open(s)
+		for i in 10:
+			scr.refresh(s)
+			nits._lay(scr.root)
+		_thumb_checks(t, scr, vp)
+		t.check(_lines_seen(scr) >= 6, "%s: %d lines of the civs in sight" % [vp, _lines_seen(scr)])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## Lane reach-fix, item 9: the Trade page on a phone held upright shows at least 6 lines of the civs, every button is big
+## enough for a thumb, and nothing reaches out of the page. The wide page is the same before and after it was a phone.
+func scene_test_phone_shows_the_civs(t) -> void:
+	var nits = load("res://tests/test_nits_3.gd").new()
+	var keep: int = GameTheme.ui_scale
+	var m = nits._main_at(t, Vector2i(1920, 1080))
+	var s = m.sim
+	var met := 0
+	for id in s.civs.civ_ids():
+		if met < 5 and s.civs.life.civ[id].alive:
+			s.trade.meet(s, id, "explored")
+			met += 1
+	t.check(met >= 3, "%d civs met" % met)
+	s.enqueue(Trade.cmd_policy(0, 50))                   # its "auto" button shows
+	s.apply_due()
+	var scr = m.trade_screen
+	scr.open(s)
+	var lay := func(vp: Vector2i) -> void:
+		nits._resize(m, vp)
+		for i in 10:
+			scr.refresh(s)
+			nits._lay(scr.root)
+	var wide := {}
+	for vp: Vector2i in [Vector2i(1920, 1080), Vector2i(1280, 720)]:
+		lay.call(vp)
+		wide[vp] = _sizes(scr)
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 640)]:
+		lay.call(vp)
+		t.check((scr.levers[0].auto as Button).is_visible_in_tree(), "%s: a level of your own has its auto button" % vp)
+		var seen := _lines_seen(scr)
+		t.check(seen >= 6, "%s: %d lines of the civs in sight (list %d high)" % [vp, seen, scr.civ_scroll.size.y])
+		print("reach3 phone %s: %d lines of the civs, list %d px, goods %d px, deals %d px" % [vp, seen,
+			scr.civ_scroll.size.y, scr.lever_scroll.size.y, scr.deals_scroll.size.y])
+		_thumb_checks(t, scr, vp)
+		var page := Rect2(0, 0, vp.x, vp.y - GameMenuBar.reserve_px(Vector2(vp)))
+		t.check(page.grow(1.0).encloses(scr.panel.get_global_rect()), "%s: the page %s stands in %s (%s)" % [vp,
+			scr.panel.get_global_rect(), page, nits._why(scr.panel, 0)])
+		var past: Array = nits._past(scr.panel, page, [])
+		t.check(past.is_empty(), "%s: reaches out: %s" % [vp, past.slice(0, 4)])
+	for vp: Vector2i in wide:
+		lay.call(vp)
+		t.check(_sizes(scr) == wide[vp], "%s: the wide page is as it was before the phone" % vp)
+		var esc: Array = scr.panel.find_children("*", "Label", true, false).filter(func(l): return l.text == "Esc to close")
+		t.check(esc.size() == 1 and esc[0].is_visible_in_tree() and scr._sub.is_visible_in_tree(), "%s: with all its lines" % vp)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
