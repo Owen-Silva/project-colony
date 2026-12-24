@@ -85,6 +85,8 @@ func step() -> bool:
 		return false
 	due = false
 	var inner := maxf(_w - _panel.get_theme_stylebox(&"panel").get_minimum_size().x, 40.0)
+	if EconPhone.upright(_header):
+		EconPhone.thumbs(_header)         # the Close button as tall as every other button of a phone
 	var n := _fit(_header, inner)
 	var page := maxf(inner - scroll.get_v_scroll_bar().get_combined_minimum_size().x, 40.0)
 	for b: Control in _bodies:

@@ -11,7 +11,13 @@ extends SceneTree
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
 ## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
-##   [--stuck=40] [--wall=9000] [--trace=60]  [--rock=1: R rows] [--outpost=1: he follows the stone warning, O rows]
+##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer] [--rock=1: R rows]
+##   [--outpost=1: he follows the stone warning, O rows]
+##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
+## --save=FILE: the world as a save file at the end (tools/qa/births_oldsave.gd loads it in a newer build).
+## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
+## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
+## those in a family's own home, which no newcomer gets (as in all runs before 12-24).
 ## Cloud: tools/qa/cloud_bricks_town.sh.
 
 const Defs = preload("res://sim/defs.gd")
@@ -63,7 +69,95 @@ const MARKS := {R.LOGS: [80, 200, "woodcutter", 5], R.STONE: [60, 180, "quarry",
 const FOOD_KINDS := ["farm", "forager"]
 const FOOD_KINDS_MAX := 4
 
+## --births: the game's own families, which also write down the first reason _try_conceive has to say no, for each grown-up
+## on his daily turn, in its order (sim/families.gd). It decides nothing: it asks, notes, and lets the game's code run.
+class NotedFamilies extends "res://sim/families.gd":
+	var asked := {}              # "who:reason" -> turns since the last row
+	var died := {}               # cause -> since the last row
+	var died_age: Array = []     # ages in days at death since the last row
+
+	## Takes the place of the game's own families, with the same state.
+	func take(sim) -> void:
+		var old = sim.families
+		for q in old.get_property_list():
+			if int(q.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				set(q.name, old.get(q.name))
+		sim.colony.families = self
+		sim.families = self
+
+	## pair = another grown-up of 24 to 83 days in the same home (no home now: in the same family), alone = nobody else in his
+	## family, left = a family without a second one (children, elders).
+	func _who(c, a: Dictionary) -> String:
+		var hid := int(a.get("sh", 0))
+		var fam := int(a.get("hh", 0))
+		var kin := 0
+		for o in c.agents:
+			if int(o.id) == int(a.id):
+				continue
+			kin += int(fam > 0 and int(o.get("hh", 0)) == fam)
+			var same: bool = int(o.get("sh", 0)) == hid if hid != 0 else fam > 0 and int(o.get("hh", 0)) == fam
+			if same and int(o.get("ls", ADULT)) == ADULT:
+				return "pair"
+		return "left" if kin > 0 else "alone"
+
+	func _reason(c, a: Dictionary) -> String:
+		var hid := int(a.get("sh", 0))
+		if hid == 0:
+			return "no_home_now"
+		if a.down:
+			return "hurt"
+		if c.hunger != 0:
+			return "hunger"
+		var home = c.building(hid)
+		if home == null or not home.done:
+			return "no_home_now"
+		var nb := int(Levels.row(home).get("beds", 0))
+		if nb == 0:
+			return "no_beds_there"
+		var pop: int = c.population()
+		if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
+			return "town_full"
+		var pend := 0
+		for q in pregnant:
+			pend += int(int(q[1]) == hid)
+		if c.cit_host != null and c._slots_used(hid) + pend >= nb:
+			return "own_home_full"
+		if c.food_meals() < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
+			return "food"
+		var fertile := 0
+		for o in c.agents:
+			fertile += int(int(o.get("sh", 0)) == hid and int(o.get("ls", ADULT)) == ADULT and not o.down)
+		if fertile < 2:
+			return "no_partner"
+		return "expecting" if fertile / 2 <= pend else "chance"
+
+	func _try_conceive(c, a: Dictionary) -> void:
+		var why := _who(c, a) + ":" + _reason(c, a)
+		var n := pregnant.size()
+		super(c, a)
+		if pregnant.size() > n:
+			why = why.get_slice(":", 0) + ":YES"
+		asked[why] = int(asked.get(why, 0)) + 1
+
+	func on_death(c, a: Dictionary, cause: String) -> void:
+		died[cause] = int(died.get(cause, 0)) + 1
+		died_age.append(age_days(a, int(c.tick)))
+		super(c, a, cause)
+
+
 class TownPlayer extends S3.S3Player:
+	var births_days := 0         # --births
+	var beds_new := false        # --beds=newcomer
+	var noted = null             # NotedFamilies
+	var last_aid := 0
+	var came: Array = []         # ages in days of the people who came since the last row (babies apart)
+	var born0 := 0
+	var wed0 := 0
+	var bed_days := 0            # days since the last row that began with a bed for a newcomer
+	var late_by := 0             # --neutral: ticks the first order after the charter waits (how far chance alone moves a town)
+	var late_at := -1
+	var late_from := 0           # --late-from=DAY: from that day on he always looks `late_by` ticks later (0 = the one order above)
+	var late_said := false
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -72,6 +166,7 @@ class TownPlayer extends S3.S3Player:
 	var broke := 0               # companies gone bankrupt since the charter
 	var broke_st := {}           # company -> true while it is being wound up
 	var trace_min := 60
+	var crewlog := 0             # --crewlog: a C line every this many days, 0 = none
 	var died_of := {}            # cause -> how many
 	var stuck_min := 40
 	var ms := {}                 # milestone -> tick
@@ -150,12 +245,41 @@ class TownPlayer extends S3.S3Player:
 			Pathfind.fail_log.clear()
 			_hero()
 			var pop0: int = s.colony.population()
+			if births_days > 0:
+				_births(t)
 			s.step()
 			_foundings()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			_hear()
+			if crewlog > 0 and int(s.tick) % (crewlog * DAY) == 0:
+				_crew_day()
+			if late_at >= 0 and int(s.tick) >= late_at:
+				_late_order()
 		return "days"
+
+	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
+	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
+	func _crew_day() -> void:
+		var c = s.colony
+		var n := {"nowork": 0, "fams": 0, "sent": 0, "other": 0}
+		for aid in c.cit_host.cit_idle_adults():
+			var a = c.agent(int(aid))
+			var k := "other"
+			match int(a.get("job", 0)):
+				0:
+					k = "nowork"
+				HostColony.DC.Job.COMMONS:
+					k = "sent" if int(a.get("hg", 0)) == 1 else "fams"
+			n[k] += 1
+		var food := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			food += int(c.cit.pub[r])
+		say("C seed=%d day=%d charter=%d people=%d crew=%d places=%d nowork=%d fams=%d sent=%d other=%d food=%d died=%s" % [seed_v,
+			int(s.tick) / DAY, int(c.cit.chartered), c.population(), c.cit.crew_ids().size(), c.cit.crew_places(), n.nowork, n.fams,
+			n.sent, n.other, food, str(died_of)])
+		c.forget_tick()                     # the answers asked here are not kept for the next step
+		say("HASH seed=%d day=%.1f hash=%d" % [seed_v, float(s.tick) / DAY, s.state_hash()])
 
 	## Each step: the colony keeps its last 20 messages only. Every death is one of them, with its cause.
 	func _hear() -> void:
@@ -261,6 +385,156 @@ class TownPlayer extends S3.S3Player:
 			c.tech.cost(c.tech.current) if c.tech.current != "" else 0, c.tech.queue.size(), huts]
 		line += " public[%s] said%s events%s" % [rows.strip_edges(), str(said), str(recent.slice(-6))]
 		return line.left(3500)
+
+	## --births, before each step: who is new, and a row every births_days days. Reads only.
+	func _births(t: int) -> void:
+		var c = s.colony
+		var n: int = c.agents.size()
+		var top := last_aid
+		for i in range(n - 1, -1, -1):
+			var a: Dictionary = c.agents[i]
+			if int(a.id) <= last_aid:
+				break
+			top = maxi(top, int(a.id))
+			var age: int = noted.age_days(a, t)
+			if age > 0 or t < DAY:
+				came.append(age)
+		last_aid = top
+		if t % DAY == 0 and c.cit != null and c.cit.hh != null:
+			bed_days += int(int(c.cit_host.newcomer_beds()) > 0)
+		if t > 0 and t % (births_days * DAY) == 0 or t == 60:
+			_births_row(t)
+
+	func _births_row(t: int) -> void:
+		var c = s.colony
+		if c.cit == null or c.cit.hh == null:
+			return
+		var hh = c.cit.hh
+		var pre := "seed=%d day=%.0f" % [seed_v, float(t) / DAY]
+		var g := [0, 0, 0, 0]                    # 0-23, 24-53, 54-83, 84 and older
+		var by_id := {}
+		for a in c.agents:
+			var age: int = noted.age_days(a, t)
+			g[0 if age < 24 else (1 if age < 54 else (2 if age < 84 else 3))] += 1
+			by_id[int(a.id)] = a
+		say("PEOPLE %s all=%d child=%d young=%d older=%d old=%d born=%d wed=%d came=%s died=%s at=%s meals_a_head=%d hunger=%d charter=%d" % [
+			pre, c.population(), g[0], g[1], g[2], g[3], noted.births_total - born0, int(c.cit._stats.get("weddings", 0)) - wed0,
+			str(came).replace(" ", ""), str(noted.died).replace(" ", ""), str(noted.died_age).replace(" ", ""),
+			c.food_meals() / maxi(1, c.population()), c.hunger, int(Charter.chartered(c))])
+		# Families by who is in them: [families, without a home, people, free beds in their own homes, own homes full]
+		var fam := {}
+		var homes_of := {}
+		var couples := 0
+		var room_couples := 0
+		for h in hh.ids():
+			var ad := 0
+			var kids := 0
+			for aid in hh.members[h]:
+				var ls := int(by_id.get(int(aid), {}).get("ls", 0))
+				ad += int(ls == NotedFamilies.ADULT)
+				kids += int(ls == NotedFamilies.CHILD)
+			var size: int = hh.size_of(h)
+			var key := "couple" if ad >= 2 else ("single" if ad == 1 and size == 1 else ("parent" if ad == 1 and kids > 0 else ("one+elder" if ad == 1 else "no_adult")))
+			if ad >= 4:
+				key = "couples2+"
+			if not fam.has(key):
+				fam[key] = [0, 0, 0, 0, 0]
+			var hb = c.building(int(hh.home[h])) if int(hh.home[h]) > 0 else null
+			var nb := int(Levels.row(hb).get("beds", 0)) if hb != null and hb.done else 0
+			fam[key][0] += 1
+			fam[key][2] += size
+			couples += ad / 2
+			if nb == 0:
+				fam[key][1] += 1
+				continue
+			homes_of[int(hb.id)] = true
+			fam[key][3] += maxi(0, nb - size)
+			fam[key][4] += int(nb <= size)
+			room_couples += mini(ad / 2, maxi(0, nb - size))
+		var pub := 0
+		var pub_n := 0
+		var lost := 0                             # beds in a family's house nobody of that family lives in
+		for b in c.buildings:
+			var nb := int(Levels.row(b).get("beds", 0)) if b.done else 0
+			if nb > 0 and int(b.get("own", 0)) == 0:
+				pub += nb
+				pub_n += 1
+			elif nb > 0 and not homes_of.has(int(b.id)):
+				lost += nb
+		say("HOMES %s beds=%d free=%d newcomer_beds=%d days_with_one=%d public=%d/%d empty_family_beds=%d couples=%d with_room=%d expecting=%d families%s" % [
+			pre, c.housing_capacity(), c.housing_capacity() - c.population(), int(c.cit_host.newcomer_beds()), bed_days, pub_n, pub,
+			lost, couples, room_couples, noted.pregnant.size(), str(fam).replace(" ", "")])
+		var ks: Array = noted.asked.keys()
+		ks.sort()
+		var line := ""
+		for k in ks:
+			line += " %s=%d" % [k, int(noted.asked[k])]
+		say("ASKED %s%s" % [pre, line])
+		_pay_row(pre, by_id)
+		noted.asked = {}
+		noted.died = {}
+		noted.died_age = []
+		came = []
+		bed_days = 0
+		born0 = noted.births_total
+		wed0 = int(c.cit._stats.get("weddings", 0))
+
+	## Could the full family homes with a couple pay for the next kind of home? Household money is kept by class, not by
+	## family, so a family's savings are its people's even share of what the three working classes hold: "can" above the
+	## six days of needs the economy keeps back, "can_all" of everything. Price = the step's goods at today's market price.
+	func _pay_row(pre: String, by_id: Dictionary) -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		var e = c.econ
+		var need: int = DE.needs_cost(e.market.prices, 2)
+		var bal := 0
+		var above := 0
+		var heads := 0
+		for k in 3:
+			var d: int = maxi(0, e.ledger.bal(DE.ACC_HH + k))
+			bal += d
+			above += maxi(0, d - need * int(e.households.pop(k)) * DE.BUFFER_DAYS)
+			heads += int(e.households.pop(k))
+		var full := 0
+		var open := 0
+		var can := 0
+		var can_all := 0
+		var goods := 0
+		var sum := 0
+		var least := 0
+		var why := {}
+		for h in c.cit.hh.ids():
+			var ad := 0
+			for aid in c.cit.hh.members[h]:
+				ad += int(int(by_id.get(int(aid), {}).get("ls", 0)) == NotedFamilies.ADULT)
+			var size: int = c.cit.hh.size_of(h)
+			var b = c.building(int(c.cit.hh.home[h])) if int(c.cit.hh.home[h]) > 0 else null
+			if ad < 2 or b == null or not b.done or size < int(Levels.row(b).get("beds", 0)):
+				continue
+			full += 1
+			var to: int = Levels.lv(b) + 1
+			var no: String = Levels.can_upgrade(c, b, to, h)
+			if no != "":
+				no = no.replace(" ", "_").left(34)
+				why[no] = int(why.get(no, 0)) + 1
+				continue
+			open += 1
+			var step: Array = Levels.step_cost(String(b.kind), to)
+			var price := 0
+			var there := true
+			for r in step.size():
+				if int(step[r]) > 0:
+					price += int(step[r]) * e.market.price(DE.good_of_res(r))
+					there = there and c.cit_host.avail_for(b, r) >= int(step[r])
+			sum += price
+			least = price if least == 0 else mini(least, price)
+			can += int(size * DE.BED_SCALE * (above / maxi(1, heads)) >= price)
+			can_all += int(size * DE.BED_SCALE * (bal / maxi(1, heads)) >= price)
+			goods += int(there)
+		say("PAY %s full=%d open=%d can=%d can_all=%d goods=%d price=%d least=%d head=%d head_above=%d need_day=%d people=%d why%s" % [
+			pre, full, open, can, can_all, goods, sum / maxi(1, open), least, bal / maxi(1, heads), above / maxi(1, heads), need, heads,
+			str(why).replace(" ", "")])
 
 	func _row() -> void:
 		var c = s.colony
@@ -486,7 +760,26 @@ class TownPlayer extends S3.S3Player:
 
 	# --- The late player ---
 
+	## --neutral: the first order after the charter is given `late_by` ticks late, once; all else is played the same.
+	func _late_order() -> void:
+		late_at = -1
+		var n: int = s.pending_count()
+		_late_player()
+		if late_from > 0:
+			if not late_said:
+				late_said = true
+				say("NEUTRAL seed=%d every look %d ticks late, from day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+		elif s.pending_count() > n:
+			say("NEUTRAL seed=%d first order after the charter %d ticks late, at day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+			late_by = 0
+
 	func _think() -> void:
+		if late_by > 0 and (int(s.tick) >= late_from if late_from > 0 else s.colony.cit != null and s.colony.cit.chartered):
+			late_at = int(s.tick) + late_by
+			return
+		_late_player()
+
+	func _late_player() -> void:
 		var c = s.colony
 		if late < 0:
 			if c.tech.unlocked("logistics") and logi_at < 0:
@@ -932,7 +1225,8 @@ class TownPlayer extends S3.S3Player:
 		if _open4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
-		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":
+		var spare: int = int(c.cit_host.newcomer_beds()) if beds_new and c.cit_host != null else c.housing_capacity() - int(c.population())
+		if spare < 3 and _open4("house") == 0 and _put4("house") == "":
 			return
 		if hungry_at >= 0 and int(s.tick) - hungry_at > TIGHT:
 			for kind in FOOD_KINDS:
@@ -1085,13 +1379,27 @@ func _initialize() -> void:
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
+	p.late_from = int(clampf(float(_arg("late-from", "0")), 0.0, 200.0) * DAY)
 	p.rock_on = _arg("rock", "0") == "1"
 	p.out_on = _arg("outpost", "0") == "1"
+	p.beds_new = _arg("beds", "all") == "newcomer"
+	p.births_days = clampi(int(_arg("births", "0")), 0, 100)
+	if p.births_days > 0:
+		p.noted = NotedFamilies.new()
+		p.noted.take(p.s)
+	p.crewlog = maxi(0, int(_arg("crewlog", "0")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
+	if p.births_days > 0:
+		p._births_row(p.s.tick)
 	p.rock_next = 0
 	p._rock_rows()
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
+	if _arg("save", "") != "":
+		var f := FileAccess.open(_arg("save", ""), FileAccess.WRITE)
+		f.store_string(load("res://sim/save_system.gd").to_json(p.s, 1))
+		f.close()
 	p.say("END seed=%d %s why=%s" % [sd, end, p._why4()])
 	print("TOWN3 seed=%d end=%s %s real=%ds people=%d dead=%d broke=%d stuck=%d %s ms=[%s] %s" % [sd, end, p.clock4(p.s.tick),
 		Time.get_ticks_msec() / 1000, p.s.colony.population(), p.deaths, p.broke, p.stuck_n, p.levels(),

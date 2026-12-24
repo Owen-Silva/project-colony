@@ -18,11 +18,12 @@ const ROW := 12
 const BTN := 14
 const COLS := 3
 const MAX_ROWS := 12
+const HINT_ART := 60               # reach-3: what the tool's hint takes above the squad strip in a narrow window
 const TOP_ART := 26                # below the HUD's speed / zoom badge
 ## [tool id, label, hotkey]; "hold" / "retreat" act at once, "all" selects every squad of mine, the rest arm a tool.
 const TOOLS := [["move", "Move", "G"], ["attack", "Attack", "F"], ["scout", "Scout", "E"],
 	["blockade", "Block", "B"], ["patrol", "Patrol", "R"], ["hold", "Hold", "H"],
-	["retreat", "Home", "X"], ["all", "All", "^A"]]
+	["retreat", "Home", "X"], ["shell", "Shell", "K"], ["all", "All", "^A"]]
 
 const INK := Color(0.07, 0.05, 0.07)
 const WOOD := Color(0.47, 0.30, 0.17)
@@ -133,6 +134,15 @@ static func order_name(army, sq: int) -> String:
 static func corner(main, w: float, need: float, vp: Vector2, k: float) -> Vector2:
 	var at := Vector2(vp.x - 6.0 * k, TOP_ART * k)
 	var hc = main.get("hud_colony") if main != null else null
+	if GameTheme.narrow(vp):   # reach-3: under the goods bar, and under the power legend when that reaches this far right
+		var over: Array = [hc.top_rect()] if hc != null and is_instance_valid(hc) else []
+		var mv = main.get("map_view") if main != null else null
+		var pb = mv.get("_power_box") if mv != null else null
+		if pb is Control and (pb as Control).is_visible_in_tree() and (pb as Control).get_global_rect().end.x > at.x - w:
+			over.append((pb as Control).get_global_rect())
+		for r: Rect2 in over:
+			if r.has_area():
+				at.y = maxf(at.y, r.end.y + 4.0 * k)
 	var bp = hc.get("panel") if hc != null and is_instance_valid(hc) else null
 	if not (bp is Control and (bp as Control).is_visible_in_tree()):
 		return at
@@ -162,6 +172,12 @@ static func column_end(main, x0: float, x1: float, top: float, vp: Vector2, k: f
 		var kr: Rect2 = keys.get_global_rect()
 		if kr.end.x > x0 and kr.position.x < x1 and kr.position.y > top:
 			end = minf(end, kr.position.y - 4.0 * k)
+	if GameTheme.narrow(vp):   # reach-3: the squad strip and the tool's hint above it keep their place
+		var sc = main.get("squad_chips") if main != null else null
+		if sc != null and is_instance_valid(sc):
+			for r: Rect2 in sc.strip_rects():
+				if r.position.y > top:
+					end = minf(end, r.position.y - HINT_ART * k)
 	return end
 
 ## Px the NAVY and AIR panels take under the ARMY panel (they stack below it).
@@ -296,11 +312,12 @@ func _draw() -> void:
 		draw_string(_font, Vector2(PAD * k + 14 * k, y0 + shown * ROW * k + 10 * k), "+%d more" % more,
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
 	var has_sel: bool = not sel.is_empty() and not ov.planes_picked()   # navy-n9: planes get the air panel's orders
+	var guns: bool = has_sel and not ov.gun_squads().is_empty()        # reach-2: Shell needs a big gun in the selection
 	var armed: String = ov.active_tool()
 	for t in TOOLS:
 		var id := String(t[0])
 		var br := hit_rect("tool:" + id)
-		var on := id == "all" or has_sel
+		var on := id == "all" or (guns if id == "shell" else has_sel)
 		_button(br, id == armed, on)
 		var col := PAPER if on else DIM
 		var kw := _font.get_string_size(String(t[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x

@@ -44,6 +44,12 @@ class CrewColony extends "res://tests/test_transport.gd".FakeColony:
 	var econ = null
 	var cit_host = null
 
+## The one thing a payment asks the citizens: the town's own share. No family owns anything here: all of the stock.
+class Cit extends RefCounted:
+	var col: WeakRef
+	func public_stock(r: int) -> int:
+		return int(col.get_ref().stock[r])
+
 ## The test_transport river world, pid 0's colony = a CrewColony (citizens on when cit, chartered when charter).
 ## Returns [s, tr, a, b, e, host, crew] (e / host null without a charter, crew null without citizens).
 func _world(charter: bool, cit: bool, free: int = 0) -> Array:
@@ -58,7 +64,8 @@ func _world(charter: bool, cit: bool, free: int = 0) -> Array:
 	if cit:
 		crew = CrewHost.new()
 		crew.free = free
-		c.cit = true
+		c.cit = Cit.new()
+		c.cit.col = weakref(c)
 		c.cit_host = crew
 	var e = null
 	var host = null

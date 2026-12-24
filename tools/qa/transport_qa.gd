@@ -511,9 +511,98 @@ func case_lines() -> void:
 		ok("list_shows_line", txt == lp.line_text(l) and txt.begins_with("Dock 1 <> Dock 2") and txt.contains("%d tiles" % int(l.len)), "'%s'" % txt)
 		fits("lines_window_listed", lp.panel)
 		await shot("lines_list")
+		await case_add(lp, int(l.id))
+		await case_remove(lp, int(l.id))
 	await click(lp.close_btn)
 	await settle()
 	ok("lines_closed", not lp.visible, "x did not close")
+
+## Lane reach-2: "Add boat" in the line's row, a real click: the row's price is what the sim takes, the row's count is
+## what the sim holds, and with both berths taken it is grey with the sim's own words.
+func case_add(lp, lid: int) -> void:
+	var entry = lp.list_box.get_node_or_null("Line_%d" % lid)
+	if not ok("add_row", entry != null and entry.has_node("Buttons/Add"), "no Add in Line_%d" % lid):
+		return
+	var add: Button = entry.get_node("Buttons/Add")
+	var del: Button = entry.get_node("Buttons/Delete")
+	var note: Label = entry.get_node("AddNote")
+	c.stock[R.PLANKS] = int(c.stock[R.PLANKS]) + 200
+	c.stock[R.PARTS] = int(c.stock[R.PARTS]) + 50
+	run_ticks(Defs.TICK_RATE)
+	await settle()
+	lp.list_scroll.ensure_control_visible(note)
+	lp.list_scroll.ensure_control_visible(add)
+	await settle()
+	info("add row: scale %d add %s delete %s note %s scroll %s" % [int(GameTheme.ui_scale), add.get_global_rect(),
+		del.get_global_rect(), note.get_global_rect(), lp.list_scroll.get_global_rect()])
+	var room: Rect2 = lp.list_scroll.get_global_rect().grow(0.5)
+	ok("add_in_view", room.encloses(add.get_global_rect()), "add %s scroll %s" % [add.get_global_rect(), room])
+	for cn in [add, del, note]:
+		var r: Rect2 = cn.get_global_rect()
+		ok("add_width_%s" % cn.name, r.position.x >= room.position.x and r.end.x <= room.end.x, "%s in %s" % [r, room])
+	ok("add_as_tall_as_delete", is_equal_approx(add.size.y, del.size.y), "%s vs %s" % [add.size, del.size])
+	ok("add_lit", not add.disabled and add.text == "Add boat", "'%s' '%s'" % [add.text, note.text])
+	ok("add_price", note.text == "One more river barge costs 40 planks, 5 parts.", "'%s'" % note.text)
+	await shot("lines_add")
+	var n0: int = s.transport.vessels_of(0).size()
+	var pl0 := int(c.stock[R.PLANKS]) + planks_aboard()
+	await click(add)
+	run_ticks(2)
+	await settle()
+	ok("add_built", s.transport.vessels_of(0).size() == n0 + 1, "vessels %d -> %d event '%s'" % [n0, s.transport.vessels_of(0).size(), last_event()])
+	# The line carries planks, so the docked boats load some in the same ticks: count those too, the rest is the price.
+	var pl1 := int(c.stock[R.PLANKS]) + planks_aboard()
+	ok("add_paid", pl0 - pl1 == 40, "planks %d -> %d (aboard %d)" % [pl0, pl1, planks_aboard()])
+	run_ticks(Defs.TICK_RATE)
+	await settle()
+	ok("add_counted", String(entry.get_node("Text").text).contains("%d river barges (" % (n0 + 1)), "'%s'" % entry.get_node("Text").text)
+	ok("add_full_grey", add.disabled and note.text.ends_with(LinesPanel.refusal(Lines.R_BERTHS, DT.V_BARGE)), "'%s' '%s'" % [add.text, note.text])
+	lp.list_scroll.ensure_control_visible(note)
+	fits("lines_window_added", lp.panel)
+	await shot("lines_add_full")
+
+## Lane reach-3: "Remove boat" in the line's row, a real click: one barge off, its goods back, grey at the last one.
+func case_remove(lp, lid: int) -> void:
+	var entry = lp.list_box.get_node_or_null("Line_%d" % lid)
+	if not ok("remove_row", entry != null and entry.has_node("Buttons/Remove"), "no Remove in Line_%d" % lid):
+		return
+	var rem: Button = entry.get_node("Buttons/Remove")
+	var note: Label = entry.get_node("RemoveNote")
+	lp.list_scroll.ensure_control_visible(rem)
+	await settle()
+	var room: Rect2 = lp.list_scroll.get_global_rect().grow(0.5)
+	ok("remove_in_view", room.encloses(rem.get_global_rect()), "%s in %s" % [rem.get_global_rect(), room])
+	ok("remove_lit", not rem.disabled and rem.text == "Remove boat" and not note.visible, "'%s' '%s'" % [rem.text, note.text])
+	var n0: int = lp.vessels_on(lid)
+	var pl0 := int(c.stock[R.PLANKS]) + planks_aboard() + planks_at_ports()
+	await click(rem)
+	run_ticks(2)
+	await settle()
+	ok("remove_done", lp.vessels_on(lid) == n0 - 1, "on the line %d -> %d event '%s'" % [n0, lp.vessels_on(lid), last_event()])
+	var pl1 := int(c.stock[R.PLANKS]) + planks_aboard() + planks_at_ports()
+	ok("remove_goods_kept", pl0 == pl1, "planks %d -> %d" % [pl0, pl1])
+	run_ticks(Defs.TICK_RATE)
+	await settle()
+	ok("remove_last_grey", rem.disabled and note.visible and note.text == sim_words_last(), "'%s' '%s'" % [rem.text, note.text])
+	lp.list_scroll.ensure_control_visible(note)
+	await settle()
+	fits("lines_window_removed", lp.panel)
+	await shot("lines_remove_last")
+
+func sim_words_last() -> String:
+	return LinesPanel.refusal(Lines.R_LAST, DT.V_BARGE)
+
+func planks_at_ports() -> int:
+	var n := 0
+	for p in s.transport.ports_of(0):
+		n += int(s.transport.buffer_of(int(p.id))[R.PLANKS])
+	return n
+
+func planks_aboard() -> int:
+	var n := 0
+	for v in s.transport.vessels_of(0):
+		n += int(v.hold[R.PLANKS])
+	return n
 
 ## The Board window: far (= the sim's refusal), at the dock (Board -> aboard; hero status), sailing.
 func case_board() -> void:
@@ -633,7 +722,7 @@ func case_delete() -> void:
 	var entry = lp.list_box.get_node_or_null("Line_%d" % lid)
 	if not ok("delete_button", entry != null, "no Line_%d" % lid):
 		return
-	await click(entry.get_node("Delete"))
+	await click(entry.get_node("Buttons/Delete"))
 	await _frames(2)
 	run_ticks(3)
 	await settle()

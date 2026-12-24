@@ -292,6 +292,7 @@ static func _transport() -> String:
 	out.append("")
 	out.append("### Lines")
 	out.append("- A line joins two of your ports with one vessel kind, a direction (one way either way, or both ways) and the goods it carries (a list, or all goods). Its vessels are paid from stock when it is made, and more can be added later; they are based at the home port (where a one-way line starts; the first port of a two-way line), which bases no more than its berths. A port's panel shows \"Lines\" (make, see and delete its lines) and \"Board\" once you have a second port a line can reach; until then it says \"Build a second dock to run boats between them.\" (an airport: \"Build a second airport to fly planes between them.\"). At most %d lines per player." % DT.MAX_LINES)
+	out.append("- Remove boat (or Remove plane) takes one off the line and keeps its cargo; the last one goes only with Delete line.")
 	out.append("- Loading takes from the port's own store first; at a port joined to storage it then takes from stock only the goods the line names, so an all-goods line never empties storage. Unloading at a port joined to storage puts goods into stock; when they don't fit the vessel waits (\"%s\"). At an outpost they go into its store (\"%s\" when it is full). The vessel tries again every %s." % [
 		TLines.reason_text(TLines.R_STORE_FULL), TLines.reason_text(TLines.R_DEST_FULL), t(DT.RETRY)])
 	out.append("- A docked vessel leaves when the hero is aboard, when it is at the far end of a one-way line (it goes home, loaded or not), when its hold is at least %d%% full, when goods have been aboard for %s, or, on a two-way line, when it is empty and goods wait at the other end. Otherwise it waits; at a port joined to storage it looks at the stock again every %s." % [
@@ -688,6 +689,7 @@ static func _population() -> String:
 
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const GovScreen = preload("res://ui/gov_screen.gd")
+const Citizens = preload("res://sim/citizens/citizens.gd")
 const BldgCrew = preload("res://ui/bldg_crew.gd")
 const Settings = preload("res://ui/settings.gd")
 const Sfx = preload("res://game/audio/sfx.gd")
@@ -708,10 +710,11 @@ static func _citizens() -> String:
 	out.append("- Marks are always shown on buildings: public = a slate standard with a brass crossbar and border; private = the family's swallowtail pennant with its number. In Command mode (V) every footprint is framed: public = a solid brass frame, private = a dashed frame in the family's colour.")
 	out.append("")
 	out.append("Crews (who works where):")
-	out.append("- Works crew: Government > Works crew. A new citizens world already has %d places, filled by volunteers. If the crew has been fired, \"Hire a works crew of %d\" starts it again. Places sets how many crew places you want; the town may add more when it can pay them (- / + / +5, at most %d; Fire all, clicked twice to confirm, ends it) and Pay sets the meals a day each crew member is paid (default %d), paid at sunrise from the public stock. After the town charter, with wage jobs on, the crew is paid money instead. Adults volunteer when the pay is worth more to their family than their best other work. The works crew build and run public works and take orders in Command mode." % [CitHost.START_CREW, GovScreen.HIRE_FIRST, DC.CREW_SLOTS_MAX, DC.CREW_PAY_DEFAULT])
+	out.append("- Works crew: Government > Works crew. A new citizens world already has %d places, filled by volunteers. If the crew has been fired, \"Hire a works crew of %d\" starts it again. Places sets how many crew places you want; the town may add more when it can pay them (- / + / +5, at most %d; Fire all, clicked twice to confirm, ends it) and Pay sets the meals a day each crew member is paid (default %d), paid at sunrise from the public stock. After the town charter, with wage jobs on, the crew is paid money instead. Before the charter, adults volunteer when the pay is worth more to their family than their best other work. After it, people without work take the empty crew places each day; with wage jobs off, only as many as the public food can pay for %d days. The works crew build and run public works and take orders in Command mode." % [CitHost.START_CREW, GovScreen.HIRE_FIRST, DC.CREW_SLOTS_MAX, DC.CREW_PAY_DEFAULT, Citizens.CREW_REFILL_DAYS])
 	out.append("- A public building's panel (citizens on) shows \"%s\": one row per person working there, each with a Move button. \"%s\" sends the nearest free works crew member (one you have not placed and given no order). If none is free, an idle grown-up joins the crew and goes; after the town charter one more is hired. If nobody can, or the building is full, the button greys out and says why." % [BldgCrew.HEAD, BldgCrew.ADD])
 	out.append("- Move opens a picker with three groups: Public jobs, Public sites to build and Work areas. The person goes where it says and stays there (shown as \"kept here\").")
 	out.append("- A private building's panel says \"Private - run by Family N. The government can't set its work.\" and lists the family's own workers, with no Add crew or Move and no Automation panel: the government cannot move them or set its rules. A family's building site says which family is building it, and, before the town charter, what that family is saving up for when it has run out of a material.")
+	out.append("- Before the town charter, on market day the town store sells a family what its building site still lacks, for goods the family offered that nobody took. It sells only what it can spare: public sites, a base stock and the shelter grants still owed come first, and it never sells food. A family building a workshop or other business that cannot pay gets the rest on credit, one debt at a time; the loads it brings home pay it back, after its food for the day. The charter lets off what is still owed.")
 	out.append("- With citizens off there are no crews: a building's panel has the Workers - / + row instead, which assigns idle colonists up to the building's worker cap.")
 	out.append("")
 	out.append("Laws (Government > Laws):")
@@ -898,6 +901,7 @@ static func _trade_civs() -> String:
 		Trade.FIND_RANGE, Explore.HERO_VISION, Explore.COLONIST_VISION, Explore.BUILDING_VISION, int(Explore.KIND_VISION.get("campfire", Explore.BUILDING_VISION))])
 	out.append("- The Trade menu (slot 7) opens at the first contact (\"%s\"). Trade is automatic: each met civilization whose capital is within %d tiles checks once a day and sends one caravan at a time when the deal is worth at least 1 coin. Caravans travel %s per tile on the long road and %s per tile for the last %d tiles, swap at your nearest finished storage building, rest %s and go home. A pack animal carries %d units, a cart %d (human civilizations from iron age on use carts)." % [
 		MenuRegistry.HINT_TRADE, Trade.CARAVAN_RANGE, t(Trade.FAR_TICKS_PER_TILE), t(Trade.NEAR_TICKS_PER_TILE), Trade.APPROACH_R, t(Trade.DWELL_TICKS), Trade.CAP_PACK, Trade.CAP_CART])
+	out.append("- On a civilization's card, By land, By ship and By plane choose how its traders come to you; a ship needs your harbour, a plane your airport.")
 	var px: Array = []
 	for r in Defs.RES_COUNT:
 		px.append("%s %d" % [res_name(r), int(Trade.CENTS[r])])

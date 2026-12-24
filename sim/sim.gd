@@ -1208,7 +1208,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("Can't cancel that upgrade: %s." % cue, _acting)
 			else:
 				Levels.cancel_upgrade(colony, cub)
-		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
+		"line", "line_del", "vessel", "vessel_del", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
@@ -2293,13 +2293,13 @@ func ports_restock(c) -> void:
 		if on != (int(p.side) == 1):
 			transport.set_port_stock_side(int(p.id), on)
 
-## The four transport commands, run as the acting player. Refusals change nothing and say why (Lines.reason_text).
+## The five transport commands, run as the acting player. Refusals change nothing and say why (Lines.reason_text).
 func _transport_cmd(ty: String, cmd: Dictionary) -> void:
 	var code := TransportLines.R_NO_PORT
 	var vk := 0
 	if ty == "line":
 		vk = int(cmd.get("v", 0))
-	elif ty == "vessel" and transport != null:
+	elif (ty == "vessel" or ty == "vessel_del") and transport != null:
 		vk = int(transport.line(int(cmd.get("line", 0))).get("v", 0))
 	if transport != null:
 		match ty:
@@ -2309,9 +2309,11 @@ func _transport_cmd(ty: String, cmd: Dictionary) -> void:
 				code = transport.apply_line_del(self, _acting, cmd)
 			"vessel":
 				code = transport.apply_vessel(self, _acting, cmd)
+			"vessel_del":
+				code = transport.apply_vessel_del(self, _acting, cmd)
 			"board":
 				code = transport.apply_board(self, _acting, cmd, hero_tile()) if hero_down == 0 else TransportLines.R_HERO_FAR
-	elif ty == "line_del" or ty == "vessel":
+	elif ty == "line_del" or ty == "vessel" or ty == "vessel_del":
 		code = TransportLines.R_NO_LINE
 	if code != TransportLines.R_OK:
 		event("%s." % TransportLines.reason_text(code, vk), _acting)

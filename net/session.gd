@@ -78,7 +78,14 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 17                   # 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
+const PROTO := 20                   # 20: v0.3.2: before the charter the town store sells and lends families what their sites lack (lane
+									#    store-sells: saved key "debt" in hh), with wage jobs off idle people take empty crew places every
+									#    day after the charter (lane space-crew), and a soldier or letter carrier keeps his family after a
+									#    load (lane hh-index); a new order, vessel_del, takes one boat or plane off a line (lane reach-3);
+									#    after the charter people marry and a full family home grows, once a day (lane births): the
+									#    same turns give other results on 17. 18 and 19 are the space and orbit
+									#    test builds, never released; the space line takes 21 when it joins
+									# 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
 									#    v031-away: "until" below 0 in deals and pacts, saved keys "relief", "lost_at", "away"), tribute rests
 									#    while a player is away, a town office buys goods 24 to 26 too, the first woodcutter's wood is kept
 									#    (lane first-hour), a command with a missing or odd field is refused (lane orders-hard, sim/cmd_check.gd):
@@ -131,6 +138,9 @@ const HELLO_MAX_BYTES := 4096       # ... and the longest message one may send (
 const KICK_AFTER_MS := 10000        # a connected player silent this long is dropped (the world must not freeze forever;
                                     # Owen 12-16: 10 s, was 20: a frozen friend held everyone up too long)
 const LOAD_MS := 120000             # v021-drop: ...unless it is loading a world (peer_late): a slow PC may take this long
+const SETTLE_FOR_MS := 30000        # v031-settle: ... or its last word came within this long of a load's end: a slow PC's
+const SETTLE_KICK_MS := 30000       # ... first pictures of a world can take 11 to 14 s. Then it may be silent, or hold the
+									# world up, for this long
 const NO_INPUT_MS := 15000          # net-fix B2: a player the world has waited for this long, whatever else it sends, goes
 const HELD_STEP_MS := 250           # ... counted in steps of at most this: a long frame of the host's is not theirs
 const STALL_NOTICE_MS := 1000
@@ -230,6 +240,7 @@ var _quiet_at := -1                 # ... and when it was last counted (_ms(); -
 var _loaded_u := -1               # client: my world of this turn stands; the host hears it at my next frame (load_done)
 var _host_loads := false            # ... the host re-loads its world at a round trip: LOAD_MS until its next word
 var line_now := ""                  # what the line at the top of the screen says (kept without a window too)
+var _loading_u := -1              # client: the last load I told the host I had begun (_say_loading)
 var _waiting_sent: Array = []       # host: last "wait" broadcast
 var _ended := false
 var _label: Label
@@ -339,6 +350,8 @@ func _process(delta: float) -> void:
 ## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
 func _reloaded(s) -> void:
 	_host_loads = role == "client" and ls.buffered() == 0   # srv-fin: (a later turn is here: the host has loaded it)
+	if role == "client":
+		_say_loading(ls.turn)
 	if _arrive:   # JOINSPREAD: no view yet (tick attaches it when my colony lands)
 		return
 	var t0 := Time.get_ticks_msec()
@@ -347,6 +360,13 @@ func _reloaded(s) -> void:
 	var ms := Time.get_ticks_msec() - t0
 	if ms >= 200:
 		_log("re-attached the world at turn %d in %d ms" % [ls.turn, ms])
+
+## Client: my game has the turn or the world that makes it load, and starts on the slow part now. Said once a load: from
+## this word on the host gives me LOAD_MS (a line that is dead never says it, and keeps the deadline it had).
+func _say_loading(u: int) -> void:
+	if u > _loading_u:
+		_loading_u = u
+		_send_client({"t": "loading", "u": u})
 
 ## One frame: network in, turns, network out, status line.
 func tick(delta: float) -> void:
@@ -368,6 +388,12 @@ func tick(delta: float) -> void:
 	if ls.sim != null and ls.stopped == "" and not idle():
 		var was: bool = ls.loading()
 		alpha = ls.advance(delta)
+		if role == "host" and ls.loading() and not was:   # the turn that goes out now makes every machine load its world again
+			for id in _peers:
+				if _peers[id].state == "active":
+					_load_told(_peers[id], ls.turn)
+		if role == "client" and (ls.loading() or ls.awaiting_world()):
+			_say_loading(ls.turn)
 		if was and not ls.loading() and ls.hold_ms >= 200:
 			_log("loaded the world again for a join in %d ms (turn %d)" % [ls.hold_ms, ls.turn])
 	if _arrive and ls.sim != null and ls.sim.player(my_pid) != null:   # JOINSPREAD: my colony landed: show the world
@@ -569,10 +595,8 @@ func _poll_host() -> void:
 				break
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
-			if _str(m.get("t")) == "loaded":   # (kept: a fast player can be done before this host is, _loading)
-				p["loaded_u"] = maxi(int(p.get("loaded_u", -1)), _num(m.get("u")))
-			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
-				p["load_ms"] = 0
+			if _load_answered(p, m, ls.turn):   # (a fast player can be done before this host is)
+				_load_ended(p, now)
 				if ls.last_stall_ms > 0:
 					p["loaded_during"] = ls.turn   # this wait includes loading
 				_log("%s has loaded the world (turn %d, by its %s)" % [String(p.name), int(m.get("u", -1)), _str(m.get("t"))])
@@ -589,8 +613,9 @@ func _poll_host() -> void:
 			_drop(id, "left")
 		elif gone or peer_late(p, now):
 			if int(p.pid) >= 0 or _log_due("drop"):   # orders-hard S-a: a connection that never became a player: one line at a time
-				_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
+				_log("drop %s (pid %d, %s): %s%s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
 					String(p.name), int(p.pid), String(p.state), "closed" if gone else "silence timer",
+					"" if gone else _limit_words(p),
 					now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
 					("since %d ms" % (now - int(p.get("load_ms", 0)))) if int(p.get("load_ms", 0)) > 0 else "no",
 					gap, ws.get_close_code(), ws.get_close_reason()])
@@ -655,6 +680,11 @@ func _host_msg(id: int, m: Dictionary, bytes := 0, gap := 0) -> void:   # bytes:
 		"hash":
 			if p.state == "active":
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
+		"loading":   # it has the turn or the world, and begins to load now: once for each load it was told of
+			var lu := _num(m.get("u"))
+			if p.get("loads", []).has(lu) and lu > int(p.get("load_at", 0)):
+				p["load_at"] = lu
+				_load_begins(p)
 		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
 			if p.state == "active" and _ping_ok(p, Time.get_ticks_msec()):
 				_queue(id, JSON.stringify({"t": "pong", "ms": _num(m.get("ms"), 0)}))
@@ -778,7 +808,7 @@ func _admit(id: int, kh: String, h: Dictionary, old: String) -> void:
 				why = WRONG_CODE
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
-	if why == "" and not (server and pid == 0):   # (never the admin of a server)
+	if why == "":   # (the admin of a server too: everyone waits for his joins as well)
 		why = _join_wait(kh, Time.get_ticks_msec())
 	if why != "":
 		_refuse(id, why)
@@ -898,7 +928,7 @@ func _welcome(id: int, pid: int, name: String, civ: String, invite := "") -> voi
 	p.civ = civ
 	p.pid = pid
 	p.state = "joining"
-	_loading(p, 0)   # v021-drop: silent until its world is loaded (peer_late)
+	_load_begins(p)   # v021-drop: silent until its world is loaded (peer_late)
 	_host_add(int(p.slot), name, pid, civ)
 	var w := {"t": "welcome", "slot": p.slot, "pid": pid, "name": name, "civ": civ}
 	if invite != "":   # a claim or link: the joiner never typed the invite code (the title's Rejoin list keeps it)
@@ -1005,8 +1035,9 @@ func _count(state: String) -> int:
 ## gets KICK_AFTER_MS from its refusal to take the close. A player loading a world may be silent for LOAD_MS from the
 ## later of its last word and the load's start: a joiner from its welcome on (it says nothing until its world is
 ## loaded and its view built), and every player at a join's or resync's round trip (every machine re-loads its world
-## then) until it says "loaded" or the host has a checkpoint hash, of a turn at or after it (load_done). Otherwise
-## KICK_AFTER_MS.
+## then) from its "loading" until it says "loaded" or the host has a checkpoint hash, of a turn at or after it
+## (load_done). One whose last
+## word came soon after its load (settling) gets SETTLE_KICK_MS. Otherwise KICK_AFTER_MS.
 static func peer_late(p: Dictionary, now: int) -> bool:
 	var seen := int(p.get("seen", 0))
 	match String(p.get("state", "")):
@@ -1019,7 +1050,22 @@ static func peer_late(p: Dictionary, now: int) -> bool:
 	var load_ms := int(p.get("load_ms", 0))
 	if String(p.get("state", "")) == "joining" or load_ms > 0:
 		return now - maxi(seen, load_ms) > LOAD_MS
-	return now - seen > KICK_AFTER_MS
+	return now - seen > (SETTLE_KICK_MS if settling(p) else KICK_AFTER_MS)
+
+## v031-settle: has this player's game only just loaded a world, as far as its last word tells? "loaded" goes out after
+## one frame, and a slow PC may then stand still again while it makes its first pictures of that world.
+static func settling(p: Dictionary) -> bool:
+	var at := int(p.get("settle_ms", 0))   # when its last load ended, 0 = it loads now, or never did
+	return at > 0 and int(p.get("load_ms", 0)) == 0 and int(p.get("seen", 0)) - at <= SETTLE_FOR_MS
+
+## (log) which of peer_late's limits a silent player ran into; "" = not in the world yet.
+static func _limit_words(p: Dictionary) -> String:
+	var state := String(p.get("state", ""))
+	if state == "joining" or (state == "active" and int(p.get("load_ms", 0)) > 0):
+		return " (%d s: loading the world)" % (LOAD_MS / 1000)
+	if state != "active":
+		return ""
+	return (" (%d s: the silence limit after a load)" % (SETTLE_KICK_MS / 1000)) if settling(p) else " (%d s)" % (KICK_AFTER_MS / 1000)
 
 ## v021-drop: does this message show the peer is past the world load that began at turn `load_u`? Only its "loaded"
 ## (lane join-hitch: the first frame after its view was built) or a checkpoint hash (up to 6 s later; an older game says
@@ -1027,13 +1073,36 @@ static func peer_late(p: Dictionary, now: int) -> bool:
 static func load_done(load_u: int, m: Dictionary) -> bool:
 	return _str(m.get("t")) in ["loaded", "hash"] and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
 
-## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
-## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
-func _loading(p: Dictionary, u: int) -> void:
-	if int(p.get("loaded_u", -1)) >= u:   # it was faster than this host: its load is over already
-		return
+## Host: this player is told to load the world of turn `u`. `loads` holds the loads it has not answered yet: each takes
+## one answer (_load_answered), and one that comes before this host is done itself counts from when it came.
+func _load_told(p: Dictionary, u: int) -> void:
+	if u > int(p.get("load_u", 0)):
+		p["load_u"] = u
+		p["loads"] = p.get("loads", []) + [u]
+
+## Host: does `m` answer a load this player was told of? It is used up then (and any before it). Nothing answers a load
+## nobody told it of, nor speaks for a turn this host has not reached. (A joiner whose colony was still on its way names
+## a later turn than the load's: so not only the very same turn counts.)
+static func _load_answered(p: Dictionary, m: Dictionary, turn: int) -> bool:
+	var loads: Array = p.get("loads", [])
+	if loads.is_empty() or not load_done(int(loads[0]), m) or _num(m.u) > turn:
+		return false
+	p["loads"] = loads.filter(func(u): return not load_done(u, m))
+	return true
+
+## Host: this player loads a world from now on: peer_late gives it LOAD_MS until its answer. A joiner's begins at its
+## welcome, and again when its world goes out; every load of a player in the world when its game says "loading".
+func _load_begins(p: Dictionary) -> void:
 	p["load_ms"] = Time.get_ticks_msec()
-	p["load_u"] = u
+	p["settle_ms"] = 0
+
+## Host: this player's load is over: the settling time starts (v031-settle). The turn it kept waiting while it loaded is
+## not held against it: its first input may be here a moment after its "loaded".
+func _load_ended(p: Dictionary, now: int) -> void:
+	p["load_ms"] = 0
+	p["settle_ms"] = now
+	p["held"] = 0
+	p["settle_held"] = 0
 
 # Check before host_input fills the slot. A second input for this turn cannot count.
 func _note_wait(p: Dictionary, ms: int) -> void:
@@ -1077,12 +1146,18 @@ func _log_waits(now: int, gap := 0) -> void:
 
 ## net-fix B2: is this player out for holding the world up? `held` = how long the turn the world stands at has waited for
 ## its input (_watch_inputs). A ping proves a connection, not a game: only input moves the world, so this does not look
-## at p.seen. A player loading a world has LOAD_MS from the load's start, whatever it sends meanwhile.
+## at p.seen, but to tell whether a load has just ended (settling: SETTLE_KICK_MS). A player loading a world has LOAD_MS
+## from the load's start, whatever it sends meanwhile.
 static func input_late(p: Dictionary, now: int, limit := NO_INPUT_MS) -> bool:
 	var load_ms := int(p.get("load_ms", 0))
 	if load_ms > 0 and now - load_ms <= LOAD_MS:
 		return false
-	return int(p.get("held", 0)) > limit
+	return int(p.get("held", 0)) > _held_limit(p, limit)
+
+## How long this player may hold up one turn. The long wait after a load is there once: what it held up since then is added
+## up over the turns (settle_held), and when that is SETTLE_KICK_MS the ordinary limit is back.
+static func _held_limit(p: Dictionary, limit: int) -> int:
+	return maxi(limit, SETTLE_KICK_MS) if settling(p) and int(p.get("settle_held", 0)) <= SETTLE_KICK_MS else limit
 
 ## net-fix B2: host, each poll (every waiting packet has been read): count how long each missing player has held up the
 ## turn the world stands at, and take out one past the limit. A turn that runs starts everyone at 0 again, so a slow
@@ -1100,8 +1175,13 @@ func _watch_inputs(now: int, gap: int) -> void:
 			p["held"] = 0
 			continue
 		p["held"] = int(p.get("held", 0)) + mini(gap, HELD_STEP_MS)
+		if settling(p):
+			p["settle_held"] = int(p.get("settle_held", 0)) + mini(gap, HELD_STEP_MS)
 		if input_late(p, now, no_input_ms):
-			_log("%s: no input for turn %d, last heard %d ms ago" % [String(p.name), ls.turn, now - int(p.seen)])
+			var most := _held_limit(p, no_input_ms)
+			_log("%s: no input for turn %d, last heard %d ms ago%s" % [String(p.name), ls.turn, now - int(p.seen),
+				_limit_words(p) if int(p.get("load_ms", 0)) > 0 else " (%d s: the limit for holding the world up%s)" % [
+				most / 1000, " after a load" if most > no_input_ms else ""]])
 			_time_out(id, int(p.held), T_NO_INPUT_GUEST, T_NO_INPUT_HOST)
 
 ## v021-drop: words for a player the host stopped hearing from (peer_late). The guest's line rides on a 4001 close
@@ -1735,11 +1815,13 @@ func _send_snapshot(slots: Array, turn: int, text: String) -> void:
 			raw_n / 1024, z.size() / 1024, turn, Time.get_ticks_msec() - int(p.seen)])
 		p["snap_ms"] = Time.get_ticks_msec()
 		p["heard"] = false
-	# v021-drop: every machine re-loads its world at this turn (Lockstep._round_trip), so every player in the world
-	# may go quiet now while it does (a joiner: until its world arrives, loads and its view is built).
+		if not again:
+			_load_begins(p)   # v021-drop: a joiner may stay quiet until its world has come, is loaded and its view is built
+	# Every machine loads its world again at this turn (Lockstep._round_trip). A player already in the world gets LOAD_MS
+	# for it when its game says "loading"; until then the deadline it had stays (join-wait: never 120 s for a dead line).
 	for id in _peers:
 		if _peers[id].state == "active":
-			_loading(_peers[id], turn)
+			_load_told(_peers[id], turn)
 
 func _queue(id: int, pkt) -> void:
 	_peers[id].q.append(pkt)
@@ -2111,6 +2193,7 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 # reads the text, then each tick loads parts of it (Sim.load_step, the order from_dict has). `_snap` stays set until it
 # is in, so for everything else here this is still the download: bundles wait in ls, the host's silence is not counted.
 func _coming_start() -> void:
+	_say_loading(int(_snap.u))
 	var box := {"z": _snap_buf, "raw": int(_snap.raw)}
 	_snap_buf = PackedByteArray()
 	_coming = {"box": box, "sim": null, "ds": {}, "i": 0, "t0": Time.get_ticks_msec(), "frames": 0}
@@ -2406,6 +2489,7 @@ func close() -> void:
 	_quiet = 0
 	_quiet_at = -1
 	_loaded_u = -1
+	_loading_u = -1
 	_host_loads = false
 	_admin = false
 	_srv = false
@@ -2431,7 +2515,26 @@ func _end(why: String) -> void:
 	_coming_drop()
 	ended.emit(why)
 
+## Host: tell the guests who the world waits for (their line, the player list), whatever this host's own line says.
+func _tell_waits() -> void:
+	var names: Array = []
+	var pids: Array = []
+	if ls.sim != null and ls.stall_ms() > STALL_NOTICE_MS:
+		for s in ls.missing():
+			names.append(String(ls.roster.get(s, {}).get("name", "player %d" % s)))
+			pids.append(int(ls.roster.get(s, {}).get("pid", s)))
+	if names == _waiting_sent:
+		return
+	_waiting_sent = names
+	_late = pids
+	pings_changed.emit()
+	for id in _peers:
+		if _peers[id].state == "active":
+			_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
+
 func _update_line() -> void:
+	if role == "host" and ls.stopped == "":
+		_tell_waits()
 	var t := ""
 	if ls.stopped != "":
 		t = ls.stopped + " Leave and rejoin to continue."
@@ -2441,31 +2544,12 @@ func _update_line() -> void:
 		t = _note
 	elif ls.sim != null and (ls.stall_ms() > STALL_NOTICE_MS or _quiet >= QUIET_NOTE_MS):
 		if role == "host":
-			var names: Array = []
-			var pids: Array = []
-			for s in ls.missing():
-				names.append(String(ls.roster.get(s, {}).get("name", "player %d" % s)))
-				pids.append(int(ls.roster.get(s, {}).get("pid", s)))
-			t = "Waiting for %s..." % ", ".join(names)
-			if names != _waiting_sent:
-				_waiting_sent = names
-				_late = pids
-				pings_changed.emit()
-				for id in _peers:
-					if _peers[id].state == "active":
-						_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
+			t = "Waiting for %s..." % ", ".join(_waiting_sent)
 		else:
 			# (a host gone quiet is who we wait for, whoever it was waiting for when it last spoke)
 			t = "Waiting for %s..." % (", ".join(_host_wait) if not _host_wait.is_empty() and _quiet < QUIET_NOTE_MS
 				else "the server" if _srv else "the host")
 	elif role == "host":
-		if not _waiting_sent.is_empty():
-			_waiting_sent = []
-			_late = []
-			pings_changed.emit()
-			for id in _peers:
-				if _peers[id].state == "active":
-					_queue(id, JSON.stringify({"t": "wait", "who": [], "pids": []}))
 		t = "Hosting: invite code %s  |  %d player%s" % [code, ls.roster.size(), "" if ls.roster.size() == 1 else "s"]
 	elif ls.sim == null:
 		t = line

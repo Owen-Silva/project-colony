@@ -149,6 +149,10 @@ static func line_del(tick: int, id: int) -> Dictionary:
 static func vessel(tick: int, id: int) -> Dictionary:
 	return {"type": "vessel", "tick": tick, "line": id}
 
+## PLAYER (reach-3): take one vessel off line `id` (a docked one first, else the one that gets home first).
+static func vessel_del(tick: int, id: int) -> Dictionary:
+	return {"type": "vessel_del", "tick": tick, "line": id}
+
 ## PLAYER (v0.2.3): the sender's hero boards a vessel at port `at` bound for port `to` (hero within 4 tiles).
 static func board(tick: int, at: int, to: int) -> Dictionary:
 	return {"type": "board", "tick": tick, "port": at, "to": to}
@@ -210,7 +214,7 @@ const SCOPE := {
 	"wall_upgrade": PLAYER, "wall_upgrade_cancel": PLAYER, "mine": PLAYER,   # v0.2.1 L11 (CommandsArmy.TYPES_V021)
 	"letter": PLAYER, "letter_read": PLAYER,   # lane letters (sim/letters.gd)
 	"bridge": PLAYER, "bridge_upgrade": PLAYER,   # v0.2.2 bridges (sim/bridges.gd)
-	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
+	"line": PLAYER, "line_del": PLAYER, "vessel": PLAYER, "vessel_del": PLAYER, "board": PLAYER,   # v0.2.3 transport (sim/transport/API.md 3)
 	"ship_order": PLAYER, "unload_at": PLAYER, "return_to_base": PLAYER, "air_order": PLAYER,   # navy-n5 (PROTO 7)
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)

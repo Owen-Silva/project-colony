@@ -80,6 +80,9 @@ var tab := "players"
 var rows := {}                # pid -> the row's button
 var row_builds := 0           # tests
 var _open := false
+var _top := 0.0               # where the open desk's top edge stands, screen px
+var _top_for := Vector2.ZERO   # the window size it was measured for (ZERO = measure)
+var _top_n := 0                # frames still to measure: after a resize the HUD needs a moment to lie down again
 var _infos := {}              # pid -> players_info row
 var _vd := -2
 var _vl := -2
@@ -227,6 +230,8 @@ func open(p_me: int, p_pid := -1, p_tab := "players") -> void:
 	finder.clear()
 	_forget()
 	_read_infos()
+	if not _open:
+		_top_for = Vector2.ZERO
 	_open = true
 	root.visible = true
 	_place()
@@ -504,7 +509,19 @@ func _top_px(k: float, x: float) -> float:
 		top = maxf(top, hd.toast_line_end() + 3.0 * k)
 	return ceilf(minf(top, root.size.y * TOP_MOST))
 
-## Also run while the desk is open (_process): the clock card and the resource bar grow and shrink under it.
+## join-wait: the open desk keeps the place it was opened at. It moved when something over it came or went (the STORAGE
+## FULL banner, a storm warning, a multiplayer line that takes a second row), so a click landed beside the button.
+## Measured when it opens and when the game window changes size.
+func _held_top(k: float, x: float) -> float:
+	if _top_for != root.size:
+		_top_n = 1 if _top_for == Vector2.ZERO else 3
+		_top_for = root.size
+	if _top_n > 0:
+		_top_n -= 1
+		_top = _top_px(k, x)
+	return _top
+
+## Also run while the desk is open (_process): the game window may change size.
 func _place() -> void:
 	var k := float(GameTheme.scale_for(root.size))
 	if root.size.x <= 0:
@@ -521,7 +538,7 @@ func _place() -> void:
 		tall = art.y
 	if _open:
 		phone.place(narrow, w * k)
-	var top := _top_px(k, x * k)
+	var top := _held_top(k, x * k)
 	var at := Vector2(x * k, top)
 	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
 	if panel.position != at or panel.size != sz:

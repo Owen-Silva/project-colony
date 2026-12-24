@@ -456,6 +456,11 @@ func _draw_route() -> void:
 func _label(label: String, hint: String, col: Color) -> void:
 	if ov._font == null:
 		ov._font = PixelFont.get_font_outlined()
+	if ov.hint_fixed():   # reach-3: a narrow window
+		ov._label_block(label, hint, col)
+		label_rect = ov.hint_rect
+		panel_rects = []
+		return
 	var f: Font = ov._font
 	var root: Control = ov.root
 	var k := float(GameTheme.ui_scale)
@@ -490,6 +495,7 @@ func _label(label: String, hint: String, col: Color) -> void:
 	panel_rects = boxes.duplicate()
 	boxes.append_array(ov._hud_boxes())
 	at = ov.label_clear_of(at, w, asc, h, boxes, Vector2.ZERO, 2.0 * k)
+	at = ov.off_keys(at, w, asc, h, k, boxes)
 	label_rect = Rect2(at.x, at.y - asc, w, h)
 	for i in lines.size():
 		root.draw_string(f, at + Vector2(0.0, lh * i), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,

@@ -77,6 +77,7 @@ var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
 var _saved := ""                 # v0.3.1: the input the town keeps from it (Contract.saved_input)
+var _left := ""                  # lane brick-first: whom it leaves that input for, a whole sentence (Contract.left_for)
 var _at_target := false         # fs-int (d): the building sits at its Stop at target (show_building)
 var _opening: Label            # the open job line (jobs on only; made on first use)
 
@@ -145,6 +146,7 @@ func show_building(sim, b: Dictionary) -> void:
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
 	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
 	_saved = Contract.saved_input(Contract.colony(sim), b) if _at_target else ""
+	_left = Contract.left_for(Contract.colony(sim), b) if _saved != "" else ""
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
@@ -468,7 +470,7 @@ func _show_refusal(sim) -> void:
 	var tip := why if why != "" else ADD_TIP
 	if add_button.tooltip_text != tip:
 		add_button.tooltip_text = tip
-	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else AT_SAVED % _saved)   # fs-int (d): explained, not greyed
+	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else (AT_SAVED % _saved if _left == "" else _left))   # fs-int (d): explained, not greyed
 	if add_why.text != line:
 		add_why.text = line
 	if add_why.visible != (line != ""):

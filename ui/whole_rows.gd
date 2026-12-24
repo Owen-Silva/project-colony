@@ -1,6 +1,9 @@
 extends RefCounted
-## Lane look-fix: a scrolling list shows whole rows only. A row its list's edge would cut is not drawn until it fits, so
-## no line of text is ever sliced in half. Works for rows of any height; a row taller than half the list is left alone.
+## Lane look-fix: a scrolling list starts with a whole row. A row its list's top edge would cut is not drawn until it fits,
+## so no list begins with half a line. The row the bottom edge cuts does show, as far as it goes: it is the sign that the
+## list goes on (lane edge-032; hidden, it left a blank strip and a list that looked finished). It waits too while less than
+## LEAST of it would show: the tops of a few letters look like dirt. Rows of any height; a row taller than half the list is
+## left alone.
 ## Runs when the list is laid out, scrolled or resized, never per frame: those only note the list down, and each noted
 ## list is measured once, just before the frame is drawn (one layout sorts a dozen boxes; the picture is never late).
 ## A framed row is as tall as what stands in its frame: with only the empty edge of the frame cut, the row stays (lane nits-2).
@@ -9,6 +12,7 @@ extends RefCounted
 ## A row that waits takes no mouse either, so it cannot be clicked and shows no tooltip.
 
 const META := &"whole_row_a"      # the row's own alpha while it is hidden
+const LEAST := 0.4                # this much of a row must show at the list's bottom edge
 
 static var _todo := {}            # instance id of a list -> true: its rows sit in boxes (fit_deep)
 
@@ -76,7 +80,7 @@ static func fit(list: Container) -> void:
 ## The same for a list whose rows sit inside boxes (cards, columns, grids): every box in `list` as it is now is walked
 ## down to its rows. Call it once the boxes are built; rows that come later into those boxes are fine.
 static func watch_deep(list: Container) -> void:
-	var sc := list.get_parent() as ScrollContainer
+	var sc := _scroller(list)
 	if sc == null:
 		return
 	var again := _soon.bind(list, true)
@@ -87,15 +91,15 @@ static func watch_deep(list: Container) -> void:
 	sc.get_v_scroll_bar().value_changed.connect(func(_v): _soon(list, true))
 
 static func fit_deep(list: Container) -> void:
-	var sc := list.get_parent() as ScrollContainer
+	var sc := _scroller(list)
 	if sc == null or sc.size.y <= 0.0 or _open_list(sc):
 		return
-	for r in rows_deep(list):
+	for r in rows_deep(list, _top(list)):
 		_show(r[0], not _row_cut(r[0], float(r[1]), sc))
 
 static func ok_deep(list: Container) -> bool:
-	var sc := list.get_parent() as ScrollContainer
-	for r in rows_deep(list):
+	var sc := _scroller(list)
+	for r in rows_deep(list, _top(list)):
 		var row: Control = r[0]
 		if row.modulate.a > 0.0 and _row_cut(row, float(r[1]), sc):
 			return false
@@ -130,20 +134,18 @@ static func _is_box(c: Control) -> bool:
 		return c.get_children().any(func(x): return x is VBoxContainer or x.name == &"PhoneWrap")
 	return false
 
-## True when an edge of `sc` cuts `row`, which stands `y` down in the list. A frame may be cut while all it holds shows.
+## True when `row`, which stands `y` down in the list, has to wait: the top edge of `sc` cuts it (a frame may be cut while
+## all it holds shows), or the bottom edge leaves less than LEAST of it.
 static func _row_cut(row: Control, y: float, sc: ScrollContainer) -> bool:
 	var top := float(sc.scroll_vertical)
-	if not _cut(y, row.size.y, top, sc.size.y):
+	var foot := top + sc.size.y
+	var end := y + row.size.y
+	if row.size.y > sc.size.y * 0.5:
 		return false
-	if row is PanelContainer:
-		var sb := row.get_theme_stylebox(&"panel")
-		return y + sb.get_margin(SIDE_TOP) < top - 0.5 or y + row.size.y - sb.get_margin(SIDE_BOTTOM) > top + sc.size.y + 0.5
-	return true
-
-static func _cut(y0: float, h: float, top: float, shown: float) -> bool:
-	var y1 := y0 + h
-	var end := top + shown
-	return h <= shown * 0.5 and ((y0 < top - 0.5 and y1 > top + 0.5) or (y0 < end - 0.5 and y1 > end + 0.5))
+	if y < foot - 0.5 and end > foot + 0.5 and foot - y < row.size.y * LEAST:
+		return true
+	var words := y + (row.get_theme_stylebox(&"panel").get_margin(SIDE_TOP) if row is PanelContainer else 0.0)
+	return words < top - 0.5 and end > top + 0.5
 
 static func _show(row: Control, on: bool) -> void:
 	if not on and not row.has_meta(META):
@@ -155,7 +157,7 @@ static func _show(row: Control, on: bool) -> void:
 		row.remove_meta(META)
 		row.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
 
-## True when every row drawn is whole (tests).
+## True when no row is drawn that has to wait (tests).
 static func ok(list: Container) -> bool:
 	var sc := _scroller(list)
 	for ch in list.get_children():

@@ -947,11 +947,14 @@ func withdraw(r: int, n: int) -> int:
 ## `r` from `stock` (never below 0) and returns what it took. Thieves ignore promises: reserved goods can go too, and
 ## `stock_reserved` is left as it is, exactly like a hauler's pickup whose stock vanished (it takes mini(n, stock[r])
 ## and releases its whole reservation), so every reservation still unwinds to 0. Citizens: the public share goes
-## first, then households (Citizens.lose).
+## first, then households (Citizens.lose). What families offered in a running market is nobody's to take: it is in no
+## claim, and the market gives it back whole.
 func stock_take(r: int, want: int) -> int:
 	if r < 0 or r >= stock.size():
 		return 0
 	var got := mini(want, int(stock[r]))
+	if cit != null:
+		got = mini(got, int(stock[r]) - int(cit.in_market(r)))      # lane estate-fix: goods on offer are out of reach
 	if got <= 0:
 		return 0
 	stock[r] -= got
@@ -1041,6 +1044,7 @@ func note_death(a: Dictionary, cause: String) -> void:
 
 func _kill(a: Dictionary, cause: String) -> void:
 	_release(a)
+	_load_left(a)
 	if a.b != 0:
 		var b = building(a.b)
 		if b != null:
@@ -1051,6 +1055,17 @@ func _kill(a: Dictionary, cause: String) -> void:
 		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
 	_event("A colonist died (%s). %d left." % [cause, agents.size()])
+
+## Lane estate-fix: goods out of a claim (a.cl 1: a family's materials on the way to its site) are not lost with who
+## carried them: they go back to storage in the owner's name, and what does not fit lies where the carrier fell.
+func _load_left(a: Dictionary) -> void:
+	if cit == null or a.carry < 0 or a.amt <= 0 or int(a.get("cl", 0)) != 1:
+		return
+	a.amt -= deposit(a.carry, a.amt, a)
+	if a.amt > 0 and Hauling.is_ground_res(a.carry):
+		ground.drop(self, a.carry, a.amt, _agent_tile(a))
+	a.carry = -1
+	a.amt = 0
 
 ## "" if a building of this kind can go at (x, y) (top-left tile), else why not.
 ## v0.2.4 wire: `lv` >= 0 = a level placed directly (Levels.place_as already ran: the kind is the one built): the
@@ -1943,7 +1958,8 @@ func lot_waits(cell: int) -> bool:
 	var p := Defs.key_tile(cell)
 	return port_host.hero_block(p.x, p.y, Vector2i(3, 3)) != ""
 
-## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
+## Cancels a construction site: everything delivered or on its way comes back to the stockpile, a family's goods into
+## its own claim (lane store-fix; what does not fit pays what it owes the town store first).
 ## Refused (false) for a site a living family owns with jobs on (family_keeps), or a company (company_keeps).
 func cancel(id: int) -> bool:
 	var b = building(id)
@@ -1961,9 +1977,15 @@ func cancel(id: int) -> bool:
 		return false
 	_release_all_for(id)
 	var lost := 0
+	var own: int = int(b.get("own", 0))
+	var back = null                               # whose goods they are, as a load that comes back (no levy)
+	if cit != null and own > 0 and not cit.chartered and cit.hh.is_alive(own):
+		back = {"co": own, "cl": 1}
 	for r in Defs.RES_COUNT:
-		var put := deposit(r, b.delivered[r])      # QA-1: never over capacity; the rest is lost
+		var put := deposit(r, b.delivered[r], back)      # QA-1: never over capacity; the rest is lost
 		lost += b.delivered[r] - put
+		if back != null:
+			cit.site_lost(own, r, b.delivered[r] - put)
 	if b.has("was") and Bridges.cancel_upgrade(self, b):   # v0.2.2: a cancelled upgrade leaves the old bridge
 		if lost > 0:
 			_event("Upgrade cancelled: %d goods lost (storage full)." % lost)
@@ -5538,21 +5560,24 @@ func econ_charter_input() -> Dictionary:
 	return x
 
 ## Lane charter-handover (ECON_CONTRACT 3.1a): a citizens town's charter input also carries "households"
-## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods) and "public_stock"
+## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods, or its heir's) and "public_stock"
 ## (the public stores' share of stock). Absent in every other world.
 func _cit_charter_input(x: Dictionary) -> void:
 	var cz = cit
 	var esc := {}
 	if int(cz._mk_state) != 0:
 		for i in cz._mk_ids.size():
-			esc[int(cz._mk_ids[i])] = i
+			var o: int = cz._mk_owner(int(cz._mk_ids[i]))
+			if not esc.has(o):
+				esc[o] = []
+			esc[o].append(i)
 	var hhs: Array = []
 	for h in cz.hh.ids():
 		var cl: Array = []
 		for r in Defs.RES_COUNT:
 			var v: int = int(cz.hh.claim(h, r))
-			if esc.has(int(h)):
-				v += int(cz._mk_escrow[int(esc[int(h)]) * Defs.RES_COUNT + r])
+			for i in esc.get(int(h), []):
+				v += int(cz._mk_escrow[int(i) * Defs.RES_COUNT + r])
 			cl.append(v)
 		hhs.append({"hid": int(h), "members": cz.hh.members[h].size(), "claims": cl})
 	x["households"] = hhs

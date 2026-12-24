@@ -5,6 +5,8 @@ extends CanvasLayer
 ## ask() shows it; a button hides it and calls that answer's Callable (Esc only closes it: never an answer).
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const BTN_ART := Vector2(110, 22)
+const TOUCH_PX := 24.0             # a finger needs this much: at scale 1 (a phone) 22 art px is 22 px
 
 var panel: PanelContainer
 var title_label: Label
@@ -60,13 +62,18 @@ func _ready() -> void:
 	yes_btn = _btn(row, "MpConfirmYes", func(): _answer(true))
 	no_btn = _btn(row, "MpConfirmNo", func(): _answer(false))
 	GameTheme.set_min(panel, Vector2(260, 0))
-	GameTheme.apply(panel)                     # theme + rescale on window resize
+	GameTheme.apply(panel).rescaled.connect(_fit_buttons)   # theme + rescale on window resize
+	_fit_buttons(GameTheme.ui_scale)
+
+func _fit_buttons(scale: int) -> void:
+	for b: Button in [yes_btn, no_btn]:
+		b.custom_minimum_size.y = maxf(BTN_ART.y * scale, TOUCH_PX)
 
 func _btn(parent: Node, n: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.name = n
 	b.theme_type_variation = &"GameButton"
-	GameTheme.set_min(b, Vector2(110, 22))
+	GameTheme.set_min(b, BTN_ART)
 	GameTheme.set_font(b, 1)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(cb)

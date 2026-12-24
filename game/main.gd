@@ -3597,6 +3597,7 @@ func _army_ui_init() -> void:
 	var keys := map_view.find_child("MapKeys", true, false) as Control
 	if keys != null:
 		squad_chips.beside.append(keys)               # and left of the map's key card
+		squad_chips.beside.append(map_view._keys_btn)   # reach-3: or of the button it is folded to
 	hud.army_banner = preload("res://ui/army_banner.gd").new()   # "Kaekhe's army is here: 14 soldiers" [Show]
 	hud.army_banner.hud = hud
 	hud.army_banner.sim_fn = func(): return sim if playing else null

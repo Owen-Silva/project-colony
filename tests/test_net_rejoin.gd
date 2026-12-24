@@ -34,16 +34,19 @@ func test_net_rejoin_limit(t) -> void:
 	t.check(r.turns(30) and r.inside(bob), "and the world runs")
 	r.stop()
 
-## B4: a server's admin is never kept out of their own server.
-func test_net_rejoin_admin_is_free(t) -> void:
+## join-wait: the limit is for a server's admin too: everyone waits at his joins as at anybody's. (It used to let him by.)
+func test_net_rejoin_admin_has_the_limit_too(t) -> void:
 	var r = Rig.new(t, "nr_admin", true)
 	if r.h == null:
 		return
-	for i in Session.JOINS_MAX + 2:
+	for i in Session.JOINS_MAX:
 		var c = r.join(Rig.HOST_KEY, "Owen")
 		t.check(r.inside(c) and c.my_pid == 0, "the admin's join %d: '%s'" % [i + 1, r.ended(c)])
 		r.leave(c)
 		r.wait(100)
+	var c2 = r.join(Rig.HOST_KEY, "Owen")
+	t.check(not r.inside(c2) and r.ended(c2).contains("Try again in"), "one more has to wait: '%s'" % r.ended(c2))
+	r.leave(c2)
 	r.stop()
 
 const TestLockstep = preload("res://tests/test_lockstep.gd")

@@ -105,6 +105,26 @@ var _need_up2 := [{}, {}]
 var _need_up: Dictionary:
 	get: return _need_up2[Look.on]
 	set(v): _need_up2[Look.on] = v
+## derived with _need (lane store-fix): res -> what public sites and level ups nobody can walk to just now still need
+var _need_far2 := [{}, {}]
+var _need_far: Dictionary:
+	get: return _need_far2[Look.on]
+	set(v): _need_far2[Look.on] = v
+## derived (lane brick-first): the sim tick _mk_need was counted for; -1 whenever _need is counted anew (never saved)
+var _mk_tick2 := PackedInt64Array([-1, -1])
+var _mk_tick: int:
+	get: return _mk_tick2[Look.on]
+	set(v): Look.put(_mk_tick2, v)
+## derived: res -> what the town's own kiln, cement works and glassworks still take of it for the goods public sites lack
+var _mk_need2 := [{}, {}]
+var _mk_need: Dictionary:
+	get: return _mk_need2[Look.on]
+	set(v): _mk_need2[Look.on] = v
+## derived with _mk_need: res -> the kind it is left for (words only)
+var _mk_kind2 := [{}, {}]
+var _mk_kind: Dictionary:
+	get: return _mk_kind2[Look.on]
+	set(v): _mk_kind2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -155,7 +175,6 @@ var _ok_at: Array:
 var _fs_econ = null
 var _fs_snap: Array = []
 var _fs_bid := PackedInt64Array()
-var _fs_owner := PackedInt64Array()
 var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
@@ -286,6 +305,8 @@ var _eng: Dictionary:
 	get: return _eng2[Look.on]
 	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
+var _away_par = null               # derived (births-fix, cit_par): parents of the people away, read once in a walk
+var _apass := 0                    # derived (births-fix, cit_pass): 1 = inside a walk, 2 = and _aidx holds everybody
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
 ## save: adopted (below), unless it is a sandbox world (an old sandbox save keeps the old colony) or
@@ -550,14 +571,13 @@ func _firm_sync() -> void:
 		if have > want:
 			_firm_shed(int(b.id), have - want)
 		elif have < want:
-			_firm_take(int(b.id), _fs_owner[i], want - have)
+			_firm_take(int(b.id), int(b.get("own", 0)), want - have)   # the owner of today: an heir's family, not the one at the charter
 
 ## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
 func _firm_rows(e) -> void:
 	_fs_econ = e
 	_fs_snap = e.handover_snap()
 	_fs_bid.clear()
-	_fs_owner.clear()
 	_fs_need.clear()
 	_fs_want.clear()
 	_fs_kind.clear()
@@ -570,7 +590,6 @@ func _firm_rows(e) -> void:
 			w += int(e.labor.workers_at(DE.ACC_FIRM + int(row[1]), k))
 		_fs_bid.append(int(row[0]))
 		_fs_set[int(row[0])] = true
-		_fs_owner.append(int(row[2]))
 		_fs_need.append((w + scale - 1) / scale)
 		_fs_want.append(0)
 		_fs_kind.append("")
@@ -732,7 +751,7 @@ func staff(bid: int, n: int) -> String:
 	else:
 		held[bid] = want
 	_psj_tick = -1   # lane v021-crewwage: pub_staff_jobs() recounts (the crew places follow at the next sunrise)
-	if want < int(b.workers):
+	if want < int(b.workers) or (want == 0 and cit.chartered):   # lane crew-fix: his 0 ends the waiting vacancies too
 		posts.erase(bid)
 	col.set_workers(bid, want)
 	return ""
@@ -776,9 +795,25 @@ static func no_crew_reason(col) -> String:
 	return NO_CREW
 
 ## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter, with only families'
+## paid homes growing (births-fix: with every crew member at a job they stood half done for good), just the hands those
+## homes can use, never over that half: a grown town nearly always has one growing, and half the crew would never be at
+## its jobs. The crew goes to them after every public site and level up (Levels.think_upgrade).
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	var half: int = (cit.crew_ids().size() + 1) / 2
+	if _public_site_open():
+		return half
+	return mini(half, _home_hands()) if cit.chartered else 0
+
+## The builders that the families' paid homes under way can use together (Levels.max_builders of each one's step).
+func _home_hands() -> int:
+	var n := 0
+	for id in c._upg:
+		var u = c.building(int(id))
+		if u != null and int(u.get("own", 0)) != 0 and u.has("up") and int(u.get("fire", 0)) <= 0 \
+				and not c._skip_unreachable(u):
+			n += Levels.max_builders(int(u.up))
+	return n
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -935,6 +970,12 @@ func forget_tick() -> void:
 		if not _ok_at2[i].is_empty():
 			_ok_at2[i] = []
 
+## Lane crew-fix: after the charter the crew's places are counted anew right before a decision that hires or sends home
+## (citizens: cit_crew, _crew_refill, _charter_crew_day), so an earlier order's pay in the same tick never decides.
+func recount_places() -> void:
+	_bank_tick = -1
+	_psj_tick = -1
+
 ## Lane cit-idle4 (idle_mode bit 1024; round 3 player s1: the crew sat 32/32 full, ~14 adults rested with nothing to
 ## pay them, while the public food stood at 1212): the crew places the public food can carry. The public food (every
 ## edible good, in units as pay_crew pays them) over BANK_DAYS days of the pay, capped by the public jobs there are (the
@@ -1056,7 +1097,7 @@ func pub_staff_why(bid: int) -> String:
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
 	if free <= staff_keep():
-		return "Free crew build a public site first."
+		return "Free crew finish a building first."
 	return ""
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
@@ -1112,6 +1153,29 @@ func cit_idle_adults() -> PackedInt32Array:
 		if int(a.get("hh", 0)) > 0 and _firm_idle(a):
 			out.append(int(a.id))
 	out.sort()
+	return out
+
+## Lane crew-fix: the idle grown-ups (above) who do no work without a building either: whoever gathers by hand for the
+## family, builds its site, fills a bounty or studies is not idle. Free all the same: hungry_hands' gatherers (out of
+## work, "hg"), a gatherer who finds nothing (commons_dry) and a job whose site or bounty is gone. Ascending id.
+func cit_jobless_adults() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for aid in cit_idle_adults():
+		var a = _agent(int(aid))
+		var jt := int(a.get("jt", 0))
+		var busy := false
+		match int(a.get("job", 0)):
+			DC.Job.COMMONS:
+				busy = int(a.get("hg", 0)) != 1 and not cit.commons_dry(int(a.hh), jt)
+			DC.Job.SITE:
+				var b = c.building(jt)
+				busy = b != null and not b.done
+			DC.Job.BOUNTY:
+				busy = cit.gov.bounty_res(jt) >= 0
+			DC.Job.STUDY:
+				busy = true
+		if not busy:
+			out.append(int(aid))
 	return out
 
 ## Lane v021-crewwage: after the charter the works crew is paid in money by the economy (WAGE_PUBLIC on the state's
@@ -1474,6 +1538,12 @@ func removed(a: Dictionary) -> void:
 	pins.erase(int(a.id))
 	cit.on_agent_removed(int(a.id))
 
+## A soldier or letter carrier is a colonist again (ColonyArmy._insert_agent): his family may have joined another
+## while he was away, and cit_set_hh reaches only people in colony.agents.
+func back(a: Dictionary) -> void:
+	_fields(a)
+	a["hh"] = cit.household_of(int(a.id))
+
 static func _fields(a: Dictionary) -> void:
 	if not a.has("hh"):
 		a.merge(AGENT_FIELDS, false)
@@ -1486,6 +1556,11 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 	if own == 0:
 		return int(a.get("gov", 0)) == 1
 	return own == int(a.get("hh", 0))
+
+## Lane births: after the charter a family pays the town for its bigger home, so the town's crew works on it too (most
+## families have everybody in a job by then, and their homes would stand half done).
+func crew_helps(a: Dictionary) -> bool:
+	return cit.chartered and int(a.get("gov", 0)) == 1
 
 ## Who may take a job at a building through set_workers (the +/- and auto-assign): crew at public buildings only;
 ## families staff their own buildings through their reviews. v0.2.1 jobs (lane v021-J2): with jobs on, only a crew
@@ -1550,15 +1625,15 @@ func avail_for(b: Dictionary, r: int) -> int:
 		if own != 0:
 			keep += _site_need(0, r)
 		if not good_waited_for(b):          # v0.3.1: its stone may be drawn, so it must be carried too
-			keep += _state_keep(r)
+			keep += maxi(_state_keep(r), _makers_keep(b, r))
 	return have - keep
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
 ## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
 ## new site draws it too (panel-1222: a level 4 storage waited on its last steel and concrete for good).
 func avail_up(b: Dictionary, r: int) -> int:
-	if int(b.get("own", 0)) != 0:
-		return avail_for(b, r)
+	if int(b.get("own", 0)) != 0 and not cit.chartered:
+		return avail_for(b, r)              # (after the charter a family has paid for its goods: they lie in the public store)
 	var have: int = cit.held(0, r)
 	return have if have <= 0 else have - (_site_need(0, r) - int(_need_up.get(r, 0)))
 
@@ -1613,28 +1688,38 @@ func _site_need(own: int, r: int) -> int:
 	var t := int(sim.tick)
 	if _need_tick != t:
 		_need_tick = t
+		_mk_tick = -1
 		_need.clear()
 		_need_up.clear()
+		_need_far.clear()
 		var col = c
 		for s in col.buildings:
-			if s.done or col._skip_unreachable(s):
+			if s.done:
+				continue
+			var far: bool = col._skip_unreachable(s)
+			var so := int(s.get("own", 0)) * Defs.RES_COUNT
+			if far and so != 0:
 				continue
 			var cost: Array = Defs.cost_of(s)
-			var so := int(s.get("own", 0)) * Defs.RES_COUNT
 			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
 				var rem: int = int(cost[q]) - int(s.delivered[q])
-				if rem > 0:
+				if rem > 0 and far:
+					_need_far[q] = int(_need_far.get(q, 0)) + rem
+				elif rem > 0:
 					_need[so + q] = int(_need.get(so + q, 0)) + rem
 		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
 		# steel put in for a level 4 storage went on the market) and the workshops use them up.
 		for id in col._upg:
 			var u = col.building(int(id))
-			if u == null or not u.has("up") or int(u.get("own", 0)) != 0 or col._skip_unreachable(u):
+			if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered):
 				continue
+			var away: bool = col._skip_unreachable(u)
 			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
 			for q in mini(step.size(), Defs.RES_COUNT):
 				var left: int = int(step[q]) - int(u.up_dl[q])
-				if left > 0:
+				if left > 0 and away:
+					_need_far[q] = int(_need_far.get(q, 0)) + left
+				elif left > 0:
 					_need[q] = int(_need.get(q, 0)) + left
 					_need_up[q] = int(_need_up.get(q, 0)) + left
 	if _need.is_empty():
@@ -1726,8 +1811,71 @@ func _input_reserved(b: Dictionary, part: int) -> bool:
 func good_waited_for(b: Dictionary) -> bool:
 	if not Defs.TOWN_MAKERS.has(String(b.kind)) or int(b.get("own", 0)) != 0 or b.has("eo"):
 		return false
+	return _good_short(b)
+
+func _good_short(b: Dictionary) -> bool:
 	var good: int = Automation.output_res(c, b)
-	return cit.held(0, good) < _site_need(0, good)
+	return good >= 0 and cit.held(0, good) < _site_need(0, good)
+
+## Lane brick-first (v0.3.2 built 40 level 3 buildings where v0.3.1 built 82: the public mason cut the stone the public
+## kiln needed, and every level 3 waits for bricks): what workshop b must leave of input r for the town's own kiln,
+## cement works and glassworks while public sites wait for their goods. 0 for a workshop whose own good public sites
+## lack too (cut stone for a level 3): it works on for that shortage.
+func _makers_keep(b: Dictionary, r: int) -> int:
+	var n := makers_need(r)
+	return 0 if n <= 0 or _good_short(b) else n
+
+## Input r for exactly the units public sites still lack, whole batches, less what already lies in those workshops. Only
+## one that stands, may make its good and can have workers counts. Counted once a tick, in a fixed order.
+func makers_need(r: int) -> int:
+	_site_need(0, r)                       # a new count of the sites makes this one stale
+	var t := int(sim.tick)
+	if _mk_tick != t:
+		_mk_tick = t
+		_mk_need.clear()
+		_mk_kind.clear()
+		for kind: String in Defs.TOWN_MAKERS:          # the last one found names it: bricks before concrete before glass
+			var craft: Dictionary = Defs.bdef(kind).craft
+			var good := int(craft.out)
+			var miss: int = _site_need(0, good) - cit.held(0, good)
+			if miss <= 0:
+				continue
+			var stands := false
+			var has := {}
+			for b in c.buildings:
+				if b.kind != kind or not _may_make(b):
+					continue
+				stands = true
+				miss -= int(b.out[good])
+				for row in craft.ins:
+					has[int(row[0])] = int(has.get(int(row[0]), 0)) + int(b.inp[int(row[0])])
+			if not stands or miss <= 0:
+				continue
+			var batches: int = (miss + int(craft.out_n) - 1) / int(craft.out_n)
+			for row in craft.ins:
+				var ri := int(row[0])
+				var n: int = batches * int(row[1]) - int(has[ri])
+				if n > 0:
+					_mk_need[ri] = int(_mk_need.get(ri, 0)) + n
+					_mk_kind[ri] = kind
+	return int(_mk_need.get(r, 0))
+
+## Can this kiln, cement works or glassworks of the town's own work at all: finished, no fire, a way to it, no player's
+## stop line reached, and people in it or allowed in.
+func _may_make(b: Dictionary) -> bool:
+	if not b.done or not _state_staffs(b) or int(b.get("fire", 0)) > 0 or c._skip_unreachable(b):
+		return false
+	var stop := int(b.get("target", 0))
+	if stop > 0 and int(c.stock[Automation.output_res(c, b)]) >= stop:
+		return false
+	return int(b.workers) > 0 or int(held.get(int(b.id), 1)) > 0
+
+## The workshop b leaves input r for, "" = the town keeps it for its building anyway (the words on b's card).
+func kept_for(b: Dictionary, r: int) -> String:
+	var kept: int = _state_keep(r) + _site_need(0, r)
+	if _makers_keep(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
+		return ""
+	return String(_mk_kind.get(r, ""))
 
 ## The input the town keeps from b's workers (a resource), -1 = none.
 func input_kept(b: Dictionary, part: int = 4) -> int:
@@ -1737,10 +1885,11 @@ func input_kept(b: Dictionary, part: int = 4) -> int:
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
 		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
-		var line: int = k + _site_need(0, ri) if k > 0 else 0
 		if wanted:
 			k = 0
-			line = _site_need(0, ri)
+		else:
+			k = maxi(k, _makers_keep(b, ri))
+		var line: int = k + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1
@@ -2061,11 +2210,13 @@ static func idle_capped(col) -> bool:
 	return false
 
 ## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
-## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse.
+## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse; after the
+## charter also at a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
 func _take_post(a: Dictionary) -> bool:
 	for bid in posts.keys():
 		var b = c.building(int(bid))
-		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b):
+		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b) \
+				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
 			continue
 		posts[bid] = int(posts[bid]) - 1
@@ -2223,11 +2374,131 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 	var i: int = int(_aidx.get(aid, -1))
 	if i >= 0 and i < ags.size() and ags[i].id == aid:
 		return ags[i]
+	if _apass == 1:                 # the walk's first miss: remember everybody once
+		_apass = 2
+		_aidx.clear()
+		for j in ags.size():
+			_aidx[int(ags[j].id)] = j
+		i = int(_aidx.get(aid, -1))
+		return ags[i] if i >= 0 else null
+	if _apass == 2:
+		return null                 # a soldier or a courier: away, not in c.agents
 	for j in ags.size():
 		if ags[j].id == aid:
 			_aidx[aid] = j
 			return ags[j]
 	return null
+
+## births-fix: around a walk over all households in which nobody is born, dies, leaves or comes back (weddings,
+## home growth). Soldiers and couriers stay members of their family, and each question about one searched the whole list.
+func cit_pass(on: bool) -> void:
+	_apass = 1 if on else 0
+	_away_par = null
+
+## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
+func cit_ls(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("ls", 0)) if a != null else -1
+
+## Lane births: the first household from list[i] on whose first person is a grown-up under 84 (list.size() = none). One
+## call for the whole search: a big town has hundreds of old people who live alone.
+func cit_next_able(mem: Array, list: PackedInt32Array, i: int) -> int:
+	var ags: Array = c.agents
+	var n: int = ags.size()
+	while i < list.size():
+		var aid: int = mem[list[i]][0]
+		var j: int = _aidx.get(aid, -1)
+		var a = ags[j] if j >= 0 and j < n and ags[j].id == aid else _agent(aid)
+		if a != null and int(a.get("ls", 0)) == 0:
+			break
+		i += 1
+	return i
+
+## Lane births: the first household from list[i] on with three or more grown-ups (list.size() = none), in one call.
+## Children come last in a household, so most are answered after a few of them.
+func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
+	var ags: Array = c.agents
+	var n: int = ags.size()
+	while i < list.size():
+		var m: PackedInt32Array = mem[list[i]]
+		var left: int = m.size()             # people who may be grown-ups
+		var k: int = left - 1
+		while k >= 0 and left >= 3:
+			var j: int = _aidx.get(m[k], -1)
+			var a = ags[j] if j >= 0 and j < n and ags[j].id == m[k] else _agent(m[k])
+			if a != null and int(a.get("ls", 0)) == 1:
+				left -= 1
+			elif k < 3:
+				break                        # (a grown-up this far down: _grown_child has the last word)
+			k -= 1
+		if left >= 3:
+			break
+		i += 1
+	return i
+
+func cit_born(aid: int) -> int:
+	var a = _agent(aid)
+	return int(a.get("born", 0)) if a != null else 0
+
+## births-fix: a person's two parents in one number (citizens._set_parents), 0 = unknown: came from outside, or an old
+## save. It is in the colonist's own record, so it is saved and hashed with it, and goes along when he is away.
+func cit_par(aid: int) -> int:
+	var a = _agent(aid)
+	if a != null:
+		return int(a.get("par", 0))
+	if _apass == 0 or _away_par == null:
+		_away_par = _read_away()
+	return int(_away_par.get(aid, 0))
+
+func cit_set_par(aid: int, n: int) -> void:
+	var a = _agent(aid)
+	if a != null:
+		a["par"] = n
+
+## {id: parents} of the soldiers, gun crews and couriers who have some.
+func _read_away() -> Dictionary:
+	var out := {}
+	if c.mil != null:
+		for u in c.mil.sol:
+			var r: Array = c.mil.sol[u]
+			_note_par(out, r[c.mil.R_AGENT])
+			for a in c.mil._crew_of(r):
+				_note_par(out, a)
+	if sim != null and sim.letters != null:
+		for k in sim.letters.couriers:
+			_note_par(out, k.agent)
+	return out
+
+static func _note_par(out: Dictionary, a: Dictionary) -> void:
+	if int(a.get("par", 0)) != 0:
+		out[int(a.id)] = int(a.par)
+
+## Beds of a finished building at its level (0 = none, or still a site).
+func cit_home_beds(bid: int) -> int:
+	var b = c.building(bid) if bid > 0 else null
+	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
+
+## [beds in all finished public buildings, [[id, beds] ...] of the public homes among them, lowest id first].
+func cit_public_homes() -> Array:
+	var beds := 0
+	var out: Array = []
+	var up := true                           # ids ascending already (they nearly always are)
+	var last := 0
+	for b in c.buildings:
+		if b.get("own", 0) == 0 and b.done:
+			var n: int = int(Levels.row(b).get("beds", 0))
+			if n > 0:
+				beds += n
+				if DC.is_home(b.kind):
+					out.append([int(b.id), n])
+					up = up and int(b.id) > last
+					last = int(b.id)
+	if not up:
+		out.sort_custom(func(x, y): return x[0] < y[0])
+	return [beds, out]
+
+func cit_bed_balance() -> int:
+	return _bed_balance()
 
 func cit_agent_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
@@ -2271,10 +2542,42 @@ func cit_building(bid: int) -> Dictionary:
 		"need": need, "need_res": need_res, "left": left, "beds": int(d.get("beds", 0)), "workers": int(b.workers),
 		"cap": int(d.get("cap", 0)), "lv": Levels.lv(b), "up": int(b.get("up", 0))}
 
-## Lane first-hour: units of good r on the way to site bid (view only: citizens.site_lacks).
+## Lane store-sells: what the open public sites and level ups still need of good r (counted once a tick, _site_need).
+## Lane store-fix: those nobody can walk to just now count too (they are tried again after Defs.UNREACH_RETRY_TICKS).
+func cit_public_need(r: int) -> int:
+	return _site_need(0, r) + int(_need_far.get(r, 0))
+
+## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
+## Lane store-fix: a family's site: a load somebody is only walking to storage for still lies in the family's claim
+## (Colony._pickup takes it out), so it is not on the way yet: the caller counts it as held. The family's own people
+## fetch (may_site) and whoever the player ordered to build there (orders.gd _build).
 func cit_incoming(bid: int, r: int) -> int:
 	var b = c.building(bid)
-	return 0 if b == null else int(b.incoming[r])
+	if b == null:
+		return 0
+	var n: int = int(b.incoming[r])
+	var own: int = int(b.get("own", 0))
+	if n <= 0 or own <= 0 or c.cit == null or not c.cit.hh.is_alive(own):
+		return n
+	for aid in c.cit.hh.members[own]:
+		n -= _still_held(_agent(aid), bid, r)
+	if c.orders != null:
+		for aid in c.orders.by_agent:         # a sum: the order they come in does not matter
+			var o: Dictionary = c.orders.by_agent[aid]
+			if String(o.k) == "build" and int(o.b) == bid:
+				var w = _agent(int(aid))
+				if w != null and int(w.get("hh", 0)) != own:
+					n -= _still_held(w, bid, r)
+	return maxi(0, n)
+
+## Units of good r that colonist `a` is on the way to storage for, to bring them to site bid.
+static func _still_held(a, bid: int, r: int) -> int:
+	if a == null or a.task.is_empty():
+		return 0
+	var t: Dictionary = a.task
+	if String(t.k) != "haul" or String(t.s) != "src" or int(t.from) != 0 or int(t.to) != bid or int(t.r) != r or t.has("up"):
+		return 0
+	return int(t.n)
 
 ## v0.2.4 LV-CIT (building-levels 4.3, the upgrade trigger before the charter): LevelsGrowth.desirability of a building
 ## ({score, need, block, parts}; {} = no such building). Read at a household review only, never per tick.
@@ -2298,6 +2601,129 @@ func cit_upgrades_running() -> int:
 		if b != null and int(b.get("up_by", 0)) > 0:
 			n += 1
 	return n
+
+## The town has as many people as it can have (babies on the way count): the births' own rule (Families._town_stop).
+func cit_at_cap() -> bool:
+	return bool(c.families.at_cap(c.population()))
+
+## Lane births (home_growth.gd). The level of home `bid` when it is h's own, finished, not growing and full with n
+## people, else -1.
+func cit_full_home(bid: int, h: int, n: int) -> int:
+	var b = c.building(bid)
+	if b == null or not b.done or int(b.get("own", 0)) != h or b.has("up") or n < int(Levels.row(b).get("beds", 0)):
+		return -1
+	return Levels.lv(b)
+
+## [money the working classes hold above the days of needs they keep back, the colonists it belongs to].
+func cit_savings() -> Array:
+	var e = c.econ
+	if e == null or not e.chartered():
+		return [0, 0]
+	var sum := 0
+	var heads := 0
+	for v in _surplus(e):
+		sum += int(v)
+	for k in DE.WORK_CLS:
+		heads += int(e.households.pop(k))
+	return [sum, heads / DE.BED_SCALE]
+
+static func _surplus(e) -> Array:
+	var keep: int = DE.needs_cost(e.market.prices, 2) * DE.BUFFER_DAYS
+	var out: Array = []
+	for k in DE.WORK_CLS:
+		out.append(maxi(0, int(e.ledger.bal(DE.ACC_HH + k)) - keep * int(e.households.pop(k))))
+	return out
+
+## The steps up a family's home can take today, and what the store can spare for them:
+## [{level now: [price at the town's store, [[good, n] ...]]}, {good: n}]. Spare = the public store past what open public
+## sites and level ups still wait for, what company sites still wait for, the state's own reserve, and OWN_USE_DAYS of
+## what the town's own workshops use.
+const OWN_USE_DAYS := 2
+
+func cit_growth_offer() -> Array:
+	var e = c.econ
+	var steps := {}
+	var spare := {}
+	if e == null or not e.chartered():
+		return [steps, spare]
+	for at in Levels.max_level("shelter"):
+		var to: int = at + 1
+		var kind: String = Levels.place_as("shelter", at)[0]
+		var fk: String = Levels.place_as("shelter", to)[0]
+		if Levels.level_unlocked(c, kind, to) != "" or (fk != kind and not c.tech.kind_unlocked(fk)):
+			continue
+		var goods: Array = []
+		var price := 0
+		var step: Array = Levels.step_cost(kind, to)
+		for r in step.size():
+			var n: int = int(step[r])
+			if n <= 0:
+				continue
+			if not spare.has(r):
+				spare[r] = int(cit.held(0, r)) - _site_need(0, r) - _state_keep(r)
+			var g: int = DE.good_of_res(r)
+			if g < 0 or int(spare[r]) < n:
+				goods = []
+				break
+			goods.append([r, n])
+			price += n * int(e.market.price(g))
+		if not goods.is_empty():
+			steps[at] = [price, goods]
+	if steps.is_empty():
+		return [steps, spare]
+	_less_company_sites(e, spare)
+	_less_own_use(spare)
+	for at in steps.keys():
+		for g in steps[at][1]:
+			if int(spare[g[0]]) < int(g[1]):
+				steps.erase(at)
+				break
+	return [steps, spare]
+
+func _less_company_sites(e, spare: Dictionary) -> void:
+	for p in e.construction.projects:
+		if String(p.state) != "queued" and String(p.state) != "active":
+			continue
+		for m in p.mats:
+			var r: int = DE.res_of(int(m[0]))
+			if spare.has(r):
+				spare[r] = int(spare[r]) - maxi(0, int(m[1]) - int(m[2]))
+
+func _less_own_use(spare: Dictionary) -> void:
+	for b in c.buildings:
+		if int(b.workers) <= 0 or not b.done or int(b.get("own", 0)) != 0:
+			continue
+		var ins: Array = Automation.inputs(b)
+		if ins.is_empty() or firm_rests(b):
+			continue
+		var d: Dictionary = Levels.row(b)
+		var rc: Dictionary = d.get("recipe", d.get("craft", {}))
+		for row in ins + Array(rc.get("opt", [])):
+			var r: int = int(row[0])
+			if spare.has(r):
+				spare[r] = int(spare[r]) - OWN_USE_DAYS * int(b.workers) * int(row[1]) * Levels.batch_of(d) \
+					* DC.DAY_WORK_TICKS * Levels.speed_of(d) / (100 * maxi(1, int(rc.get("ticks", 1))))
+
+## Household hid starts home bid's step up and pays `price` into the treasury, each working class by what it has over.
+## "" = started and paid, else why not (nothing changed).
+func cit_grow_home(bid: int, hid: int, price: int, tick: int) -> String:
+	var e = c.econ
+	var over: Array = _surplus(e)
+	var sum := 0
+	for v in over:
+		sum += int(v)
+	if price <= 0 or sum < price:
+		return "they can't pay for it"
+	var why: String = cit_upgrade(bid, hid, tick)
+	if why != "":
+		return why
+	var left := price
+	for k in over.size():
+		left -= int(e.ledger.pay_upto(DE.ACC_HH + k, DE.ACC_GOV, price * int(over[k]) / sum, DE.Tag.STATE_SALE, DE.Cause.POP_GROWTH))
+	for k in over.size():       # the few mills the shares round off
+		var had: int = int(over[k]) - price * int(over[k]) / sum
+		left -= int(e.ledger.pay_upto(DE.ACC_HH + k, DE.ACC_GOV, mini(left, had), DE.Tag.STATE_SALE, DE.Cause.POP_GROWTH))
+	return ""
 
 ## cit_building's kind, x, y, done (and a grown one's "lv") only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.
@@ -2502,6 +2928,8 @@ func cit_set_home(aid: int, bid: int) -> void:
 	var a = _agent(aid)
 	if a != null:
 		c.move_bed(a, bid)          # lane kept-fix: the tick's bed count follows
+	if cit.chartered:               # births-fix: a baby on the way moves with its parent (weddings, a free or bought home)
+		c.families.moved(aid, bid)
 
 func cit_set_hh(aid: int, hid: int) -> void:
 	var a = _agent(aid)
@@ -2528,6 +2956,27 @@ func cit_set_owner(bid: int, owner: int) -> void:
 	var b = c.building(bid)
 	if b != null:
 		b["own"] = owner
+		if cit.chartered and int(b.get("up_by", 0)) > 0:
+			b["up_by"] = owner   # births-fix: the bigger home goes on for the heir, or as public work (the normal cancel)
+
+## Lane store-fix: household hid ended. What its people carry, and what they are still out to fetch for it, is its
+## heir's (0 = the town's); else the number of a family that is no more took the load, and nobody was credited.
+func cit_heir(hid: int, heir: int) -> void:
+	for a in c.agents:
+		var co: int = int(a.get("co", 0))
+		if co == hid:
+			a["co"] = heir
+		elif co < 0:
+			a["co"] = _bounty_heir(co, hid, heir)
+		if a.task.has("co") and int(a.task.co) == hid:
+			a.task["co"] = heir
+		elif int(a.task.get("co", 0)) < 0:
+			a.task["co"] = _bounty_heir(int(a.task.co), hid, heir)
+
+## Lane estate-fix: a bounty's load names the family it is paid to (gov.bounty_delivered). Family hid's become heir's; with
+## heir 0 the load still counts for the bounty and nobody is paid, so newcomers with the number are not either.
+static func _bounty_heir(co: int, hid: int, heir: int) -> int:
+	return co - heir + hid if (-co) % DC.BOUNTY_CO == hid else co
 
 func cit_news(text: String) -> void:
 	c._event(text)
