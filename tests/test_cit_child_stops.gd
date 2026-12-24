@@ -96,3 +96,28 @@ func test_card_and_beds_once_a_day(t) -> void:
 	var text: String = ov._beds_text(c, c.population())
 	t.check(text == "%d / %d,\n%d for newcomers" % [c.population(), c.housing_capacity(), c.cit_host.newcomer_beds()], "beds: %s" % text)
 	ov.free()
+
+## The overview's cards need no scroll at 720p with every good in stock, also with the longest sentence on the card.
+func scene_test_card_fits_with_the_longest_sentence(t) -> void:
+	var P = load("res://tests/test_polish_1210c.gd")
+	var keep: int = P.GameTheme.ui_scale
+	var s = P._s3_like_sim()
+	for vp: Vector2i in P.SIZES:
+		var sv: SubViewport = P._viewport(t, vp)
+		var ov = Overview.new()
+		sv.add_child(ov)
+		P._scale(ov)
+		ov.open(s)
+		var fam = ov.panel.find_child("FamiliesPanel", true, false)
+		fam.refresh(s)
+		for words: String in ["", fam._stop.text, "128 couples have no room for a child. Build houses.", "128 couples wait for more food to have a child. Make more food."]:
+			fam._stop.text = words
+			fam._stop.visible = words != ""
+			P._layout(ov.root)
+			ov._fit()
+			P._layout(ov.root)
+			var want: float = ov._cards.get_combined_minimum_size().y
+			print("CARDFIT %s '%s' %d lines, card %.0f wide, the cards need %.0f, the body shows %.0f" % [vp, words, fam._stop.get_line_count(), fam.size.x, want, ov.body.size.y])
+			t.check(want <= ov.body.size.y + 0.5, "%s '%s': the cards need %.0f px, the body shows %.0f" % [vp, words, want, ov.body.size.y])
+		ov.close()
+		P._done(sv, keep)
