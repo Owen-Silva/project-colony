@@ -458,6 +458,7 @@ func _head(px: float) -> void:
 	var k := 2 if rest + large <= px else 1
 	if int(title.get_meta(&"gt_fs")) != k:
 		GT.set_font(title, k)
+		title.update_minimum_size()          # or the head keeps the old width until the next drawing
 
 func _show_help(on: bool) -> void:
 	_help.visible = on
