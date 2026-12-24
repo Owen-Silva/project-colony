@@ -11,6 +11,8 @@ const Pad = preload("res://sim/space/pad.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
 const Rig = preload("res://tests/test_space_pad.gd")
 const HERO := {"hero": true}
 
@@ -43,6 +45,15 @@ static func _go(u, pad: int, to: int, body := 0) -> String:
 	if body != 0:
 		cmd["body"] = body
 	return Flights.up(u, 0, cmd)
+
+## The player's own order up, through the queue as it comes off the wire. While orbit.gd is only the frame it answers "later":
+## then what it will call is called here.
+static func _order_up(u, pad: int, to: int) -> void:
+	var cmd := Commands.orbit_up(0, pad, to)
+	F._do(u, cmd)
+	if u.fleet.rows.is_empty() or not u.fleet.rows.back().has("stay"):
+		if Orbit.why(u, 0, cmd) == Orbit.E_LATER:
+			Flights.up(u, 0, cmd)
 
 static func _over(u, kind: int, to: int, pid := 0) -> Dictionary:
 	var r: Dictionary = u.fleet.ship(u.fleet.add(pid, kind, u.HOME, u.tick))
@@ -229,6 +240,92 @@ func test_craft_who_else_is_under_fire(t) -> void:
 	t.check(int(r.ph) == Ships.Ph.WAY, "it is held up")
 	R._steps(u, 4)
 	t.check(int(r.ph) == Ships.Ph.ORBIT and not r.has("exit"), "then it is through: %s" % [r])
+
+# --- The whole way, tick by tick, from the order to the real arrival ---------------------------------------------------
+
+## Step u, save and load it half way, and step both on to `more` ticks after the ship's arrival. -> [error, the loaded one].
+static func _whole_way(u, id: int, more: int, orbit = null) -> Array:
+	var half: int = (int(u.fleet.ship(id).t1) - u.tick) / 2
+	var left: int = int(u.fleet.ship(id).t1) - u.tick - half + more
+	R._steps(u, half)
+	var back := R._reload(u)
+	if orbit != null:
+		back[1].orbit = orbit
+	R._steps(u, left)
+	R._steps(back[1], left)
+	return back
+
+func test_craft_the_whole_way_up_and_no_further(t) -> void:
+	for away in [false, true]:
+		var g := _game()
+		var u = g[0]
+		var to: int = g[2] if away else u.HOME
+		var n := "another planet" if away else "home"
+		F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+		_order_up(u, g[1], to)
+		var r: Dictionary = u.fleet.ship(1)
+		t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay"), "%s: on its way: %s" % [n, r])
+		var back := _whole_way(u, 1, 900)
+		for w in [u, back[1]]:
+			r = w.fleet.ship(1)
+			t.check(int(r.ph) == Ships.Ph.ORBIT and not r.has("stay") and int(r.to) == to and r.at == [], "%s: up there, 30 seconds later still: %s" % [n, r])
+			t.check(r.load.has("hero") and (r.load.people as Array).size() == 2 and w.where(0) == -1, "%s: nobody got out" % n)
+			t.check(not w.bodies.has(g[2]), "%s: no planet was opened" % n)
+		t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "%s: the same after a save and load half way '%s'" % [n, back[0]])
+		var at: Vector2i = u.good_spots(to, 0).back()
+		for w in [u, back[1]]:
+			F._do(w, Commands.space_land(0, 1, at.x, at.y))
+			t.check(int(w.fleet.ship(1).ph) == Ships.Ph.WAY and int(w.fleet.ship(1).t1) == w.tick, "%s: down at once, by the Universe's clock" % n)
+			R._steps(w, 3)
+			t.check(w.where(0) == to and F._here(w, 0) == [to], "%s: he stands there" % n)
+		t.check(F._hash(back[1]) == F._hash(u), "%s: both the same on the ground" % n)
+
+func test_craft_a_shut_way_the_whole_way(t) -> void:
+	for up in [false, true]:
+		var g := _game()
+		var u = g[0]
+		var at: Vector2i = u.good_spots(g[2], 0)[0]
+		F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+		if up:
+			_order_up(u, g[1], g[2])
+		else:
+			F._do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+		var n := "up" if up else "down"
+		u.orbit = Shut.new()
+		var back := _whole_way(u, 1, 300, Shut.new())
+		t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "%s: the same after a save and load half way '%s'" % [n, back[0]])
+		for w in [u, back[1]]:
+			var r: Dictionary = w.fleet.ship(1)
+			t.check(w.fleet.phase(r, w.tick) == Ships.Ph.WAITING and r.has("stay") == up, "%s: it waits outside: %s" % [n, r])
+			t.check(r.load.has("hero") and (r.load.people as Array).size() == 2 and not w.bodies.has(g[2]), "%s: all aboard, nothing unloaded" % n)
+			w.orbit = Orbit.new()
+			R._steps(w, 2)
+			t.check(int(r.ph) == (Ships.Ph.ORBIT if up else Ships.Ph.LOADING), "%s: in as soon as the way is free: %s" % [n, r])
+			t.check(w.where(0) == (-1 if up else g[2]) and w.population(0, g[2]) == (-1 if up else 2), "%s: and only then they get out" % n)
+		t.check(F._hash(back[1]) == F._hash(u), "%s: both the same at the end" % n)
+
+## His town over there sleeps on while a ship goes up over it, and wakes when the ship comes down.
+func test_craft_over_a_sleeping_town(t) -> void:
+	var g := R._away()
+	var u = g[0]
+	var to: int = g[1]
+	R._steps(u, Rest.LOOK)
+	t.check(u.asleep(to), "it sleeps")
+	_full(u, 0)
+	var pad := int(Rig._pad(u.home).id)
+	F._do(u, Commands.space_load(0, pad, HERO))
+	t.check(_go(u, pad, to) == "", "up")
+	var r: Dictionary = u.fleet.rows.back()
+	var awake := 0
+	for i in int(r.t1) - u.tick + 120:
+		u.step()
+		awake += 0 if u.asleep(to) else 1
+	t.check(int(r.ph) == Ships.Ph.ORBIT and awake == 0, "the town was never woken for it: %d ticks awake" % awake)
+	var at: Vector2i = u.good_spots(to, 0).back()
+	F._do(u, Commands.space_land(0, int(r.id), at.x, at.y))
+	t.check(int(r.t1) == u.tick, "down at once, by the Universe's clock")
+	R._steps(u, 5)
+	t.check(u.bodies.has(to) and u.where(0) == to and F._here(u, 0) == [to], "awake for the landing, and he stands there: %s" % [r])
 
 # --- Down ------------------------------------------------------------------------------------------------------------
 
