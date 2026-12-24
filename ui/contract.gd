@@ -425,6 +425,10 @@ static func is_defence(id: String) -> bool:
 ## True if workshop `id` (a Defs.BUILDINGS_MODERN kind) belongs in the picker now: its tech node is researched or
 ## researchable (every prerequisite done). A town plant shows once the town may build it. Other kinds: always true.
 static func modern_shown(sim, id: String) -> bool:
+	if Defs.TOWN_MAKERS.has(id):                 # a company's first: shown while the town may build its own
+		var mc = colony(sim) if sim != null else null
+		if mc == null or not ("works_ask" in mc) or mc.works_refused(id) != "":
+			return false
 	if Defs.is_town_plant(id):
 		return is_unlocked(sim, id)
 	if not Defs.is_modern_kind(id):

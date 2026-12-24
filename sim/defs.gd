@@ -849,8 +849,8 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
 
 ## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
-## makes steel). Kiln, cement works and glassworks are only what companies run: kept out of bdef / has_kind / every
-## BUILD_ORDER and catalog, so nothing can place one. The two TOWN_PLANTS are live: the town builds them. Cost arrays are
+## makes steel). The kiln is only what companies run: kept out of bdef / has_kind / every BUILD_ORDER and catalog, so
+## nothing can place one. The TOWN_PLANTS are live: the town builds them. Cost arrays are
 ## RES_COUNT_LV long. sim/levels.gd reads the rows (Levels.def_at). Rows use the stage 3 `craft` format. "nuisance" =
 ## industry the land value marks down next door (citizens land.gd); "svc" (well 12, school and clinic 16, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
@@ -877,8 +877,11 @@ const BUILDINGS_LEVELS := {
 }
 
 ## space-plants: the kinds above the TOWN builds and runs itself, like the steel mill, once it has its charter and their
-## own research (Tech.kind_unlocked). Companies may not found one (Colony.econ_may_found) and computer towns never do.
-const TOWN_PLANTS := ["electronics_plant", "alloy_foundry"]
+## own research (Tech.kind_unlocked). Companies may not found the first two (Colony.TOWN_ONLY) and computer towns never do.
+const TOWN_PLANTS := ["electronics_plant", "alloy_foundry", "glassworks", "cement_works"]
+## Of those, the works that are a company's business first: the town may build ONE of its own only after it asked the
+## market for their good for a day and none came (Colony.works_refused).
+const TOWN_MAKERS := ["glassworks", "cement_works"]
 
 static func is_town_plant(kind: String) -> bool:
 	return TOWN_PLANTS.has(kind)

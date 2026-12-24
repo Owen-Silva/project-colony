@@ -556,10 +556,10 @@ class ChainPlayer extends S3.S3Player:
 		if int(s.tick) < int(wait_till.get("spot " + name, 0)):
 			return "no place"
 		var cost: Array = Defs.bdef(kind).cost
-		# Only companies make these two, and they start when the town asks: the site is what asks.
+		# Companies make these, and they start when the town asks: the site is what asks.
 		var asks: bool = Defs.is_town_plant(kind) or kind == Pad.KIND
 		for r in Defs.RES_COUNT:
-			if asks and r in [R.GLASS, R.CONCRETE]:
+			if asks and r in [R.GLASS, R.CONCRETE, R.BRICKS]:
 				continue
 			if int(cost[r]) > 0 and _have(r) - int(owed4[r]) < mini(int(cost[r]), 20):
 				return "short of %s" % Defs.RES_NAMES[r]

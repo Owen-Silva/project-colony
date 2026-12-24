@@ -1216,6 +1216,8 @@ func _deliver_hour(e, hst) -> void:
 			var gw: int = e.market.take_filled(DE.ACC_GOV, wg) if wg >= 0 else 0
 			if gw > 0:
 				_store(e.market, hst, r, wg, gw)
+		if hst.has_method("econ_works_asked"):
+			hst.econ_works_asked(wants)
 	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
 		return
 	if _bres.is_empty():

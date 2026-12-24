@@ -96,6 +96,15 @@ OLD = [
     ("p2 keep", "the town sells the electronics its rocket needs", "sim/colony.gd", "out[r] = maxi(out[r], int(made[r]))", "pass", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 home", "a plant sent home goes on asking", "sim/colony.gd", " or _sent_home(b):", ":", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 pad", "a rocket on order asks for nothing", "sim/colony.gd", "elif b.kind == Pad.KIND and Pad.busy(b):", "elif false:", "test_space_plants", "test_space_plants_pad_asks"),
+    # a works of the town's own when the market brings no glass or concrete for a day (lane space-open)
+    ("r1 early", "the town builds one before the day is over", "sim/colony.gd", " or tick - int(works_ask[kind][0]) < Defs.DAY_TICKS:", ":", "test_space_works", "test_space_works_after_a_day"),
+    ("r1 hour", "the rule is cut out: nobody keeps the time", "sim/econ/government.gd", "\t\t\thst.econ_works_asked(wants)", "\t\t\tpass", "test_space_works", "test_space_works_a_company_has_one"),
+    ("r1 came", "glass that came does not start the day again", "sim/colony.gd", " or have > int(works_ask[kind][1]):", ":", "test_space_works", "test_space_works_some_came"),
+    ("r1 twice", "the town builds a second one", "sim/colony.gd", "\t\t\treturn \"the town has one already\"", "\t\t\tpass", "test_space_works", "test_space_works_one_and_paid"),
+    ("r1 firm", "the town builds beside a company's works", "sim/colony.gd", "if econ != null and econ.chartered() and econ.firms.has_works(kind):", "if false:", "test_space_works", "test_space_works_a_company_has_one"),
+    ("r1 save", "a save forgets since when the town asks", "sim/colony.gd", "out[\"works_ask\"] = works_ask.duplicate(true)", "pass", "test_space_works", "test_space_works_saved"),
+    ("r1 menu", "the build menu shows them from the start", "ui/contract.gd", "if mc == null or not (\"works_ask\" in mc) or mc.works_refused(id) != \"\":", "if false:", "test_space_works", "scene_test_space_works_menu"),
+    ("r1 feed", "a works of the town gets no stone and coal", "sim/colony.gd", "\t\t\tmakers.append(b)", "\t\t\tpass", "test_space_works", "test_space_works_feeds_the_site"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
