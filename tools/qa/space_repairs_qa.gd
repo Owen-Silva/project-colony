@@ -16,6 +16,14 @@ func _hint(what: String, words: String) -> void:
 	await qa.wait(0.5)
 	await qa.shot("hint-" + what)
 
+## The sizes run one after another with the same user folder, and a hint is said once ever: each size starts as a new player.
+func _forget_hints() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(main.prefs.path) == OK and cf.has_section("hints"):
+		cf.erase_section("hints")
+		cf.save(main.prefs.path)
+	main.space_ui._hinted.clear()
+
 func _pad_shot(name: String) -> void:
 	var row = main.hud_colony.pad_row
 	print("FLYQA note %s: '%s' / '%s'" % [name, row.flight_info.text, row.flight_why.text])
@@ -161,6 +169,7 @@ func _run() -> void:
 		return
 	await qa.wait(2.0)
 	uni = main.uni
+	_forget_hints()
 	var s = main.sim
 	if s.colony != null:
 		s.colony.tech.done["rocketry"] = true
