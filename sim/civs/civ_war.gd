@@ -622,6 +622,18 @@ func _arrive(sim, r: Dictionary, t: int) -> void:
 		return
 	_tell(sim, r, "Soldiers of %s are at your colony (%d of them)." % [_name(sim, r), here])
 
+## The hosts at a player whose shield is up do him no harm (sim._calm_sync, before every army tick).
+func calm(sim) -> void:
+	for cid in rows:   # (marks in a table: the order does not matter)
+		var r: Dictionary = rows[cid]
+		if (int(r.state) != St.HERE and int(r.state) != St.LEAVE) or not sim.raids.colony_shielded(int(r.pid), sim.tick):
+			continue
+		var fac := AD.Faction.CIV_FIRST + int(cid)
+		var garr: Dictionary = sim.town_fight.squads_of(int(cid))
+		for sq in r.squads + (sea.rows[cid].craft if sea.rows.has(cid) else []):
+			if not garr.has(int(sq)) and sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == fac:
+				sim._calm_add(int(sq), fac, int(r.pid))
+
 ## (The number of a squad that died out can be a town's garrison by now: that one is not the host's.)
 func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
 	var garr: Dictionary = sim.town_fight.squads_of(int(r.cid))

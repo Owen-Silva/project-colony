@@ -1527,6 +1527,7 @@ func _step_multi() -> void:
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
 	if live != 0:
+		_calm_sync()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if _def_gate[0] != 0 and not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
@@ -1705,6 +1706,7 @@ func _step() -> void:
 		_rel_sync()   # war-l1: alone too, a civ at war is an enemy to soldiers and turrets
 	var live: int = army.live
 	if live != 0:
+		_calm_sync()
 		_flush_hero()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if _def_gate[0] != 0 and not defences.is_empty():
@@ -3608,6 +3610,25 @@ func _raid_spawn_tile(x: int, y: int) -> Vector2i:
 					return Vector2i(tx, ty)
 	return Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
 
+## away-fix 9: bandits and a civ's soldiers who came for a player whose shield is up by now do him no harm any more, from
+## this very tick until they are off the map. Only them and only him: the men of a camp or a town he attacks fight as ever.
+func _calm_sync() -> void:
+	if not army.calm.is_empty():
+		army.calm.clear()
+		army.calm_shell.clear()
+	if not raids.parties.is_empty():
+		for rid in raids.party_raids():
+			var pid: int = raids.raid_info(rid).get("pid", -1)
+			if pid >= 0 and raids.colony_shielded(pid, tick):
+				for sq in raids.party_squads(rid):
+					_calm_add(sq, AD.Faction.BANDIT, pid)
+	if not civ_war.rows.is_empty():
+		civ_war.calm(self)
+
+func _calm_add(sq: int, fac: int, pid: int) -> void:
+	army.calm[sq] = AD.player_faction(pid)
+	army.calm_shell[fac * AD.FACTION_MAX + AD.player_faction(pid)] = true
+
 ## raids.gd H6: raiders on the map (every PARTY_CHECK_TICKS, only while a party exists). At the target's home (or out
 ## of rations) the party robs and turns back; at its edge (or out of time) it leaves the map: survivors and loot go
 ## home to the camp (resolve_raid). A party wiped out is resolved by _on_army_dead.
@@ -3638,9 +3659,9 @@ func _raids_parties() -> void:
 			var pl = player(pid)
 			var home: Array = info.target
 			var near := maxi(absi(Defs.wrap_dx(lx, int(home[0]))), absi(ly - int(home[1]))) <= Raids.LOOT_REACH_TILES
-			if pl == null or pl.colony == null or near or tick >= arrive + Raids.STAY_TICKS:
-				# (away-fix 2: the shield went up, or the player landed again, after they came)
-				var safe: bool = near and raids.colony_shielded(pid, tick)
+			# (away-fix 2: the shield went up, or the player landed again, after they came: they turn round wherever they are)
+			var safe: bool = raids.colony_shielded(pid, tick)
+			if pl == null or pl.colony == null or near or safe or tick >= arrive + Raids.STAY_TICKS:
 				var got := 0
 				if near and not safe and pl != null and pl.colony != null:
 					got = _raid_rob(pl.colony, int(info.loot_cap_pct), alive * Raids.CARRY_PER_UNIT)

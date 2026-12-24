@@ -788,6 +788,8 @@ func _spring(i: int, v: int, now: int) -> bool:
 	var st: int = army.state[v]
 	if st == AD.St.FREE or st == AD.St.DOWNED:
 		return false
+	if not army.calm.is_empty() and army.squad[v] >= 0 and int(army.calm.get(army.squad[v], -1)) == AD.player_faction(r_pid[i]):
+		return false     # (away-fix 9: on his way home, the shield is up)
 	var blow := Combat.damage_q(army.dmg[v] * AD.MILLI * army.strc[v] / 1000, AD.HIT_MAX, 100, 0, 1000,
 			TRAP_HP * AD.MILLI) >> AD.FRAC_BITS
 	return _trap_hit(i, blow, vf, _buildings_left(r_pid[i]) if AD.is_player(vf) else 0, now)

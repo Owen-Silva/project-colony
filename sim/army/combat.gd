@@ -76,6 +76,11 @@ var HOSM: PackedInt32Array = HOSM0
 ## relations.gd H4 (wire-b): PVPF[a * FACTION_MAX + b] = 1 when a and b are two different players' factions (the
 ## blows that go through relations.pvp_hit at damage time). One byte read per blow; peace never calls relations.
 static var PVPF := _mk_pvpf()
+## away-fix 9: whom soldiers in the field must not hurt any more, the player's shield being up: squad -> that player's
+## faction, and for shells (the gun can be gone when they land) shooter's faction * FACTION_MAX + that faction. Made
+## anew by the Sim before every army tick from what is saved (sim._calm_sync); empty = nobody, one look a blow.
+var calm := {}
+var calm_shell := {}
 static var CTR1K := _mk_ctr1k()     # CTR x 1024 (the target score's numerator)
 static var POP8 := _mk_pop8()        # POP8[m] = set bits in m (0..255): melee slot masks
 ## AD.FORMS as ints: FORM_T[form * FT_N + FT_*] == int(AD.FORMS[form][field]).
@@ -428,6 +433,8 @@ func _impact(i: int) -> void:
 			continue     # navy-n4 air rule: a ground burst never reaches a plane
 		if PVPF[fa * AD.FACTION_MAX + faction[w]] != 0 and not _pvp_lands(fa, AD.faction_pid(faction[w]), kf):
 			continue
+		if not calm_shell.is_empty() and calm_shell.has(fa * AD.FACTION_MAX + faction[w]):
+			continue
 		var dx := Defs.wrap_delta_sub(x[w], px)
 		var dy := y[w] - py
 		var q := damage_q(dm if dx * dx + dy * dy <= h2 else dm / 2, hit, CTR[kc + cls[w]], arm[w] - kp, mult, hpmax[w])
@@ -461,6 +468,9 @@ func _impact_wall(fa: int, k: int, tx: int, ty: int, dm: int) -> void:
 		var ow := int(w.owner_at(tx, ty))
 		if ow == fa or (ow >= 0 and HOS[fa * AD.FACTION_MAX + ow] == 0):
 			return     # never friendly
+	if walls_by and not calm_shell.is_empty() and int(w.pid_at(tx, ty)) >= 0 \
+			and calm_shell.has(fa * AD.FACTION_MAX + AD.player_faction(int(w.pid_at(tx, ty)))):
+		return
 	var q := damage_q(dm * K_STRC[k] / 1000, AD.HIT_MAX, 100, int(w.armour_at(tx, ty)) - K_PEN[k], 1000, hm)
 	var milli := q >> AD.FRAC_BITS
 	var op := int(w.pid_at(tx, ty)) if walls_by and AD.is_player(fa) else -1
@@ -822,7 +832,17 @@ func strike_terms(u: int, v: int, d2: int, fallback: bool) -> PackedInt32Array:
 ## u hits v (both live, in reach). Applies damage, cooldown, ammo, suppression, awareness, shocks, downs.
 ## navy-af: a shell gun (SHELL_FLAGS) never fires its shell at a plane: an F_AA one's blow at a plane is its AA, a
 ## direct blow (the row's own numbers, cooldown and rounds). Picked by _pick under an order, or by air.gd _aa.
+## u is on its way home from a player whose shield is up and f is that player's faction: the blow lands nothing.
+func _calm_blow(u: int, f: int) -> bool:
+	if int(calm.get(squad[u], -1)) != f:
+		return false
+	ready[u] = maxi(ready[u], now) + cdmax[u]
+	fired[u] = now
+	return true
+
 func strike(u: int, v: int, d2: int, fallback: bool) -> void:
+	if not calm.is_empty() and squad[u] >= 0 and _calm_blow(u, faction[v]):
+		return
 	if ((flags[u] | flags[v]) & NAVY_FLAGS) != 0 and not engage_ok(u, v, d2):
 		ready[u] = maxi(ready[u], now) + (AD.MELEE_FALLBACK_CD if fallback else cdmax[u])   # navy-n4: air / shore
 		fired[u] = now                                                                      # rule, the blow lands nothing
@@ -954,6 +974,9 @@ func strike_wall(u: int, tx: int, ty: int) -> void:
 			ready[u] = maxi(ready[u], now) + cdmax[u]
 			fired[u] = now
 			return
+	if walls_by and not calm.is_empty() and squad[u] >= 0 and int(w.pid_at(tx, ty)) >= 0 \
+			and _calm_blow(u, AD.player_faction(int(w.pid_at(tx, ty)))):
+		return
 	var a := int(w.armour_at(tx, ty))
 	var hm := int(w.hpmax_at(tx, ty))
 	var q := damage_q(dmg[u] * AD.MILLI * strc[u] / 1000, AD.HIT_MAX, 100, a - pen[u], 1000, hm)
@@ -982,6 +1005,8 @@ func strike_hero(u: int, pid: int = 0) -> void:
 	if PVPF[faction[u] * AD.FACTION_MAX + AD.player_faction(pid)] != 0 and not _pvp_lands(faction[u], pid, flags[u]):
 		ready[u] = maxi(ready[u], now) + cdmax[u]   # relations.gd H4: another player's hero, the blow lands nothing
 		fired[u] = now
+		return
+	if not calm.is_empty() and squad[u] >= 0 and _calm_blow(u, AD.player_faction(pid)):
 		return
 	var q := damage_q(dmg[u] * AD.MILLI, clampi(hitb[u] + rank[u] * AD.RANK_HIT, AD.HIT_MIN, AD.HIT_MAX),
 		AD.counter(cls[u], AD.Cls.BLADE), -pen[u], 1000, Defs.HERO_HP * AD.MILLI)
