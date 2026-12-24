@@ -1283,7 +1283,7 @@ func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 	if heir > 0:                   # lane estate-fix: and the site it was building
 		_plan_over(hid, heir)
 	if hh.housing != null and not quiet:    # before the number is free (weddings.gd: on_wedding does it)
-		hh.housing.on_family_end(hid)
+		hh.housing.on_family_end(self, hid, heir)
 	if hh.stores != null:
 		hh.stores.on_family_end(self, hid)
 	planner.cancel(hid)

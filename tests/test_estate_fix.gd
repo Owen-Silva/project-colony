@@ -79,6 +79,47 @@ func test_newcomers_do_not_get_a_dead_landlords_house(t) -> void:
 		t.check(int(host.cit_building(b).own) == 0, "let %s: the house is the town's, not the newcomers' (%d)" % [let_to, int(host.cit_building(b).own)])
 		t.check(not hs.has_house(b) and hs.spares_of(fresh) == 0, "let %s: and no spare house of theirs" % let_to)
 
+func test_an_heir_gets_the_rent_of_a_let_house(t) -> void:
+	for has in [0, Housing.MAX_SPARE]:           # what the heir lets already
+		var w: Array = ss._town(400)
+		var host = w[0]
+		var cit = w[1]
+		var ids: PackedInt32Array = cit.household_ids().duplicate()
+		var dead: int = ids[1]
+		var heir: int = ids[2]
+		var lodger: int = ids[0]
+		var home := _spot(host, "shelter", 0)     # the two families share a home: that makes the heir
+		cit._index(home)
+		cit.hh.home[dead] = home
+		cit.hh.home[heir] = home
+		for aid in cit.hh.members[heir]:
+			host.cit_set_home(aid, home)
+		var hs = cit.hh.hs()
+		var b := _spot(host, "shelter", 0)
+		cit._index(b)
+		cit._set_owner(b, dead)
+		hs._add(b, dead, 2, 300, 0, Housing.Mode.RENT, 1)
+		hs._set_home(cit, lodger, b)
+		hs.tenant[hs._find(b)] = lodger
+		for _k in has:
+			var x := _spot(host, "shelter", 0)
+			cit._index(x)
+			cit._set_owner(x, heir)
+			hs._add(x, heir, 2, 100, 0, Housing.Mode.RENT, 1)
+		ss._put(host, cit, lodger, STONE, 50)
+		cit._dissolve(dead, -1)
+		t.check(int(host.cit_building(b).own) == heir, "has %d: the heir owns the house (%d)" % [has, int(host.cit_building(b).own)])
+		if has > 0:
+			t.check(not hs.has_house(b) and hs.spares_of(heir) == has, "has %d: and lets no more than it may (%d)" % [has, hs.spares_of(heir)])
+			continue
+		t.check(hs.owner_of(b) == heir and hs.tenant_of(b) == lodger, "the heir lets it to the same family (%d, %d)" % [hs.owner_of(b), hs.tenant_of(b)])
+		t.check(hs.price_of(b) == 300 and hs.for_rent(b) == false and hs.mode[hs._find(b)] == Housing.Mode.RENT, "at the same price")
+		var was: int = hs._wealth(cit, null, heir)
+		hs._settle_rent(cit, null, lodger, 2)
+		var got: int = hs._wealth(cit, null, heir) - was
+		t.check(got >= hs.rent_of(b), "the next rent day pays the heir (%d of %d)" % [got, hs.rent_of(b)])
+		_ledger(t, cit, "after the rent")
+
 func test_newcomers_do_not_get_a_dead_tenants_house(t) -> void:
 	var w: Array = ss._town(400)
 	var host = w[0]

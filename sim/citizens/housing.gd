@@ -656,8 +656,10 @@ func on_wedding(c, keep: int, gone: int, stay: int, left: int) -> void:
 				_remove(i)
 
 ## Lane estate-fix: family hid is no more (no wedding: on_wedding does those), and its number may go to newcomers today.
-## What it let is no spare of theirs, a house it rented is empty, and its home plan is forgotten.
-func on_family_end(hid: int) -> void:
+## What it let is its heir's, tenant, price and
+## all (with no heir, or one that holds enough spares, it is off the list); a house it rented is empty, and its home plan
+## is forgotten.
+func on_family_end(c, hid: int, heir: int) -> void:
 	var j := _pfind(hid)
 	if j >= 0:
 		_premove(j)
@@ -667,7 +669,11 @@ func on_family_end(hid: int) -> void:
 			missed[i] = 0
 			notice[i] = 0
 		if owner[i] == hid:
-			_remove(i)
+			if heir > 0 and spares_of(heir) < MAX_SPARE and c.hh.home[heir] != bid[i] \
+					and int(c.host.cit_building(bid[i]).get("own", 0)) == heir:
+				owner[i] = heir
+			else:
+				_remove(i)
 
 # === Save / canonical ===============================================================================================
 

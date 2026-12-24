@@ -10,7 +10,7 @@ T = "test_estate_fix"
 U, S = "sim/citizens/housing.gd", "sim/citizens/storage.gd"
 OLD = [
     ("1", "goods in the market are out of a raid's reach", K, "\t\tgot = mini(got, int(stock[r]) - int(cit.in_market(r)))", "\t\tpass", T, "test_a_raid_leaves_what_lies_in_the_market"),
-    ("2a", "a dead landlord's spare house", U, "\t\tif owner[i] == hid:\n\t\t\t_remove(i)\n", "", T, "test_newcomers_do_not_get_a_dead_landlords_house"),
+    ("2a", "a dead landlord's spare house", U, "\t\t\telse:\n\t\t\t\t_remove(i)\n", "\t\t\telse:\n\t\t\t\tpass\n", T, "test_newcomers_do_not_get_a_dead_landlords_house"),
     ("2b", "a dead tenant's lease", U, "\t\tif tenant[i] == hid:\n\t\t\ttenant[i] = 0\n", "\t\tif tenant[i] == hid:\n", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
     ("2c", "a dead family's home plan", U, "\tvar j := _pfind(hid)\n\tif j >= 0:\n\t\t_premove(j)\n", "", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
     ("2d", "a dead family's storage", C, "\t\thh.stores.on_family_end(self, hid)\n", "\t\tpass\n", T, "test_newcomers_do_not_get_a_dead_familys_storage"),
@@ -25,6 +25,7 @@ OLD = [
     ("9b", "that debt is in the save", C, "\t\t_mk_debt.append(_ints(row, row.size()))\n", "\t\tpass\n", T, "test_a_dead_familys_market_goods_pay_its_debt_first"),
     ("9c", "that debt is let off by the charter", C, "\tfor row in _mk_debt:\n\t\tv += int(row[1])\n\t_mk_debt = []\n", "", T, "test_the_charter_lets_that_debt_off"),
     ("7", "half-made offers in the hash", C, "\tif _mk_state == 1:                         # lane estate-fix", "\tif false:                         # lane estate-fix", T, "test_the_hash_sees_half_made_offers"),
+    ("2e", "an heir lets the house on", U, "\t\t\t\towner[i] = heir\n", "\t\t\t\t_remove(i)\n", T, "test_an_heir_gets_the_rent_of_a_let_house"),
 ]
 
 
