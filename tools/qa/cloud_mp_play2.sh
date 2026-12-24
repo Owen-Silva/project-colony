@@ -14,7 +14,7 @@ bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 URL=ws://127.0.0.1:41730
 run() {   # run <role> <profile>
 	xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 \
-		-s tools/qa/mp_play2.gd -- --role="$1" --mode=story --out="$OUT" --profile="$2" --mp-url="$URL" --late="$LATE" \
+		-s "${SCRIPT:-tools/qa/mp_play2.gd}" -- --role="$1" --mode=story --out="$OUT" --profile="$2" --mp-url="$URL" --late="$LATE" \
 		--cap="${CAP:-2400}" >"$OUT/$1.log" 2>&1 &
 	PIDS+=("$!")
 	echo "started $1 profile $2 pid $!"
