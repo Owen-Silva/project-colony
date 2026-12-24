@@ -217,7 +217,7 @@ func test_away_warning_keeps_its_time(t) -> void:
 	var d := TCD._signed(s, cid, [{"k": "tribute", "s": 0, "n": 20, "res": "food"}, {"k": "peace"}], 20, 0, 1)
 	TCD._run(s, s.tick + 3 * DAY)
 	t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "nothing to pay with: " + String(d.state))
-	TCD._run(s, int(s.tick / DAY + 1) * DAY)              # a civ day is on a full day
+	TCD._run(s, int(s.tick / DAY + 1) * DAY + Diplo.phase(cid))   # on a day of this civ (each has its own hour)
 	var from: int = s.tick
 	var w: Array = s.diplo.rows[cid * 8 + 1]
 	w[Diplo.WAR] = 0
