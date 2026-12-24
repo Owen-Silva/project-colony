@@ -371,6 +371,10 @@ func tick(delta: float) -> void:
 	if ls.sim != null and ls.stopped == "" and not idle():
 		var was: bool = ls.loading()
 		alpha = ls.advance(delta)
+		if role == "host" and ls.loading() and not was:   # the turn that goes out now makes every machine load its world again
+			for id in _peers:
+				if _peers[id].state == "active":
+					_load_told(_peers[id], ls.turn)
 		if was and not ls.loading() and ls.hold_ms >= 200:
 			_log("loaded the world again for a join in %d ms (turn %d)" % [ls.hold_ms, ls.turn])
 	if _arrive and ls.sim != null and ls.sim.player(my_pid) != null:   # JOINSPREAD: my colony landed: show the world
@@ -572,9 +576,7 @@ func _poll_host() -> void:
 				break
 			if typeof(m) != TYPE_DICTIONARY:
 				continue
-			if _str(m.get("t")) == "loaded":   # (kept: a fast player can be done before this host is, _loading)
-				p["loaded_u"] = maxi(int(p.get("loaded_u", -1)), _num(m.get("u")))
-			if int(p.get("load_ms", 0)) > 0 and load_done(int(p.get("load_u", 0)), m):
+			if _load_answered(p, m, ls.turn):   # (a fast player can be done before this host is)
 				_load_ended(p, now)
 				if ls.last_stall_ms > 0:
 					p["loaded_during"] = ls.turn   # this wait includes loading
@@ -1046,15 +1048,30 @@ static func _limit_words(p: Dictionary) -> String:
 static func load_done(load_u: int, m: Dictionary) -> bool:
 	return _str(m.get("t")) in ["loaded", "hash"] and (m.get("u") is float or m.get("u") is int) and _num(m.u) >= load_u
 
-## Host: this player loads a world now (a joiner's from its welcome, everyone's at a round trip): peer_late gives it
-## LOAD_MS until load_done. `u` = the load's turn (a joiner: its join turn comes with the world, _send_snapshot).
+## Host: this player is told to load the world of turn `u`. `loads` holds the loads it has not answered yet: each takes
+## one answer (_load_answered), and one that comes before this host is done itself counts from when it came.
+func _load_told(p: Dictionary, u: int) -> void:
+	if u > int(p.get("load_u", 0)):
+		p["load_u"] = u
+		p["loads"] = p.get("loads", []) + [u]
+
+## Host: does `m` answer a load this player was told of? It is used up then (and any before it). Nothing answers a load
+## nobody told it of, nor speaks for a turn this host has not reached. (A joiner whose colony was still on its way names
+## a later turn than the load's: so not only the very same turn counts.)
+static func _load_answered(p: Dictionary, m: Dictionary, turn: int) -> bool:
+	var loads: Array = p.get("loads", [])
+	if loads.is_empty() or not load_done(int(loads[0]), m) or _num(m.u) > turn:
+		return false
+	p["loads"] = loads.filter(func(u): return not load_done(u, m))
+	return true
+
+## Host: this player loads a world now (a joiner's from its welcome, u = 0; everyone's at a round trip): peer_late gives
+## it LOAD_MS until its answer.
 func _loading(p: Dictionary, u: int) -> void:
-	var now := Time.get_ticks_msec()
-	if int(p.get("loaded_u", -1)) >= u:   # it was faster than this host: its load is over already
-		_load_ended(p, now)
+	_load_told(p, u)
+	if u > 0 and not p.loads.has(u):   # it was faster than this host: its load is over already
 		return
-	p["load_ms"] = now
-	p["load_u"] = u
+	p["load_ms"] = Time.get_ticks_msec()
 	p["settle_ms"] = 0
 
 ## Host: this player's load is over: the settling time starts (v031-settle). The turn it kept waiting while it loaded is
