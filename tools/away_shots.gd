@@ -97,15 +97,21 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 5 and _t > 1.5:
 		var pp = PlayersPanel.shared(main.hud)
-		var b: Button = pp.buttons["pact_offer_%d_1" % Rel.PACT_PEACE]
-		_page("4_players", pp.panel, b, b.tooltip_text)
+		# (a colony that is protected while away is at peace already: only the alliance is on offer)
+		var b: Button = pp.buttons.get("pact_offer_%d_1" % Rel.PACT_PEACE, pp.buttons.get("pact_offer_%d_1" % Rel.PACT_ALLY))
+		if b == null:
+			print("AWAY SHOTS no offer button among %s" % [pp.buttons.keys()])
+		_page("4_players", pp.panel, b, b.tooltip_text if b != null else "")
 		pp.close()
 		main.letters_ui.open_deals(1)
 		_step = 6
 		_t = 0.0
 	elif _step == 6 and _t > 1.5:
 		var desk = main.letters_ui.desk
-		_page("5_desk", desk.panel, desk.panel.find_child("Pact_offer_%d" % Rel.PACT_PEACE, true, false), desk.pact_why.text)
+		var offer = desk.panel.find_child("Pact_offer_%d" % Rel.PACT_PEACE, true, false)
+		if offer == null:
+			offer = desk.panel.find_child("Pact_offer_%d" % Rel.PACT_ALLY, true, false)
+		_page("5_desk", desk.panel, offer, desk.pact_why.text)
 		print("AWAY SHOTS errors: %d" % _errs.count)
 		return true
 	return false
