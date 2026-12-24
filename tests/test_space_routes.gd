@@ -541,6 +541,29 @@ func test_routes_two_ships_for_one_pad(t) -> void:
 	t.check(landed[one] >= 3 and landed[two] >= 3, "both keep flying: %s" % [landed])
 	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 
+## Two routes can wait for each other for good, so the one above says which ship stands on its pad.
+func test_routes_the_ship_on_the_pad_has_a_name(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	var b: Dictionary = u.home.player(0).colony.building(g[1])
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 400, 0]])))
+	var two: int = u.fleet.rows[1].id
+	_stock(u, 0)[R.IRON] = 0
+	_land(u, one)
+	_look(u, one)
+	_land(u, one)
+	t.check(int(u.fleet.ship(one).ph) == Ships.Ph.WAY and _line(u, one) == "Waiting: Ship %d stands on the pad" % two, _line(u, one))
+	u.fleet.ship(two)["pid"] = 1
+	t.check(_line(u, one) == "Waiting: pad is taken", "somebody else's ship is not on his pad: %s" % _line(u, one))
+	u.fleet.ship(two)["pid"] = 0
+	F._do(u, Commands.space_route(0, two, 0, {}))
+	t.check(u.fleet.ship(two).is_empty() and _line(u, one) == "Waiting: pad is taken", "a rocket without a ship's name: %s" % _line(u, one))
+
 func test_routes_changed_in_flight(t) -> void:
 	var g := _two()
 	var u = g[0]

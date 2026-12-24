@@ -224,10 +224,17 @@ static func _up(u, r: Dictionary) -> Array:
 		if b == null:
 			return _stuck("the pad is gone")
 		if b.has("rk"):
-			return _stuck("pad is taken")
+			return _stuck(_who_stands(u, pid, to, pad))
 	elif u.bodies.has(to) and u.tick - int(r.t1) > 2 * STEP:
 		return _stuck("no free place to land")
 	return ["Landing", CALM, []]
+
+## Two ships can wait for each other: the one above names the one on its pad.
+static func _who_stands(u, pid: int, body: int, pad: int) -> String:
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and int(r.get("pad", 0)) == pad:
+			return "%s stands on the pad" % ship_name(r)
+	return "pad is taken"
 
 static func _down(u, r: Dictionary) -> Array:
 	var pid := int(r.pid)
