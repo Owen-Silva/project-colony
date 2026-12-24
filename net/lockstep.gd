@@ -118,6 +118,11 @@ var _resync_at := {}              # host: slot -> turn of its last "rs" bundle (
 var _resync_log := {}             # host: pid -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
 var _await_snap := false          # client: I ran my "rs" bundle; the turns wait for the host's world
 var _snap_ready = null            # client: [sim, turn, roster] from the host, kept until I reach my "rs" bundle
+var spread := false               # a round trip takes several frames, not one (a real session; only with pace)
+var step_ms := 12                 # ... and one frame loads parts of the world for about this long
+var hold_ms := 0                  # how long the last spread round trip held the turns
+var packed: Array = []            # host, while snapshot_out fires: [bytes of the text, the text packed] if already made
+var _rj = null                    # the round trip that is running: {slots, rs, b, u, box, th, sim, ds, i}
 var _acc := 0.0
 var turns_run := 0
 var turns_per_advance := MAX_TURNS_PER_FRAME   # tools that act between turns set 1
@@ -197,6 +202,7 @@ func local_command(cmd: Dictionary) -> void:
 	_outbox.append(cmd)
 
 func stop() -> void:
+	_rj_drop()
 	if sim != null:
 		sim.net_out = null
 	if _active != null and _active.get_ref() == self:
@@ -822,6 +828,12 @@ func advance(delta: float) -> float:
 		if _adv_ms > 0 and now - _adv_ms > 100:
 			_rt_quiet_until = maxi(_rt_quiet_until, next_in + 15)   # my frame hitched: inputs waited on me, not the link
 		_adv_ms = now
+	if _rj != null:                              # the world is being loaded again: the turns hold, the screen goes on
+		_acc = minf(_acc + delta, TURN_DT)
+		last_stall_ms = 0
+		_rt_quiet_until = maxi(_rt_quiet_until, next_in + 15)
+		_rj_run()
+		return clampf(_acc / TURN_DT, 0.0, 1.0)
 	_acc = minf(_acc + delta, TURN_DT * 4)       # never bank more than a few turns: a stall must not end in a burst
 	var ran := 0
 	while ran < turns_per_advance and stopped == "":
@@ -839,7 +851,7 @@ func advance(delta: float) -> float:
 
 ## The next turn can run now (host: every needed input is in; client: its bundle arrived).
 func ready() -> bool:
-	return stopped == "" and not _await_snap and sim != null and (_host_ready() if is_host else _bundles.has(turn))
+	return stopped == "" and not _await_snap and _rj == null and sim != null and (_host_ready() if is_host else _bundles.has(turn))
 
 ## Milliseconds the next turn has been waiting (0 = not waiting).
 func stall_ms() -> int:
@@ -882,10 +894,20 @@ func run_next() -> void:
 	if reload_mine:
 		_await_snap = true
 	elif not rt.is_empty():
+		if spread and pace:
+			_rj_start(rt, rs, b, u)
+			return                               # (advance ends this turn once the world is loaded: _rj_run)
 		_round_trip(rt)
-		if is_host and not rs.is_empty() and stopped == "":
-			resyncs += rs.size()
-			resynced.emit({"turn": turn, "slots": rs})
+		_round_trip_said(rs)
+	_end_turn(b, u, reload_mine)
+
+func _round_trip_said(rs: Array) -> void:
+	if is_host and not rs.is_empty() and stopped == "":
+		resyncs += rs.size()
+		resynced.emit({"turn": turn, "slots": rs})
+
+## The rest of turn u after any reload: my next inputs leave, the turn's hashes are taken.
+func _end_turn(b: Dictionary, u: int, reload_mine: bool) -> void:
 	# My inputs through u + delay (the host keeps its own; a client with pace sent them when bundle u arrived).
 	_mine.erase(u)
 	if is_host:
@@ -1027,6 +1049,81 @@ func _round_trip(slots: Array) -> void:
 	reloaded.emit(s2)
 	if is_host:
 		snapshot_out.emit(slots, turn, text)
+
+# --- The same round trip over several frames (lane join-hitch) -------------------------------------------------------
+## With `spread` the game does not stand still for it: this frame copies the world (nothing changes it while the turns
+## hold), a thread writes the copy as text and reads that text back, and the next frames load it part by part
+## (Sim.load_step, on the main thread, the order from_dict has). Same data, same way, same turn as _round_trip.
+
+## Everything a frame does before the thread starts. The save's text is SaveSystem.to_json's: same dictionary.
+func _rj_start(slots: Array, rs: Array, b: Dictionary, u: int) -> void:
+	var box := {"save": SaveSystem.to_save_copy(sim, settings_version), "pack": is_host}
+	_rj = {"slots": slots, "rs": rs, "b": b, "u": u, "box": box, "t0": Time.get_ticks_msec(), "sim": null, "ds": {}, "i": 0}
+	var th := Thread.new()
+	if th.start(_rj_text.bind(box)) == OK:
+		_rj["th"] = th
+	else:
+		_rj_text(box)                            # no thread to be had: here, now
+
+## On the thread: only `box` is touched. The host's packed text for the joiners is made here too.
+static func _rj_text(box: Dictionary) -> void:
+	var text := SaveSystem.to_text(box.save)
+	box.erase("save")
+	box["text"] = text
+	if box.pack:
+		var raw := text.to_utf8_buffer()
+		box["raw"] = raw.size()
+		box["z"] = raw.compress(FileAccess.COMPRESSION_ZSTD)
+	box["parsed"] = JSON.parse_string(text)
+
+## One frame of it: at least one part, more while they fit in step_ms.
+func _rj_run() -> void:
+	var t0 := Time.get_ticks_msec()
+	if _rj.has("th"):
+		if _rj.th.is_alive():
+			return
+		_rj.th.wait_to_finish()
+		_rj.erase("th")
+	if _rj.sim == null:
+		var got: Array = SaveSystem.unpack(_rj.box.get("parsed"))
+		_rj.box.erase("parsed")
+		if got[0] != "":
+			_rj = null
+			_stop("Could not reload the world for a new player: " + String(got[0]))
+			return
+		_rj.ds = got[1]
+		_rj.sim = Sim.new()
+	if _rj.i >= 0:
+		while _rj.i >= 0:
+			_rj.i = _rj.i + 1 if _rj.sim.load_step(_rj.ds, _rj.i) else -1
+			if Time.get_ticks_msec() - t0 >= step_ms:
+				break
+		return                                   # (the view gets a frame of its own)
+	var j: Dictionary = _rj
+	_rj = null
+	sim.net_out = null
+	_attach(j.sim)
+	hold_ms = Time.get_ticks_msec() - int(j.t0)
+	reloaded.emit(j.sim)
+	if is_host and stopped == "":
+		packed = [j.box.raw, j.box.z]
+		snapshot_out.emit(j.slots, turn, j.box.text)
+		packed = []
+	_round_trip_said(j.rs)
+	_end_turn(j.b, j.u, false)
+
+## The world is being loaded again, over some frames.
+func loading() -> bool:
+	return _rj != null
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _rj != null and _rj.has("th"):
+		_rj.th.wait_to_finish()                  # in place: while a RefCounted is freed no function of its own can be called
+
+func _rj_drop() -> void:
+	if _rj != null and _rj.has("th"):
+		_rj.th.wait_to_finish()
+	_rj = null
 
 # --- Hash ----------------------------------------------------------------------------------------------------------
 

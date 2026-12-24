@@ -800,8 +800,15 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
   - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
-    resynced waits for the host's), from the host's `snap` until the host has that player's checkpoint `hash` of the
-    load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+    resynced waits for the host's), from the host's `snap` until that player says `loaded` or the host has its
+    checkpoint `hash`, of the load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+- **`{"t": "loaded", "u": turn}`** (client to host, lane join-hitch, 2026-12-23, PROTO unchanged): the world of turn `u`
+  stands and its view is built; sent at the client's next frame. A line that dies right after a join is the 10 s rule
+  again at once, not after the next checkpoint (up to 6 s, or never if the line died before it: everybody waited up to
+  120 s). It may come before the host is done itself: the host keeps the newest `u` (`loaded_u`) and starts no
+  `LOAD_MS` for a load that is over. An older host ignores the message; an older client is cleared by its `hash`.
+- The same key joins again while its first window is still in: the first connection closes with 4001 and
+  "You joined this world from another window or computer, so it closed here." (`T_ELSEWHERE`).
 - Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows

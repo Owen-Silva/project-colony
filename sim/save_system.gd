@@ -38,12 +38,23 @@ const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or
 const QUICK_PATH := "user://saves/quick.json"
 
 static func to_json(sim, settings_version: int) -> String:
-	var d := {
+	return to_text(to_save(sim, settings_version, true))
+
+## The save as data. Parts of it are the sim's own arrays, not copies: make the text before the sim steps again, or take
+## to_save_copy. lend: the buildings and people are the live ones too (nobody may write into it).
+static func to_save(sim, settings_version: int, lend := false) -> Dictionary:
+	return {
 		"format": SAVE_FORMAT, "version": save_version_for(sim), "settings_version": settings_version,
-		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(),
+		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(lend),
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
 			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
 	}
+
+## to_save with nothing of the sim's own in it: for a thread, while the sim steps on or is looked at. Copied once.
+static func to_save_copy(sim, settings_version: int) -> Dictionary:
+	return to_save(sim, settings_version, true).duplicate(true)
+
+static func to_text(d: Dictionary) -> String:
 	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
@@ -54,30 +65,35 @@ static func save_version_for(sim) -> int:
 
 ## Returns "" on success, else an error message. sim is filled in place.
 static func from_json(text: String, sim) -> String:
-	var parsed = JSON.parse_string(text)
+	var got := unpack(JSON.parse_string(text))
+	if got[0] == "":
+		sim.from_dict(got[1])
+	return got[0]
+
+## A parsed save -> [why it can not be loaded ("" = it can), the sim's part of it, for Sim.from_dict / load_step].
+static func unpack(parsed) -> Array:
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return "not a JSON object"
+		return ["not a JSON object", {}]
 	var d: Dictionary = parsed
 	if d.get("format", "") != SAVE_FORMAT:
-		return "wrong format tag"
+		return ["wrong format tag", {}]
 	var v := int(d.get("version", 0))
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
 	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save:
-		return "unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION]
+		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
-		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim
+		return ["no sim data in the save", {}]     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	var ds: Dictionary = d["sim"]
 	if ds.has("params"):   # SPACE: checked before from_dict too
 		if typeof(ds["params"]) != TYPE_DICTIONARY:
-			return "bad planet settings in the save"
+			return ["bad planet settings in the save", {}]
 		var why: String = WorldGen.refusal(int(ds.get("gen", 1)),
 				WorldGen.params_from_save(String(ds.get("biomes", "")).hex_decode(), ds["params"]))
 		if why != "":
-			return why
-	sim.from_dict(ds)
-	return ""
+			return [why, {}]
+	return ["", ds]
 
 static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 2:

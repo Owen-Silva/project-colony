@@ -3076,11 +3076,12 @@ func state_hash() -> int:
 	return hash(state_array())
 
 ## Plain-data snapshot. Big ints are strings because JSON numbers are doubles.
-func to_dict() -> Dictionary:
+## lend: the buildings and people in it are the live ones, not copies (SaveSystem: text at once, or a copy of the whole).
+func to_dict(lend := false) -> Dictionary:
 	var q: Array = []
 	for c in _queue:
 		q.append(c.duplicate())
-	var pd := _player_dict(players[0])   # MP-CORE: player 0's keys stay at the top level, in today's order
+	var pd := _player_dict(players[0], lend)   # MP-CORE: player 0's keys stay at the top level, in today's order
 	var d := {
 		"seed": str(seed), "tick": tick, "gen": world.gen_ver,   # BIO-GEN: missing on load = 1
 		"hero": pd["hero"], "prev": pd["prev"], "move": pd["move"], "gait": pd["gait"],
@@ -3131,7 +3132,7 @@ func to_dict() -> Dictionary:
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
-			pl.append(_player_id(players[i]).merged(_player_dict(players[i])))
+			pl.append(_player_id(players[i]).merged(_player_dict(players[i], lend)))
 		d["players"] = pl
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
@@ -3166,14 +3167,14 @@ static func _player_id(p) -> Dictionary:
 	return {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
-func _player_dict(p) -> Dictionary:
+func _player_dict(p, lend := false) -> Dictionary:
 	_flush_hero()   # the acting hero's live values reach its Hero (changes 11)
 	var h = p.hero
 	var c = p.colony
 	var d := {
 		"hero": [h.x, h.y], "prev": [h.prev_x, h.prev_y], "move": [h.move_dx, h.move_dy], "gait": h.gait,
 		"hero_gather": h.gather, "hero_work": h.work,
-		"colony": c.to_dict(),
+		"colony": c.to_dict(lend),
 		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck] + ([h.air] if h.air != 0 else []),
 		"attack": [h.attack_on, h.attack_id], "game_over": p.defeated,
 		"pack": h.pack.duplicate(),
@@ -3191,6 +3192,30 @@ func _player_dict(p) -> Dictionary:
 	return d
 
 func from_dict(d: Dictionary) -> void:
+	var i := 0
+	while load_step(d, i):
+		i += 1
+
+## from_dict one part at a time, always in this order (lane join-hitch: a join spreads them over frames): 0 the world and
+## colony 0, 1 its hero, the army and the creatures, 2 the civs and the people, then one more colony each, then what
+## needs them all. True = there is a part i + 1. The world is whole, and may be stepped or saved, only after the last.
+func load_step(d: Dictionary, i: int) -> bool:
+	var list: Array = d["players"] if typeof(d.get("players")) == TYPE_ARRAY else []
+	match i:
+		0: _load_world(d)
+		1: _load_hero(d)
+		2: _load_people(d)
+		_:
+			if i - 3 < list.size():
+				_load_seat(list[i - 3])
+			else:
+				if typeof(d.get("players")) == TYPE_ARRAY:
+					_load_seats_end()
+				_load_end(d)
+				return false
+	return true
+
+func _load_world(d: Dictionary) -> void:
 	_reset_players()   # MP-CORE: player 0 loads below exactly as before; "players" (optional) adds the rest at the end
 	seed = String(d["seed"]).to_int()
 	# BIO-GEN: saves before v6 have no "gen" = gen 1. BIO-WIDE: gen 2 saves before v7 have no "biomes" = the old
@@ -3240,6 +3265,8 @@ func from_dict(d: Dictionary) -> void:
 	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
 	orders.from_dict(d.get("orders", {}))
 	colony.orders = orders
+
+func _load_hero(d: Dictionary) -> void:
 	# v3 (stage 1B). Older saves (migrated) lack these: morning, clear sky, full health.
 	day_time = int(d.get("day_time", Defs.START_DAY_TIME))
 	day = int(d.get("day", 1))
@@ -3290,6 +3317,8 @@ func from_dict(d: Dictionary) -> void:
 	if typeof(d.get("relations")) == TYPE_DICTIONARY:   # relations.gd H13 (ensure_colony waits for colony_founded, wire-b)
 		relations.from_dict(d["relations"])
 	creatures.refresh(self)   # QA-1: derived light cache (stalkers by a campfire after a load)
+
+func _load_people(d: Dictionary) -> void:
 	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
 	civs = Civs.new()
 	if not civs.from_save(d.get("civs"), seed, world, self):
@@ -3302,8 +3331,9 @@ func from_dict(d: Dictionary) -> void:
 	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
 	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
 	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
-	if typeof(d.get("players")) == TYPE_ARRAY:   # MP-CORE (net/MP_CONTRACT.md 5): no key = one player
-		_load_players(d["players"])
+
+## Every colony is in ("players", net/MP_CONTRACT.md 5: no key = one player).
+func _load_end(d: Dictionary) -> void:
 	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
 		relations.ensure_colony(p.pid, p.joined)
 	if typeof(d.get("raids")) != TYPE_DICTIONARY:
@@ -4623,23 +4653,24 @@ class WallsView:
 
 ## MP-CORE: the "players" save key. Entry pid 0 = player 0's identity; every pid >= 1 entry (in pid order) is a
 ## whole player, loaded with the per-player loaders player 0 uses, then every colony's `others` is wired.
-func _load_players(list: Array) -> void:
-	for e in list:
-		if typeof(e) != TYPE_DICTIONARY:
-			continue
-		var pid := int(e.get("pid", -1))
-		if pid == 0:
-			_load_identity(players[0], e)
-			continue
-		if pid != players.size() or pid >= Player.MAX:
-			continue
-		var p = Player.new(pid)
-		_load_identity(p, e)
-		players.append(p)
-		_enter_player(p)
-		_load_player(e)
-		explore.hero_on = p.present          # (sim/explore.gd, lane mp-core-b: the hero's vision source)
-		_leave_player()
+func _load_seat(e) -> void:
+	if typeof(e) != TYPE_DICTIONARY:
+		return
+	var pid := int(e.get("pid", -1))
+	if pid == 0:
+		_load_identity(players[0], e)
+		return
+	if pid != players.size() or pid >= Player.MAX:
+		return
+	var p = Player.new(pid)
+	_load_identity(p, e)
+	players.append(p)
+	_enter_player(p)
+	_load_player(e)
+	explore.hero_on = p.present          # (sim/explore.gd, lane mp-core-b: the hero's vision source)
+	_leave_player()
+
+func _load_seats_end() -> void:
 	if not players[0].present:
 		players[0].explore.hero_on = false
 	_wire_others()
