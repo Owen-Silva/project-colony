@@ -371,6 +371,50 @@ func test_flights_parts_wait_for_room(t) -> void:
 		t.check(Census.diff(before, _count(m)).is_empty(), "and not a second time: %s" % [Census.diff(before, _count(m))])
 	t.check(_hash(w) == _hash(u), "alike after a load")
 
+# --- A pad that is lost ----------------------------------------------------------------------------------------------
+
+## A ship on a pad away from home keeps its fuel when that pad is taken down or falls: he is not left there for good.
+func test_flights_a_lost_pad_leaves_the_way_home(t) -> void:
+	for down in [true, false]:
+		var g := _game()
+		var u = g[0]
+		var to: int = g[2]
+		_do(u, Commands.space_load(0, g[1], {"people": _people(u, 2)}))
+		var spot: Vector2i = u.good_spots(to, 0)[0]
+		_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+		_arrive(u, 1)
+		var s = u.bodies[to]
+		var at := PadTest._spot(s, 9, 9)
+		var pad := int(PadTest._add(s, "launch_pad", at.x, at.y).id)
+		_do(u, Commands.space_load(0, _rocket(u), {"hero": true}))
+		_do(u, Commands.space_launch(0, g[1], to))
+		var id: int = u.fleet.next_id - 1
+		_arrive(u, id)
+		t.check(int(u.fleet.ship(id).get("pad", 0)) == pad, "he landed on his pad there: %s" % [u.fleet.ship(id)])
+		_do(u, Commands.space_load(0, pad, {"hero": true}), 0, to)
+		var w = _copy(u)
+		t.check(_hash(w) == _hash(u), "saved as it is")
+		for m in [u, w]:
+			var mc = m.bodies[to].player(0).colony
+			m.bodies[to].events.clear()
+			if down:
+				mc.deconstruct(pad)
+			else:
+				mc._release_all_for(pad)
+				mc._remove_building(mc.building(pad))
+			Flights.fly(m)
+			var r: Dictionary = m.fleet.ship(id)
+			t.check(mc.building(pad) == null and int(r.get("fuel", 0)) == 1 and int(r.get("pad", 0)) == -id and m.where(0) == -id, "taken down %s: no pad, the fuel and the hero stay: %s" % [down, r])
+			var told: Array = m.bodies[to].events
+			t.check(told.has(Flights.PAD_LOST) and not told.any(func(e): return e.contains("scrapped")), "he is told, and nothing else: %s" % [told])
+			Flights.fly(m)
+			t.check(told.count(Flights.PAD_LOST) == 1, "once")
+			t.check(Flights.launch_error(m, 0, to, -id, 0) == "", "it can go: %s" % Flights.launch_error(m, 0, to, -id, 0))
+			_do(m, Commands.space_launch(0, -id, 0), 0, to)
+			_arrive(m, id)
+			t.check(_here(m, 0) == [0] and m.where(0) == 0, "home again: %s" % [_here(m, 0)])
+		t.check(_hash(w) == _hash(u), "alike after a load")
+
 # --- A full store ----------------------------------------------------------------------------------------------------
 
 ## Goods the town has no room for stay in the ship, and come out when there is room.

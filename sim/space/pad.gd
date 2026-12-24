@@ -4,6 +4,7 @@ extends RefCounted
 ##
 ## All state is ONE key in the building's own row, there only while a rocket is on the pad (being built or whole):
 ##   b.rk = {"s": step (index into STEPS), "n": bundles finished in this step}
+## and "own": 1 when it is a ship that landed here away from home: that one flies on without the pad (flights.gd).
 ## s = FUEL_STEP: built, being filled; s = STEPS.size(): ready. A world without a rocket never writes it, so saves and
 ## hashes stay as they were. A crew member at work holds one bundle of goods in its task (an ordinary "craft" task):
 ## dropped, the bundle goes back into the pad's own buffer (b.inp), so no good is ever taken twice.
@@ -252,7 +253,8 @@ static func add_salvage(c, b: Dictionary, back: Array) -> void:
 	if not b.has("rk"):
 		return
 	back[R.FUEL] += fuel_in(b)
-	c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
+	if not b.rk.has("own"):
+		c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
 
 ## Fuel in the rocket's tank.
 static func fuel_in(b: Dictionary) -> int:

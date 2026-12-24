@@ -36,6 +36,7 @@ const E_STORE := "Storage is full. The rest stays aboard."
 const APART := "Your ship did not land on a launch pad, so it can't fly again. It was taken apart: %s."
 const APART_IN := " All of it went to storage."
 const APART_WAIT := " Storage has no room for %d of these. They wait in the ship: make room and unload it."
+const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
 const ALL_WAIT := "Your ship waits over %s because the town there is full."
@@ -398,6 +399,7 @@ static func fly(u) -> void:
 
 ## The rocket under a loaded crew was taken apart, burnt or lost with its pad: they get out. What storage has no room for
 ## stays by the crate until there is some.
+## A ship that landed away from home has its own fuel: without its pad it stands in the open, with all aboard.
 static func _check_pad(u, r: Dictionary) -> void:
 	var s = u.bodies.get(int(r.from))
 	if s == null:
@@ -408,6 +410,10 @@ static func _check_pad(u, r: Dictionary) -> void:
 		return
 	var b = p.colony.building(int(r.pad))
 	if b != null and b.has("rk"):
+		return
+	if b == null and int(r.get("fuel", 0)) > 0:
+		r["pad"] = -int(r.id)
+		tell(u, int(r.pid), int(r.from), PAD_LOST)
 		return
 	r["pad"] = -int(r.id)
 	r["apart"] = 1                       # nothing is left of it to take apart
@@ -474,7 +480,10 @@ static func _arrive(u, r: Dictionary) -> void:
 	u.fleet.turn_round(int(r.id), u.tick)
 	r.at = [at.x, at.y]
 	if pad > 0:
-		Pad.put(s, s.player(pid).colony.building(pad))
+		var b = s.player(pid).colony.building(pad)
+		Pad.put(s, b)
+		if to != u.HOME:
+			b.rk["own"] = 1
 		r["pad"] = pad
 	else:
 		r["pad"] = -int(r.id)

@@ -4470,7 +4470,7 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	var vic: int = pv.pid
 	var bid: int = int(b.id)
 	var what := Levels.name_of(b).to_lower()
-	if b.has("rk"):
+	if b.has("rk") and not b.rk.has("own"):
 		what += " with the rocket on it"   # SPACE pad: the rocket and everything on the pad is lost
 	relations.clear_bld(vic, bid)
 	c._release_all_for(bid)
