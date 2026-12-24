@@ -998,7 +998,7 @@ static func _first_trip() -> String:
 	for r in mini((pad.cost as Array).size(), Defs.RES_COUNT):
 		if int(pad.cost[r]) > 0:
 			cost.append([r, int(pad.cost[r])])
-	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: you build them. A sandbox has it all." % [
+	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Aviation, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: you build them. A sandbox has it all." % [
 		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
 	var steps: Array = []
 	for st in Pad.STEPS:
