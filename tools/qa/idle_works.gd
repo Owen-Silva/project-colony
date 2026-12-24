@@ -156,6 +156,8 @@ class Probe extends RefCounted:
 			_pits(c, t)
 		if walks:
 			_walks(c, t)
+		if idle_pits:
+			_idle_pits(c, t)
 		if chart_at < 0 and c.cit.chartered:
 			chart_at = t
 			print("CHARTER seed=%d day=%.1f hash=%d" % [sd, float(t) / DAY, s.state_hash()])
@@ -380,6 +382,98 @@ class Probe extends RefCounted:
 					_walk(c, t, b, f, tk, mark)
 		Pathfind.diag = true
 		Pathfind.fail_log.clear()
+
+	var idle_pits := false       # --idle=1: what each public quarry's crew does and why it does not cut (lane rock-idle-probe)
+	var idle_n := {}             # quarry id -> {what its crew is doing: samples since the last row}
+
+	var idle_new := {}           # agent id -> [day, {state: true}]: a state is printed the first time each day
+
+	## A way from where a crew member stands to the ring of building b: steps with the game's own budget, then with ten times it.
+	func _way(c, a: Dictionary, b) -> String:
+		if b == null:
+			return "no_building"
+		var ring: Dictionary = c._ring_goals(b)
+		var p = Pathfind.find(c.world, c._agent_tile(a), ring, c.center(b))
+		if p != null:
+			return "%d" % p.size()
+		p = Pathfind._find_dict(c.world, c._agent_tile(a), ring, c.center(b), 60000)
+		return "none(far_budget=%s)" % ("none" if p == null else str(p.size()))
+
+	func _idle_state(c, t: int) -> void:
+		for a in c.agents:
+			if int(a.b) == 0:
+				continue
+			var b = c.building(int(a.b))
+			if b == null or b.kind != "quarry" or int(b.get("own", 0)) != 0:
+				continue
+			var id := int(a.id)
+			var e: Array = idle_new.get(id, [-1, {}])
+			if e[0] != t / DAY:
+				e = [t / DAY, {}]
+				idle_new[id] = e
+			var key := "#%d %s.%s carry=%d pf=%d" % [int(a.b), a.task.get("k", "none"), a.task.get("s", ""), int(a.carry), mini(int(a.get("pf", 0)), 4)]
+			if not e[1].has(key):
+				e[1][key] = true
+				print("IDLEV seed=%d day=%.3f a%d at=%s %s wait=%d tile=%s to=%s" % [sd, float(t) / DAY, id, c._agent_tile(a), key, int(a.wait),
+					Defs.key_tile(int(a.task.t)) if a.task.get("k", "") == "gather" and a.task.has("t") else "-", a.task.get("to", "-")])
+
+	## Every 25 ticks count what each crew member is at; every 6 hours a row per quarry with crew, and what the town hall
+	## and the sawmill lack and where stone lies. Reads only: no path search and none of the calls that keep an answer.
+	func _idle_pits(c, t: int) -> void:
+		if t < 12 * DAY:
+			return
+		_idle_state(c, t)
+		if t % 25 != 0:
+			return
+		var row: bool = t % (DAY / 4) == 0
+		var st := Defs.Res.STONE
+		var stone_out := {}
+		for b in c.buildings:
+			if int(b.out[st]) > 0:
+				stone_out["%s%d" % [b.kind, int(b.id)]] = [int(b.out[st]), int(b.out_res[st])]
+			if b.kind != "quarry" or not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var id := int(b.id)
+			if not idle_n.has(id):
+				idle_n[id] = {}
+			var who: Array = []
+			for a in c.agents:
+				if int(a.b) != id:
+					continue
+				var k := String(a.task.get("k", ""))
+				var key := "%s.%s" % [k, a.task.get("s", "")] if k != "" else "none_wait%d" % (int(a.wait) / 30 * 30)
+				if int(a.carry) >= 0:
+					key += "+%s" % Defs.RES_NAMES[int(a.carry)]
+				_add(idle_n[id], key.replace(" ", "_"), 1)
+				if row:
+					who.append({"id": int(a.id), "at": c._agent_tile(a), "task": a.task, "wait": int(a.wait), "carry": [int(a.carry), int(a.amt)],
+						"job": int(a.get("job", 0)), "gov": int(a.get("gov", 0)), "pf": int(a.get("pf", 0)), "path": a.path.size() if a.get("path") != null else -1,
+						"to_store": _way(c, a, c._nearest_storage(a)), "to_quarry": _way(c, a, b)})
+			if row and (int(b.workers) > 0 or not who.is_empty()):
+				var fill := {}
+				for r in Defs.RES_COUNT:
+					if int(b.out[r]) > 0 or int(b.out_res[r]) > 0:
+						fill[Defs.RES_NAMES[r]] = [int(b.out[r]), int(b.out_res[r])]
+				print("IDLE seed=%d day=%.2f #%d at=%s workers=%d dry=%d unreach=%d fire=%d target=%d fill[lies,claimed]=%s cap=%d claim_op=%d room_other=%d free=%d skip=%d since6h=%s crew=%s" % [
+					sd, float(t) / DAY, id, c.center(b), int(b.workers), int(b.get("dry", 0)), int(b.get("unreach", 0)) - t, int(b.get("fire", 0)),
+					int(b.get("target", 0)), fill, Levels.out_cap(b), int(c._opc.get(b.id, 0)), c.capacity() - c.stock_total() - c.storage_incoming - maxi(0, c.food_room() - c.food_stored()),
+					c.storage_free(), b.skip.size(), idle_n[id], who])
+				idle_n[id] = {}
+		if row:
+			var lacks: Array = []
+			for b in c.buildings:
+				if not b.done and (b.kind == "town_hall" or b.kind == "sawmill"):
+					var cost: Array = Defs.cost_of(b)
+					for r in Defs.RES_COUNT:
+						if int(b.delivered[r]) < int(cost[r]):
+							lacks.append("%s%d:%s=%d/%d(coming=%d)" % [b.kind, int(b.id), Defs.RES_NAMES[r], int(b.delivered[r]), int(cost[r]), int(b.incoming[r])])
+			var hands := [0, 0]          # crew without a post: all, and those with nothing to do now (they carry from a full store)
+			for a in c.agents:
+				if int(a.b) == 0 and int(a.get("gov", 0)) == 1:
+					hands[0] += 1
+					hands[1] += int(a.task.is_empty())
+			print("IDLET seed=%d day=%.2f free_crew[all,no_task]=%s lacks=%s stone[store,made]=%s cut[store]=%d stone_at[lies,claimed]=%s ops=%d home=%s" % [sd, float(t) / DAY, hands, lacks,
+				[int(c.stock[st]), int(c.produced[st])], int(c.stock[Defs.Res.CUT_STONE]), stone_out, c.op_count(), c.home])
 
 	func _walk(c, t: int, b: Dictionary, f: Array, tk: int, mark: int) -> void:
 		var start: Vector2i = f[0]
@@ -1200,6 +1294,7 @@ func _initialize() -> void:
 		probe.sd = sd
 		probe.every = maxi(1, int(_arg("every", "5")))
 		probe.walks = _arg("walks", "0") == "1"
+		probe.idle_pits = _arg("idle", "0") == "1"
 	var end := "days"
 	var world = null
 	if mode == "town":
