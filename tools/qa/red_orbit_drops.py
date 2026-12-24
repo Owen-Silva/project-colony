@@ -166,6 +166,9 @@ def write(p, s):
         f.write(s)
 
 
+ENOUGH = 180   # seconds for one rule: the longest takes 22, and one that hangs must not eat the run
+
+
 def check(rule):
     """'' or why the rule cannot be put back."""
     for p, new, old, n in rule[1]:
@@ -182,23 +185,24 @@ def prove(godot, rule):
     name, edits, f, tests = rule
     tf = "tests/%s.gd" % f
     kept = {p: read(p) for p in {e[0] for e in edits} | {tf}}
+    hung = False
     try:
         for p, new, old, _ in edits:
             write(p, read(p).replace("\r\n", "\n").replace(new, old))
         write(tf, re.sub(r"(?m)^func (?:scene_)?test_(\w+)\(", lambda m: m.group(0) if m.group(1) in tests else "func left_out_%s(" % m.group(1), kept[tf]))
         r = subprocess.run([godot, "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=dict(os.environ, COLONY_TEST_ONLY=f + ".gd"),
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=ENOUGH)
         log = r.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        log = "no end after 900 s"
+    except subprocess.TimeoutExpired as e:                 # what it said before it hung is kept: did the tests end?
+        log, hung = (e.stdout or b"").decode("utf-8", "replace") + "\nno end after %d s" % ENOUGH, True
     finally:
         for p, s in kept.items():
             write(p, s)
     said = [l.strip()[:220] for l in log.splitlines() if l.startswith("  [")]
     err = re.search(r"SCRIPT ERROR|Parse Error|Error calling", log)
     m = re.search(r"(\d+) passed, (\d+) failed", log)
-    red = bool(m and int(m.group(2)) > 0 and said and not err)
-    print("== %s: %s (%s%s)" % (name, "RED" if red else "NOT RED", m.group(0) if m else "no summary", ", script error" if err else ""), flush=True)
+    red = bool(m and int(m.group(2)) > 0 and said and not err and not hung)
+    print("== %s: %s (%s%s)" % (name, "RED" if red else "NOT RED", m.group(0) if m else "no summary", (", script error" if err else "") + (", hung" if hung else "")), flush=True)
     for l in said[:2]:
         print("     " + l)
     if not red:
