@@ -33,7 +33,7 @@ const FAMILY := {
 ## factory kind, farms and ranches. Homes, storage, mines, research and power do not need one for an upgrade.
 const DISTRICT_FAMILIES := ["works", "farm", "ranch"]
 const COMPANY_OWNS := "a company owns it"   # rel-fix-net 3: colony.gd's COMPANY_KEEPS_REASON is this text
-const NO_DISTRICT := "only homes can reach level 7 outside a tower district"
+const NO_DISTRICT := "it needs a tower district to reach level 7"
 
 ## The cost shell each family scales from L2 (doc 2.1). Commerce has no kinds yet; it uses the works shell.
 const SHELL := {
