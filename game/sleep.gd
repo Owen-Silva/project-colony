@@ -43,6 +43,7 @@ const MP_WOKE := "Woke up: the world is shared now."
 const HINT_BUILD := "Build a shelter first. Then you can sleep until morning."
 const HINT_NEAR := "Stand by a finished shelter to sleep."
 const HINT_OUTSIDE := "You can sleep once everyone is inside."
+const TELL_NIGHTS := 3           # nights per world the hint comes by itself (after that only Z says it)
 
 var main
 var sleeping := false
@@ -59,6 +60,7 @@ var _fade := 0.0                 # 0..1 dim amount
 var _cover := 0                  # lane v021-ownerflags: frames the dark stays opaque after a wake (main refreshes under it)
 var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
 var _told := 0                   # first-hour: the world (instance id) that got tonight's hint (0 = none yet; day clears it)
+var _told_here := {}             # stands in for main.prefs.sleep_told where there are no prefs
 var _pct := -1                   # the asleep card's "% of the night" shown (relabel only on change)
 var budget_usec := SLEEP_BUDGET_USEC   # bench / tests only (tools/qa/sleep_bench.gd); the game never changes it
 
@@ -181,13 +183,32 @@ static func sleep_hint(sim) -> String:
 func _tell_once(sim) -> void:
 	if not sim.is_night():
 		_told = 0
+		if int(sim.day) <= 1 and _nights_told().has(_world_key()):
+			_nights_told().erase(_world_key())   # a new world on an old seed starts over (saved with the next hint)
 		return
 	if _told == sim.get_instance_id() or main.hud.toast_text() != "":
 		return
 	var h := sleep_hint(sim)
 	if h == HINT_BUILD or h == HINT_NEAR:
 		_told = sim.get_instance_id()
+		var told := _nights_told()
+		var n := int(told.get(_world_key(), 0))
+		if n >= TELL_NIGHTS:
+			return
+		told[_world_key()] = n + 1
+		if main.get("prefs") != null:
+			main.prefs.save_cfg()
 		main.hud.toast(h)
+
+## World key -> nights told, in the UI prefs (a view thing: no sim field). The key is the goal cards': the world's
+## folder name, or its seed.
+func _nights_told() -> Dictionary:
+	var p = main.get("prefs")
+	return p.sleep_told if p != null else _told_here
+
+func _world_key() -> String:
+	var id := String(main.world_id) if "world_id" in main else ""
+	return id if id != "" else "seed_%d" % int(main.sim.seed)
 
 ## Why sleep stopped / can't go on ("" = it can).
 static func wake_reason(sim, hp0: int) -> String:
