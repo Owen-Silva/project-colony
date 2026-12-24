@@ -102,16 +102,32 @@ func scene_test_phone_hud_small_map_gives_way_to_the_bars(t) -> void:
 
 # ---- item 3 ----
 
+## Every size, first with the town's goals, then with the charter signed.
+func _steps_worlds() -> Array:
+	var out := []
+	for vp: Vector2i in SMALL + WIDE:
+		out.append([vp, false])
+		out.append([vp, true])
+	return out
+
 func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var seen := 0
-	for vp: Vector2i in SMALL + WIDE:
+	var short := 0
+	for at: Array in _steps_worlds():
+		var vp: Vector2i = at[0]
 		var m = _game(t, vp)
 		var goals = m.get_node("GoalCards")
+		if at[1]:                            # a signed charter: "Your first steps", short enough for the room beside BUILD
+			Sandbox.charter(m.sim)
+			m.sim.step()
 		for i in 3:                          # settled the same way as at the end
 			_calm(m)
 			goals.refresh()
 			goals._place()
+		if at[1]:
+			t.check(goals.first_rows.size() == 3, "%s: the first steps are there (%s)" % [vp, goals.first_rows])
+			short += int(goals.shown == "first")
 		var was: String = goals.shown
 		var was_at: Rect2 = goals.placed
 		m.build_mode.enter()
@@ -124,7 +140,7 @@ func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void
 		var dock: Rect2 = m.build_mode.dock.get_global_rect()
 		var node: Control = goals.wait_btn if goals.shown == "wait" else goals.col
 		var r: Rect2 = node.get_global_rect()
-		print("SAY phone-hud steps %s: '%s' %s, with BUILD %s: '%s' %s" % [vp, was, was_at, dock, goals.shown, r])
+		print("SAY phone-hud steps %s%s: '%s' %s, with BUILD %s: '%s' %s" % [vp, " charter" if at[1] else "", was, was_at, dock, goals.shown, r])
 		t.check(dock.has_area(), "%s: BUILD is open" % vp)
 		seen += int(was != "")
 		if goals.shown != "":
@@ -138,6 +154,7 @@ func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void
 		t.check(goals.shown == was and (was == "" or goals.placed == was_at), "%s: BUILD closed: '%s' %s again, now '%s' %s" % [vp, was, was_at, goals.shown, goals.placed])
 		m.get_parent().queue_free()
 	t.check(seen >= 4, "the steps or their button were up at %d sizes" % seen)
+	t.check(short >= 1, "the short card with the first steps alone was up at %d sizes" % short)
 	GameTheme.ui_scale = keep
 
 # ---- item 4 ----
