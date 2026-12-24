@@ -309,15 +309,15 @@ static func _bank_town(t, crew := true) -> Dictionary:
 		for x in range(m.x - 16, m.x + 17):
 			if not w.blocked.has(Defs.tkey(x, y)):
 				w.set_tile(posmod(x, Defs.WORLD_W), y, T.GRASS)
+	for y in range(m.y - 4, m.y):               # (a quarry is only placed with rock in its range)
+		for x in range(m.x + 6, m.x + 9):
+			w.set_tile(posmod(x, Defs.WORLD_W), y, T.ROCK)
 	var id: int = c.place("quarry", q.x, q.y)
 	t.check(id > 0, "the quarry stands: '%s'" % c.placement_error("quarry", q.x, q.y))
 	c.debug_complete(id)
 	for y in range(m.y - 100, m.y + 101):
 		for x in [m.x - 4, m.x - 3]:
 			w.set_tile(posmod(x, Defs.WORLD_W), y, T.WATER)
-	for y in range(m.y - 4, m.y):
-		for x in range(m.x + 6, m.x + 9):
-			w.set_tile(posmod(x, Defs.WORLD_W), y, T.ROCK)
 	var d := {"s": s, "c": c, "q": id, "b": c.building(id), "m": m,
 		"ford": [Vector2i(m.x - 4, m.y - 2), Vector2i(m.x - 3, m.y - 2)]}
 	var spots := _spots(c, d.b)
