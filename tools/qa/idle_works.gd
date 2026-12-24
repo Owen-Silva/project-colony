@@ -25,7 +25,7 @@ extends SceneTree
 ##        crew and its places, what the charter still misses; YF one public food building; YE who ate public food
 ##        YS the open public sites and the goods they lack, rock near home, the public quarries
 ## --late=N (town): every order of the scripted player after day 1 goes out N ticks later. --crew=auto: he never touches
-## the crew's places or pay, so the game's own rule sets them.
+## the crew's places or pay, so the game's own rule sets them. --outpost=1: he follows the stone warning (bricks_town.gd).
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
 const BT = preload("res://tools/qa/bricks_town.gd")
@@ -258,8 +258,9 @@ class Probe extends RefCounted:
 			for b in c.buildings:
 				if b.kind == "quarry" and b.done and int(b.get("own", 0)) == 0:
 					pits.append("#%d:%d/%d_left=%d" % [int(b.id), int(b.workers), Levels.crew_max(b), int(c.gather_tiles("quarry", b.x, b.y))])
-			print("YS seed=%d day=%d open=%s rock25,50=%s quarries=%s stone=%d" % [sd, day, str(open_sites).replace(" ", "_"),
-				str(rock).replace(" ", ""), str(pits).replace(" ", ""), int(cit.held(0, Defs.Res.STONE))])
+			print("YS seed=%d day=%d open=%s rock25,50=%s quarries=%s stone=%d told=%s" % [sd, day, str(open_sites).replace(" ", "_"),
+				str(rock).replace(" ", ""), str(pits).replace(" ", ""), int(cit.held(0, Defs.Res.STONE)),
+				str(c.get("rock")).replace(" ", "")])
 		yt.start = int(yt.food)
 		yt["in"] = 0
 		yt.paid = 0
@@ -1018,6 +1019,7 @@ func _initialize() -> void:
 		p.shift = clampi(int(_arg("neutral", "0")), 0, 200)
 		p.late_by = clampi(int(_arg("late", "0")), 0, 200)
 		p.hands_free = _arg("crew", "") == "auto"
+		p.out_on = _arg("outpost", "0") == "1"
 		world = p.s
 		if probe != null:
 			probe.s = world

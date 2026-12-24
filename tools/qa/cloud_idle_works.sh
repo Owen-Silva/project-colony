@@ -4,7 +4,7 @@
 # A side may end in a number: "old1" is the old game whose scripted player gives the first order after the charter one
 # tick late, and nothing else; old against old1 shows how far two equal games drift apart.
 # Lane young-towns: a side may end in lN instead ("newl30"): every order after day 1 goes out N ticks later. "auto" is
-# this tree with a player who never sets the crew.
+# this tree with a player who never sets the crew; "joined" is this tree with a player who follows the stone warning.
 #   SEEDS="1 2 3 4" MODE=town DAYS=40 bash tools/qa/cloud_idle_works.sh
 # First a short pair with the probe off and on: the HASH must be the same, or the probe changes the town.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "works_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_idle_works.sh"
@@ -43,15 +43,15 @@ for side in $SIDES; do
 done
 one() {   # side seed probe days log
 	local d=.
-	local late=${1#old} by=0 crew=player
-	case $1 in old*) d=/tmp/worksbase ;; no[rs]*) d=/tmp/w_$1; late=0 ;; auto*) late=${1#auto}; crew=auto ;; *) late=${1#new} ;; esac
+	local late=${1#old} by=0 crew=player out=0
+	case $1 in old*) d=/tmp/worksbase ;; no[rs]*) d=/tmp/w_$1; late=0 ;; auto*) late=${1#auto}; crew=auto ;; joined*) late=${1#joined}; out=1 ;; *) late=${1#new} ;; esac
 	case $late in l*) by=${late#l}; late=0 ;; esac
-	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL" --neutral="${late:-0}" --late="$by" --crew="$crew"
+	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL" --neutral="${late:-0}" --late="$by" --crew="$crew" --outpost="$out"
 }
 errs() { grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$1"; }
 bad=0
 first=${SEEDS%% *}
-PAIRS=""; for side in $SIDES; do case $side in old|new) PAIRS="$PAIRS $side" ;; esac; done
+PAIRS=""; for side in $SIDES; do case $side in old|new|joined) PAIRS="$PAIRS $side" ;; esac; done
 for side in $PAIRS; do for p in 0 1; do one "$side" "$first" $p "$PAIR_DAYS" "pair_${side}_$p" & done; done
 wait
 for side in $PAIRS; do
