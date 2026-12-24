@@ -271,12 +271,13 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can start there")
 	var s = u.bodies.get(here)
 	var rt: Dictionary = r.route
-	if not l.is_empty() and s == null:           # nobody tried yet, or it was full when the planet was last awake (_call)
+	if not l.is_empty() and s == null:
 		if _flights().cap_error(u, pid, here, false) != "":
 			return _stuck("too many planets are busy")
-		if int(rt.w) == 0 and (int(rt.nx) == 0 or int(u.naps[here].wake) >= 0):
-			return ["Unloading", CALM, []]
-		return _stuck("storage is full, it looks again in a day")
+		if u.tick < int(rt.nx) and int(u.naps[here].wake) < 0:      # it called (_call), and the real storage was full
+			return _stuck("storage is full, it looks again in a day")
+		# It calls the planet now, or has called it. How long it is stuck counts on: only the real storage can end that.
+		return ["Unloading", CALM, []] if int(rt.w) == 0 else _stuck("it looks for room in the storage")
 	if not l.is_empty():
 		return _stuck("storage is full") if u.tick - int(r.t0) > 2 * STEP else ["Unloading", CALM, []]
 	if s != null and int(r.get("fuel", 0)) == 0:

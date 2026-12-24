@@ -41,7 +41,9 @@ CUTS = {
 "routes": {
 	"who_stands": ("the_ship_on_the_pad_has_a_name", [(RT, "return _stuck(_who_stands(u, pid, to, pad))", 'return _stuck("pad is taken")')]),
 	"no_place_words": ("no_free_place", [(RT, ". Stop the route to pick one", "")]),
-	"full_words": ("full_storage_on_a_planet_asleep", [(RT, "if int(rt.w) == 0 and (int(rt.nx) == 0 or int(u.naps[here].wake) >= 0):", "if int(rt.w) == 0:")]),
+	"full_words": ("full_storage_on_a_planet_asleep", [(RT, "if u.tick < int(rt.nx) and int(u.naps[here].wake) < 0:", "if int(rt.w) != 0:")]),
+	"full_called": ("full_storage_on_a_planet_asleep", [(RT, "if u.tick < int(rt.nx) and int(u.naps[here].wake) < 0:", "if u.tick < int(rt.nx):")]),
+	"full_waits": ("full_storage_on_a_planet_asleep", [(RT, ' if int(rt.w) == 0 else _stuck("it looks for room in the storage")', "")]),
 	"stop_all": ("its_player_is_banned", [(RT, "if int(r.pid) == pid and on(r):", "if false:")]),
 	"ban_hook": ("its_player_is_banned", [("sim/space/universe.gd", "Rest.Routes.stop_all(self, pid)", "pass")]),
 	"loud": ("the_rocket_is_news_again", [(RT, 'b.rk.erase("q")', "pass")]),

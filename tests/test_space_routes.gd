@@ -817,7 +817,7 @@ func test_routes_a_planet_asleep(t) -> void:
 	RestTest._steps(got[1], 1)
 	t.check(F._hash(got[1]) == F._hash(u), "the same on a machine that joined")
 
-## Goods aboard and the planet asleep under it: storage is only called full after somebody looked.
+## Goods aboard and the planet asleep under it: "full" is said only after its call found it full, and then it calls once a day.
 func test_routes_full_storage_on_a_planet_asleep(t) -> void:
 	var g := _two()
 	var u = g[0]
@@ -835,12 +835,16 @@ func test_routes_full_storage_on_a_planet_asleep(t) -> void:
 	t.check(u.asleep(to) and not r.load.is_empty(), "asleep, still loaded: %s" % [r])
 	if not u.asleep(to):
 		return
-	t.check(_line(u, id) == "Waiting: storage is full, it looks again in a day", "it was full when he looked: %s" % _line(u, id))
+	t.check(_line(u, id) == "Waiting: it looks for room in the storage", "it calls at once, not in a day: %s" % _line(u, id))
 	# The route is set anew: nobody has tried since.
 	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]])))
 	t.check(_line(u, id) == "Unloading", "not tried yet: %s" % _line(u, id))
 	u.naps[to].books = u.naps[to].books.duplicate(true)
-	RestTest._steps(u, Routes.STEP + Routes.CALL + 2)
+	for i in Routes.STEP + 1:
+		if u.asleep(to) and int(r.route.nx) == 0:
+			u.step()
+	t.check(u.asleep(to) and u.tick < int(r.route.nx) and _line(u, id) == "Unloading", "it has called, nothing is known yet: %s" % _line(u, id))
+	RestTest._steps(u, Routes.CALL + 2)
 	t.check(u.bodies.has(to), "it calls the planet")
 	if not u.bodies.has(to):
 		return
@@ -851,6 +855,14 @@ func test_routes_full_storage_on_a_planet_asleep(t) -> void:
 	_sleep(u, to)
 	t.check(u.asleep(to) and _line(u, id) == "Waiting: storage is full, it looks again in a day", "and it says when it looks again: %s" % _line(u, id))
 	t.check(r.load.goods.size() == 1, "its goods wait aboard: %s" % [r.load])
+	if not u.asleep(to):
+		return
+	# One call a day: the planet sleeps on until then.
+	RestTest._steps(u, Routes.STEP + Routes.CALL + 2)
+	t.check(u.asleep(to) and int(u.naps[to].wake) < 0 and u.tick < int(r.route.nx), "it is not called again the same day")
+	r.route.nx = u.tick
+	RestTest._steps(u, Routes.STEP + Routes.CALL + 2)
+	t.check(u.bodies.has(to), "a day later it is: %s" % _line(u, id))
 
 static func _fill(u, id: int) -> void:
 	while u.bodies[id].player(0).colony.deposit_goods(R.STONE, 50) > 0:
@@ -911,7 +923,9 @@ func test_routes_too_many_planets(t) -> void:
 	r.load = {"goods": [[R.LOGS, 40]]}
 	t.check(_line(u, id) == "Waiting: too many planets are busy", "it can't unload: %s" % _line(u, id))
 	u.fleet.rows = [r]
-	t.check(_line(u, id) == "Unloading", "it can now: %s" % _line(u, id))
+	t.check(_line(u, id) == "Waiting: it looks for room in the storage", "it can now, and nobody saw a full storage: %s" % _line(u, id))
+	r.route.w = 0
+	t.check(_line(u, id) == "Unloading", "the same for one that never waited: %s" % _line(u, id))
 	r.from = home[0]
 	r.pad = home[1]
 	r.load = home[2]
