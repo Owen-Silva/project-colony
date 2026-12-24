@@ -24,7 +24,9 @@ bad=0
 errors() {
 	grep -aqE "SCRIPT ERROR|Parse Error|Error calling method" "$1" || return 0
 	bad=1
-	grep -am 6 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$1" | cut -c1-300
+	grep -am 2 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "$1" | cut -c1-300
+	# every place with its count, so that a new one is not buried under a known one
+	grep -aA1 -E "SCRIPT ERROR|Parse Error|Error calling method" "$1" | grep -aoE "at: .*" | sort | uniq -c | sort -rn | head -20 | sed 's/^/ERRORS AT /'
 }
 
 if [ "$SEEDS" = breaks ]; then
