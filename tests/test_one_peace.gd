@@ -6,6 +6,7 @@ const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Rel = preload("res://sim/army/relations.gd")
+const Walls = preload("res://sim/army/walls.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
@@ -323,7 +324,217 @@ func test_one_peace_a_save_with_a_table_on_each_planet(t) -> void:
 		var again = Apart._again(t, v, "loaded once more")
 		t.check(_says(again.home)[0] == 0, "and it does not come back: %s" % [_says(again.home)])
 
-# --- 10: the real buttons ---------------------------------------------------------------------------------------------
+# --- 10: what a second reader found (one-peace-2) ---------------------------------------------------------------------
+
+## What the walls and the soldiers of planet `s` know of the pacts and shields. Never saved: a guest builds it from the save.
+static func _masks(s) -> Array:
+	var out: Array = [Array(s.army.ally_mask)]
+	for p in s.players:
+		out.append([] if p.colony == null else [p.colony.walls.shield_mask, p.colony.walls.friend_mask, p.colony.walls.shut_mask])
+	return out
+
+## Sam founds a town on the planet while a pact stands and nobody is at war yet: the machine that saw it land and a guest
+## who joins now know the same, and his gate lets a soldier of player 0 through on both.
+func test_one_peace_a_town_founded_later(t) -> void:
+	for kind in ["ally", "peace", "none"]:
+		var g := Z._away(true)
+		var u = g[0]
+		var to: int = g[1]
+		Apart._fights(u)
+		for id in u.ids:
+			u.bodies[id].relations.pvp_setting = true
+			u.bodies[id].relations.armed_at = u.bodies[id].tick + Rel.NOTICE_TICKS
+		if kind != "none":
+			_make(u, kind)
+		u.step()
+		var s = u.bodies[to]
+		Apart._sam_lands(t, u, to)
+		t.check(not _foes(s) and s.relations.notice_left(s.tick) > 0, "%s: setup: the day of notice still runs" % kind)
+		var c1 = s.players[1].colony
+		var at := WB._free_run(s, c1, 2)
+		t.check(c1.walls.place(at.x, at.y, Walls.GATE, AD.player_faction(1), 1) == "", "%s: gate piece" % kind)
+		s._walls_view()
+		Z._steps(u, 2)
+		var v = Apart._again(t, u, "%s: a guest joins" % kind)
+		Z._steps(u, 1)
+		Z._steps(v, 1)
+		var w = v.bodies[to]
+		t.check(_masks(s) == _masks(w), "%s: the same masks: %s, the guest %s" % [kind, _masks(s), _masks(w)])
+		for x in [s, w]:
+			var open: bool = not x.players[1].colony.walls.blocks_move(at.x, at.y, AD.player_faction(0))
+			t.check(open == (kind == "ally"), "%s: his gate for player 0, %s: open %s" % [kind, "live" if x == s else "the guest", open])
+		t.check(F._hash(v) == F._hash(u), "%s: and goes on the same" % kind)
+		print("SPACESTAT one_peace founded %s %s %s" % [kind, _masks(s), F._hash(u)])
+
+## Peace made and broken again while the planet slept: the attack given before it does not go on by itself.
+func test_one_peace_made_and_over_while_it_slept(t) -> void:
+	var g := _two(t, false)
+	var u = g[0]
+	var to: int = g[1]
+	var x := _siege(u.bodies[to])
+	Rest.put_to_sleep(u, to)
+	_make(u, "peace")
+	_pact(u, 1, 0, "break", "peace")
+	_soon(u, Rel.S_END, 0, 1, 2)
+	Z._steps(u, 3)
+	t.check(u.home.relations.pact_of(0, 1) == 0 and u.naps.has(to), "setup: the peace is over, the planet asleep")
+	var v = Apart._again(t, u, "asleep, the peace over")
+	for w in [u, v]:
+		Rest.wake(w, to)
+		var s = w.bodies[to]
+		t.check(s.army.is_live(x[2]) and s.army.squads.op[x[0]] != AD.Op.ATTACK, "awake: the old attack is called off")
+	Z._steps(u, 3)
+	Z._steps(v, 3)
+	t.check(F._hash(v) == F._hash(u), "the same after a load")
+	print("SPACESTAT one_peace calmed %s" % F._hash(u))
+
+## It fell asleep at war: a peace since then wakes nobody, its end does, and a war with a civ stays.
+func test_one_peace_ends_the_war_it_sleeps_with(t) -> void:
+	for civ in [false, true]:
+		var g := _two(t, false)
+		var u = g[0]
+		var to: int = g[1]
+		if civ:
+			Z._quarrel(u, to, true)
+		Rest.put_to_sleep(u, to)
+		t.check(u.naps[to].war == [0, 1], "setup: it fell asleep at war: %s" % [u.naps[to].war])
+		_make(u, "peace")
+		t.check(u.naps[to].war == ([0] if civ else []), "civ %s: whose war is left: %s" % [civ, u.naps[to].war])
+		if civ:
+			continue
+		var v = Apart._again(t, u, "asleep, peace")
+		for w in [u, v]:
+			Z._steps(w, 2 * Rest.LOOK + Rest.CALL)
+			t.check(w.naps.has(to), "a war that is over wakes nobody")
+		_pact(u, 1, 0, "break", "peace")
+		_soon(u, Rel.S_END, 0, 1, 2)
+		var woke := false
+		for i in 2 * Rest.LOOK + Rest.CALL + 5:
+			u.step()
+			woke = woke or u.bodies.has(to)
+		t.check(woke, "the peace is over: the war there goes on")
+
+## An old save: the planet slept under an alliance only its own table knew. When that ends, the war there goes on.
+func test_one_peace_an_old_alliance_asleep(t) -> void:
+	var g := _two(t, false)
+	var u = g[0]
+	var to: int = g[1]
+	_own(u.bodies[to], [[0, 1, Rel.S_KIND, 2]])
+	Rest.put_to_sleep(u, to)
+	u.naps[to].erase("pact")          # that build knew no such record
+	u.naps[to].war = []
+	var two := Z._reload(u)
+	var v = two[1]
+	t.check(two[0] == "" and _says(v.home)[0] == Rel.PACT_ALLY and v.naps.has(to), "it loads, allies at home too: %s" % two[0])
+	_pact(v, 1, 0, "break", "ally")
+	_soon(v, Rel.S_END, 0, 1, 2)
+	var w = Apart._again(t, v, "loaded once more")
+	for x in [v, w]:
+		var woke := false
+		for i in 2 * Rest.LOOK + Rest.CALL + 5:
+			x.step()
+			woke = woke or x.bodies.has(to)
+		t.check(woke, "the alliance is over: the war there wakes it")
+	t.check(F._hash(v) == F._hash(w), "the same after a load")
+
+## The host switched PvP on while the planet slept: awake, it has what is left of the day of notice, not a day of its own.
+func test_one_peace_the_notice_is_homes(t) -> void:
+	for left in [0, 700]:
+		var g := _two(t, false)
+		var u = g[0]
+		var to: int = g[1]
+		for id in u.ids:
+			u.bodies[id].relations.pvp_setting = false
+		u.step()
+		if u.bodies.has(to):
+			Rest.put_to_sleep(u, to)
+		F._do(u, Commands.pvp(0, true), -1)
+		var r = u.home.relations
+		t.check(r.pvp_on() and r.notice_left(u.home.tick) > 0, "setup: PvP on, %d ticks of notice" % r.notice_left(u.home.tick))
+		r.armed_at = u.home.tick + left
+		Rest.wake(u, to)
+		var s = u.bodies[to]
+		t.check(s.relations.notice_left(s.tick) == r.notice_left(u.home.tick), "left %d: there %d, at home %d" % [left, s.relations.notice_left(s.tick), r.notice_left(u.home.tick)])
+		u.step()
+		t.check(_foes(s) == _foes(u.home), "left %d: war there %s, at home %s" % [left, _foes(s), _foes(u.home)])
+		var v = Apart._again(t, u, "awake, the notice left %d" % left)
+		Z._steps(u, 3)
+		Z._steps(v, 3)
+		t.check(F._hash(v) == F._hash(u), "the same after a load")
+
+## Both are protected at home and fight on the planet: its screens say "At war" and offer peace, and the button works.
+func scene_test_one_peace_protected_at_home_only(t) -> void:
+	var g := _two(t)
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	u.home.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = u.home.tick + 5000
+	var ps: Array = []
+	for me in 2:
+		var p = PlayersPanel.new()
+		t.root.add_child(p)
+		p.open(UI._session(s, me))
+		ps.append(p)
+	t.check(_foes(s) and UI._line(ps[0], 1) == "At war", "there they fight: '%s'" % UI._line(ps[0], 1))
+	t.check(PlayersPanel.pact_view(u.home, 0, 1).get("text") == "Protected", "at home it stays: %s" % [PlayersPanel.pact_view(u.home, 0, 1)])
+	_press(t, u, ps, 0, "pact_offer_1_1", "Offer peace")
+	_press(t, u, ps, 1, "pact_accept_0", "Accept")
+	t.check(UI._line(ps[0], 1) == "Peace" and not _foes(s), "peace: '%s'" % UI._line(ps[0], 1))
+	s.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = s.tick + 5000
+	u.home.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = 0
+	u.home.relations.clear_pacts(1)
+	t.check(PlayersPanel.pact_view(s, 0, 1).get("text") == "Protected", "protected there: %s" % [PlayersPanel.pact_view(s, 0, 1)])
+	for p in ps:
+		p.queue_free()
+
+## A banned ally: the alliance still says so and can be broken, on both screens; nothing new can be offered.
+func scene_test_one_peace_a_banned_ally_can_be_left(t) -> void:
+	for desk in [false, true]:
+		var g := _two(t)
+		var u = g[0]
+		_make(u, "ally")
+		F._do(u, Commands.player_banned(0, 1), -1)
+		t.check(_says(u.home)[0] == Rel.PACT_ALLY, "setup: the alliance stands")
+		if desk:
+			Desk.Contract.unbind_net()
+			Desk.Contract.me_override = -1
+			Desk.PlayersPanel.removed_pids.clear()
+			Desk.LettersView.stand_in = null
+			var h := DeskHost.new()
+			h.u = u
+			var a = Desk._client(t, u.home, 0, ["Player 1", "Sam"], h)
+			a.session.list[1].banned = true
+			a.ui.open_deals(1)
+			a.tick()
+			t.check(a.text("HeadState") == "Allies" and a.text("Line", a.desk.rows[1]) == "Banned", "the desk: '%s', '%s'" % [a.text("HeadState"), a.text("Line", a.desk.rows[1])])
+			t.check(a.text("DeskWhy") == Desk.Desk.T_BANNED, "and why there is no deal: '%s'" % a.text("DeskWhy"))
+			t.check(a.desk.pact_box.get_children().map(func(b): return b.text) == ["Break"], "only Break")
+			Desk._press(t, a, "Pact_break_%d" % Rel.PACT_ALLY)
+			a.desk._head()
+			Desk._press(t, a, "Pact_break_%d" % Rel.PACT_ALLY)
+			t.check(_says(u.home)[4] > 0 and a.text("HeadState").begins_with("Alliance ends in "), "broken: '%s'" % a.text("HeadState"))
+			t.check(a.desk.pact_box.get_child_count() == 0 or not a.desk.pact_part.visible, "and no offer after it")
+			_soon(u, Rel.S_END, 0, 1, 1)
+			Z._steps(u, 3)
+			t.check(a.desk.pact(1).is_empty(), "over: nothing to say: %s" % [a.desk.pact(1)])
+			Desk._end([u, a])
+			continue
+		var f = UI._session(u.home, 0)
+		f.list[1].banned = true
+		f.list[1].online = false
+		var p = PlayersPanel.new()
+		t.root.add_child(p)
+		p.open(f)
+		t.check(UI._line(p, 1) == "Allies" and UI._btns(p, 1) == ["Break"], "the list: '%s', %s" % [UI._line(p, 1), UI._btns(p, 1)])
+		_press(t, u, [p], 0, "pact_break_1", "Break")
+		_press(t, u, [p], 0, "pact_break_1", "Break it?")
+		t.check(_says(u.home)[4] > 0 and UI._line(p, 1).begins_with("Alliance ends in ") and UI._btns(p, 1).is_empty(), "broken: '%s', %s" % [UI._line(p, 1), UI._btns(p, 1)])
+		_soon(u, Rel.S_END, 0, 1, 1)
+		Z._steps(u, 3)
+		p.refresh_pacts()
+		t.check(UI._line(p, 1) == "" and UI._btns(p, 1).is_empty(), "over: nothing to say: '%s'" % UI._line(p, 1))
+		p.queue_free()
+
+# --- 11: the real buttons ---------------------------------------------------------------------------------------------
 
 func scene_test_one_peace_pressed_on_the_planet(t) -> void:
 	for alone in [false, true]:
