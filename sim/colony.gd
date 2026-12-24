@@ -4681,21 +4681,24 @@ func econ_charter_input() -> Dictionary:
 	return x
 
 ## Lane charter-handover (ECON_CONTRACT 3.1a): a citizens town's charter input also carries "households"
-## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods) and "public_stock"
+## [{hid, members, claims[RES]}] (ascending hid; a market day's escrow counts as its family's goods, or its heir's) and "public_stock"
 ## (the public stores' share of stock). Absent in every other world.
 func _cit_charter_input(x: Dictionary) -> void:
 	var cz = cit
 	var esc := {}
 	if int(cz._mk_state) != 0:
 		for i in cz._mk_ids.size():
-			esc[int(cz._mk_ids[i])] = i
+			var o: int = cz._mk_owner(int(cz._mk_ids[i]))
+			if not esc.has(o):
+				esc[o] = []
+			esc[o].append(i)
 	var hhs: Array = []
 	for h in cz.hh.ids():
 		var cl: Array = []
 		for r in Defs.RES_COUNT:
 			var v: int = int(cz.hh.claim(h, r))
-			if esc.has(int(h)):
-				v += int(cz._mk_escrow[int(esc[int(h)]) * Defs.RES_COUNT + r])
+			for i in esc.get(int(h), []):
+				v += int(cz._mk_escrow[int(i) * Defs.RES_COUNT + r])
 			cl.append(v)
 		hhs.append({"hid": int(h), "members": cz.hh.members[h].size(), "claims": cl})
 	x["households"] = hhs

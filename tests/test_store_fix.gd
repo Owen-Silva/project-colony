@@ -298,6 +298,79 @@ func test_a_load_on_its_way_home_goes_to_the_new_family(t) -> void:
 		t.check(put == 6 and cit.held(heir, STONE) == had + 6, "wed %s: brought home it is credited to them (%d)" % [wed, cit.held(heir, STONE) - had])
 		t.check(cit.check_ledger() == "", "wed %s: the ledger holds: %s" % [wed, cit.check_ledger()])
 
+# === A wedding while the market is open =========================================================================
+
+## The goods the family offered in the morning go where the family goes: once or twice over, or to the town with the last.
+func test_goods_in_the_market_go_to_the_new_family(t) -> void:
+	for way in ["wed", "wed twice", "wed, then no heir"]:
+		var ends := []
+		for saved in [false, true]:
+			var tag := "%s, saved %s" % [way, saved]
+			var w: Array = ss._town(400)
+			var host = w[0]
+			var cit = w[1]
+			var ids: PackedInt32Array = cit.household_ids().duplicate()
+			ss._put(host, cit, ids[2], STONE, 50)
+			_open_market(t, host, cit)
+			t.check(cit.held(ids[2], STONE) == 0, "%s: its 50 stone lie in the market" % tag)
+			cit._dissolve(ids[2], ids[1])
+			if way != "wed":
+				cit.hh.home[ids[1]] = 0           # nobody shares its home: no heir to be found there
+				cit._dissolve(ids[1], ids[0] if way == "wed twice" else -1)
+			if saved:
+				var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
+				cit = Citizens.new()
+				cit.setup(host, 3, 1, d)
+				host.cit = cit
+			var town: int = cit.pub[STONE]
+			_end_market(cit)
+			var who: int = {"wed": ids[1], "wed twice": ids[0]}.get(way, 0)
+			t.check(int(cit.held(who, STONE)) == (town if who == 0 else 0) + 50, "%s: they are %d's (%d)" % [tag, who, int(cit.held(who, STONE))])
+			t.check(who == 0 or int(cit.pub[STONE]) == town, "%s: the town got none (%d)" % [tag, int(cit.pub[STONE]) - town])
+			t.check(cit.check_ledger() == "", "%s: the ledger holds: %s" % [tag, cit.check_ledger()])
+			t.check(not cit.to_save().has("mk_to"), "%s: nothing extra in the save with the market over" % tag)
+			ends.append(JSON.stringify(cit.canonical()).sha256_text())
+		t.check(ends[0] == ends[1], "%s: through a save the same" % way)
+
+func test_the_heir_of_market_goods_is_in_the_hash(t) -> void:
+	var w: Array = ss._town(400)
+	var cit = w[1]
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	_open_market(t, w[0], cit)
+	cit._dissolve(ids[2], ids[1])
+	t.check(cit._mk_to == PackedInt32Array([ids[2], ids[1]]), "the market knows the heir (%s)" % [cit._mk_to])
+	if cit._mk_to.size() != 2:
+		return
+	var with := JSON.stringify(cit.canonical())
+	cit._mk_to[1] = ids[0]
+	t.check(JSON.stringify(cit.canonical()) != with, "another heir is another hash")
+
+## A charter signed while the market is open pays each family for its goods there, and the heir for those of a family
+## that ended.
+func test_the_charter_counts_market_goods_as_the_heirs(t) -> void:
+	var s = _world()
+	var c = s.colony
+	var cit = c.cit
+	var two := _families(s, 2)
+	_holds(s, two[0], STONE, 0)
+	_holds(s, two[1], STONE, 0)
+	cit._mk_ids = cit.hh.ids().duplicate()
+	cit._mk_escrow.resize(cit._mk_ids.size() * Defs.RES_COUNT)
+	cit._mk_escrow.fill(0)
+	cit._mk_state = 2
+	cit._mk_escrow[0 * Defs.RES_COUNT + STONE] = 3
+	cit._mk_escrow[1 * Defs.RES_COUNT + STONE] = 4
+	c.stock[STONE] += 7
+	t.check(cit.check_ledger() == "", "the ledger holds: %s" % cit.check_ledger())
+	cit._dissolve(two[1], two[0])
+	var x := {}
+	c._cit_charter_input(x)
+	var got := -1
+	for row in x.households:
+		if int(row.hid) == two[0]:
+			got = int(row.claims[STONE])
+	t.check(got == 7, "its own 3 and the 4 of the family it took in (%d)" % got)
+
 # === Words ======================================================================================================
 
 func test_a_rounded_worth_says_about(t) -> void:

@@ -83,6 +83,7 @@ var _mk_offer := PackedInt64Array()
 var _mk_want := PackedInt64Array()
 var _mk_value := PackedInt64Array()
 var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
+var _mk_to := PackedInt32Array()       # lane store-fix: [family that ended during it, its heir] pairs; saved and hashed only when there are any
 # Lane charter-handover (CITIZENS_CONTRACT 4.4): the town signed its charter. The money economy runs it now: every good
 # is public (claims, carry and escrow went to `pub` at the handover), no market day, no family projects, no reviews;
 # the levers the economy replaces (rations, levy, shelter grant, bounties, petitions) are refused. Saved and hashed
@@ -294,6 +295,7 @@ func handover() -> void:
 	_mk_state = 0
 	_mk_i = 0
 	_mk_ids = PackedInt32Array()
+	_mk_to = PackedInt32Array()
 	hh.market_ids = PackedInt32Array()
 	_mk_offer = PackedInt64Array()
 	_mk_want = PackedInt64Array()
@@ -926,12 +928,32 @@ func _mk_prepare(i: int) -> void:
 			hh.add_claim(hid, r, -offer)
 			_mk_escrow[k] = offer
 
+## Lane store-fix: who gets the market goods of family hid: itself, or its heir when it ended since the morning (0 = the
+## public).
+func _mk_owner(hid: int) -> int:
+	if hh.is_alive(hid):
+		return hid
+	for j in range(0, _mk_to.size(), 2):
+		if _mk_to[j] == hid:
+			return _mk_to[j + 1]
+	return 0
+
+## Family hid ends while the market runs: its goods there are heir's, and so are those it had from a family before it.
+func _mk_heir(hid: int, heir: int) -> void:
+	if _mk_state == 0:
+		return
+	for j in range(0, _mk_to.size(), 2):
+		if _mk_to[j + 1] == hid:
+			_mk_to[j + 1] = heir
+	if heir > 0 and _mk_ids.has(hid):
+		_mk_to.append(hid)
+		_mk_to.append(heir)
+
 func _mk_finish() -> void:
 	var d: PackedInt64Array = barter.delta()
 	var moved := 0
 	for i in _mk_ids.size():
-		var hid: int = _mk_ids[i]
-		var alive: bool = hh.is_alive(hid)
+		var hid: int = _mk_owner(_mk_ids[i])
 		for r in RES:
 			var k := i * RES + r
 			var back: int = _mk_escrow[k] + d[k]
@@ -939,13 +961,14 @@ func _mk_finish() -> void:
 				moved += d[k]
 			if back == 0:
 				continue
-			if alive:
+			if hid > 0:
 				hh.add_claim(hid, r, back)
 			else:
 				pub[r] += back
 	var sold := _store_sale(d)
 	_mk_escrow.fill(0)
 	_mk_state = 0
+	_mk_to = PackedInt32Array()
 	hh.market_ids = PackedInt32Array()
 	_short = barter.shortage()
 	for r in RES:
@@ -1029,6 +1052,7 @@ func _dissolve(hid: int, heir: int) -> void:
 				if heir > 0:
 					break
 	host.cit_heir(hid, heir)       # lane store-fix: loads on their way home are the heir's too (0 = the town's)
+	_mk_heir(hid, heir)            # and its goods in a running market
 	for r in RES:
 		var n: int = hh.claim(hid, r)
 		if n != 0:
@@ -2007,7 +2031,7 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"mk_to": Array(_mk_to)} if not _mk_to.is_empty() else {}).merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
 
 ## v0.2.1 jobs: the "jobs" key only while jobs are on (a save without jobs is byte-identical to before).
 func _jobs_save() -> Dictionary:
@@ -2067,6 +2091,8 @@ func from_save(d: Dictionary) -> void:
 	var mi: Array = d.get("mk_ids", [])
 	_mk_ids = PackedInt32Array(_ints(mi, mi.size()))
 	hh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()
+	var mt: Array = d.get("mk_to", [])
+	_mk_to = PackedInt32Array(_ints(mt, mt.size()))
 	var rows: int = _mk_ids.size()
 	var n: int = rows * RES
 	_mk_offer = _i64(DC.restride(d.get("mk_offer", []), rows), n)     # v0.2.4 LV-B: v0.2.3 saves are rows * 22
@@ -2127,7 +2153,7 @@ func canonical() -> Array:
 	if hh.has_debt():                          # lane store-sells: only when a family owes the store
 		out.append(["debt", hh.debt_canonical()])
 	if _mk_state != 0 and _mk_ids != hh.ids():  # lane store-fix: whose goods lie in the market, once it is not simply every family
-		out.append(["mk", Array(_mk_ids)])
+		out.append(["mk", Array(_mk_ids), Array(_mk_to)])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
 		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
 		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).

@@ -10,8 +10,8 @@ T = "test_store_fix"
 OLD = [
     ("1a", "a dead family's number waits for the market", H, "if alive[h] == 0 and not _in_market(h):", "if alive[h] == 0:", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
     ("1b", "it waits after a load too", C, "\thh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()\n", "", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
-    ("1c", "with the market over it is free", C, "\t_mk_state = 0\n\thh.market_ids = PackedInt32Array()\n\t_short", "\t_mk_state = 0\n\t_short", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
-    ("1d", "whose goods they are is in the hash", C, "\t\tout.append([\"mk\", Array(_mk_ids)])\n", "\t\tpass\n", T, "test_whose_goods_lie_in_the_market_is_in_the_hash"),
+    ("1c", "with the market over it is free", C, "\t_mk_to = PackedInt32Array()\n\thh.market_ids = PackedInt32Array()\n\t_short", "\t_mk_to = PackedInt32Array()\n\t_short", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
+    ("1d", "whose goods they are is in the hash", C, "\t\tout.append([\"mk\", Array(_mk_ids), Array(_mk_to)])\n", "\t\tpass\n", T, "test_whose_goods_lie_in_the_market_is_in_the_hash"),
     ("2a", "a public site out of reach keeps its goods", P, "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + rem\n", "\t\t\t\tif rem > 0 and far:\n\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
     ("2b", "a level up out of reach too", P, "\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + left\n", "\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
     ("3a", "a load not yet picked up is not on the way", P, "\t\tn -= _still_held(_agent(aid), bid, r)\n", "\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
@@ -21,6 +21,11 @@ OLD = [
     ("5", "a family does not pay with what its site needs", C, "\t\t\t\tpurse[r] = clampi(held(hid, r) - keep, 0, purse[r])\n", "\t\t\t\tpass\n", T, "test_a_family_never_buys_its_own_offer_back"),
     ("6a", "a load in hand goes to the heir", P, "\t\t\ta[\"co\"] = heir\n", "\t\t\tpass\n", T, "test_a_load_on_its_way_home_goes_to_the_new_family"),
     ("6b", "an errand too", P, "\t\t\ta.task[\"co\"] = heir\n", "\t\t\tpass\n", T, "test_a_load_on_its_way_home_goes_to_the_new_family"),
+    ("9a", "goods in the market go to the heir", C, "\t_mk_heir(hid, heir)            #", "\t#", T, "test_goods_in_the_market_go_to_the_new_family"),
+    ("9b", "and on to the heir's heir", C, "\t\t\t_mk_to[j + 1] = heir\n", "\t\t\tpass\n", T, "test_goods_in_the_market_go_to_the_new_family"),
+    ("9c", "through a save", C, "_mk_to = PackedInt32Array(_ints(mt, mt.size()))", "_mk_to = PackedInt32Array()", T, "test_goods_in_the_market_go_to_the_new_family"),
+    ("9d", "the heir is in the hash", C, "Array(_mk_ids), Array(_mk_to)])", "Array(_mk_ids)])", T, "test_the_heir_of_market_goods_is_in_the_hash"),
+    ("9e", "the charter pays the heir", K, "cz._mk_owner(int(cz._mk_ids[i]))", "int(cz._mk_ids[i])", T, "test_the_charter_counts_market_goods_as_the_heirs"),
     ("8", "a rounded worth says about", D, "\"\" if v % one == 0 else \"about \"", "\"\"", T, "test_a_rounded_worth_says_about"),
 ]
 
