@@ -245,3 +245,25 @@ func scene_test_cross_crew_page_shows_the_reason(t) -> void:
 		t.check((row.up as Button).disabled and (row.up as Button).tooltip_text != "", "+ is grey and says why")
 	GP.Rig.done(m)
 	GameTheme.ui_scale = was
+
+class BedsHost extends RefCounted:
+	var n := 13
+	var counts := 0
+	func newcomer_beds() -> int:
+		counts += 1
+		return n
+
+class BedsColony extends RefCounted:
+	var cit_host = BedsHost.new()
+	var tick := 0
+	func housing_capacity() -> int:
+		return 386
+
+func test_cross_beds_for_newcomers_follow_arrivals(t) -> void:
+	var c := BedsColony.new()
+	var ov = Overview.new()
+	t.check(ov._beds_text(c, 298) == "298 / 386,\n13 for newcomers", "before: %s" % ov._beds_text(c, 298))
+	c.cit_host.n = 9
+	t.check(ov._beds_text(c, 302) == "302 / 386,\n9 for newcomers", "four moved in: %s" % ov._beds_text(c, 302))
+	t.check(c.cit_host.counts == 2, "counted once for each number of people, not every time: %d" % c.cit_host.counts)
+	ov.free()

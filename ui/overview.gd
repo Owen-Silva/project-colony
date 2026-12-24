@@ -582,14 +582,15 @@ func _card(parent: Control, head: String) -> VBoxContainer:
 	return v
 
 ## "298 / 386, 13 for newcomers" (lane births): in a town with families most free beds are in somebody's own home. The
-## newcomers' part is counted when FamiliesPanel.stop_key says so (once a day, or the beds changed).
+## newcomers' part is counted when FamiliesPanel.stop_key says so (once a day, or the beds changed) or, cross-fix c5, the
+## number of people changed.
 var _new_key := ""
 var _new_beds := 0
 func _beds_text(c, pop: int) -> String:
 	var t := "%d / %d" % [pop, int(c.housing_capacity())]
 	if c.get("cit_host") == null:
 		return t
-	var key: String = FamiliesPanel.stop_key(c)
+	var key := "%s %d" % [FamiliesPanel.stop_key(c), pop]
 	if key != _new_key:
 		_new_key = key
 		_new_beds = int(c.cit_host.newcomer_beds())
