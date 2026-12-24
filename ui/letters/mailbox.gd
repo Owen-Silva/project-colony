@@ -139,6 +139,15 @@ func close() -> void:
 func is_open() -> bool:
 	return _open
 
+## sim.letters moved (letters_ui): the open tab is drawn again, once a button held in it is let go.
+func changed() -> void:
+	set_process(_open and EUI.held(list))
+	if not is_processing():
+		refresh()
+
+func _process(_dt: float) -> void:
+	changed()
+
 func show_tab(t: String) -> void:
 	tab = t if t == "sent" else "inbox"
 	inbox_btn.button_pressed = tab == "inbox"
@@ -148,6 +157,7 @@ func show_tab(t: String) -> void:
 ## Rebuild the open tab (on open, a tab switch, or sim.letters.version changing). Showing the Inbox sends one
 ## letter_read for every unread letter in it.
 func refresh() -> void:
+	set_process(false)
 	if not _open:
 		return
 	builds += 1

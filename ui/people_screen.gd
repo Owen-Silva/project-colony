@@ -438,7 +438,7 @@ func refresh() -> void:
 		sig += "%d:%d|" % [hid, int(c.crest)]
 	if not ids.has(selected):
 		selected = ids[0] if ids.size() > 0 else 0
-	if _sig.get("list", "") != sig:
+	if _sig.get("list", "") != sig and not EUI.held(list_box):
 		_sig["list"] = sig
 		EUI.clear(list_box)
 		rows.clear()
@@ -457,6 +457,8 @@ func refresh() -> void:
 			b.pressed.connect(func(): select(id))
 			rows[hid] = b
 	for hid in rows:
+		if not cards.has(hid):
+			continue                         # moved out while a row is held
 		var b: Button = rows[hid]
 		var line := row_text(cards[hid])     # lane click-1222: a new state changes the text, never the row under a click
 		if b.text != line:

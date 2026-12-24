@@ -31,6 +31,7 @@ extends CanvasLayer
 ## "done" for first_done_s and goes.
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const Goals = preload("res://sim/goals.gd")
 const Commands = preload("res://sim/commands.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -240,6 +241,8 @@ func refresh() -> void:
 		return
 	_hold = 0.0
 	if sig != _sig:
+		if _sig != "" and EUI.held(col):
+			return                               # a held button keeps its card; the next look asks again
 		_sig = sig
 		_build(mode, g, c)
 	_show("wait" if (_collapsed or _folded) and mode in ["strip", "panel"] else mode)

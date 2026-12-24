@@ -15,6 +15,7 @@ const CivHosts = preload("res://game/civ_hosts.gd")
 const Contract = preload("res://ui/contract.gd")
 const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 
 const MAX_ROWS := 3
 const CHECK_S := 0.25
@@ -94,6 +95,8 @@ func refresh() -> void:
 	var same := now.size() == _said.size()
 	for i in now.size():
 		same = same and int(now[i][0]) == int(_said[i][0])
+	if not same and not now.is_empty() and EconUi.held(col):
+		return                               # a held Show would be freed: drawn at the next look
 	_said = now
 	if now.is_empty():
 		visible = false

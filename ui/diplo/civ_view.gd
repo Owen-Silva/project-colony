@@ -170,6 +170,8 @@ func forget() -> void:
 func select(c: int) -> void:
 	if not c in CW.met(sim, me):
 		return
+	if c != cid:
+		_rows_seen = []                 # the player's own click: drawn now, held or not
 	cid = c
 	_ask = []
 	asking = false
@@ -242,7 +244,7 @@ func refresh() -> void:
 		return
 	_head()
 	var now := [cid, _ver, _ask.duplicate()]
-	if now != _seen:
+	if now != _seen and not (not _seen.is_empty() and int(_seen[0]) == cid and EUI.held(list)):
 		var keep := scroll.scroll_vertical if not _seen.is_empty() and int(_seen[0]) == cid else 0
 		_seen = now
 		_build()
@@ -266,6 +268,8 @@ func _rows(ids: Array) -> void:
 	if now == _rows_seen:
 		for c in rows:                # a click on the row that is chosen already turned its light off
 			rows[c].set_pressed_no_signal(c == cid)
+		return
+	if not _rows_seen.is_empty() and EUI.held(rows_box):
 		return
 	_rows_seen = now
 	row_builds += 1

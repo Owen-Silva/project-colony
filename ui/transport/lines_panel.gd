@@ -24,6 +24,7 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
@@ -689,7 +690,7 @@ func _refresh_list() -> void:
 	if sim == null or sim.transport == null:
 		return
 	var key := "%d:%d:%d:%d" % [int(sim.transport.version), int(sim.transport.fseq), _w, int(sim.tick) / Defs.TICK_RATE]
-	if key == _list_key:
+	if key == _list_key or (_list_key != "" and EconUi.held(list_box)):      # a held button keeps its line
 		return
 	_list_key = key
 	var lines: Array = sim.transport.lines_of(pid)
