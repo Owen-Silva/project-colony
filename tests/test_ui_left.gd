@@ -13,6 +13,7 @@ const WV = preload("res://tests/test_worldview.gd")
 const BorderLayer = preload("res://game/border_layer.gd")
 const LettersButton = preload("res://ui/letters/letters_button.gd")
 const CD = preload("res://sim/civs/civ_defs.gd")
+const Markers = preload("res://game/waypoint_markers.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080)]
 const SHORT := "3 buildings finished"
@@ -358,6 +359,11 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Tiles to the side of the hero for the pins of the two tests below: a pin closer than four tiles has no name and no
+## distance (waypoint_markers NEAR_TILES), and the bar is that near at 1280x720. A phone is too narrow for it.
+static func _aside(vp: Vector2i) -> int:
+	return 1 if vp.x < 1000 else ceili(Markers.NEAR_TILES)
+
 ## Lane nits-2: a waypoint near the top edge stood half under the resource bar, its name wholly. The layer
 ## places its pins and names here without drawing them (`dry`: the engine only draws inside a frame).
 func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
@@ -376,7 +382,7 @@ func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 		var seen := 0
 		for up in range(maxi(1, up0 - 4), up0 + 3):
 			ex.waypoints.clear()
-			ex.waypoints.append({"id": 900 + up, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
+			ex.waypoints.append({"id": 900 + up, "x": posmod(h.x + _aside(vp), Defs.WORLD_W), "y": h.y - up, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
 			ex.version += 1
 			mk._process(0.016)
 			mk.dry = true
@@ -404,7 +410,7 @@ func scene_test_nits2_crowded_names_stay_out_of_the_bar(t) -> void:
 		var up0 := int((vp.y * 0.5 - bar) / ppt)
 		ex.waypoints.clear()
 		for i in 5:
-			ex.waypoints.append({"id": 900 + i, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up0, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
+			ex.waypoints.append({"id": 900 + i, "x": posmod(h.x + _aside(vp), Defs.WORLD_W), "y": h.y - up0, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
 		ex.version += 1
 		mk._process(0.016)
 		mk.dry = true

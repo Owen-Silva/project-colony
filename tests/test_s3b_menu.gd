@@ -106,7 +106,7 @@ func scene_test_locked_tile_says_needs(t) -> void:
 func test_lock_reasons_use_the_research_name(t) -> void:
 	const Tech = preload("res://sim/tech.gd")
 	var names := {}
-	for l: Array in [Tech.NODES, Tech.JOBS_NODES, Tech.TRANSPORT_NODES, Tech.NAVY_NODES, Tech.LEVELS_NODES]:
+	for l: Array in [Tech.NODES, Tech.JOBS_NODES, Tech.TRANSPORT_NODES, Tech.NAVY_NODES, Tech.LEVELS_NODES, Tech.SPACE_NODES]:
 		for d in l:
 			names[String(d.id)] = String(d.name)
 	var s = _sim()
