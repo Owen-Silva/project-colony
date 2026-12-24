@@ -434,7 +434,11 @@ static func palette_row_fallback(b: int, pal: int = 0) -> Array:
 		for k in by_kind.size():
 			by_kind[k] = BiomeBake.shifted(by_kind[k], by[k])
 		var w := Biomes.Kind.WATER                  # planet-shore: off its shore and its ground, as the baked water is
-		by_kind[w] = PlanetWater.moved(by_kind[w], PlanetWater.shift(by_kind[w], by_kind[Biomes.Kind.SHORE], by_kind[Biomes.Kind.OPEN]))
+		var lava := BiomeBake.lava(b, pal)
+		if not lava.is_empty():
+			by_kind[w] = lava[0]
+		by_kind[w] = PlanetWater.moved(by_kind[w], PlanetWater.shift(by_kind[w], by_kind[Biomes.Kind.SHORE],
+			by_kind[Biomes.Kind.OPEN], Color.BLACK if lava.is_empty() else lava[1]))
 	return _row_from_kinds(by_kind)
 
 ## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open

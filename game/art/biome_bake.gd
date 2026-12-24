@@ -200,6 +200,7 @@ static var _orphans: Array = []        # superseded pending planets: their tasks
 static var _recipes = null             # Array of [path, Script]
 static var _preloading := {}           # recipe path -> true while preload_recipes() has it on the loader threads
 static var _tints := {}                # biome | pal << 8 -> map_tints() (main thread)
+static var _lava := {}                # the same key -> lava() (planet-shore)
 static var _moved_looks := {}          # biome | pal << 8 -> Planet.extras of a row whose water was moved (planet-shore)
 static var bakes := 0                  # planets baked this process (tests, shots)
 
@@ -506,6 +507,24 @@ static func map_tints(b: int, pal: int) -> PackedColorArray:
 				if to != c:
 					out[k] = Color(_ratio(c.r, to.r), _ratio(c.g, to.g), _ratio(c.b, to.b))
 	_tints[key] = out
+	return out
+
+## planet-shore: [colour, glow] of biome b's lakes in palette value pal where they are lava, for the map before the bake;
+## empty = they are water. Main thread, cached.
+static func lava(b: int, pal: int) -> PackedColorArray:
+	var key := b | pal << 8
+	if _lava.has(key):
+		return _lava[key]
+	var out := PackedColorArray()
+	var rec = recipe_for(b) if b > 0 and b < Biomes.COUNT else null
+	var e = rec.grounds(b).get(Biomes.Kind.WATER) if rec != null else null
+	if e is Array and e.size() >= 5 and e[4] is Color:
+		var meth := methods_of(rec)
+		var dark := SlotJob.recol(rec, meth, SlotJob.pal_map(rec, meth, b, pal), e[4])
+		var glow: Color = SlotJob.looks(rec, meth, Biomes.key(b), b, pal).get("shallow", Color.BLACK)
+		if SlotJob.PlanetWater.molten(dark, glow):
+			out = PackedColorArray([dark.lerp(glow, 0.5), glow])
+	_lava[key] = out
 	return out
 
 static func _ratio(a: float, b: float) -> float:

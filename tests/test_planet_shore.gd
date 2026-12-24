@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane planet-shore: on another planet water never looks like the land beside it, in every landscape and every ground x
 ## water palette, by day and by night, on the ground and on the map, and by lightness alone too (for eyes that do not tell
-## the colours apart). The home look (palette 0) is not touched: its pixels are what the recipe draws.
+## the colours apart). The home look (palette 0) is not touched: its pixels are what the recipe draws. Lava stays lava, and
+## what became water has no fire at its edge.
 
 const Look = preload("res://tests/planet_shore_look.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -52,6 +53,9 @@ func test_planet_shore_water_stands_off_the_land(t) -> void:
 	var ground := {}
 	var map := {}
 	var quick := {}
+	var lava := {}                 # look -> what it came out as, where the recipe's lake is molten
+	var cold := []                 # lava that is not warm any more
+	var rims := []                 # moved lakes with a warm edge on a water that is not warm, or a foam lost in it
 	for ids: Array in Look.GROUPS:
 		for g in 3:
 			for w in 4:
@@ -67,9 +71,27 @@ func test_planet_shore_water_stands_off_the_land(t) -> void:
 					_pairs(what, map, im.get_pixel(T.WATER, b), {"shore": im.get_pixel(T.SAND, b), "open ground": im.get_pixel(T.GRASS, b)})
 					var f := MapView.palette_row_fallback(b, Params.pal_pack(fo, g, w))
 					_pairs(what, quick, f[T.WATER], {"shore": f[T.SAND], "open ground": f[T.GRASS]})
+					var pal := Params.pal_pack(fo, g, w)
+					var water := PlanetWater.lab(Look.mean(p, b, T.WATER))
+					var looks := Bake.slot_looks(b, pal)
+					if not Bake.lava(b, pal).is_empty():
+						lava[what] = Look.mean(p, b, T.WATER).to_html(false)
+						for c: Color in [Look.mean(p, b, T.WATER), im.get_pixel(T.WATER, b), f[T.WATER], looks["shallow"], looks["foam"]]:
+							var v := PlanetWater.lab(c)
+							if v.y < 0.0 or v.z < 0.05:
+								cold.append("%s %s" % [what, c.to_html(false)])
+					elif Bake._moved_looks.has(b | pal << 8):
+						var sh := PlanetWater.lab(looks["shallow"])
+						var fm := PlanetWater.lab(looks["foam"])
+						if not PlanetWater.warm(water) and (PlanetWater.warm(sh) or PlanetWater.warm(fm)) or fm.x < sh.x + 0.08:
+							rims.append("%s water %s shallow %s foam %s" % [what, water, sh, fm])
 	_report(t, "ground", ground)
 	_report(t, "map", map)
 	_report(t, "quick map", quick)
+	print("SHORELAVA %s" % lava)
+	t.check(lava.size() == 3, "volcanic's red pool is lava on each of its 3 grounds, no other lake is: %s" % [lava.keys()])
+	t.check(cold.is_empty(), "lava stays lava, on the ground and on both maps (not: %s)" % ", ".join(cold))
+	t.check(rims.is_empty(), "a moved lake's shallows and foam are its own water's (%d are not, e.g. %s)" % [rims.size(), "" if rims.is_empty() else rims[0]])
 	Bake.reset()
 	MapView.refresh_palette(60000000)
 
@@ -123,8 +145,20 @@ func test_planet_shore_the_move(t) -> void:
 		t.check(l > last, "the ramp keeps its order at %s" % h)
 		last = l
 	var shallow := PlanetWater.moved(Color("#946b56"), by)
-	var foam := PlanetWater.lab(PlanetWater.foam(sand, by, sand, shallow)).x
+	var foam := PlanetWater.lab(PlanetWater.foam(sand, by, sand, shallow, PlanetWater.moved(sand, by))).x
 	t.check(foam > PlanetWater.lab(sand).x + 0.08 and foam > PlanetWater.lab(shallow).x + 0.08, "the foam is lighter than the shore and the shallows")
+	var fire := Color("#f2862e")
+	var pool := Color("#743a20")
+	var rock := Color("#322d3b")
+	var ash := Color("#8f8687")
+	var hot := PlanetWater.lab(PlanetWater.moved(pool, PlanetWater.shift(pool, rock, ash, fire)))
+	t.check(hot.x > PlanetWater.lab(pool).x and hot.y > 0.05 and hot.z > 0.05, "lava too near its rock glows brighter: %s" % hot)
+	t.check(PlanetWater.lab(PlanetWater.moved(pool, PlanetWater.shift(pool, rock, ash))).z < 0.0, "the same red without a fire is a lake: water")
+	t.check(PlanetWater.shift(pool, Color("#e0d8c8"), Color("#141018"), fire) == Vector3.ZERO, "lava far from its land stays as it is")
+	t.check(not PlanetWater.molten(Color("#225b5d"), fire) and not PlanetWater.molten(Color("#4c6b20"), fire), "a teal or a green spring with a fiery rim is no lava")
+	var spring := PlanetWater.moved(Color("#4c869f"), Vector3(-0.2, 0, 0))
+	t.check(not PlanetWater.warm(PlanetWater.lab(PlanetWater.shallows(fire, Vector3(-0.2, 0, 0), spring)))
+		and not PlanetWater.warm(PlanetWater.lab(PlanetWater.foam(Color("#ffc94a"), Vector3(-0.2, 0, 0), rock, spring, spring))), "a moved blue spring loses its fiery rim")
 	t.check(PlanetWater.moved(sand, Vector3.ZERO) == sand, "no move: the very same colour")
 	var im := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
 	im.fill(sand)
