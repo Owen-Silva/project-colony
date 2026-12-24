@@ -117,11 +117,11 @@ OLD = [
     ("b1 open", "an open menu never hears that the town may build one", "ui/inventory.gd", "\t\tkey = key * 2 + int(may)", "\t\tpass", "test_space_works", "scene_test_space_works_menu"),
     ("b1 brought", "bricks already brought are asked for again", "sim/colony.gd", "if r < step.size() else 0) - int(b.up_dl[r])", "if r < step.size() else 0)", "test_space_works", "test_space_works_a_level_up_asks"),
     # the works crew's empty places after the charter, wage jobs off (lane space-crew)
-    ("c1 day", "nobody takes the place of a crew member who died", "sim/citizens/citizens.gd", "\t\t_crew_refill() ", "\t\tpass ", "test_crew_refill", "test_crew_refill_each_day"),
-    ("c1 food", "the crew grows past what the public food can pay", "sim/citizens/citizens.gd", "need = mini(need, pf / (pay * CREW_REFILL_DAYS) - _crew.size())", "pass", "test_crew_refill", "test_crew_refill_each_day"),
-    ("c1 pay", "a crew without pay grows", "sim/citizens/citizens.gd", "if need <= 0 or pay <= 0:", "pay = maxi(1, pay)\n\tif need <= 0:", "test_crew_refill", "test_crew_refill_no_pay"),
-    ("c1 zero", "0 places set and people are hired", "sim/citizens/citizens.gd", "var need: int = crew_places() - _crew.size()\n\tvar pay", "var need: int = maxi(1, crew_places()) - _crew.size()\n\tvar pay", "test_crew_refill", "test_crew_refill_no_places"),
-    ("c1 fired", "crew goes back to a building whose staff the player fired", "sim/citizens/host_colony.gd", "int(held.get(int(b.id), Levels.crew_max(b)))\n\t\t\tif int(b.workers) >= want or", "Levels.crew_max(b)\n\t\t\tif int(b.workers) >= want or", "test_crew_refill", "test_crew_refill_keeps_fired_building_empty"),
+    ("w1 day", "nobody takes the place of a crew member who died", "sim/citizens/citizens.gd", "\t\t_crew_refill() ", "\t\tpass ", "test_crew_refill", "test_crew_refill_each_day"),
+    ("w1 food", "the crew grows past what the public food can pay", "sim/citizens/citizens.gd", "need = mini(need, pf / (pay * CREW_REFILL_DAYS) - _crew.size())", "pass", "test_crew_refill", "test_crew_refill_each_day"),
+    ("w1 pay", "a crew without pay grows", "sim/citizens/citizens.gd", "if need <= 0 or pay <= 0:", "pay = maxi(1, pay)\n\tif need <= 0:", "test_crew_refill", "test_crew_refill_no_pay"),
+    ("w1 zero", "0 places set and people are hired", "sim/citizens/citizens.gd", "var need: int = crew_places() - _crew.size()\n\tvar pay", "var need: int = maxi(1, crew_places()) - _crew.size()\n\tvar pay", "test_crew_refill", "test_crew_refill_no_places"),
+    ("w1 fired", "crew goes back to a building whose staff the player fired", "sim/citizens/host_colony.gd", "int(held.get(int(b.id), Levels.crew_max(b)))\n\t\t\tif int(b.workers) >= want or", "Levels.crew_max(b)\n\t\t\tif int(b.workers) >= want or", "test_crew_refill", "test_crew_refill_keeps_fired_building_empty"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
