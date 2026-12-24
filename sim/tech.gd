@@ -142,7 +142,7 @@ const LEVELS_NODES := [
 	{"id": "glassmaking", "name": "Glassmaking", "cost": 150, "req": ["brickmaking"], "kinds": ["glassworks"], "rule": "", "effect": "",
 		"level": 0, "stage": 4, "desc": "Glassworks melt stone and coal into glass.", "col": 4, "row": 5},
 	{"id": "electronics", "name": "Electronics", "cost": 600, "req": ["machining", "glassmaking"], "kinds": ["electronics_plant"], "rule": "", "effect": "",
-		"level": 0, "stage": 6, "desc": "Electronics plants build circuits from parts and glass.", "col": 5, "row": 4},
+		"level": 0, "stage": 6, "desc": "Your town builds Electronics plants itself. They make electronics from parts and glass, and need power.", "col": 5, "row": 4},
 	{"id": "reinforced_concrete", "name": "Reinforced concrete", "cost": 250, "req": ["steelmaking", "cement"], "kinds": [], "rule": "", "effect": "",
 		"level": 4, "stage": 4, "desc": "Level 4 buildings: apartment blocks, distribution centres, factories, greenhouses.", "col": 8, "row": 5},
 	{"id": "high_rise", "name": "High-rise construction", "cost": 400, "req": ["reinforced_concrete", "glassmaking"], "kinds": [], "rule": "", "effect": "",
@@ -150,7 +150,7 @@ const LEVELS_NODES := [
 	{"id": "skyscrapers", "name": "Skyscrapers", "cost": 1000, "req": ["high_rise", "electronics"], "kinds": [], "rule": "", "effect": "",
 		"level": 6, "stage": 6, "desc": "Level 6 buildings: glass skyscrapers, logistics hubs, automated plants, solar towers.", "col": 10, "row": 3},
 	{"id": "space_alloys", "name": "Space alloys", "cost": 2000, "req": ["steelmaking", "electronics"], "kinds": ["alloy_foundry"], "rule": "", "effect": "",
-		"level": 0, "stage": 8, "desc": "Alloy foundries forge space alloy from steel and parts.", "col": 10, "row": 4},
+		"level": 0, "stage": 8, "desc": "Your town builds Alloy foundries itself. They make space alloy from steel and parts, and need a lot of power.", "col": 10, "row": 4},
 	{"id": "arcologies", "name": "Arcologies", "cost": 3000, "req": ["skyscrapers", "space_alloys"], "kinds": [], "rule": "", "effect": "",
 		"level": 7, "stage": 8, "desc": "Level 7 buildings: megatowers, megahubs, fusion reactors.", "col": 11, "row": 3},
 ]

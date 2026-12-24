@@ -998,8 +998,15 @@ static func _first_trip() -> String:
 	for r in mini((pad.cost as Array).size(), Defs.RES_COUNT):
 		if int(pad.cost[r]) > 0:
 			cost.append([r, int(pad.cost[r])])
-	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Aviation, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: you build them. A sandbox has it all." % [
+	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Aviation, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: your town does, from the Industry group of the build menu once they are researched. While one of them or a launch pad stands, the town buys the goods it is short of (glass, concrete, steel, parts) from companies by itself, and the treasury pays. A sandbox has it all." % [
 		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
+	for e in Defs.catalog_town_plants():
+		var ins: Array = []
+		var cr: Dictionary = Defs.bdef(String(e.id)).craft
+		for g in cr.ins:
+			ins.append([int(g[0]), int(g[1])])
+		out.append("%s It needs the %s research, and turns %s into %d %s." % [
+			_building_line(e), _tech_name(String(e.tech)), _amounts(ins), int(cr.out_n), res_name(int(cr.out))])
 	var steps: Array = []
 	for st in Pad.STEPS:
 		var goods: Array = []

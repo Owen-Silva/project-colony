@@ -176,7 +176,7 @@ func test_space_plants_two_machines(t) -> void:
 					c.stock[r] += int(Defs.bdef("alloy_foundry").cost[r])
 				s.enqueue(Commands.place(s.tick, "alloy_foundry", p.x, p.y))
 			elif i == 2500:
-				s.enqueue(Commands.workers(s.tick, int(_of(s, "electronics_plant").id), 0))
+				s.enqueue(Commands.set_workers(s.tick, int(_of(s, "electronics_plant").id), 0))
 			s.step()
 		if i % 100 == 0 and a.state_hash() != b.state_hash():
 			bad += 1

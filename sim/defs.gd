@@ -869,7 +869,7 @@ const BUILDINGS_LEVELS := {
 	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
 		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
 		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
-		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power."},
+		"cat": "Industry", "desc": "Makes electronics from parts and glass. Needs power. The glass comes from a Glassworks."},
 	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
 		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
 		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
