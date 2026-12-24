@@ -53,6 +53,7 @@ const KEY_W := 44                # art px: the least a row's name takes
 const DROUGHT_W := 76            # art px: "day 2: crops at" on one line
 const WholeRows = preload("res://ui/whole_rows.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const PHONE_ART := 560.0         # nits-2: a window narrower than this (art px) gets the cards one under the other
 const PHONE_MIN := 320.0         # the smallest window the game supports (a test window is smaller: desktop)
 var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
@@ -119,6 +120,7 @@ func _init() -> void:
 	body.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	body.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	col.add_child(body)
+	NewsRoom.add(panel, body, [body])
 	var cards := HBoxContainer.new()
 	_cards = cards
 	GameTheme.set_sep(cards, 6)

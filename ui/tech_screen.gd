@@ -27,6 +27,7 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
 const PixelFont = preload("res://ui/theme/pixel_font.gd")   # v0.2.4 LV-D: card width from the name
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 
 enum State { LOCKED, AVAILABLE, RESEARCHING, DONE }
 
@@ -168,6 +169,7 @@ func _init() -> void:
 	_pad.name = "TreePad"
 	_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tree_box.add_child(_pad)
+	NewsRoom.add(panel, tree_box, [tree_box])
 	tree = Control.new()
 	tree.name = "Tree"
 	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -32,6 +32,7 @@ const TALL_ART := 600              # nits-3: a phone page in a window this tall 
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
@@ -182,6 +183,7 @@ func _init() -> void:
 	log_label.add_theme_color_override(&"font_color", DIM_TEXT)
 	GameTheme.set_min(log_label, Vector2(PANEL_ART.x - 16, 18))
 	log_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	NewsRoom.add(panel, _body, [_body])
 	root.visible = false
 	set_process(false)
 
@@ -271,7 +273,7 @@ func _fit() -> void:
 			_needs.columns = 6
 		_narrow = now
 		_tall = tall
-		_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if low else ScrollContainer.SCROLL_MODE_DISABLED
+		_side.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE if low else ScrollContainer.SCROLL_MODE_DISABLED     # A14: the bar coming up moves no word
 		_side.clip_contents = low
 		_body.size_flags_vertical = Control.SIZE_EXPAND_FILL if low else Control.SIZE_FILL
 		GameTheme.set_min(panel, Vector2(_page_w(), tall))
@@ -284,7 +286,8 @@ func _fit() -> void:
 	var whole := w > 0.0 and w < THIN_ART and root.get_viewport().get_visible_rect().size.y >= TALL_ART * k
 	d.work.max_lines_visible = -1 if whole else WORK_LINES
 	d.plan.max_lines_visible = -1 if whole else PLAN_LINES
-	if not whole and EconPhone.touched(log_label):
+	var thin := w > 0.0 and w < THIN_ART     # phone-hud: the town log goes on to another line on every thin page
+	if not thin and EconPhone.touched(log_label):
 		EconPhone.restore(log_label)
 	if w <= 0.0:
 		return
@@ -293,7 +296,7 @@ func _fit() -> void:
 	var bar := (Inventory.SCROLLBAR_W + 1) * k
 	EconPhone.settle(_top, room)
 	EconPhone.settle(jobs_label, room)
-	if whole:                                # phone-tables: a phone's page cut the town log's lines at its right edge
+	if thin:                                 # phone-tables: a phone's page cut the town log's lines at its right edge
 		EconPhone.settle(log_label, room)
 	for box: Control in [list_box, notables.list_box]:
 		EconPhone.settle(box, lw * k - bar)

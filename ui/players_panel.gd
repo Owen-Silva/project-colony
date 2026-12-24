@@ -68,6 +68,7 @@ var stop_button: Button              # admin of a server only: "Stop server" (as
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
 var phone := false                   # lane gov-phone: a phone held upright (EconPhone.upright): rows wrap, the list scrolls
+var _place: Array = []                # phone-hud: the line to come back to after the phone was turned (_place_now)
 var page_scroll: ScrollContainer     # ...in here (only there on a phone, and in a wide window the panel is too tall for)
 var _page: VBoxContainer
 var _pad: MarginContainer            # round _page: BAR_GAP between the rows' buttons and the scroll bar
@@ -278,6 +279,25 @@ func _on_backdrop_input(e: InputEvent) -> void:
 		if not panel.get_global_rect().has_point(e.global_position):
 			close()
 
+## phone-hud: a phone that is turned gets a new scroll: the line at its top stays the line at its top.
+## [the list or the host's part, which of its lines], or [] at the top of the page.
+func _place_now() -> Array:
+	if page_scroll == null or page_scroll.scroll_vertical <= 0:
+		return _place
+	for box: Control in [list_box, host_box]:
+		for i in box.get_child_count():
+			var c := box.get_child(i) as Control
+			if c != null and c.is_visible_in_tree() and c.get_global_rect().end.y > page_scroll.global_position.y + 1.0:
+				return [box, i]
+	return []
+
+func _to_place() -> void:
+	var to := _place
+	_place = []
+	if page_scroll == null or to.is_empty() or to[1] >= (to[0] as Control).get_child_count():
+		return
+	page_scroll.scroll_vertical = roundi(((to[0] as Control).get_child(to[1]) as Control).global_position.y - _page.global_position.y)
+
 # --- Too little room (lanes gov-phone, phone-tables) ---------------------------------------------------------------
 
 func _on_view() -> void:
@@ -429,8 +449,11 @@ static func online_count(list: Array) -> int:
 
 func rebuild() -> void:
 	builds += 1
+	var was := page_scroll
+	var place := _place_now()
 	if EconPhone.upright(root) != phone:
 		_set_phone(not phone)
+		was = null
 	var list := infos()
 	EUI.clear(list_box)
 	rows.clear()
@@ -471,6 +494,10 @@ func rebuild() -> void:
 	stop_button.text = "Stop for everyone?" if _stop_ask else "Stop server"
 	_fit_phone()
 	_fit_tall()
+	if not place.is_empty() and page_scroll != was and page_scroll != null:
+		_place = place
+		if not get_tree().process_frame.is_connected(_to_place):
+			get_tree().process_frame.connect(_to_place, CONNECT_ONE_SHOT)    # the new rows have their places by then
 
 ## Wrapped rows have no columns to hold in line: the empty places that do it on a wide window go.
 func _drop_slots() -> void:

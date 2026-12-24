@@ -186,7 +186,8 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 ## it on more lines (lane phone-tables); where the page keeps one line it ends in "...", also after the tall phone.
 func scene_test_gp_a_long_town_log_line_ends_in_dots(t) -> void:
 	var was := GameTheme.ui_scale
-	var whole := {Vector2i(393, 852): true, Vector2i(320, 568): false, Vector2i(568, 320): false, Vector2i(1024, 768): false}
+	# phone-hud: whole at 320x568 too, a thin page has the height for it; a low one (568x320) and wide ones keep the dots
+	var whole := {Vector2i(393, 852): true, Vector2i(320, 568): true, Vector2i(568, 320): false, Vector2i(1024, 768): false}
 	var m = Rig.main_at(t, "glog", PHONES[0], _world(false))
 	for vp: Vector2i in whole:
 		_size(m, vp)

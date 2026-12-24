@@ -1179,12 +1179,21 @@ func _keep_outs() -> Array:
 			if c is Control and c.is_visible_in_tree():
 				out.append(c.get_global_rect())
 	var hc = main.get("hud_colony")
-	if hc != null:
+	if hc != null and small_window(card.get_viewport_rect().size.x):
+		# phone-hud: on a phone there is no room beside the minimap, and the bar ended up under it. There the map and
+		# the badge step out of the bar's way instead (main._small_window_spots), so the bar must not dodge them.
+		if hc.panel.is_visible_in_tree():
+			out.append(hc.panel.get_global_rect())
+	elif hc != null:
 		if hc.has_method("side_rects"):
 			out.append_array(hc.side_rects())
 		if hc.has_method("badge_rect"):
 			out.append(hc.badge_rect())
 	return out
+
+## A phone's window, where the minimap gives way to the bars (smaller than 320 = a test window, which keeps its layout).
+static func small_window(w: float) -> bool:
+	return w >= 320.0 and w < 700.0
 
 ## Top of the card's first line: under the resource bar (top centre), else the screen edge.
 func _first_top() -> float:

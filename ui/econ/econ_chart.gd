@@ -177,8 +177,8 @@ func _redraw() -> void:
 		_hi.text = _fmt(hi)
 		_lo.text = _fmt(lo)
 	_left = _numbers_w()
-	var x0 := 2 + _left
-	var span := w - 5 - _left
+	var x0 := _line_x0()
+	var span := _line_w()
 	var top := 3
 	var bot := h - 4
 	var ys := func(v: int) -> int:
@@ -271,12 +271,20 @@ static func _line(img: Image, a: Vector2i, b: Vector2i, c: Color) -> void:
 			err += dx
 			y += sy
 
+## Where the line begins and how wide it runs, art px: the drawing and the hover use the same.
+func _line_x0() -> int:
+	return 2 + _left
+
+func _line_w() -> int:
+	return maxi(art_size.x, 8) - 5 - _left
+
 func _get_tooltip(at: Vector2) -> String:
 	var n := _len()
 	if n == 0 or size.x <= 0:
 		return ""
-	var from := float(_left) / float(maxi(art_size.x, 8))
-	var i := clampi(int(round((at.x / size.x - from) / (1.0 - from) * float(n - 1))), 0, n - 1)
+	# phone-hud: from the first drawn point to the last (_redraw's x0 and span): over the last one it said "1 day ago"
+	var w := maxi(art_size.x, 8)
+	var i := clampi(roundi((at.x / size.x * w - 0.5 - _line_x0()) / float(maxi(1, _line_w())) * float(n - 1)), 0, n - 1)
 	var parts: Array = []
 	for si in series.size():
 		var s: Array = series[si]

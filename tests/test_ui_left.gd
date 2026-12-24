@@ -274,8 +274,12 @@ func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
 		goals.refresh()
 		print("SAY ui-left narrow %s: Goals %s %s, COMMAND %s" % [vp, goals.shown, goals.placed, cmd])
 		t.check(goals.shown == "wait" and goals.placed.has_area(), "%s: Goals button visible" % vp)
-		t.check(goals._cols_meet(cmd, goals.placed), "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
-		t.check(goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
+		# phone-hud: on a phone the bar no longer dodges the small map (the map gives way), so at 393 it stands in the
+		# middle and leaves the Goals button its own column. Where the columns meet the button goes below, as before.
+		var meet: bool = goals._cols_meet(cmd, goals.placed)
+		t.check(meet or vp.x >= 393, "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(not goals.placed.grow(3 * GameTheme.ui_scale - 0.5).intersects(cmd), "%s: Goals %s clear of COMMAND %s" % [vp, goals.placed, cmd])
+		t.check(not meet or goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
@@ -535,12 +539,34 @@ static func _words(n: Control) -> Array:
 		var r := c.get_global_rect()
 		var p := c.get_parent()
 		while p != null and p != n:
-			if p is ScrollContainer:
+			if p is ScrollContainer or (p is Control and p.clip_contents):      # what is cut off is not on the screen
 				r = r.intersection((p as Control).get_global_rect())
 			p = p.get_parent()
 		if r.has_area():
 			out.append([String(c.get("text")), r])
 	return out
+
+## A wrapped text learns its new height only when it is drawn, and nothing is drawn in a headless test: ask it.
+static func _rewrap(n: Node) -> void:
+	if (n is Label and n.autowrap_mode != TextServer.AUTOWRAP_OFF) or (n is RichTextLabel and n.fit_content):
+		n.update_minimum_size()
+	for c in n.get_children():
+		_rewrap(c)
+
+## A page measures itself again once its wrapped lines have their width, as the running game's refreshes do. A headless
+## test opens a page in one frame: the first measure sees lines one word wide, and the page stays far too tall.
+static func _refit(scr) -> void:
+	_rewrap(scr.root)
+	for f in ["_relayout", "_fit"]:
+		if scr.has_method(f):
+			scr.call(f)
+			break
+	# the box that centres the page grew with it, and goes back to the window's size only when it is measured again (the
+	# engine does that at the end of a frame): the offset ends as it was
+	for c in scr.root.get_children():
+		if c is Container:
+			c.offset_bottom += 1.0
+			c.offset_bottom -= 1.0
 
 ## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
 ## strip for it, and takes it back when the news ends.
