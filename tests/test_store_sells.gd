@@ -202,7 +202,7 @@ func test_store_sale_is_the_same_from_a_save(t) -> void:
 			var d: Dictionary = JSON.parse_string(JSON.stringify(cit.to_save()))
 			cit = Citizens.new()
 			cit.setup(host, 3, 1, d)
-			host.attach(cit)
+			host.cit = cit                  # rebind only: attach() would deposit the host stock a second time
 			while cit._mk_state != 0:
 				cit._market_step(DC.MARKET_FROM_DAY, false)
 		else:
