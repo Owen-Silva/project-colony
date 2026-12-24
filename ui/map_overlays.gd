@@ -25,6 +25,8 @@ const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Cmd = preload("res://ui/army_cmds.gd")            # v0.2.1 L16: wall upgrade / landmine command dicts
 const WallInspector = preload("res://ui/wall_inspector.gd")
+const TownPanel = preload("res://ui/town_panel.gd")   # war-l6
+const CivMarks = preload("res://game/civ_marks.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const ArmyMapPanel = preload("res://ui/army_map_panel.gd")   # v0.2.1 map-command: the army panel on the M map
@@ -94,6 +96,7 @@ var _mouse := Vector2()
 var _font: Font
 var inspector                             # ui/wall_inspector.gd: left-click on my walls piece (v0.2.1 L16)
 var panel                                 # ui/army_map_panel.gd (map-command): my squads + the order buttons, M map
+var town                                  # war-l6: ui/town_panel.gd: a town that was taken, the choice and its panel
 var navy                                  # navy-n8: game/navy_route_view.gd (its ui/navy_panel.gd)
 var air                                   # navy-n9: ui/air_panel.gd
 var district                              # lane tower2: game/district_layer.gd on the M map, made the first time something is painted
@@ -119,6 +122,9 @@ func _init() -> void:
 	inspector = WallInspector.new()
 	add_child(inspector)
 	inspector.command.connect(func(c: Dictionary): command.emit(c))
+	town = TownPanel.new()
+	add_child(town)
+	town.command.connect(func(c: Dictionary): command.emit(c))
 	panel = ArmyMapPanel.new()
 	panel.ov = self
 	add_child(panel)
@@ -133,10 +139,17 @@ func setup(p_main, p_chips, p_sim, p_me: int) -> void:
 	cancel_place()
 	cancel_tool()
 	inspector.close()
+	town.setup(sim, me)
 	_rdown = false
 	_dragging = false
 	_lpress = false
 	_boxing = false
+
+## The same world loaded again (somebody joined): only the Sim is another object. Open cards, tools and papers put away stay.
+func repoint(p_sim) -> void:
+	sim = p_sim
+	inspector.sim = p_sim
+	town.sim = p_sim
 
 func _process(_delta: float) -> void:
 	_sync_district()
@@ -339,11 +352,13 @@ func _mouse_input(e: InputEvent) -> bool:
 		var sq := _press_squad(b.position, b.shift_pressed)
 		if sq >= 0:
 			chips.pick(sq, b.shift_pressed)
+			if _in_map() and _town_at(b.position) >= 0:   # war-l6: its garrison stands on the sign of a town I took
+				inspect_at(b.position)
 			return true
 		_box_start(b)
 		if chips.has_selection() and not b.shift_pressed:
 			chips.clear()   # a click on anything else drops the squads (the click then does what it did before)
-			return _in_map() and _my_wall_at(b.position) and inspect_at(b.position)   # a wall opens on that click, as a building does
+			return _in_map() and (_my_wall_at(b.position) or _town_at(b.position) >= 0) and inspect_at(b.position)   # a wall opens on that click, as a building does
 		return inspect_at(b.position)
 	if b.button_index != MOUSE_BUTTON_RIGHT or not chips.has_selection():
 		return false
@@ -396,9 +411,22 @@ func _send(cmd: Dictionary) -> bool:
 		hud.toast(no)
 	return false
 
+## war-l6: the taken town under `sp` that has a card for me: its sign on the M map, a house of it in the world. -1 = none.
+func _town_at(sp: Vector2) -> int:
+	if not town.any():
+		return -1
+	if not _in_map():
+		return town.town_at(_tile_of(to_tile(sp)))
+	var m: Dictionary = CivMarks.mark_at(main.map_view, sim, sp, main.map_view._wp_px() + 1)
+	return int(m.sid) if not m.is_empty() and town.has_card(int(m.sid)) else -1
+
 ## Left-click with nothing else to do: my walls piece under the cursor opens the wall inspector (true = used);
 ## anything else closes it and passes the click on.
 func inspect_at(sp: Vector2) -> bool:
+	var tn := _town_at(sp)
+	if tn >= 0 and town.open(tn):
+		inspector.close()
+		return true
 	if _in_map() and not main.map_view.can_place():
 		inspector.close()
 		return false
@@ -424,6 +452,9 @@ func escape() -> bool:
 		return true
 	if inspector.is_open():
 		inspector.close()
+		return true
+	if town.is_open():
+		town.dismiss()
 		return true
 	if _rdown or _dragging:
 		_rdown = false

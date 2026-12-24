@@ -29,11 +29,14 @@ const OrderTable = preload("res://sim/space/order_table.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
+const Look = preload("res://sim/look.gd")
 
 const HOME := 0
+const STARTS := 5           # round a planet: from each good_spots() looks for one place
 const HOME_ONLY := ["pause", "speed"]
-const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp"]   # each awake planet takes these
+const EVERYWHERE := ["player_online", "player_offline", "player_names", "difficulty", "pvp", "towns_home"]   # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
 const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name", "space_route"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
@@ -47,14 +50,17 @@ var away := {}           # pid -> [planet id, or minus the ship's id; online 1/0
 var naps := {}           # planet id -> a planet asleep (sim/space/rest.gd): its text, its books, the orders waiting for it
 var awake_rows := {}     # planet id -> beside a planet awake: how long it stays so, its last sunrises (rest.gd)
 var told := {}           # pid -> {planet id: what his town there did in its last sleep}
+var left := {}           # pid -> 0, or the tick he hears that an order of his came to nothing (Flights.remind)
 var _readers := {}       # planet id -> a worker reading a sleeping planet, or making a new one (ground_ahead), ahead: this
                          # machine's, a step only ever waits for it
 var _orders: Array = []  # ship orders waiting for the next step or apply_due. A planet that wakes at the end of a step hands
                          # over the ones it held, so between turns there can be some: saved and hashed, like Sim._queue
 var _looks := {}         # planet id -> this machine's own copy for the landing map: a step never reads it
+var _far := {}           # planet id -> the places a worker found on it as it was made, one per start (look_take)
 var _afar_of := PackedInt64Array()   # what _sync_afar last went by, and _share_research: derived, never saved or hashed
 var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
+var _part := {}          # a load on its way (load_step): {out, at: the row of space.bodies, -1 = home, sim, i: its next part}
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
 
 func _init(p_home = null) -> void:
@@ -222,6 +228,9 @@ func _catch_up_rules(s) -> void:
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:
+	for id: int in ids:                     # lane planet-rules: a hero breathes near his own standing ship. Before the early
+		if bodies[id].pl_air == PlanetRules.TOXIC:   # return below: ships land and leave with nobody changing planet
+			bodies[id].air_ships = _standing(id)
 	var hard: bool = home.difficulty == Defs.Difficulty.HARD
 	var now := PackedInt64Array()           # who is where and which planets there are: the same as last time = nothing to do
 	for pid in home.players.size():
@@ -271,6 +280,16 @@ func _bring_back() -> void:
 			moved = true
 	if moved:
 		_sync_afar()
+
+## pid -> the tiles of his ships that stand on planet `id`.
+func _standing(id: int) -> Dictionary:
+	var out := {}
+	for r: Dictionary in fleet.rows:
+		if int(r.ph) == Ships.Ph.LOADING and int(r.from) == id and fleet.spot(r).x >= 0:
+			if not out.has(int(r.pid)):
+				out[int(r.pid)] = []
+			out[int(r.pid)].append(fleet.spot(r))
+	return out
 
 ## What one of a player's awake towns has researched, all of them know, on the same tick.
 func _share_research() -> void:
@@ -340,6 +359,12 @@ func awake(id: int) -> bool:
 
 ## One tick everywhere, in id order: the planets, then who sleeps and who wakes, then the ships.
 func step() -> void:
+	var was := Look.on
+	Look.on = Look.STEP                     # what is decided between the planets' own steps never uses a panel's answer
+	_step()
+	Look.on = was
+
+func _step() -> void:
 	if not _orders.is_empty():
 		apply_due()
 	if not has_space():
@@ -354,10 +379,18 @@ func step() -> void:
 	_bring_back()
 	Rest.tick(self)
 	Flights.fly(self)
+	if not left.is_empty():
+		Flights.remind(self)
 	_share_research()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
+	var was := Look.on
+	Look.on = Look.STEP
+	_apply_due()
+	Look.on = was
+
+func _apply_due() -> void:
 	if not has_space():
 		home.apply_due()
 		_run_orders()
@@ -430,7 +463,10 @@ func send(id: int, cmd: Dictionary) -> void:
 	var to := body_of(cmd)
 	if to >= 0:
 		Rest.used(self, to, cmd)
-		bodies[to].enqueue_net(_bare(cmd))
+		cmd = _bare(cmd)
+		if to != HOME:                 # a planet that slept counts fewer ticks than home: a screen's tick would lie ahead there
+			cmd["tick"] = bodies[to].tick
+		bodies[to].enqueue_net(cmd)
 
 ## net/lockstep.gd: a command every machine agreed on. It lands on the next tick of the body it is for.
 func enqueue_net(cmd: Dictionary) -> void:
@@ -459,6 +495,8 @@ func _tell_all(cmd: Dictionary) -> void:
 		away[pid][1] = 1 if ty == "player_online" else 0
 		if ty == "player_online" and naps.has(where(pid)):
 			Rest.wake(self, where(pid))
+	if ty == "towns_home":
+		Rest.towns_home(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:
@@ -494,14 +532,15 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   fleet   Ships.to_dict(), optional
 ##   naps, beside, news   the planets asleep and what is kept beside those awake (rest.gd), optional
 ##   orders  ship orders that run on the next tick, optional (also before the game has left home: the first one of all)
-func to_dict() -> Dictionary:
-	var d: Dictionary = home.to_dict()
+##   left    [[pid, 0 or a tick], ...] by pid: who is told, back in the game, that his order came to nothing, optional
+func to_dict(lend := false) -> Dictionary:
+	var d: Dictionary = home.to_dict(lend)
 	if not has_space() and _orders.is_empty():
 		return d
 	var others: Array = []
 	for id: int in ids:
 		if id != HOME:
-			others.append([id, bodies[id].to_dict()])
+			others.append([id, bodies[id].to_dict(lend)])
 	var sp := {"bodies": others}
 	if not away.is_empty():
 		sp["away"] = _away_rows()
@@ -511,6 +550,8 @@ func to_dict() -> Dictionary:
 	Rest.to_save(self, sp)
 	if not _orders.is_empty():
 		sp["orders"] = _orders.duplicate(true)
+	if not left.is_empty():
+		sp["left"] = _left_rows()
 	d["space"] = sp
 	return d
 
@@ -524,14 +565,46 @@ func _away_rows() -> Array:
 
 ## What no planet's own hash covers, for net/lockstep.gd (its slice "w:space", only while has_state()).
 func canonical() -> Array:
-	return [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
+	var out := [_away_rows(), fleet.canonical(), Rest.texts(_orders), Rest.canonical(self)]
+	return out if left.is_empty() else out + [_left_rows()]
+
+func _left_rows() -> Array:
+	var pids: Array = left.keys()
+	pids.sort()
+	return pids.map(func(p): return [p, int(left[p])])
 
 func space_hash() -> int:
 	return hash(canonical())
 
 ## Fills home in place and makes the away planets new. SaveSystem.from_json has checked the shape first.
 func from_dict(d: Dictionary) -> void:
-	var out = home.net_out
+	var i := 0
+	while load_step(d, i):
+		i += 1
+
+## from_dict one part at a time, always in this order (as Sim.load_step, for a join that spreads them over frames): home
+## part by part, then every planet awake part by part, then what needs them all. True = there is a part i + 1.
+func load_step(d: Dictionary, i: int) -> bool:
+	if i == 0:
+		_load_reset()
+	var sp: Dictionary = d.get("space", {})
+	var rows: Array = sp.get("bodies", [])
+	var at: int = _part.at
+	if _part.sim.load_step(d if at < 0 else rows[at][1], _part.i):
+		_part.i += 1
+		return true
+	if at >= 0:
+		bodies[int(rows[at][0])] = _part.sim
+	if at + 1 < rows.size():
+		_part.merge({"at": at + 1, "sim": Sim.new(), "i": 0}, true)
+		return true
+	_load_space(sp)
+	set_net_out(_part.out)
+	_part = {}
+	return false
+
+func _load_reset() -> void:
+	_part = {"out": home.net_out, "at": -1, "sim": home, "i": 0}
 	bodies = {HOME: home}
 	ids = [HOME]
 	away = {}
@@ -541,25 +614,24 @@ func from_dict(d: Dictionary) -> void:
 	_afar_of = PackedInt64Array()
 	_orders = []
 	_looks = {}
+	_far = {}
 	naps = {}
 	awake_rows = {}
 	told = {}
+	left = {}
 	_readers = {}
 	home.afar = {}
-	home.from_dict(d)
-	var sp: Dictionary = d.get("space", {})
-	for e: Array in sp.get("bodies", []):
-		var s = Sim.new()
-		s.from_dict(e[1])
-		bodies[int(e[0])] = s
+
+func _load_space(sp: Dictionary) -> void:
 	for e: Array in sp.get("away", []):
 		away[int(e[0])] = [int(e[1]), int(e[2])]
 	fleet.from_dict(sp.get("fleet", {}))
 	Rest.from_save(self, sp)
 	_orders = Rest._ints(sp.get("orders", []))
+	for e: Array in sp.get("left", []):
+		left[int(e[0])] = int(e[1])
 	ids = bodies.keys()
 	ids.sort()
-	set_net_out(out)
 
 # --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
 # Every call here is a look: it changes nothing a step reads.
@@ -658,21 +730,71 @@ func good_spots(to: int, pid: int) -> Array:
 	var s = _look(to)
 	if s == null:
 		return []
-	var out: Array = []
 	var p = s.player(pid)
 	if p != null and p.colony != null:
-		var pad := Manifest.pad_at(s, pid)
-		if pad.x >= 0:
-			out.append(pad)
-		var near := Manifest.near_town(s, pid, {"goods": [[0, 1]]}, Manifest.ROOM)
-		if near.x >= 0:
-			out.append(near)
-		return out
-	for i in 5:                             # five starts round the planet
-		var at: Vector2i = Landing.find(s.world, Sim.Defs.WORLD_W * i / 5, Sim.Defs.WORLD_H / 2).spot
-		if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
-			out.append(at)
+		return near_spots(s, pid)
+	var out: Array = []
+	for i in STARTS:
+		add_spot(s, p, far_spot(to, s.world, i), out)
 	return out
+
+func near_spots(s, pid: int) -> Array:
+	var out: Array = []
+	var pad := Manifest.pad_at(s, pid)
+	if pad.x >= 0:
+		out.append(pad)
+	var near := Manifest.near_town(s, pid, {"goods": [[0, 1]]}, Manifest.ROOM)
+	if near.x >= 0:
+		out.append(near)
+	return out
+
+func add_spot(s, p, at: Vector2i, out: Array) -> void:
+	if at.x >= 0 and not out.has(at) and Landing.report(s, at.x, at.y, p).ok:
+		out.append(at)
+
+## The place found from start i. Nobody builds on a planet no one has been to: what the worker found there stays true.
+func far_spot(id: int, world, i: int) -> Vector2i:
+	if _far.has(id) and not bodies.has(id) and not naps.has(id):
+		return _far[id][i]
+	return _find_from(world, i)
+
+static func _find_from(world, i: int) -> Vector2i:
+	return Landing.find(world, Sim.Defs.WORLD_W * i / STARTS, Sim.Defs.WORLD_H / 2).spot
+
+## The slow half of _look(id) on a worker thread, for a window that must not wait (game/landing_search.gd); look_take()
+## brings it in. null = nothing slow is left.
+func look_ahead(id: int):
+	if bodies.has(id) or _looks.has(id) or not (naps.has(id) or can_make(id)):
+		return null
+	var rd = Rest.Books.Reader.new()
+	if naps.has(id):
+		rd.start(naps[id].text)
+		return rd
+	var b: Dictionary = gal().body(id)
+	var from := int(b.seed)
+	var params: Dictionary = (b.params as Dictionary).duplicate(true)
+	Sim.warm_ground()
+	rd.make(func():
+		var made: Dictionary = Sim.planet_ground(from, params)
+		made["far"] = range(STARTS).map(func(i): return _find_from(made.world, i))
+		return made)
+	return rd
+
+## (A planet that woke or fell asleep meanwhile is not what the worker saw: _look() asks again.)
+func look_take(id: int, rd) -> void:
+	var made: Dictionary = rd.take()
+	if bodies.has(id) or _looks.has(id) or naps.has(id) == made.has("far"):
+		return
+	if naps.has(id):
+		_looks[id] = Rest.Books.land(made, naps[id].books.duplicate(true), 0).sim
+	else:
+		_far[id] = made.far
+		_looks[id] = make_body(id, made)
+
+## The ground of planet id when it is here already, else null.
+func look_world(id: int):
+	var s = bodies.get(id, _looks.get(id))
+	return s.world if s != null else null
 
 ## What his towns did while their planets slept: the newest wake of each.
 func news(pid: int) -> Array:

@@ -48,6 +48,7 @@ var placed := "seed"         # "seed" = placed at world creation; "old_save" = p
 var _site_chunks := {}       # chunk key -> [sid, ...] whose site overlaps the chunk
 var _plans := {}             # sid -> CivGen.plan() (once per settlement, first time it is needed)
 var frozen := {}             # sid -> [n, nf, tech, size]: a town with soldiers fighting in it keeps its stage (town_fight.gd owns this; never saved here)
+var held := {}               # sid -> the row of a town a player keeps (held_towns.gd owns this; never saved here)
 var _stages := {}            # sid -> [stage key, layout]: the last layout built
 var work_count := 0          # growth evaluations (civ / settlement / layout); tests: far civs and ticks add 0
 var plan_count := 0          # plans built
@@ -284,7 +285,7 @@ func _share(sid: int, people: int) -> int:
 	var tot := 0
 	for x in c.settlements:
 		tot += int(sets[x].cap)
-	if int(s.idx) != 0:
+	if int(c.capital) != sid:
 		return people * int(s.cap) / maxi(1, tot)
 	var rest := people
 	for x in c.settlements:
@@ -292,7 +293,23 @@ func _share(sid: int, people: int) -> int:
 			rest -= people * int(sets[x].cap) / maxi(1, tot)
 	return maxi(0, rest)
 
+## A settlement left its civ or came back (held_towns.gd): what _start_life would make of it now.
+func resettle(id: int) -> void:
+	var c: Dictionary = civs[id]
+	var room := 0
+	for sid in c.settlements:
+		room += int(sets[sid].cap)
+	var cs = life.civ[id]
+	cs.room0 = maxi(1, room)
+	var cap: Dictionary = sets[c.capital]
+	if cs.x != int(cap.x) or cs.y != int(cap.y):
+		cs.x = int(cap.x)
+		cs.y = int(cap.y)
+		life.neighbours()
+
 func _life_pop(sid: int) -> int:
+	if held.has(sid):
+		return (int(held[sid].ch) + int(held[sid].ad) + int(held[sid].el)) / 1000
 	return _share(sid, life.pop_of(int(sets[sid].civ))) if life != null else CivGen.pop_at(sets[sid], now())
 
 func _life_tech(id: int, t: int) -> int:
@@ -338,6 +355,14 @@ func settlement(sid: int, tick: int = -1) -> Dictionary:
 	work_count += 1
 	var s: Dictionary = sets[sid]
 	var pop := _life_pop(sid)
+	if held.has(sid):   # a player keeps it: its people, not the civ's
+		var h: Dictionary = held[sid]
+		var hs := CivGen.size_tier(pop)
+		var how: String = "They have nothing to eat" if int(h.hungry) != 0 else ("They want to be free" if int(h.unrest) >= 500 else "They live in peace")
+		return {"id": sid, "civ": s.civ, "name": s.name, "x": s.x, "y": s.y, "r": s.r, "pop": pop, "tech": int(h.tech),
+			"size": hs, "size_name": CD.SIZE_NAMES[hs], "capital": false, "ruins": false, "held": int(h.pid),
+			"mood": "hungry" if int(h.hungry) != 0 else ("restless" if int(h.unrest) >= 500 else "steady"), "cause": how,
+			"line": "%s: %d people. %s" % [s.name, pop, how]}
 	var lc = life.civ[int(s.civ)] if life != null else null
 	var ruins: bool = lc != null and not lc.alive
 	var size := CivGen.size_tier(pop if not ruins else _share(sid, life.peak_of(int(s.civ))))
@@ -346,7 +371,7 @@ func settlement(sid: int, tick: int = -1) -> Dictionary:
 	var line := "%s (%s): %s" % [s.name, civs[s.civ].name, cause] if ruins else 		"%s (%s): %d people. %s" % [s.name, civs[s.civ].name, pop, cause]
 	return {"id": sid, "civ": s.civ, "name": s.name, "x": s.x, "y": s.y, "r": s.r, "pop": pop,
 		"tech": _life_tech(int(s.civ), t), "size": size, "size_name": "ruins" if ruins else CD.SIZE_NAMES[size],
-		"capital": int(s.idx) == 0, "ruins": ruins, "mood": mood, "cause": cause, "line": line}
+		"capital": int(civs[s.civ].capital) == sid, "ruins": ruins, "mood": mood, "cause": cause, "line": line}
 
 ## Settlement ids whose site (circle) touches the tile rect [x, x + w) x [y, y + h). x wraps; w <= WORLD_W.
 ## Static geometry only: no growth evaluated (work_count unchanged).
@@ -416,10 +441,11 @@ func layout(sid: int, tick: int = -1) -> Dictionary:
 	var t := now() if tick < 0 else tick
 	work_count += 1
 	var s: Dictionary = sets[sid]
-	var ruins: bool = life != null and not life.alive(int(s.civ))
+	var mine = held.get(sid)
+	var ruins: bool = mine == null and life != null and not life.alive(int(s.civ))
 	var pop := 0 if ruins else _life_pop(sid)
-	var peak := maxi(pop, _share(sid, life.peak_of(int(s.civ)))) if life != null else pop
-	var tech := _life_tech(int(s.civ), t)
+	var peak := maxi(pop, int(mine.peak) / 1000 if mine != null else _share(sid, life.peak_of(int(s.civ)))) if life != null else pop
+	var tech := _life_tech(int(s.civ), t) if mine == null else int(mine.tech)
 	var size := CivGen.size_tier(peak)
 	var n := CivGen.buildings_for(peak)
 	var occ := 0 if ruins else mini(n, CivGen.buildings_for(pop))

@@ -438,6 +438,7 @@ func _ready() -> void:
 	title.join_world.connect(join_world)
 	_wire_mp_menu()   # v021-mp-menu (Quit asks first while a server this game started runs)
 	_reset_view()
+	chunks.warm()
 	_sync_hand()
 	if show_title:
 		var n: int = world_store.migrate_legacy(save_dir)
@@ -714,7 +715,9 @@ func _process(delta: float) -> void:
 	_frame_ms = delta * 1000.0
 	_worst_frame_ms = maxf(_worst_frame_ms, _frame_ms)
 	if space_ui != null:
+		var _p_view := Time.get_ticks_usec()
 		space_ui.view.step(delta)   # SPACE: which planet I see, and where from while my hero is elsewhere
+		prof["view"] = prof.get("view", 0) + Time.get_ticks_usec() - _p_view
 	_send_move_intent()
 	_update_left(delta)
 	_send_attack_intent()
@@ -767,7 +770,7 @@ func _process(delta: float) -> void:
 		sleep.cover_wake_frame()
 		_hud_timer = 0.0
 		_minimap_t = 0.0
-	var sky: bool = space_ui != null and space_ui.flight.is_open()   # SPACE: the flight fills the window, nothing of the ground shows
+	var sky: bool = space_ui != null and space_ui.flight.covers()   # SPACE: the flight fills the window, nothing of the ground shows
 	if sky != _was_sky:
 		_was_sky = sky
 		_hud_timer = 0.0
@@ -779,12 +782,14 @@ func _process(delta: float) -> void:
 		var _p_chunks := Time.get_ticks_usec()
 		chunks.update_view(px, py, vp)
 		prof["chunks"] = prof.get("chunks", 0) + Time.get_ticks_usec() - _p_chunks
+		var _p_layers := Time.get_ticks_usec()
 		civ_layer.update_view(px, py, vp, delta)   # lane civs
 		border_layer.update_view(px, py, vp, delta)   # v0.2.3 outposts: borders (rebuilt only on change / camera)
 		caravan_layer.update_view(px, py, vp, alpha)   # lane trade
 		army_view.update_view(px, py, vp, alpha)   # lane army-view
 		courier_layer.update_view(px, py, vp, alpha)   # lane letters
 		world_fog.update_view(local, chunks.origin_x, chunks.origin_y, float(zoom), vp * float(zoom))   # lane world-fog
+		prof["layers"] = prof.get("layers", 0) + Time.get_ticks_usec() - _p_layers
 	colony_view.sim = sim
 	colony_view.origin = Vector2(chunks.origin_x, chunks.origin_y)
 	colony_view.cam_ux = px
@@ -1890,11 +1895,11 @@ func _attach(w, mp := false, keep := false) -> void:
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
 	_att_mark("clock+army")
-	chunks.setup(sim.world)
+	chunks.setup(sim.world, keep)
 	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
-		map_view.reset(s)
+		map_view.reset(s, true)
 		_att_mark("map")
 		_setup_minimap()
 		_att_mark("minimap")
@@ -1904,6 +1909,8 @@ func _attach(w, mp := false, keep := false) -> void:
 	if space_ui != null:
 		space_ui.reset()
 	_fresh_view(s)
+	if mp and s.players.size() > 1:   # (a host who opens his world alone: no friend waits, no cover)
+		chunks.cover_landing()   # lane join-hitch: a friend who joins again sees no bare ground
 	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
 	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
 	if not mp:
@@ -1995,6 +2002,7 @@ func show_body(id: int) -> void:
 	trade_screen.sim = s
 	_army_ui_attach(s, false)
 	_att_mark("army")
+	chunks.clear()               # the old planet's squares go first: nothing of them is dressed for the new one
 	chunks.setup(s.world)
 	_att_mark("chunks")
 	space_ui.view.turned(from, id)
@@ -2013,16 +2021,21 @@ func _att_mark(step: String) -> void:
 	_att_steps.append("%s %d" % [step, (now - _att_us) / 1000])
 	_att_us = now
 
-## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
+## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame;
+## the ground stays up and is made again a few chunks per frame: chunk_renderer.setup)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
 func _repoint_view() -> void:
-	chunks.clear()
-	_att_mark("chunks.clear")
 	colony_view.reset()
 	_att_mark("colony_view")
 	civ_layer.reset()
 	if border_layer != null:
 		border_layer.reset()   # v0.2.3 outposts
+	wp_dialog.sim = sim        # join-6: windows that keep the Sim they were opened with (their commands went to the old one)
+	if letters_ui != null:
+		letters_ui.write_dialog.sim = sim
+	for w in [hud_colony.ports_row.lines_win, hud_colony.ports_row.board_win]:
+		if w != null:
+			w.sim = sim
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
@@ -2240,7 +2253,7 @@ func badge_zoom() -> float:
 	return zoom
 
 func _update_hud() -> void:
-	if space_ui != null and uni.has_away():
+	if space_ui != null and (uni.has_away() or space_ui.view.has_late()):
 		space_ui.view.other_news()
 	if not sim.events.is_empty():
 		if helper != null:
@@ -2625,7 +2638,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
 		map_view.ghost = []
 		colony_view.ghost_kind = ""
-		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
+		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true, map_labels() + [_placed_rect(size)])
 		return
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
@@ -2638,7 +2651,27 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
 	if err != "":
 		text += "\n" + err
-	hud_colony.set_tip(text, mp, ghost_ok)
+	hud_colony.set_tip(text, mp, ghost_ok, map_labels())
+
+## nits-1224: the words drawn on the world now (waypoint pins, the bandit and army labels), screen px.
+func map_labels() -> Array:
+	if map_view.visible:
+		return []
+	var out: Array = army_view.cue_rects() if army_view != null else []
+	if wp_markers != null:
+		out.append_array(wp_markers.mark_rects())
+	return out
+
+## The building just placed, on screen: its "Placed" tip stands beside it (empty on the map).
+func _placed_rect(size: Vector2i) -> Rect2:
+	if map_view.visible:
+		return Rect2()
+	var px := float(Defs.TILE_PX) * zoom
+	return Rect2(tile_to_screen(_placed_tile) - Vector2(px, px) * 0.5, Vector2(size) * px)
+
+## The mouse is still on the thing just placed: only its tip shows there, not the land's own note too.
+func on_just_placed() -> bool:
+	return _placed_kind != "" and hud_colony.tip_rect().has_area()
 
 # --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
 
@@ -3549,6 +3582,7 @@ func _army_ui_init() -> void:
 	army_screen.place.connect(_army_ui_place)
 	army_screen.make_peace.connect(_army_ui_peace)
 	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
+	army_screen.show_town.connect(func(sid: int): army_overlay.town.open(sid))   # war-l6
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)
@@ -3556,6 +3590,7 @@ func _army_ui_init() -> void:
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
+	squad_chips.above.append(hud_survival.breath_bar) # nor on Breath, when it stands above Health
 	squad_chips.above.append(hud_colony.pack_box)
 	squad_chips.above.append(hud_survival.ko_label)   # play-fix: nor on "Knocked out: back at base in N s" above them
 	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
@@ -3578,7 +3613,7 @@ func _army_ui_attach(s, keep: bool) -> void:
 	army_screen.sim = s
 	if keep:
 		squad_chips.sim = s
-		army_overlay.sim = s
+		army_overlay.repoint(s)
 		return
 	if army_screen.is_open():
 		army_screen.close()

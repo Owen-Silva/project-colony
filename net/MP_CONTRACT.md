@@ -798,8 +798,15 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
   - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
-    resynced waits for the host's), from the host's `snap` until the host has that player's checkpoint `hash` of the
-    load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+    resynced waits for the host's), from the host's `snap` until that player says `loaded` or the host has its
+    checkpoint `hash`, of the load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+- **`{"t": "loaded", "u": turn}`** (client to host, lane join-hitch, 2026-12-23, PROTO unchanged): the world of turn `u`
+  stands and its view is built; sent at the client's next frame. A line that dies right after a join is the 10 s rule
+  again at once, not after the next checkpoint (up to 6 s, or never if the line died before it: everybody waited up to
+  120 s). It may come before the host is done itself: the host keeps the newest `u` (`loaded_u`) and starts no
+  `LOAD_MS` for a load that is over. An older host ignores the message; an older client is cleared by its `hash`.
+- The same key joins again while its first window is still in: the first connection closes with 4001 and
+  "You joined this world from another window or computer, so it closed here." (`T_ELSEWHERE`).
 - Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows
@@ -1032,7 +1039,8 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Hard:** a player is defeated only when no town of his is left on any planet (`Sim.kept`, filled before every step). Knocked out
   where his town is dead, he gets up after the usual wait in his town on another planet, home first (`Universe._bring_back`).
 - **The way home:** a ship that lands away from home keeps the fuel for one flight (`fuel` in its row), in the open and on a pad.
-  A pad that is lost takes the rocket on it and that fuel with it.
+  A ship that landed away keeps it when its pad is lost and stands in the open. Fuel its crew had pumped in goes back to storage
+  when it leaves on its own fuel; what finds no room stays on the pad.
 - **Where a player is:** `uni.where(pid)` = a planet id, or minus a ship's id. A leave keeps it; a join puts him back there.
   `player_online` for another planet carries `hero: false`.
 - **Sleep** (`sim/space/rest.gd`): decided at the end of a tick from hashed state only. A sleeping planet is a text, its hash
@@ -1043,8 +1051,13 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   needs the room it sleeps, its own clock stands still and the war waits as it was. `naps[id].war` = the players at war there;
   the planet wakes for them once there is room and one of them is online.
 - **Host gate:** letters, deals and diplo are checked against the planet they are for. The host has no map of a sleeping
-  planet, so every machine checks the road when it wakes. The ban check on a deal's answer needs the planet awake: a banned
-  player's old offer on a sleeping planet can still be answered.
+  planet, so every machine checks the road when it wakes. A yes or a counter to a deal from a town asleep is refused with "That
+  town is resting. Wake it before you answer the deal.": nobody can say there whose deal it is (he may be banned). A no goes through.
+- **Orders of one who left** (`Universe.left`): a ship order that waited for a sleeping planet does nothing when its player is out of the
+  game. He gets one line 90 ticks after he is back, behind the reload of a join. `space.left`, saved and hashed only while there is one.
+- **Lines** (`Sim.events`, in no save and no hash): the answer to an order goes to the planet the order names, to land and name (they
+  name none) where the sender's hero is. Which planet a player looks at only his own machine knows, so his screens read every planet
+  awake (`game/planet_view.gd`, `other_news`), in turn, with the planet's name in front when he looks elsewhere.
 - **Join and resync:** the snapshot is the whole save: planets, ships, sleeping planets with the orders that wait. A planet that
   wakes at the end of a tick hands its ship orders over for the next one: `space.orders`, saved only while there are some and
   hashed by content (`w:space`).

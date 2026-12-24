@@ -189,6 +189,43 @@ func scene_test_topbar_hover_pauses(t) -> void:
 	t.check(hud.tick_renders > r0, "a changed count did not re-render the strip")
 	hud.queue_free()
 
+## Lane nits-1224 (look-1223 #24): half goods showed at both ends of the strip while it moved. At every offset of the
+## loop the part drawn starts on a good's left edge, ends on a good's right edge and stays inside the window.
+func scene_test_topbar_moving_strip_shows_whole_goods(t) -> void:
+	var s = _sim()
+	for r in Defs.RES_COUNT:
+		s.colony.stock[r] = 12345
+	var hud = _hud(t)
+	_refresh(hud, s)
+	for i in 3:
+		hud._process(0.016)
+	var v = hud._tick_view
+	t.check(v.scrolls() and v.stops.size() > 4, "all goods should be wider than the window")
+	t.check(v.has_method("whole_span"), "the strip knows which goods fit whole")
+	if not v.has_method("whole_span"):
+		hud.queue_free()
+		return
+	var bad := 0
+	var least := INF
+	var o := 0.0
+	while o < v.loop_w:
+		v.off = o
+		var span: Vector2 = v.whole_span()
+		var from := fposmod(o + span.x, v.loop_w)
+		var to := fposmod(o + span.y + v.gap, v.loop_w)
+		var starts := false
+		var ends := false
+		for x: float in v.stops:
+			starts = starts or absf(x - from) < 0.5
+			ends = ends or absf(x - to) < 0.5 or absf(x + v.loop_w - to) < 0.5
+		if not starts or not ends or span.x < 0.0 or span.y > v.size.x:
+			bad += 1
+		least = minf(least, span.y - span.x)
+		o += 1.0
+	t.check(bad == 0, "%d of %d offsets cut a good" % [bad, int(v.loop_w)])
+	t.check(least > v.size.x * 0.4, "the window never runs nearly empty (least %.0f of %.0f px)" % [least, v.size.x])
+	hud.queue_free()
+
 ## Click opens the full grid under the bar; a second click or Esc folds it.
 func scene_test_topbar_click_opens_grid(t) -> void:
 	var s = _sim()

@@ -353,7 +353,8 @@ static var _palette_img: Image
 static var _pal_planet = null                   # the BiomeBake planet the palette rows follow (null: fallbacks)
 static var _pal_todo: Array = []                # biome ids whose rows wait for their baked looks
 static var _pal_work: Array = []                # [biome, next kind, colours so far] of the row being measured
-static var _pal_avg := {}                       # ground image instance id / tree list -> mean Color
+static var _pal_drawn := PackedByteArray()      # biome id -> the palette value its row was last painted for (PlanetParams.pal)
+static var _pal_avg := {}                       # ground image instance id / tree image ids -> mean Color
 
 ## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
 static func make_fog_material() -> ShaderMaterial:
@@ -418,14 +419,19 @@ static func palette_texture() -> ImageTexture:
 	return _palette_tex
 
 ## Terrain id -> colour (MAP_COLORS.size() entries) for biome b before its looks are baked: row 0's colours with
-## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS).
-static func palette_row_fallback(b: int) -> Array:
+## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS). pal (planet-look): the
+## planet's palette value for the biome; each kind shifts the way the recipe's colours do (BiomeBake.map_tints).
+static func palette_row_fallback(b: int, pal: int = 0) -> Array:
 	var out: Array = MAP_COLORS.duplicate()
 	if b <= 0 or b >= Biomes.COUNT:
 		return out
 	var c := Color.hex((Biomes.map_rgb(b) << 8) | 0xff)
 	var by_kind := [c, c.darkened(0.38).lerp(P.LEAF[1], 0.2), P.STONE[2].lerp(c, 0.25), P.SAND[2].lerp(c, 0.3),
 		P.WATER[2].lerp(c, 0.12), P.MOUNTAIN[2].lerp(c, 0.2), P.ICE[2], c]
+	if pal != 0:
+		var by := BiomeBake.map_tints(b, pal)
+		for k in by_kind.size():
+			by_kind[k] = BiomeBake.shifted(by_kind[k], by[k])
 	return _row_from_kinds(by_kind)
 
 ## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open
@@ -455,8 +461,12 @@ static func _palette_row(b: int, cols: Array) -> void:
 ## Follow the planet's baked looks (main thread; the map and the minimap call it before Regions.update). A new
 ## planet resets every row to its fallback and queues its biome rows; then each call measures at most
 ## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
-## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too.
-static func refresh_palette() -> void:
+## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too. A biome in
+## another palette than its row was painted in (planet-look) gets the shifted fallback at once, not the last planet's.
+## budget_usec > 0 (under the landing cover): more steps, for about that long. One a frame shows a joiner the fallback
+## colours (an orange autumn plain) for a second and more after the cover is gone.
+static func refresh_palette(budget_usec := 0) -> void:
+	var t0 := Time.get_ticks_usec()
 	palette_texture()
 	var p = BiomeBake.current()
 	if p != _pal_planet:
@@ -464,21 +474,29 @@ static func refresh_palette() -> void:
 		_pal_todo.clear()
 		_pal_work = []
 		var dirty := false
+		if _pal_drawn.is_empty():
+			_pal_drawn.resize(PAL_ROWS)
 		for b in PAL_ROWS:
 			var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
 			if row > 0 and row < p.baked.size():
+				var pv: int = p.row_pal[row]
 				if p.baked[row]:
 					_pal_todo.append(b)
+					if pv != _pal_drawn[b]:
+						_palette_row(b, palette_row_fallback(b, pv))
+						dirty = true
 				else:
 					_palette_row(b, MAP_COLORS)
 					dirty = true
+				_pal_drawn[b] = pv
 			else:
 				_palette_row(b, palette_row_fallback(b))
+				_pal_drawn[b] = 0
 				dirty = true
 		if dirty:
 			_palette_tex.update(_palette_img)
 	var steps := 0
-	while steps < PAL_STEPS_PER_FRAME and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
+	while (steps < PAL_STEPS_PER_FRAME or Time.get_ticks_usec() - t0 < budget_usec) and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
 		if _pal_work.is_empty():
 			_pal_work = [_pal_todo.pop_front(), 0, []]          # biome, next Biomes.Kind, colour per kind
 		var b: int = _pal_work[0]
@@ -488,7 +506,7 @@ static func refresh_palette() -> void:
 		var mt: int = p.mat(row, TM.KIND_REP[k])
 		var ground: Color = _layer_avg(p.rows[mt][0] if mt < p.rows.size() else "")
 		if ground.a <= 0.0:
-			ground = palette_row_fallback(b)[TM.KIND_REP[k]]
+			ground = palette_row_fallback(b, p.row_pal[row])[TM.KIND_REP[k]]
 		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
 			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
 			if tree.a > 0.0:
@@ -503,6 +521,10 @@ static func refresh_palette() -> void:
 			_palette_row(b, _row_from_kinds(cols))
 			_palette_tex.update(_palette_img)
 			_pal_work = []
+
+## The map still shows some of this planet's biomes in their fallback colours (call refresh_palette first).
+static func palette_waits() -> bool:
+	return not _pal_todo.is_empty() or not _pal_work.is_empty()
 
 ## Mean colour of an art ground layer by name (its 1x1 mip: a box average), cached by image; alpha 0 = no layer.
 static func _layer_avg(name: String) -> Color:
@@ -538,14 +560,22 @@ static func _sum(a: PackedFloat32Array) -> float:
 		t += v
 	return t
 
-## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the list; alpha 0 = none.
+## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the images (two
+## planets draw the same names in different palettes); alpha 0 = none.
 static func _trees_avg(names: Array) -> Color:
 	if names.is_empty():
 		return Color(0, 0, 0, 0)
-	var key := ",".join(PackedStringArray(names.slice(0, 3)))
+	var set = Art.get_set()
+	var ims: Array = []
+	var key := ""
+	for nm in names.slice(0, 3):
+		var im = set.images.get(nm)
+		if im == null:
+			im = set.images.get(String(nm) + "#0")
+		ims.append(im)
+		key += "%d," % (im.get_instance_id() if im is Image else 0)
 	if _pal_avg.has(key):
 		return _pal_avg[key]
-	var set = Art.get_set()
 	# The canopy reads by its dominant hue (an autumn wood is red-orange in the world, but a plain RGB mean of
 	# its red, orange and green trees is mud brown): sum the sampled pixels into 12 hue buckets weighted by
 	# saturation squared (vivid leaves over shade), take the heaviest bucket's mean colour, leaning it a tenth toward
@@ -554,10 +584,7 @@ static func _trees_avg(names: Array) -> Color:
 	var bg := PackedFloat32Array(); bg.resize(12)
 	var bb := PackedFloat32Array(); bb.resize(12)
 	var bw := PackedFloat32Array(); bw.resize(12)
-	for nm in names.slice(0, 3):
-		var im = set.images.get(nm)
-		if im == null:
-			im = set.images.get(String(nm) + "#0")
+	for im in ims:
 		if not (im is Image) or (im as Image).is_compressed():
 			continue
 		var d: Image = im
@@ -595,10 +622,10 @@ static func _trees_avg(names: Array) -> Color:
 	_pal_avg[key] = c
 	return c
 
-## New world (new game / load): drop every cached region.
-func reset(p_sim) -> void:
+## New world (new game / load): drop every cached region. keep: the same world loaded again (Regions.reset).
+func reset(p_sim, keep := false) -> void:
 	sim = p_sim
-	regions.reset(p_sim)
+	regions.reset(p_sim, keep)
 
 func open(p_sim, center_x: float, center_y: float) -> void:
 	if p_sim != sim:
@@ -1207,6 +1234,7 @@ class Regions extends RefCounted:
 	var fog_log = null         # world fog (lane world-fog2): {} -> chunk key: mask of explored cells changed since
 	                           # its last read (bit = cy * 8 + cx; -1 = the whole chunk). null = off
 	var _fog_touched := {}
+	var _drawn_me := 0         # whose view the drawn regions show (reset)
 	var _cell_buf := PackedByteArray()
 	var _cell_img := Image.create_empty(Explore.CPC, Explore.CPC, false, Image.FORMAT_RG8)
 	static var _flat: Array = []   # 1x1 RG8 fog textures by draw kind (fog_flat)
@@ -1320,27 +1348,51 @@ class Regions extends RefCounted:
 					queued[ck] = true
 					pending.push_front(ck)
 
-	func reset(p_sim) -> void:
+	## keep (a re-attach after a join: the same world, loaded again): the drawn regions stay up, so the minimap never goes
+	## blank. Every chunk is stamped again from the new World (_build_some, nearest first) and only fog cells that differ
+	## are painted again. Regions drawn for somebody else (`me` changed) are dropped all the same.
+	func reset(p_sim, keep := false) -> void:
+		keep = keep and sim != null and p_sim != null and me == _drawn_me
+		_drawn_me = me
 		sim = p_sim
 		ex = p_sim.get("explore") if p_sim != null else null
 		if ex != null and _mp(p_sim):     # MP-VIEW: my fog (N=1: the sim's explore, as before)
 			ex = MeView.explore(p_sim, me)
-		for reg: Array in regions.values():
-			if reg[9] != null:
-				reg[9].clear_surfaces()
-				_spare_meshes.append(reg[9])
-		regions.clear()
+		if not keep:
+			for reg: Array in regions.values():
+				if reg[9] != null:
+					reg[9].clear_surfaces()
+					_spare_meshes.append(reg[9])
+			regions.clear()
+			dep_marks.clear()
+			fog_updates = 0
 		built.clear()
 		pending.clear()
 		queued.clear()
 		explored_seen = -1
 		spent.clear()
-		dep_marks.clear()
-		fog_updates = 0
 		resets += 1
 		if ex != null:              # a fresh cache: every region's fog is built from the explore state
 			ex.fog_dirty.clear()
 			ex.view_chunks.clear()
+			if keep:
+				_fog_differs()
+
+	## Marks (explore.fog_dirty) the chunks of the kept regions, and of the ring round them, whose fog is not the one drawn.
+	func _fog_differs() -> void:
+		var n := CHUNKS_PER_REGION
+		for rk: Vector2i in regions:
+			var g: PackedInt64Array = regions[rk][6]
+			for y in range(-1, n + 1):
+				var cy := rk.y * n + y
+				if cy < 0 or cy >= Defs.WORLD_HEIGHT_CHUNKS:
+					continue
+				for x in range(-1, n + 1):
+					var ck := cy * Defs.WORLD_WIDTH_CHUNKS + posmod(rk.x * n + x, Defs.WORLD_WIDTH_CHUNKS)
+					var bits: Array = ex.chunk_bits(ck)
+					var gi := 2 * ((y + 1) * FOG_ST_W + x + 1)
+					if g[gi] != bits[0] or g[gi + 1] != bits[1]:
+						ex.fog_dirty[ck] = true
 
 	## Queue newly explored / edited chunks (nearest tile (cx, cy) first), blit some of them within
 	## budget_usec (at least one chunk), and repaint the fog cells that changed (sim.explore.fog_dirty).
@@ -2557,7 +2609,7 @@ func _update_civ_tip() -> void:
 	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
 		_civ_tip_sid = sid
 		_civ_tip_seen = int(m.get("seen", -2))
-		var line: String = CivMarks.note(sim, m) if sid >= 0 else ""
+		var line: String = CivMarks.note(sim, m, me) if sid >= 0 else ""
 		if sid >= 0 and m.known and not m.ruins:      # war-l2: how many of that nation could fight
 			var fit := CivHosts.strength_line(sim, me, int(m.civ))
 			line += "\n" + fit if fit != "" else ""

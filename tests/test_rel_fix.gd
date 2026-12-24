@@ -459,6 +459,6 @@ func test_rel_fix_stage_four_names_the_charter(t) -> void:
 	var said := "needs the town charter (Town Hall)"
 	t.check(Levels.level_unlocked(c, "woodcutter", 4) == said, "a level 4 building: '%s'" % Levels.level_unlocked(c, "woodcutter", 4))
 	t.check(c.tech.set_current("cement") == said, "research: '%s'" % c.tech.set_current("cement"))
-	t.check(Levels.level_unlocked(c, "house", 6) == "needs stage 6", "later stages: '%s'" % Levels.level_unlocked(c, "house", 6))
+	t.check(Levels.level_unlocked(c, "house", 6) == "not in the game yet", "later stages: '%s'" % Levels.level_unlocked(c, "house", 6))
 	c.tech.chartered = true
 	t.check(Levels.level_unlocked(c, "woodcutter", 4) != said and c.tech.set_current("cement") == "", "signed: no longer the reason")

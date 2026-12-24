@@ -414,7 +414,7 @@ const SAVANNA_VARIANTS := {
 	}],
 	"water": [{}, {
 		"_name": "after the rains",
-		"SV_WATER": [Color("#36332f"), Color("#52493e"), Color("#70644f"), Color("#918264"), Color("#b5a682")],
+		"SV_WATER": [Color("#1c2e35"), Color("#2a444b"), Color("#3a5c62"), Color("#55797b"), Color("#8faea5")],
 	}, {
 		"_name": "late dry season",
 		"SV_WATER": [Color("#22352d"), Color("#334c38"), Color("#496641"), Color("#68834f"), Color("#94a46e")],

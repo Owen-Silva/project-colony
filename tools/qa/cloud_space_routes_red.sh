@@ -12,7 +12,7 @@ import io, sys
 CUTS = {
 	"busy": ("if body >= 0 and Routes.on(", "if false and Routes.on("),
 	"order": ("why = Routes.order(u, pid, cmd)", "pass"),
-	"keeps": (" and not Routes.keeps(u, r):", ":"),
+	"keeps": (" or Routes.keeps(u, r):", ":"),
 	"launch_empty": ("((r.load as Dictionary).is_empty() and not Routes.on(r))", "(r.load as Dictionary).is_empty()"),
 	"place_empty": ("\t\tload_ = Routes.BARE", "\t\tpass"),
 	"news_launch": ("\tif not Routes.on(r):  ", "\tif true:  "),

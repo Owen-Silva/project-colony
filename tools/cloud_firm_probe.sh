@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane firm-grow: tools/firm_probe.gd (why companies do or do not grow) on the towns of tools/cloud_subsidy_ab.sh.
 # BASE=<sha> also runs that commit with THIS tree's probe ("old"); without it only this tree ("new"). BPS "0:36" = no
-# subsidy for 36 days. Every log is an artifact; tables: python3 tools/firm_probe_table.py probe_out/*.log
+# subsidy for 36 days, "0:36:500" = the same with a 5 % land tax (its logs are named <side>_0land500_<seed>.log). Every log is an artifact; tables: python3 tools/firm_probe_table.py probe_out/*.log
 # cloudtest --committed --fetch-depth 0 --timeout 340 --artifacts "probe_out/*.log" --setup "$SH" -- "BPS=0:36 bash tools/cloud_firm_probe.sh"
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -21,10 +21,12 @@ if [ -n "$BASE" ]; then
 	bash tools/godot_import.sh "$G" /tmp/probebase "$OUT/import_old.txt" || exit 1
 fi
 one() { # <side> <bp:days> <seed>
-	local d=. bp=${2%%:*}
+	local d=. bp days land
+	IFS=: read -r bp days land <<<"$2"
+	local tag=$bp${land:+land$land}
 	[ "$1" = old ] && d=/tmp/probebase
-	"$G" --headless --path "$d" -s tools/firm_probe.gd -- --seed="$3" --bp="$bp" --days="${2##*:}" --families="$FAMILIES" >"$OUT/${1}_${bp}_$3.log" 2>&1
-	grep -aE "^(TOWN|SCAN|BANK|PROBE) " "$OUT/${1}_${bp}_$3.log" | cut -c1-420 | sed "s/^/$1 /"
+	"$G" --headless --path "$d" -s tools/firm_probe.gd -- --seed="$3" --bp="$bp" --days="$days" --land="${land:--1}" --families="$FAMILIES" >"$OUT/${1}_${tag}_$3.log" 2>&1
+	grep -aE "^(TOWN|SCAN|BANK|PROBE) " "$OUT/${1}_${tag}_$3.log" | cut -c1-420 | sed "s/^/$1 /"
 }
 export -f one
 export G OUT FAMILIES

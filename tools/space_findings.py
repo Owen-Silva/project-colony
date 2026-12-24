@@ -8,7 +8,7 @@ One line per test file: CLEAN <file> ok|BAD, then one each: FINDING <n> caught|M
 import os, re, subprocess, sys
 
 U, S, M, R, B = "sim/space/universe.gd", "sim/sim.gd", "sim/space/manifest.gd", "sim/space/rest.gd", "sim/space/books.gd"
-W, F, Z, T, A, H = "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
+N, W, F, Z, T, A, H = "test_no_colony_player", "test_space_wire", "test_space_flights", "test_space_rest", "test_space_town", "test_space_apart", "test_space_ahead"
 J = "test_space_join"
 FL, RL, RA, SH = "sim/space/flights.gd", "sim/army/relations.gd", "sim/army/raids.gd", "sim/space/ship.gd"
 OLD = [
@@ -41,7 +41,7 @@ OLD = [
     ("r8", "waiting ships are put in order every turn", SH, "if _seen != rows:", "if true:", A, "test_apart_waiting_ships_are_put_in_order_once"),
     ("r9", "places on another player's land are shown", U, "and Landing.report(s, at.x, at.y, p).ok:", "and true:", A, "test_apart_the_places_shown_are_free"),
     ("r8 stale", "a change deep in a ship is not in the hash", SH, "if _seen != rows:", "if _seen.size() != rows.size():", A, "test_apart_waiting_ships_are_put_in_order_once"),
-    ("r10", "the worker makes another planet than the landing turn does", U, "var from := int(b.seed)", "var from := int(b.seed) + 1", H, "test_ahead_the_same_with_and_without_the_worker"),
+    ("r10", "the worker makes another planet than the landing turn does", U, "Sim.ground_near(Sim.planet_ground(from, params), at)", "Sim.ground_near(Sim.planet_ground(from + 1, params), at)", H, "test_ahead_the_same_with_and_without_the_worker"),
     ("r11", "a planet does not hear that a player left the game", U, "now.append(where(pid) * 2 + int(online(pid)))", "now.append(where(pid) * 2)", A, "test_apart_a_town_founded_for_a_player_who_left"),
     ("t1", "the trips test calls every refused order that waited a change", "tests/test_space_trips.gd", '_known().hash["orders that wait"] = hash(Rest.texts([]))', "pass", "test_space_tripcheck", "test_tripcheck_a_refused_order_that_waited"),
     ("j1", "a new planet's town fights know no towns", S, "\ttown_fight.bind(civs)   # war-l4, SPACE\n", "", J, "test_join_a_town_fight_on_a_new_planet"),
@@ -51,6 +51,37 @@ OLD = [
     ("j4 rows", "a planet sleeps in the middle of a fight in a town", R, "if not s.town_fight.rows.is_empty():", "if false:", J, "test_join_what_a_town_fight_keeps_awake"),
     ("j4 bags", "a planet sleeps while soldiers carry goods home", R, "for b in s.town_fight.bags:", "for b in []:", J, "test_join_what_a_town_fight_keeps_awake"),
     ("j5", "the calm after a knock-out stays at the home of a hero who flew off", "sim/creatures.gd", "if not sim.players[pid].present:   # SPACE: his place", "if false:   # SPACE: his place", J, "test_join_the_calm_goes_with_the_hero"),
+    ("t2", "the trips test looks for a town's order on the ships' list", "tests/test_space_trips.gd", "([1, 0] if String(cmd.type) in ms[0].SHIP_ORDERS else [0, 1])", "[1, 0]", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
+    ("t3", "a town's order is lost when its planet wakes", R, "if _road_ok(u, got.sim, cmd):", "if _road_ok(u, got.sim, cmd) and String(cmd.type) in u.SHIP_ORDERS:", "test_space_tripcheck", "test_tripcheck_a_town_order_wakes_and_is_done"),
+    ("t4", "the trips test calls every town order a change", "tests/test_space_trips.gd", '_known().hash["planet %d" % body] = _idle_hash(s)', "pass", "test_space_tripcheck", "test_tripcheck_a_town_order_that_waited"),
+    ("h1", "a town he keeps takes no orders from afar", "sim/space/order_table.gd", ' "held_town": TOWN,', "", "test_space_held", "test_held_orders_from_afar"),
+    ("h2 awake", "a ban sends towns home on the home planet only", U, '"pvp", "towns_home"]', '"pvp"]', "test_space_held", "test_held_a_ban_reaches_every_planet"),
+    ("h2 asleep", "a ban never reaches a planet that sleeps", U, "		Rest.towns_home(self, pid)\n", "		pass\n", "test_space_held", "test_held_a_ban_reaches_every_planet"),
+    ("h3", "a town he keeps gives no air on a toxic planet", S, "if held_towns != null and held_towns.air_near(", "if false and held_towns.air_near(", "test_space_held", "test_held_a_town_gives_air"),
+    ("h3 broken", "a broken house still gives air", "sim/civs/held_towns.gd", "and not sim.town_fight.solid.fell(sid, Defs.tkey(int(b[1]), int(b[2]))):", "and true:", "test_space_held", "test_held_a_town_gives_air"),
+    ("t5", "the trips test does not book what a town used asleep when its player comes back", "tests/test_space_trips.gd", "before = Census.add(before, _news_of(id, slept[id]))", "pass", "test_space_tripcheck", "test_tripcheck_a_player_back_on_a_sleeping_planet"),
+    ("c1", "who is born or comes while a planet sleeps is dated from its first day", B, "p.colony.tick = maxi(0, int(s.tick) - 1)", "pass", "test_space_books", "test_the_ages_of_who_came_asleep"),
+    ("n1", "a player without a town names and steers other players' ships", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", N, "test_space_orders_without_a_colony_beside_ships"),
+    ("n2", "a player without a town unloads other players' ships", FL, "if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", "if int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", N, "test_space_orders_without_a_colony_beside_ships"),
+    ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\ttell(u, pid, body, why)', "if false:\n\t\ttell(u, pid, body, why)", N, "test_space_orders_without_a_colony"),
+    # the space opening (lane space-open, items 2 to 5 and 7)
+    ("o2a", "a rocket with no pad stays whole for ever", "sim/space/flights.gd", 'if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:', 'if false:', "test_space_flights", "test_flights_a_ship_off_a_pad_is_taken_apart"),
+    ("o2b", "its last parts are lost when the town has no room", "sim/space/flights.gd", "\t\tif left > 0:\n\t\t\treturn\n", "", "test_space_flights", "test_flights_parts_wait_for_room"),
+    ("o3", "a lost pad takes the way home with it", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', 'if false:', "test_space_flights", "test_flights_a_lost_pad_leaves_the_way_home"),
+    ("o4a", "Launch does not say who stays behind", "game/space_ui.gd", "_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))", "_launch(pad, here())", "test_space_orders_ui", "scene_test_space_stay_behind"),
+    ("o4b", "Send home does not say who stays behind", "game/space_ui.gd", "_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))", "send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))", "test_space_orders_ui", "scene_test_space_stay_behind"),
+    ("o5", "the load window does not say what is short", "ui/load_screen.gd", "\t_short = short_line(plan)\n", "", "test_space_orders_ui", "scene_test_space_pack_says_short"),
+    ("o7", "no goal card for faster research", "sim/goals.gd", "\tif econ != null and econ.chartered():\n\t\treturn 4\n", "", "test_goals", "scene_test_goals_faster_research_by_the_choose_button"),
+    # the second repair round of the wiring (lane space-wire-2)
+    ("w1", "the fuel a crew pumped in is lost when the ship flies on its own", "sim/space/pad.gd", "var left := _hand_back(c, b, fuel_in(b))", "var left := _hand_back(c, b, 0)", "test_space_held", "test_held_pumped_fuel_comes_back"),
+    ("w2 one", "of two lines from another planet only the last is shown", "game/planet_view.gd", "\t\t\t\t_late.append(line)", "\t\t\t\t_late = [line]", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w2 list", "lines from another planet are not in the list of messages", "game/planet_view.gd", "main.helper.events.feed(main.sim, main.me, s, from)", "pass", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w2 over", "a line covered at once is never read", "game/planet_view.gd", "\t\t\t_late.push_front(_said)\n", "", "test_space_orders_ui", "scene_test_space_news_from_everywhere"),
+    ("w3", "a deal is answered for a town that sleeps", "net/lockstep.gd", 'if t == "deal" and body != 0 and on == null and', 'if false and t == "deal" and body != 0 and on == null and', "test_space_held", "test_held_a_deal_is_not_taken_asleep"),
+    ("w4", "nobody hears that his order came to nothing while he was out", FL, "\t\tu.left[pid] = 0                 # it waited", "\t\tpass                 # it waited", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w4 save", "a save forgets who is to be told", U, 'sp["left"] = _left_rows()', "pass", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w4 early", "it is said before he can read it", FL, "const BACK_WAIT := 90 ", "const BACK_WAIT := -1 ", "test_space_held", "test_held_an_order_of_one_who_left"),
+    ("w5", "a banned player's hero stands where his ship lands", FL, "var on: bool = u.online(pid)", "var on: bool = true", "test_space_net", "test_spacenet_a_ban_in_mid_flight"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]

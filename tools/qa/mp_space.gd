@@ -58,6 +58,17 @@ func rec_off(what: String) -> void:
 	var most := maxf(TARGET_MS, quiet_ms * 1.5)
 	check("no long frame: " + what, "at most %.0f ms (quiet %.0f)" % [most, quiet_ms], "%.0f of %d frames" % [r.top, r.n], r.n > 0 and r.top <= most)
 
+## Nobody does anything, but a worker of each game makes the new planet, as in the first seconds of a launch.
+func _busy(who: String) -> void:
+	rec_on()
+	for i in 2:
+		var rd = main.uni.look_ahead(1)
+		if rd == null:
+			break
+		await until(func(): return rd.done(), 20.0)
+		rd.take()
+	note(rec.stop("quiet town while a planet is made, " + who).line)
+
 func shot(name: String) -> void:
 	if rec != null and rec.on:
 		rec.pause()
@@ -132,6 +143,7 @@ func _sp_host() -> void:
 	rec_off("quiet town")
 	flag("quiet_done")
 	await wait_flag("late_quiet", 60.0)
+	await _busy("the host")
 	main.select_building(int(pad.id))
 	await qa.wait(0.6)
 	if not await _tap("FlightLoad"):
@@ -148,9 +160,12 @@ func _sp_host() -> void:
 	await _tap("FlightWhere")
 	await qa.click(main.space_ui.space_map.screen_pos(main.uni.target()))
 	await qa.wait(0.4)
+	rec_on()
 	await _tap("TravelGo")
 	await until(func(): return main.space_ui.picker.is_open(), 12.0)
+	await until(func(): return not main.space_ui.picker.looking(), 12.0)
 	await qa.wait(2.0)
+	note(rec.stop("landing picker opening").line)
 	await _tap("Place1")
 	await _tap("LandHere")
 	main.select_building(int(pad.id))
@@ -252,6 +267,7 @@ func _sp_late() -> void:
 	await qa.wait(6.0)
 	rec_off("quiet town, the friend")
 	flag("late_quiet")
+	await _busy("the friend")
 	await wait_flag("launching", 300.0)
 	rec_on()
 	if not check("I see his ship leave", "phase 1", str(_ship()), await _phase(1, 60.0)):

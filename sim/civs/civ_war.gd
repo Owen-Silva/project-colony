@@ -32,7 +32,7 @@ const SCAN_TICKS := 300         # new quarrels are looked for this often
 
 ## WAIT = at war, at home (busy player, shield, too weak); REST = back home, not again for REST_DAYS.
 enum St { WAIT, MUSTER, MARCH, HERE, LEAVE, HOME, REST }
-enum Aim { DEMAND, RAID, OUTPOST, SIEGE }
+enum Aim { DEMAND, RAID, OUTPOST, SIEGE, RETAKE }
 
 const SHARE_BP := [600, 800, 1000, 1200, 1500]   # of the adults, by tech 0..4 (at full stability; 0 stability = half)
 const MARCH_NUM := 2            # two thirds may march, one third always guards home
@@ -302,7 +302,7 @@ func _edge_to(sim, cid: int, h: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _tell(sim, r: Dictionary, text: String) -> void:
-	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(r, text))   # (only to a player who has met them)
+	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(sim, r, text))   # (only to a player who has met them)
 
 func _name(sim, r: Dictionary) -> String:
 	return Trade.civ_name(sim, int(r.cid))

@@ -795,20 +795,33 @@ func _place_toast() -> void:
 			by = maxf(by, r.end.y + 4 * k)
 		if status_label.is_visible_in_tree() and status_label.text != "":   # the PAUSED / Zoom line under the minimap
 			by = maxf(by, status_label.get_global_rect().end.y + 2 * k)
-		# Long news wraps to that same column first (join-3: on the desk it hid the chosen civ's row); it goes on the
-		# desk only when the column is too narrow or too short for it.
+		# nits-1224: nor over the multiplayer row (Letters, the players chip) or the session chip in that column.
+		var row: Array = [session_chip_rect()]
+		for c in [players_chip, letters_button]:
+			if c is Control and is_instance_valid(c) and (c as Control).is_visible_in_tree():
+				row.append((c as Control).get_global_rect())
+		for r: Rect2 in row:
+			if r.has_area():
+				keep_off.append(r.grow(2 * k))
+				if r.end.x > dr.end.x:
+					by = maxf(by, r.end.y + 2 * k)
+		# Longer news may wrap to that same column, but never to a tall thin strip (nits-1224): then it keeps its usual
+		# wide shape and stands in a free row round the desk (join-3: on the desk it hid the chosen civ's row), else on it.
 		var room := view.x - dr.end.x - 4 * k
 		if sz.x > room:
 			_fit_toast_width(room, k)
 			sz = toast_box.get_combined_minimum_size()
 		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
-		if sz.x > room or pos.y + sz.y > view.y - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+		if sz.x > room or sz.x < sz.y * TOAST_SHAPE or pos.y + sz.y > view.y - 4 * k \
+				or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
 			_fit_toast_width(minf(dr.size.x, _toast_cap(view, k)), k)
 			sz = toast_box.get_combined_minimum_size()
-			var hd := desk.find_child("Header", true, false) as Control
-			pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
-			pos.x = floorf(dr.get_center().x - sz.x * 0.5)
-			toast_over = true
+			pos = _toast_below_screens([dr], sz, keep_off, view, k)
+			if pos.x < 0.0:
+				var hd := desk.find_child("Header", true, false) as Control
+				pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
+				pos.x = floorf(dr.get_center().x - sz.x * 0.5)
+				toast_over = true
 	elif screens.is_empty():
 		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
 		var fb := Vector2(pos.x, below)
@@ -889,6 +902,7 @@ func _toast_in_window(view: Vector2, k: float) -> Vector3:
 ## look-fix 3: the widest a message gets before it wraps (art px of text and bubble): one as wide as the window read as
 ## a bar across the game and hid whatever stood in that row. Never wider than the view.
 const TOAST_MAX_ART := 320
+const TOAST_SHAPE := 2.0        # nits-1224: a wrapped message is at least this many times wider than tall
 static func _toast_cap(view: Vector2, k: float) -> float:
 	return minf(view.x, (TOAST_MAX_ART + 8) * k)
 
@@ -1289,6 +1303,27 @@ func _place_notice(box: Control = notice_box) -> void:
 				keep.append(r)
 	if _colony_hud != null and _colony_hud.has_method("side_rects"):
 		keep.append_array(_colony_hud.side_rects())
+	var pos := _notice_spot(sz, keep, bars, view, k)
+	if box == army_banner:                # a long line that meets the goal cards is broken in two and stays at the top
+		var both: Array = army_banner.sizes()
+		sz = both[0]
+		pos = _notice_spot(sz, keep, bars, view, k)
+		var two := _notice_spot(both[1], keep, bars, view, k)
+		var broken := two.y >= 0.0 and (pos.y < 0.0 or two.y < pos.y)
+		if broken:
+			sz = both[1]
+			pos = two
+		army_banner.break_lines(broken)
+	if pos.y < 0.0:
+		if box == notice_box:
+			box.visible = false
+			return
+		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
+	box.position = pos
+	box.size = sz
+
+## The highest free place for a card of size `sz` in the middle, under the top bar and off every rect of `keep`; y -1 = none.
+func _notice_spot(sz: Vector2, keep: Array, bars: Vector3, view: Vector2, k: float) -> Vector2:
 	var pos := Vector2(floorf((view.x - sz.x) * 0.5), maxf(bars.x, 0.0) + 4 * k)
 	for _i in keep.size():
 		var moved := false
@@ -1299,12 +1334,8 @@ func _place_notice(box: Control = notice_box) -> void:
 		if not moved:
 			break
 	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
-		if box == notice_box:
-			box.visible = false
-			return
-		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
-	box.position = pos
-	box.size = sz
+		pos.y = -1.0
+	return pos
 
 ## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
 ## menu or F1 is up.

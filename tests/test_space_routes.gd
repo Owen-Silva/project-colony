@@ -426,6 +426,9 @@ func test_routes_the_pad_is_lost(t) -> void:
 		# He stops the route and lands it where he likes.
 		F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
 		var at := Manifest.near_town(u.home, 0, Routes.BARE)
+		_stock(u, 0)[R.LOGS] = 0
+		_stock(u, 0)[R.STONE] = 0
+		was = Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))      # no pad under it: it is taken apart
 		F._do(u, Commands.space_land(0, id, at.x, at.y))
 		_jump(u, 1)
 		t.check(u.fleet.ship(id).is_empty(), "down by hand: %s" % [u.fleet.ship(id)])
@@ -708,9 +711,14 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 				F._do(m, cmd.duplicate(true), pid)
 		# On to the next tick a ship looks at its route.
 		h = ms[0]
+		var whole: Array = h.fleet.rows.filter(func(r): return not r.has("apart"))
 		var hop := _hop(h)
 		for m in ms:
 			_jump(m, hop)
+		for r: Dictionary in whole:
+			if r.has("apart"):                  # its route was stopped and it came down off a pad: its parts are goods now
+				was = Census.add(was, Census.of_load({"goods": Pad.parts()}))
+				n["apart"] = int(n.get("apart", 0)) + 1
 		var d := Census.diff(was, _count(h))
 		if not d.is_empty():
 			bad += 1

@@ -48,13 +48,24 @@ static func _home(w):
 	return w.home if w.has_method("add_body") else w
 
 static func to_json(w, settings_version: int) -> String:
+	return to_text(to_save(w, settings_version, true))
+
+## The save as data. Parts of it are the sim's own arrays, not copies: make the text before the sim steps again, or take
+## to_save_copy. lend: the buildings and people are the live ones too (nobody may write into it).
+static func to_save(w, settings_version: int, lend := false) -> Dictionary:
 	var sim = _home(w)
-	var d := {
+	return {
 		"format": SAVE_FORMAT, "version": save_version_for(w), "settings_version": settings_version,
-		"saved_at": int(Time.get_unix_time_from_system()), "sim": w.to_dict(),
+		"saved_at": int(Time.get_unix_time_from_system()), "sim": w.to_dict(lend),
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
 			"colonists": sim.colony.population() if sim.colony != null else 0},   # for the Load list only; never read back into the sim
 	}
+
+## to_save with nothing of the sim's own in it: for a thread, while the sim steps on or is looked at. Copied once.
+static func to_save_copy(w, settings_version: int) -> Dictionary:
+	return to_save(w, settings_version, true).duplicate(true)
+
+static func to_text(d: Dictionary) -> String:
 	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
@@ -68,29 +79,35 @@ static func save_version_for(w) -> int:
 
 ## Returns "" on success, else an error message. sim (a Universe or a lone Sim) is filled in place.
 static func from_json(text: String, sim) -> String:
-	var parsed = JSON.parse_string(text)
+	var got := unpack(JSON.parse_string(text))
+	if got[0] == "" and got[1].has("space") and not sim.has_method("add_body"):
+		return "this save has other planets"
+	if got[0] == "":
+		sim.from_dict(got[1])
+	return got[0]
+
+## A parsed save -> [why it can not be loaded ("" = it can), the sim's part of it, for from_dict / load_step].
+## A save with a "space" part is the whole game's: only a Universe loads it.
+static func unpack(parsed) -> Array:
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return "not a JSON object"
+		return ["not a JSON object", {}]
 	var d: Dictionary = parsed
 	if d.get("format", "") != SAVE_FORMAT:
-		return "wrong format tag"
+		return ["wrong format tag", {}]
 	var v := int(d.get("version", 0))
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
 	var space_save: bool = v == SPACE_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("space")
 	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save and not space_save:
-		return "unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION]
+		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
-		return "no sim data in the save"     # checked before from_dict: a script error there would leave a half-loaded sim
+		return ["no sim data in the save", {}]     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	var ds: Dictionary = d["sim"]
 	var why := _planet_problem(ds)   # SPACE: checked before from_dict too
 	if why == "" and ds.has("space"):
-		why = _space_problem(ds["space"]) if sim.has_method("add_body") else "this save has other planets"
-	if why != "":
-		return why
-	sim.from_dict(ds)
-	return ""
+		why = _space_problem(ds["space"])
+	return [why, ds if why == "" else {}]
 
 ## SPACE: a planet's own settings, "" = fine.
 static func _planet_problem(ds: Dictionary) -> String:
@@ -123,7 +140,7 @@ static func _space_problem(sp) -> String:
 	for r in _list(f, "rows"):
 		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
 				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
-				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or r.pid < 0 or r.pid >= MAX_PID \
+				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or not _whole(r.get("apart", 0)) or r.pid < 0 or r.pid >= MAX_PID \
 				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole) \
 				or (r.has("route") and not load("res://sim/space/routes.gd").sound(r.route)):
 			return "bad ships in the save"

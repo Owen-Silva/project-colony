@@ -178,6 +178,8 @@ static func _spawn(sim, seed_s: int, e: int, c: int, t0: int, out: PackedInt32Ar
 	var p := WD.P_SPAWN_PERMIL
 	if sea == WD.SUMMER:
 		p = p * WD.SUMMER_SPAWN_PCT / 100
+	if sim.pl_storm != 100:   # lane planet-rules: a calm or stormy planet. How many, never how long or how strong
+		p = p * sim.pl_storm / 100
 	if h % 1000 >= p:
 		return
 	var h3 := _mix(h, 3)

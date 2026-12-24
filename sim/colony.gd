@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
@@ -230,6 +231,11 @@ var econ = null:
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
 var cit_host = null
+# Lane planet-rules (derived from the world's params in _init; never saved or hashed; plain at home):
+var pl_work := 100               # outdoor work in per cent (air)
+var pl_even := Defs.COLONIST_SPEED        # a straight step in SUB a tick on even tiles (gravity)
+var pl_odd := Defs.COLONIST_SPEED         # the same on odd tiles
+var pl_diag := Defs.COLONIST_SPEED_DIAG
 var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
@@ -319,6 +325,11 @@ func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	if p_world != null:
 		_dk = p_world.decks
 	rng = p_rng
+	var pr = PlanetRules.of(p_world)   # lane planet-rules
+	pl_work = pr.work_pct
+	pl_even = pr.step[0]
+	pl_odd = pr.step[1]
+	pl_diag = pr.step[2]
 	tech.levels_switch_on()      # v0.2.4 LV-B: building levels are part of the game (their research rows show)
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
@@ -2193,7 +2204,7 @@ func _move(a: Dictionary) -> void:
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
 	var dx := Defs.wrap_delta_sub(tx, ax)
 	var dy: int = ty - ay
-	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	var sp: int = pl_diag if (dx != 0 and dy != 0) else (pl_even if ((n.x + n.y) & 1) == 0 else pl_odd)   # (gravity: lane planet-rules)
 	var on_road := false
 	if not roads.is_empty() or not _dk.is_empty():
 		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
@@ -3648,6 +3659,7 @@ func _work(a: Dictionary) -> void:
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
+	if pl_work != 100 and PlanetRules.OUTDOOR.has(t.k): prod = prod * pl_work / 100   # lane planet-rules: thin or toxic air
 	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)
@@ -4287,7 +4299,8 @@ static func _pairs(d: Dictionary) -> Array:
 
 # --- Save / hash ----------------------------------------------------------------------
 
-func to_dict() -> Dictionary:
+## lend: see Sim.to_dict.
+func to_dict(lend := false) -> Dictionary:
 	var rg: Array = []
 	for k in regrow:
 		rg.append([k, regrow[k][0], regrow[k][1], regrow[k][2]])
@@ -4296,8 +4309,8 @@ func to_dict() -> Dictionary:
 		rs.append([k, reserved[k]])
 	var out := {
 		"stock": stock.duplicate(), "stock_reserved": stock_reserved.duplicate(),
-		"storage_incoming": storage_incoming, "buildings": buildings.duplicate(true),
-		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
+		"storage_incoming": storage_incoming, "buildings": buildings if lend else buildings.duplicate(true),
+		"agents": agents if lend else agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
 		"regrow": rg, "reserved": rs, "eat_timer": eat_timer, "hunger": hunger,
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
@@ -4316,12 +4329,18 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
+## Parts of a saved colony that load themselves from the raw dictionary (from_dict): casting them here was wasted work.
+const RAW_PARTS := {"econ": 1, "mil": 1, "arms": 1, "arms_market": 1}
+
 ## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way),
 ## keep the world's id counter at least this save's (`next_id` is the world's), and leave the world's change log to
 ## the others, only moving its numbers past every stamp they hold (this colony's footprints arrive unlogged).
 ## false: today's load exactly (footprints, id counter and log reset to this colony's).
 func from_dict(d0: Dictionary, keep_blocked := false) -> void:
-	var d: Dictionary = _ints(d0)
+	var d := {}
+	for k in d0:
+		if not RAW_PARTS.has(k):
+			d[k] = _ints(d0[k])
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
@@ -4413,20 +4432,34 @@ static func _pad(a: Array) -> Array:
 	return out
 
 ## JSON turns ints into floats; colony state has no real floats, so cast them all back.
+## (Numbers and texts are handled in the loops: a call per value was most of the time.)
 static func _ints(v):
-	match typeof(v):
-		TYPE_FLOAT:
-			return int(v)
-		TYPE_ARRAY:
-			var out: Array = []
-			for e in v:
+	var t := typeof(v)
+	if t == TYPE_FLOAT:
+		return int(v)
+	if t == TYPE_ARRAY:
+		var out: Array = []
+		for e in v:
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out.append(int(e))
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
 				out.append(_ints(e))
-			return out
-		TYPE_DICTIONARY:
-			var out := {}
-			for k in v:
-				out[k] = _ints(v[k])
-			return out
+			else:
+				out.append(e)
+		return out
+	if t == TYPE_DICTIONARY:
+		var out := {}
+		for k in v:
+			var e = v[k]
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out[k] = int(e)
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				out[k] = _ints(e)
+			else:
+				out[k] = e
+		return out
 	return v
 
 # --- Stage 4 economy host API (ECON_CONTRACT 3.2; same shape as sim/econ/host_stub.gd) ---------------------------
@@ -4535,6 +4568,14 @@ func econ_level_max(kind: String) -> int:
 		best = l
 	return best
 
+## space-open: plants only the town itself builds. Their research opens for the player's rocket, not for companies: the
+## first launch pad site makes the town ask for electronics, and a company would answer with a plant of its own.
+const TOWN_ONLY := ["electronics_plant", "alloy_foundry"]
+
+## May companies found a business of this kind here? A sandbox keeps the whole economy.
+func econ_may_found(kind: String) -> bool:
+	return tech.sandbox or not TOWN_ONLY.has(kind)
+
 ## The building on econ cell `cell` (the cell itself, or a lot's centre tile: an L1 2x2 sits in a lot corner), or null.
 func econ_building_at(cell: int):
 	if cell < 0:
@@ -4574,7 +4615,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	var fk := Levels._family_kind(fam, mini(top, 1))
 	if fk != "":
 		base = fk
-	if Defs.bdef(base).is_empty():
+	if not Defs.has_kind(base):          # a company's kiln, cement works or glassworks: no building on the map for it yet
 		return 0
 	var p := Defs.key_tile(cell)
 	var s: Vector2i = def(base).size

@@ -119,6 +119,7 @@ func attach_world(w) -> void:
 	los.world = w
 	if w != null and "chunk_holders" in w:
 		w.chunk_holders.append(weakref(los))     # lane look-pure: World.drop_chunks
+	walk_pct = PlanetRules.of(w).walk_pct   # lane planet-rules: gravity (units.gd alloc)
 
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:
@@ -3200,6 +3201,7 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	clock = int(d.get("clock", 0))
+	now = maxi(0, clock - 1)   # lane first-turn: the last tick, as on the machine that played on (orders of the first turn read it)
 	rows_from_dict(d.get("rows", {}))
 	squads.from_dict(d.get("squads", {}))
 	focus = PackedInt32Array()

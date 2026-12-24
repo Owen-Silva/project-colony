@@ -29,6 +29,7 @@ const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missi
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const WholeRows = preload("res://ui/whole_rows.gd")
 const Levels = preload("res://sim/levels.gd")    # v0.2.4 LV-D: the level picker's families
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
@@ -145,6 +146,7 @@ func _init() -> void:
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(hint)
 	_build_rows()
+	WholeRows.watch(list)                # lane nits-1224: no row cut in half at the list's edges
 
 func follow_clock(dy: int) -> void:
 	_clock_shift = 0

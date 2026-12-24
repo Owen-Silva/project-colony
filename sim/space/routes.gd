@@ -180,12 +180,13 @@ static func _people(l: Dictionary) -> bool:
 	return l.has("hero") or l.has("people") or l.has("squads")
 
 ## A rocket on a pad has a row only while it is loaded, or while it has a route. flights.gd asks before it drops an
-## empty ship that can't fly by itself.
+## empty ship that can't fly by itself: off a pad it is taken apart (flights.gd), so its route is over.
 static func keeps(u, r: Dictionary) -> bool:
 	if not r.has("route"):
 		return false
 	if int(r.get("pad", 0)) > 0:
 		return true
+	r.erase("route")
 	_flights().tell(u, int(r.pid), int(r.from), OVER % ship_name(r))
 	return false
 
@@ -318,7 +319,7 @@ static func step(u, r: Dictionary) -> void:
 	if s != null and r.load.has("goods") and not _people(r.load) and Manifest.unload(s, pid, r.load) > 0:
 		F._touched(u, r)
 		F._used_up(u, r)
-		if u.fleet.ship(int(r.id)).is_empty():
+		if u.fleet.ship(int(r.id)).is_empty() or not r.has("route"):
 			return
 	var st := state(u, r)
 	_note(u, r, st)

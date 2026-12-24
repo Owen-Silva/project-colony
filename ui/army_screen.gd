@@ -7,6 +7,7 @@ extends CanvasLayer
 signal command(cmd: Dictionary)
 signal place(kind: String)          # "barracks" or a Defs.BUILDINGS_ARMY piece kind; the screen closes after
 signal select_squads(ids: Array)    # main selects those squads; the screen closes after
+signal show_town(sid: int)          # war-l6: main opens the card of a town that was taken; the screen closes after
 signal make_peace(cid: int)         # main opens the letter to that civilization with a peace offer; the screen closes
 
 const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
@@ -412,6 +413,8 @@ func _signature() -> int:
 					h = _mix(h, int(rd.raids[q + Raids.R_ID]) * 4 + int(rd.raids[q + Raids.R_STATE]))
 				h = _mix(h, _camps_alive(rd))
 			h = _mix(h, CivHosts.sig(sim, me))
+			for e: Dictionary in town_rows(sim, me):   # war-l6
+				h = _mix(h, hash(e.text) * 2 + int(e.warn))
 			if sim.civ_war != null:
 				for cid in sim.civ_war.rows:
 					h = _mix(h, int(cid) * 2 + int(CivHosts.is_met(sim, me, cid)))
@@ -1140,11 +1143,50 @@ func _build_raids() -> void:
 				_label(body, "    " + ", ".join(kinds), DIM)
 	if n == 0:
 		_label(body, "No raids coming.", GOOD)
+	_build_towns()
 	if rd != null:
 		var camps := _camps_alive(rd)
 		_head(body, "Bandit camps")
 		_label(body, "%d camp%s in the world. Raids grow with your wealth; walls and soldiers deter them." %
 			[camps, "" if camps == 1 else "s"], DIM)
+
+## war-l6: the towns I took: a choice that is still mine, and every town I keep, the ones that need more soldiers in red.
+static func town_rows(sim, me: int) -> Array:
+	var out: Array = []
+	var h = sim.get("held_towns")
+	if h == null or not h.has_state():
+		return out
+	for sid in h.asks_of(me):
+		out.append({"sid": sid, "warn": true, "text": "%s: loot it or keep it? You have to choose." % sim.civs.sets[sid].name})
+	var men: Dictionary = h.guards(sim)   # one look at the army for all of them
+	for sid in h.towns_of(me):
+		var f: Dictionary = h.info(sim, sid, men)
+		var short: bool = int(f.men) < int(f.need)
+		var say := "%s: %s. %d soldier%s there, %d needed." % [f.town, f.word, f.men, "" if int(f.men) == 1 else "s", f.need]
+		if f.rise:
+			say = "%s: its people are fighting you!" % f.town
+		elif short:
+			say += " Send %d more." % (int(f.need) - int(f.men))
+		if f.warn and not f.rise:
+			say += " They rise again in less than a quarter of a day!" if f.again else " They rise in less than a day!"
+		out.append({"sid": sid, "warn": short or bool(f.warn) or bool(f.rise), "text": say})
+	return out
+
+func _build_towns() -> void:
+	var rows := town_rows(sim, me)
+	if rows.is_empty():
+		return
+	_head(body, "Towns you took")
+	for e: Dictionary in rows:
+		var row := _hbox(body)
+		row.name = "Town_%d" % int(e.sid)
+		_wrap(row, e.text, WARN if e.warn else null).name = "TownLine"
+		var id := int(e.sid)
+		var b := _small_button(row, "Show", Vector2.ZERO)
+		b.name = "TownShow"
+		b.pressed.connect(func():
+			close()
+			show_town.emit(id))
 
 static func _camps_alive(rd) -> int:
 	var camps := 0
@@ -1200,7 +1242,7 @@ func _host_row(info: Dictionary) -> void:
 			kinds.append(kind_count(int(info.kinds[k]), String(k)))
 	if not kinds.is_empty():
 		_wrap(col, ", ".join(kinds), DIM).name = "Kinds"
-	_wrap(col, host_want(info), DIM).name = "Want"
+	_wrap(col, host_want(info, sim), DIM).name = "Want"
 	if coming and CivHosts.is_met(sim, me, cid):       # nobody can write to a civilization they have not met
 		var pb := _small_button(row, "Make peace", Vector2(64, 16))
 		pb.name = "MakePeace"
@@ -1227,10 +1269,11 @@ static func host_when(info: Dictionary, t: int) -> String:
 			return "Armed and ready to march"
 		CivWar.St.MARCH: return ("Coming by sea, arrives in %s" if sea else "On the march, arrives in %s") % CivWar._march_time(int(info.arrive) - t)
 		CivWar.St.HERE: return "Landing craft off your coast" if sea and int(info.sea.phase) == CivWar.Landing.Ph.IN else "Attacking now"
+		CivWar.St.LEAVE when int(info.aim) == CivWar.Aim.RETAKE: return "Leaving the town"
 		CivWar.St.LEAVE: return "Leaving your outpost" if int(info.aim) == CivWar.Aim.OUTPOST else "Leaving your colony"
 	return "On the way home, back in %s" % CivWar._march_time(int(info.arrive) - t)
 
-static func host_want(info: Dictionary) -> String:
+static func host_want(info: Dictionary, sim = null) -> String:
 	var st := int(info.state)
 	if st == CivWar.St.LEAVE or st == CivWar.St.HOME:
 		var got := PackedStringArray()
@@ -1240,6 +1283,8 @@ static func host_want(info: Dictionary) -> String:
 				got.append("%d %s" % [int(info.loot[r]), Defs.RES_NAMES[i] if i >= 0 and i < Defs.RES_NAMES.size() else str(r)])
 		return "They carry off %s." % ", ".join(got) if not got.is_empty() else "They carry nothing off."
 	var want := CivWar.CivSiege.want(int(info.aim))
+	if int(info.aim) == CivWar.Aim.RETAKE and sim != null:   # (which of his towns)
+		want = CivWar.CivSiege.want(int(info.aim), sim.held_towns.target_town({"cid": int(info.civ), "pid": int(info.pid), "tx": int(info.target[0]), "ty": int(info.target[1])}))
 	if want != "":
 		return want + " Make peace with them and they turn back."
 	if int(info.aim) == CivWar.Aim.DEMAND:

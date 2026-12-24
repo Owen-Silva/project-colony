@@ -12,6 +12,7 @@ extends CanvasLayer
 ## like campfires; a lightning strike flashes the screen (industry.flash).
 
 const Defs = preload("res://sim/defs.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Grade = preload("res://game/art/grade.gd")
 const Art = preload("res://game/art/art.gd")
@@ -21,6 +22,15 @@ const WeatherView = preload("res://game/weather_view.gd")   # lane sun-l5: rain 
 const MAX_LIGHTS := 32
 const MAX_DARK := 0.65              # grade darkness at full night (lane sun-l5 LK7: was 0.78, the art sample's; lifted by looking)
 const NIGHT_LIFT := 0.15            # lane sun-l5 LK7: deep-night tint brightened this much (hue kept; dusk untouched)
+## planet-look: the four skies of PlanetParams.sky (Clear, Soft, Deep, Hazy): what the day / night tint is multiplied by,
+## and grade.gdshader's night colour. Clear = the shader's own default, so the home planet's picture is unchanged. Kept
+## small on purpose: people and resources must read as well as at home.
+const SKY_TINT := [Color(1, 1, 1), Color(1.0, 0.965, 0.955), Color(0.92, 0.97, 1.0), Color(1.0, 0.985, 0.90)]
+const SKY_NIGHT := [Color(0.29, 0.35, 0.60), Color(0.34, 0.34, 0.58), Color(0.27, 0.36, 0.66), Color(0.33, 0.35, 0.54)]
+## With the real sun on (sim.sun_on; off for new worlds) Biomes.Mod SUNS (one, twin, red) also colours the day and
+## MOONS (none, one or two, many, rings) lifts the night a little: how much of MAX_DARK is left.
+const SUN_TINT := [Color(1, 1, 1), Color(1.0, 1.0, 0.97), Color(1.0, 0.90, 0.82), Color(1, 1, 1)]
+const MOON_DARK := [1.0, 0.95, 0.90, 0.93]
 const HERO_LIGHT_TILES := 3.5
 const FIRE_FLICKER := 0.10
 ## Lit buildings: kind -> [radius tiles, strength, flicker, light point in tiles from the footprint's top-left].
@@ -72,6 +82,12 @@ const BEACON_ON := 0.25
 
 var mode := "grade"
 var me := 0                       # MP: whose hero carries the lamp (main sets it; never derived here)
+var _sky_of := 0                  # planet-look: instance id of the world whose sky is set (0 none yet)
+var _sky_sun := false             # sim.sun_on when it was read ("/sun on" can turn it on in a running world)
+var _sky_plain := true            # Clear and an ordinary sun: the tint is left alone
+var _sky_tint := Color.WHITE
+var _sun_tint := Color.WHITE
+var _max_dark := MAX_DARK
 var rect: ColorRect
 var mat: ShaderMaterial
 var darkness := 0.0               # 0 day .. 1 night (gameplay curve, darkness_at)
@@ -154,9 +170,30 @@ static func tint_at(t: int) -> Color:
 	var k := 1.0 + NIGHT_LIFT * smoothstep(0.6, 1.0, d)
 	return Color(c.r * k, c.g * k, c.b * k)
 
+## planet-look: the sky of the world on screen, read once per world (main swaps worlds under us on a planet switch).
+func _set_sky(sim) -> void:
+	_sky_of = sim.world.get_instance_id()
+	_sky_sun = sim.sun_on
+	var sky := clampi(sim.world.planet_sky(), 0, SKY_TINT.size() - 1)
+	var mods: int = sim.world.planet_mods() if _sky_sun else 0
+	_sky_tint = SKY_TINT[sky]
+	_sun_tint = SUN_TINT[Biomes.mod_get(mods, Biomes.Mod.SUNS)]
+	_max_dark = MAX_DARK * MOON_DARK[Biomes.mod_get(mods, Biomes.Mod.MOONS)]
+	_sky_plain = _sky_tint == Color.WHITE and _sun_tint == Color.WHITE
+	mat.set_shader_parameter("night_col", SKY_NIGHT[sky])
+
+## tint_at under this planet's sky; its sun only colours the light part of the day.
+func _tint(t: int, dark: float) -> Color:
+	var c := tint_at(t)
+	if _sky_plain:
+		return c
+	return c * _sky_tint * _sun_tint.lerp(Color.WHITE, dark)
+
 ## main: for tile_to_screen / zoom / screen_center. visible = false hides it (map view, title).
 func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	_t += delta
+	if sim.world.get_instance_id() != _sky_of or sim.sun_on != _sky_sun:
+		_set_sky(sim)
 	# lane sun-l5 (LK7 camera lag): main moved the camera this frame, but Camera2D pushes its scroll to the viewport only
 	# in its own internal process, after this call. Flush it now so the windows, port lamps and glows below read this
 	# frame's canvas transform (the light pools no longer trail the world by one frame while the camera moves).
@@ -201,7 +238,7 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 		arr[i] = lights[i]
 	mat.set_shader_parameter("lights", arr)
 	mat.set_shader_parameter("light_count", lights.size())
-	mat.set_shader_parameter("darkness", darkness * MAX_DARK)
+	mat.set_shader_parameter("darkness", darkness * _max_dark)
 	var dl := darkness_at(t_l)
 	var dr := darkness_at(t_r)
 	var dark_any := maxf(darkness, maxf(dl, dr))      # wave-b: glass and keyed colours glow at a dark edge while the centre is still day
@@ -220,14 +257,14 @@ func update_frame(sim, main, delta: float, visible_now: bool) -> void:
 	var lv = main.colony_view.levels_view if main.colony_view != null and "levels_view" in main.colony_view else null
 	mat.set_shader_parameter("keyed_on", 1 if dark_any > 0.01 and lv != null and lv.lit_any() else 0)
 	mat.set_shader_parameter("key_exact", 1.0 if main.zoom >= 1.0 else 0.0)
-	var tc := tint_at(lt)
+	var tc := _tint(lt, darkness)
 	mat.set_shader_parameter("tint", tc)
-	var tlc := tint_at(t_l)
-	var trc := tint_at(t_r)
+	var tlc := _tint(t_l, dl)
+	var trc := _tint(t_r, dr)
 	sun_edge = absf(dl - darkness) + absf(dr - darkness) > 0.002 or not tlc.is_equal_approx(tc) or not trc.is_equal_approx(tc)
 	mat.set_shader_parameter("sun_edge", 1.0 if sun_edge else 0.0)
 	if sun_edge:
-		mat.set_shader_parameter("darkness_lr", Vector2(dl, dr) * MAX_DARK)
+		mat.set_shader_parameter("darkness_lr", Vector2(dl, dr) * _max_dark)
 		mat.set_shader_parameter("tint_l", tlc)
 		mat.set_shader_parameter("tint_r", trc)
 	mat.set_shader_parameter("view_size", vs)

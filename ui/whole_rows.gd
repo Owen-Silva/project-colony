@@ -1,28 +1,60 @@
 extends RefCounted
 ## Lane look-fix: a scrolling list shows whole rows only. A row its list's edge would cut is not drawn until it fits, so
 ## no line of text is ever sliced in half. Works for rows of any height; a row taller than half the list is left alone.
-## Runs when the list is laid out, scrolled or resized, never per frame.
+## Runs when the list is laid out, scrolled or resized, never per frame: those only note the list down, and each noted
+## list is measured once, just before the frame is drawn (one layout sorts a dozen boxes; the picture is never late).
+## A row that waits takes no mouse either, so it cannot be clicked and shows no tooltip.
 
 const META := &"whole_row_a"      # the row's own alpha while it is hidden
 
-## Watch `list`, the direct child of a ScrollContainer.
+static var _todo := {}            # instance id of a list -> true: its rows sit in boxes (fit_deep)
+
+static func _soon(list: Container, deep: bool) -> void:
+	if _todo.is_empty() and not RenderingServer.frame_pre_draw.is_connected(flush):
+		RenderingServer.frame_pre_draw.connect(flush, CONNECT_ONE_SHOT)
+	_todo[list.get_instance_id()] = deep
+
+## Measure the noted lists now (the frame does it; tests call it).
+static func flush() -> void:
+	var now := _todo
+	_todo = {}
+	for id: int in now:
+		var list := instance_from_id(id) as Container
+		if list == null or not list.is_inside_tree():
+			continue
+		if now[id]:
+			fit_deep(list)
+		else:
+			fit(list)
+
+## The ScrollContainer `list` scrolls in: its parent, or the one around the MarginContainer it is padded with.
+static func _scroller(list: Container) -> ScrollContainer:
+	var p := list.get_parent()
+	return (p.get_parent() if p is MarginContainer else p) as ScrollContainer
+
+## How far down in the ScrollContainer's content `list` starts (its padding).
+static func _top(list: Container) -> float:
+	return list.position.y if list.get_parent() is MarginContainer else 0.0
+
+## Watch `list`, the child of a ScrollContainer (or of a MarginContainer in one).
 static func watch(list: Container) -> void:
-	var sc := list.get_parent() as ScrollContainer
+	var sc := _scroller(list)
 	if sc == null:
 		return
-	list.sort_children.connect(fit.bind(list))
-	sc.resized.connect(fit.bind(list))
-	sc.get_v_scroll_bar().value_changed.connect(func(_v): fit(list))
+	var again := _soon.bind(list, false)
+	list.sort_children.connect(again)
+	sc.resized.connect(again)
+	sc.get_v_scroll_bar().value_changed.connect(func(_v): _soon(list, false))
 
 static func fit(list: Container) -> void:
-	var sc := list.get_parent() as ScrollContainer
+	var sc := _scroller(list)
 	if sc == null or sc.size.y <= 0.0:
 		return
 	for ch in list.get_children():
 		var row := ch as Control
 		if row == null or not row.visible:
 			continue
-		_show(row, not _cut(row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y))
+		_show(row, not _cut(_top(list) + row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y))
 
 ## The same for a list whose rows sit inside boxes (cards, columns, grids): every box in `list` as it is now is walked
 ## down to its rows. Call it once the boxes are built; rows that come later into those boxes are fine.
@@ -30,12 +62,12 @@ static func watch_deep(list: Container) -> void:
 	var sc := list.get_parent() as ScrollContainer
 	if sc == null:
 		return
-	var again := fit_deep.bind(list)
+	var again := _soon.bind(list, true)
 	list.sort_children.connect(again)
 	for box in _boxes(list):
 		(box as Container).sort_children.connect(again)
 	sc.resized.connect(again)
-	sc.get_v_scroll_bar().value_changed.connect(func(_v): fit_deep(list))
+	sc.get_v_scroll_bar().value_changed.connect(func(_v): _soon(list, true))
 
 static func fit_deep(list: Container) -> void:
 	var sc := list.get_parent() as ScrollContainer
@@ -90,16 +122,18 @@ static func _show(row: Control, on: bool) -> void:
 	if not on and not row.has_meta(META):
 		row.set_meta(META, row.modulate.a)
 		row.modulate.a = 0.0
+		row.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	elif on and row.has_meta(META):
 		row.modulate.a = float(row.get_meta(META))
 		row.remove_meta(META)
+		row.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
 
 ## True when every row drawn is whole (tests).
 static func ok(list: Container) -> bool:
-	var sc := list.get_parent() as ScrollContainer
+	var sc := _scroller(list)
 	for ch in list.get_children():
 		var row := ch as Control
 		if row != null and row.visible and row.modulate.a > 0.0 \
-				and _cut(row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y):
+				and _cut(_top(list) + row.position.y, row.size.y, float(sc.scroll_vertical), sc.size.y):
 			return false
 	return true

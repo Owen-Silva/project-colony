@@ -3,7 +3,8 @@ extends CanvasLayer
 ## load, MP join, a planet switch: chunk_renderer._sync_planet). Until the swap the view could only draw the art it
 ## already had (today's gen 1 plains: ground, trees and objects), and the player saw that plains world for the whole
 ## bake, then a pop. So chunk_renderer puts this plain dark screen over the world (and the HUD) the moment the bake
-## starts, and fades it out (FADE_S) on the swap frame: the first world frame the player sees is the real biomes.
+## starts, and fades it out (FADE_S) once the swap is in and the screen's trees are the planet's own
+## (chunk_renderer._hold_step): the first world frame the player sees is the real biomes.
 ## View only: the sim, lockstep and the renderer's own streaming keep running under it (nothing is paused or held),
 ## and it takes no input (keys and clicks reach the game exactly as without it; a few seconds at most).
 ## Shown only while the renderer is drawn (world_root visible: not under the title, a full map or the sleep dark).
@@ -103,7 +104,7 @@ func up() -> void:
 	bg.modulate.a = 1.0
 	_sync_visible()
 
-## The swap frame (or the cap): fade out over FADE_S, then the node frees itself.
+## The screen is ready (or the cap): fade out over FADE_S, then the node frees itself.
 func fade() -> void:
 	fading = true
 

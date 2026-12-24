@@ -263,6 +263,27 @@ func test_families_and_squads(t) -> void:
 	t.check(cb.mil != null and cb.mil.sol.values().all(func(r): return int(r[ColonyArmy.R_GRAD]) == -1), "training ends there")
 	t.check(Census.books(b) == "", "books: " + Census.books(b))
 
+## Soldiers who carry goods out of a fallen town (sim/civs/town_fight.gd bags) don't board: the goods would be gone.
+func test_squad_with_loot_stays(t) -> void:
+	var a = _world(9101, true, true)
+	_step(a, 60)
+	_grow(a, 0, 16)
+	var sq := _squad(a, 0, 1, 4, 700, [0, 1])
+	t.check(sq >= 0 and a.town_fight != null, "a squad")
+	if sq < 0 or a.town_fight == null:
+		return
+	var cid: int = a.civs.civ_ids()[0]
+	var bag := {"pid": 0, "civ": cid, "sid": int(a.civs.civs[cid].settlements[0]), "us": [int(a.army.squads.members[sq][2])],
+		"loot": [Defs.Res.LOGS, 5], "got": [], "told": 0}
+	a.town_fight.bags.append(bag)
+	var load_ := {}
+	var why := Manifest.lift(a, 0, {"squads": [sq]}, load_)
+	t.check(why == Manifest.E_SQUAD_BUSY and load_.is_empty() and a.army.squads.size(sq) == 4, "one of them carries loot: '%s'" % why)
+	t.check(a.town_fight.bags == [bag], "he still has it")
+	a.town_fight.bags.clear()
+	why = Manifest.lift(a, 0, {"squads": [sq]}, load_)
+	t.check(why == "" and load_.squads[0].men.size() == 4, "with empty hands they board: '%s'" % why)
+
 # --- 2 and 3. A thousand trips -----------------------------------------------------------------------------------------
 
 func test_thousand_trips(t) -> void:

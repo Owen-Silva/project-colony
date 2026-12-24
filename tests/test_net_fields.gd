@@ -1,6 +1,6 @@
 extends RefCounted
 ## rel-fix-net 2: what a joined client may put in the fields of upgrade, upgrade_cancel, place (with a level), pact,
-## econ_district_paint, deal and diplo. One table of bad values for every field: the host's bundle drops each and tells
+## econ_district_paint, held_town, deal and diplo. One table of bad values for every field: the host's bundle drops each and tells
 ## the sender, and the sim refuses each with one line to its sender and the same state hash. The good ones still pass.
 
 const Defs = preload("res://sim/defs.gd")
@@ -24,6 +24,7 @@ static func _good() -> Array:
 		[Commands.place(0, "house", 10, 10), ["kind", "x", "y"]],
 		[Commands.pact(0, 1, "offer", "peace"), ["to", "op", "kind"]],
 		[CE.district_paint(0, 5, 5, 9, 9, true), ["x", "y", "x2", "y2", "on"]],
+		[Commands.held_town(0, "keep", 5), ["sid"]],
 		[Commands.deal_offer(0, 1, "logs", 5, "", 0, 0, 0, "00"), ["op", "to"]],
 		[{"type": "diplo", "tick": 0, "op": "war", "civ": 0}, ["op", "civ"]],
 	]

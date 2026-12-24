@@ -324,7 +324,7 @@ static func level_unlocked(colony, kind: String, level: int) -> String:
 		if tech == null:
 			return "research %s first" % g
 		if not tech.unlocked(g):
-			var st: int = tech.node_stage(g)
+			var st: int = tech.open_stage(g)
 			if not tech.stage_open(st):
 				return tech.stage_need(st)
 			return "research %s first" % tech.name_of(g)

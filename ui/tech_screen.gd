@@ -368,6 +368,8 @@ static func describe(tech, id: String, citizens := false) -> String:
 			ks.append(String(Defs.BUILDINGS_OUTPOST[k].name))
 	if not ks.is_empty():
 		s += "  Unlocks: " + ", ".join(ks) + "."
+	if not tech.unlocked(id) and not tech.node_open(id):   # space-open: a closed card says what opens it, or that nothing does
+		s += "  Opens when you sign the town charter (Town Hall)." if tech.open_stage(id) == 4 else "  Not in the game yet."
 	return s
 
 static func node_icon(id: String) -> String:
@@ -461,13 +463,26 @@ static func done_line(tech, all: Array, shown: int) -> String:
 		return "Every card on this page is done. Open cards wait on Stage %s." % ", ".join(open_pages.map(func(x): return str(x)))
 	if not later:
 		return "Research complete: every card is done."
-	return "Research complete: every card you can research now is done. More open at later stages."
+	return "Research complete: every card you can research now is done. " + ("The rest is not in the game yet."
+		if tech.stage_open(4) else "More open when you sign the town charter (Town Hall).")
+
+## space-open: the status line of page `stage` when no card on it can start because of stages ("" = some card there is
+## open and not done, so what it needs is on the card). `nodes`: the page's cards.
+static func closed_line(tech, nodes: Array, stage: int) -> String:
+	var some := false
+	for n in nodes:
+		var id := String(n.id)
+		if tech.node_open(id):
+			if not tech.unlocked(id):
+				return ""
+			some = true
+	return "What is left here is not in the game yet." if some else "%s cards aren't open yet." % stage_tab(stage)
 
 ## Lane v024-simp: a stage page's tab names its era, not "Stage 4" (the tab's tooltip says the stage and what it gives).
 const STAGE_TABS := {3: ["Settlement", "Farms, mines, workshops and brick buildings."],
 	4: ["Town", "Opens when you sign the town charter: cement, glass, apartment blocks and high-rises."],
 	6: ["City", "Electronics and glass skyscrapers."],
-	8: ["Space age", "Space alloy and megatowers."]}
+	8: ["Space age", "Space alloy, launch pads, rockets and megatowers."]}
 
 static func stage_tab(stage: int) -> String:
 	return String(STAGE_TABS[stage][0]) if STAGE_TABS.has(stage) else "Stage %d" % stage
@@ -486,7 +501,16 @@ static func stage_line(tech, stage: int) -> String:
 		return "%s cards are open: the town charter is signed." % nm if stage == 4 else "%s cards are open." % nm
 	if stage == 4:
 		return "%s cards open when you sign the town charter (Town Hall). Read them now, research them then." % nm
-	return "%s cards aren't open yet. Read them now, research them later." % nm
+	var late: Array = []                 # space-open: some cards of a shut stage open with the charter (Tech.LATE_OPEN)
+	var shut: Array = []
+	for n in Tech.LEVELS_NODES + Tech.SPACE_NODES:
+		if int(n.get("stage", 3)) == stage:
+			(late if Tech.LATE_OPEN.has(String(n.id)) else shut).append(String(n.name))
+	if late.is_empty():
+		return "%s cards aren't open yet. Read them now, research them later." % nm
+	var s := "Open now: " if tech != null and tech.stage_open(4) else "After the town charter: "
+	s += ", ".join(late) + "."
+	return s if shut.is_empty() else s + " Not in the game yet: " + ", ".join(shut) + "."
 
 ## Show stage page `stage` (a tab press). Rebuilds the card grid from that stage's nodes.
 func show_stage(stage: int) -> void:
@@ -615,8 +639,8 @@ func refresh(sim) -> void:
 		line = "Researching: nothing. Click a bright card to start (%d open)." % open_n
 	elif done_n == cards.size():
 		line = done_line(tech, _all, page)
-	elif page != 3 and not tech.stage_open(page):   # v0.2.4 LV-D: a later stage's page (the note below says when it opens)
-		line = "Researching: nothing. %s cards aren't open yet." % stage_tab(page)
+	elif closed_line(tech, page_nodes(_all, page), page) != "":   # v0.2.4 LV-D: a later stage's page (the note says when it opens)
+		line = "Researching: nothing. " + closed_line(tech, page_nodes(_all, page), page)
 	else:
 		line = "Researching: nothing. Pick a card to see what it unlocks."
 	if not tech.queue.is_empty():
