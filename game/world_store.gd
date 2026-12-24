@@ -282,17 +282,20 @@ func save_poll() -> Dictionary:
 func save_wait() -> Dictionary:
 	if _thread == null:
 		return {}
-	var err := String(_thread.wait_to_finish())
+	var got = _thread.wait_to_finish()   # (null when a script error ended the writer)
 	_thread = null
-	return {"id": _saving.id, "error": _landed(_saving, err)}
+	return {"id": _saving.id, "error": _landed(_saving, got)}
 
-## day_copy: this save also makes the day's copy; copied: it did.
+## day_copy: this save also makes the day's copy; copied: it did. in_place: the new world.json is there.
 func _job(id: String, day: int) -> Dictionary:
-	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false}
+	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false, "in_place": false}
 
-func _landed(job: Dictionary, err: String) -> String:
-	if err != "":
-		return err
+## got: what the writer gave back. No reason and no new file = it broke off.
+func _landed(job: Dictionary, got) -> String:
+	if got is String and got != "":
+		return got
+	if not job.in_place:
+		return "the save broke off before it was done"
 	if job.copied:
 		_backed[job.id] = job.day
 	var m := world_meta(job.id)
@@ -320,6 +323,7 @@ static func _write_save(dir: String, text: String, job: Dictionary) -> String:
 			return "cannot keep the previous save"
 	if DirAccess.rename_absolute(dir + TMP_FILE, dir + SAVE_FILE) != OK:
 		return "cannot move the new save into place"
+	job.in_place = true
 	if job.day_copy:
 		job.copied = _backup_day(String(job.id), dir, int(job.day))
 	return ""

@@ -9,6 +9,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const App = preload("res://tests/test_server_app.gd")
+const Bot = preload("res://tests/lockstep_bot.gd")
 
 var TMP := "user://test_tmp/%d/save_thread/" % OS.get_process_id()
 
@@ -134,6 +135,110 @@ func test_save_thread_a_failed_save_says_so(t) -> void:
 	t.check(String(st.save_wait().get("error", "")).begins_with("cannot write"), "the reason comes back")
 	t.check(_read(dir + "world.json") == was, "the last good save is untouched")
 	t.check(st.save_sim_start("no-such-world", w[1], 1) != "" and not st.save_busy(), "no such world: said at once")
+	WorldStore._remove_tree(TMP)
+
+## A started save whose thread is over and gave `got` back, with no new file (null: what a script error leaves).
+static func _broke_off(st, id: String, day: int, got) -> void:
+	st._saving = st._job(id, day)
+	st._thread = Thread.new()
+	st._thread.start(func(): return got)
+
+func test_save_thread_a_writer_that_breaks_off(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var id := String(w[0])
+	var dir: String = st.world_dir(id)
+	t.check(st.save_sim(id, w[1], 1) == "", "the good save")
+	var was := _read(dir + "world.json")
+	var meta := _read(dir + "meta.json")
+	w[1].step()
+	for got in [null, ""]:
+		_broke_off(st, id, int(w[1].day), got)
+		var r: Dictionary = st.save_wait()
+		t.check(String(r.get("error", "")) != "" and r.get("id", "") == id, "%s: it did not land, and says so (%s)" % [var_to_str(got), r])
+		t.check(not st.save_busy(), "%s: nothing is left running" % var_to_str(got))
+		t.check(_read(dir + "world.json") == was and _read(dir + "meta.json") == meta, "%s: the last good save is untouched" % var_to_str(got))
+	t.check(st.save_sim_start(id, w[1], 1) == "" and st.save_wait().get("error", "?") == "", "the next one lands")
+	t.check(_tick(dir + "world.json") == int(w[1].tick), "with the world as it is")
+	WorldStore._remove_tree(TMP)
+
+## The running server after such a save: "autosave failed" with a reason, the old file kept, and it goes on saving.
+func scene_test_save_thread_server_writer_breaks_off(t) -> void:
+	var dir: String = App._tmp(t) + "save_thread_broke/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Srv Broke", 1357, Defs.Difficulty.CHILL, "").get("id", ""))
+	var file: String = store.world_dir(id) + "world.json"
+	var m = App._server(t, dir, ["--server", id, "--port=%d" % App.free_port()])
+	var s = m.server
+	t.check(s.state == "ready" and s.saves == 1, "up (%s)" % s.why)
+	if s.net == null:
+		App._drop_server(t, m)
+		return
+	s.net.log_lines = false
+	var was := _read(file)
+	s.live_sim().step()
+	_broke_off(m.world_store, id, int(s.live_sim().day), null)
+	s._saving_why = "a test"
+	s._collect(true)
+	t.check(s.save_error != "", "it knows the save failed: '%s'" % s.save_error)
+	t.check(s._saving_why == null and not m.world_store.save_busy(), "and waits for it no longer")
+	t.check(was.length() > 1000 and _read(file) == was, "the old save is kept")
+	s._save_start("")
+	s._collect(true)
+	t.check(s.save_error == "" and _tick(file) == int(s.live_sim().tick), "the next save lands ('%s')" % s.save_error)
+	App._drop_server(t, m)
+	store.delete_world(id)
+
+## A world late in a game (tools/qa/join_worlds): buildings, war, trade, everything a save holds.
+static func _late():
+	var raw := FileAccess.get_file_as_bytes("res://tools/qa/join_worlds/save_last.json.zst")
+	var s = Sim.new()
+	return s if SaveSystem.from_json(raw.decompress(16 << 20, FileAccess.COMPRESSION_ZSTD).get_string_from_utf8(), s) == "" else null
+
+## Writes into every array and dictionary under v, the packed ones too; n counts them. (Untyped: a packed array in a
+## typed variable would be a copy.)
+static func _scribble(v, n: Dictionary) -> void:
+	match typeof(v):
+		TYPE_DICTIONARY:
+			for k in v.keys():
+				_scribble(v[k], n)
+			if not v.is_typed():
+				v["scribble"] = 1
+			n["dicts"] = int(n.get("dicts", 0)) + 1
+		TYPE_ARRAY:
+			for x in v:
+				_scribble(x, n)
+			v.resize(v.size() + 1)
+			n["arrays"] = int(n.get("arrays", 0)) + 1
+		TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, \
+		TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_STRING_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_COLOR_ARRAY:
+			v.resize(v.size() + 1)
+			n["packed"] = int(n.get("packed", 0)) + 1
+
+## What a thread writes is its own: the live world never changes it, and nothing in it is the live world's.
+func test_save_thread_the_copy_is_its_own(t) -> void:
+	for which in ["new", "late"]:
+		var s = _world(_fresh())[1] if which == "new" else _late()
+		t.check(s != null, which + ": the world loads")
+		if s == null:
+			continue
+		var copy := SaveSystem.to_save_copy(s, 1)
+		var was := SaveSystem.to_text(copy)
+		var tick := int(s.tick)
+		var bot := Bot.new(0)
+		for i in 60:   # a turn of the bot's orders before each step: building, walking, workers, roads
+			bot.act(s, 60 + i * 5)
+			s.step()
+		t.check(int(s.tick) == tick + 60, "%s: 60 steps ran (%d)" % [which, int(s.tick) - tick])
+		t.check(_same(SaveSystem.to_json(s, 1)) != _same(was), which + ": the world went on")
+		t.check(SaveSystem.to_text(copy) == was, which + ": the copy did not")
+		var now := _same(SaveSystem.to_json(s, 1))
+		var h: int = Lockstep.state_hash(s)
+		var n := {}
+		_scribble(SaveSystem.to_save_copy(s, 1), n)
+		print("save copy, %s world: written into %s" % [which, n])
+		t.check(int(n.get("dicts", 0)) > 10 and int(n.get("arrays", 0)) > 10, "%s: it was written into everywhere %s" % [which, n])
+		t.check(_same(SaveSystem.to_json(s, 1)) == now and Lockstep.state_hash(s) == h, which + ": the live world has none of it")
 	WorldStore._remove_tree(TMP)
 
 ## The server: its timed save is written while it runs; Stop waits for that one, then saves the world as it is.
