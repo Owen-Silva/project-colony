@@ -600,6 +600,36 @@ func _news_waits(t, m, s, pad: int) -> void:
 		ClicksRig.settle(m)
 		t.check(box.visible, "%s: and is seen" % vp)
 
+## A hint card on the screen makes room for the red line in the same look at the town that brings the line up.
+func scene_test_space_hint_off_the_red_line(t) -> void:
+	_with_town(t, "space_hint_line/", _hint_line)
+
+func _hint_line(t, m, s, _pad: int) -> void:
+	var c = s.player(0).colony
+	var had: int = c.stock[Defs.Res.LOGS]
+	var met := 0
+	var seen: Array = []
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+		(m.get_viewport() as SubViewport).size = vp
+		c.stock[Defs.Res.LOGS] = had
+		_shown(m)
+		m.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
+		_look(m)
+		var box: Control = m.hud.notice_box
+		t.check(box.visible and not m.hud_survival.banner.visible, "%s: setup: the card is up and no red line" % vp)
+		var was: Rect2 = box.get_global_rect()
+		c.stock[Defs.Res.LOGS] = had + 215000
+		m._update_hud()
+		var line: Rect2 = m.hud_survival.banner_rect()
+		var now: Rect2 = box.get_global_rect()
+		seen.append([vp, was, line, now])
+		met += 1 if was.intersects(line) else 0
+		t.check(line.has_area() and box.visible, "%s: both are up: %s" % [vp, line])
+		t.check(not now.intersects(line), "%s: the card %s lies over the red line %s" % [vp, now, line])
+	c.stock[Defs.Res.LOGS] = had
+	print("SAY hint and red line: %s" % [seen])
+	t.check(met > 0, "setup: a window where the line comes up under the card: %s" % [seen])
+
 ## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
 func scene_test_space_hints_once(t) -> void:
 	_with_town(t, "space_hints/", _hints)

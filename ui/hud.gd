@@ -1494,6 +1494,11 @@ func _hold_notice(now: int) -> void:
 	_notice_from = now
 	_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 
+## The red line under the top bar came up, moved or went after the card was placed: the card goes round it at once.
+func notice_off_banner() -> void:
+	if notice_box != null and notice_box.visible:
+		_place_notice()
+
 ## Centred under the resource bar, then pushed down past anything it would cover: the toast, the clock card, the
 ## Controls card, the STORAGE FULL banner, a right-docked panel. A few rect tests, only while the card is up.
 func _place_notice(box: Control = notice_box) -> void:

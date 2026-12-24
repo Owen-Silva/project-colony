@@ -2349,6 +2349,7 @@ func _update_hud() -> void:
 	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)
+	hud.notice_off_banner()
 	if build_mode != null and (build_mode.is_active() or hero_away()):
 		build_mode.sync_hero_bars()   # lane buildmode: the hero's Health / Pack bars stay hidden in Build mode
 	if storage_screen.is_open():
