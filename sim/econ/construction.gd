@@ -63,6 +63,7 @@ var _cg := -1                        # "constr" good
 var _si_builder := -1
 var _fg := PackedInt64Array()        # FIRST_GOODS as good indexes (static)
 var _rush := false                   # some sites go first this hour (set anew by every work_hour, never saved)
+var _first := {}                     # and these do: pid -> true (lookup only), decided with _rush before anything is taken
 var _mcache := {}                    # (si + 1) * 4096 + from * 64 + to -> materials list (lookup only, static)
 var _si_of := {}                     # building kind -> DE.SECTORS index (-1: not a sector), static
 
@@ -308,12 +309,12 @@ func _mats_short(m) -> bool:
 func _is_first(p: Dictionary, h: int) -> bool:
 	return h - int(p.last_h) >= FIRST_WAIT_H or String(p.kind) in FIRST_KINDS
 
-## The same projects, those that go first ahead of the others, each group in its old order.
-func _firsts(ps: Array, h: int) -> Array:
+## The same projects, those that go first this hour ahead of the others, each group in its old order.
+func _firsts(ps: Array) -> Array:
 	var a: Array = []
 	var b: Array = []
 	for p in ps:
-		(a if _is_first(p, h) else b).append(p)
+		(a if _first.has(int(p.pid)) else b).append(p)
 	a.append_array(b)
 	return a
 
@@ -329,6 +330,13 @@ func work_hour(h: int) -> void:
 	var fm = e.firms
 	var pc: int = maxi(1, m.prices[_cg])
 	_rush = SITES_FIRST and _mats_short(m)
+	# build-mats-3: who goes first is decided once, here: a site that gets its builder-hours below (last_h = h) keeps its
+	# place for its materials and for the new bids of this hour.
+	_first.clear()
+	if _rush:
+		for p in projects:
+			if _live(p) and _is_first(p, h):
+				_first[int(p.pid)] = true
 	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid. A firm payer
 	# those bids overdrew enters distress first (I2).
 	_overdrawn(e)
@@ -400,7 +408,7 @@ func work_hour(h: int) -> void:
 	if _rush:
 		var rest := PackedInt64Array()
 		for i in nb:
-			if _is_first(_buy[i], h):
+			if _first.has(_rb_pid[i]):
 				rows.append(i)
 			else:
 				rest.append(i)
@@ -547,7 +555,7 @@ func _take_constr(e, h: int) -> void:
 	keys.resize(nr)
 	for i in nr:
 		keys[i] = _cb_py[i] * PY_SPAN + i
-		if _rush and _by_pid.has(_cb_pid[i]) and not _is_first(_by_pid[_cb_pid[i]], h):
+		if _rush and not _first.has(_cb_pid[i]):
 			keys[i] += ROW_SPAN          # one payer's sites: those that go first take theirs first
 	keys.sort()
 	var pr: int = m.prices[_cg]
@@ -616,7 +624,7 @@ func _take_fills(e, h: int) -> void:
 	for py in order:
 		var ps: Array = groups[py]
 		if _rush and ps.size() > 1:
-			ps = _firsts(ps, h)
+			ps = _firsts(ps)
 		var mixed := false
 		for p in ps:
 			mixed = mixed or int(p.owner) != py
@@ -657,7 +665,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
-	var first: bool = _rush and _is_first(p, h)
+	var first: bool = _first.has(int(p.pid))
 	for mt in p.mats:
 		var g: int = int(mt[0])
 		var miss: int = int(mt[1]) - int(mt[2])

@@ -149,7 +149,38 @@ func test_build_mats_2_no_site_starves(t) -> void:
 	var got := _cleared(e, ps, 100)
 	t.check(got[0] == [0, 50, 50], "and shares the planks with the sawmill's (%s)" % str(got[0]))
 
-## A save keeps the plain categories (a build from before the rule counts demand by them) and lists the first bids apart.
+## The hour from h on in which site p asks for its materials when nothing goes first.
+static func _own_hour(p: Dictionary, h: int) -> int:
+	return h + posmod(int(p.h0) + int(p.pid) - h, 12)
+
+## The sites' hour h with the building materials this short: what they ask for is all that is queued.
+static func _bid_hour(e, h: int, short: int) -> void:
+	for g: String in ["planks", "cut_stone", "bricks"]:
+		e.market.short_bp[DE.good(g)] = short
+	e.market.bq = PackedInt64Array()
+	e.construction.work_hour(h)
+
+## build-mats-3: two sites of one payer, the later one waited 3 days. It gets builder-hours and planks in the same hour:
+## the builder-hours end its wait, and its planks are still its own.
+func test_build_mats_3_first_all_hour(t) -> void:
+	var r := _sites(36, [])
+	var e = r[0]
+	var con = e.construction
+	var pl := DE.good("planks")
+	var a: Dictionary = con._find(con.post(DE.ACC_GOV, "bakery", -1, 720, [[pl, 100]]))
+	var b: Dictionary = con._find(con.post(DE.ACC_GOV, "bakery", -1, 720, [[pl, 100]]))
+	b.h0 = int(b.h0) - 1                     # both ask in the same hour
+	var h := _own_hour(a, e.h)
+	b.last_h = h - 3 * H
+	_offer(e, DE.good("constr"), 100)
+	_bid_hour(e, h, 6000)
+	_offer(e, pl, 100)
+	e.market.clear_b2b_hour(h + 1)
+	con.work_hour(h + 1)
+	t.check(int(b.last_h) == h + 1, "the site that waited got builder-hours (%d, %d)" % [int(b.last_h), h + 1])
+	t.check([int(a.mats[0][2]), int(b.mats[0][2])] == [0, 100], "and all 100 planks bought for it (%d, %d)" % [int(a.mats[0][2]), int(b.mats[0][2])])
+
+## A save keeps the plain categories(a build from before the rule counts demand by them) and lists the first bids apart.
 func test_build_mats_2_saved_bids_keep_their_category(t) -> void:
 	var r := _sites(35, ["bakery", "sawmill"])
 	var e = r[0]
