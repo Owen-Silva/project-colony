@@ -84,12 +84,6 @@ var _at_charter := false              # lane fs-econ-4 #3: charter_round's scan 
 # quarter end was ~1000 us): 1 = scan due (gaps, blocks, hurdle), 2 = founding rounds (one entrant a round), 3 = the
 # expansion scan, 4 = expansions (EXP_PER_HOUR an hour). Its state is saved (to_dict "run") while it runs.
 const EXP_PER_HOUR := 2
-## build-mats-5 A: upgrades never get a crew of their own (construction.post), so without an open builder company they
-## stand at nothing done and keep planks from the first builder's yard itself (_hold_upgrades).
-static var HOLD_UPGRADES := true
-const HOLD_LET_Q := 4                # every 4th quarter (12 days) upgrades start whether or not a builder is open
-## build-mats-5 B: while no builder company is open a new one starts at level 1: a quarter of level 3's material.
-static var FIRST_YARD_SMALL := true
 var _st := 0
 var _left := PackedInt64Array()      # per sector: the gap left after this quarter's entrants (and expansions)
 var _prod_n := PackedInt64Array()    # per sector: producing firms at the scan
@@ -550,8 +544,6 @@ func _eval(e, si: int, gp: int, nprod: int, pool: int, tax_bp: int, unmet_driven
 	if steal and price * DE.BP <= vc * STEAL_BP:
 		return PackedInt64Array()
 	var top_new: int = _host_lv_max(e, si)
-	if FIRST_YARD_SMALL and si == _bsi and fm.active_in(si) == 0:
-		top_new = mini(top_new, 1)
 	for lvl in range(LEVEL_MAX_NEW, 0, -1):
 		if lvl > top_new:
 			continue
@@ -742,25 +734,12 @@ func _power_gone(e, fid: int, si: int, lv: int) -> bool:
 	_held_news(e, fid, si, DE.Cause.NO_POWER, lv)
 	return true
 
-## build-mats-5 A: no upgrade starts this quarter: no builder company is open and one is on its way (a yard being built,
-## or the charter's round, before the first quarter could found one). With none on its way the upgrades start as ever:
-## their bids for builder-hours are part of the demand that founds one. Never for good: HOLD_LET_Q.
-func _hold_upgrades(e) -> bool:
-	if not HOLD_UPGRADES or _bsi < 0 or e.firms.active_in(_bsi) > 0:
-		return false
-	if last_q >= 0 and last_q % HOLD_LET_Q == HOLD_LET_Q - 1:
-		return false
-	return last_q < 0 or _build_n[_bsi] > 0
-
 ## Expansions: busy, profitable firms with room in their sector (or fat margins) add a level, funded by their cash
 ## above the reserve plus project finance. Best expected return first, at most MAX_EXPANSIONS a quarter.
 ## Stage 3: the candidates, best first (the next hours start them, _exp_run).
 func _exp_scan(e) -> void:
 	_pool -= _recaps(e, _pool)     # owners refinance producers in distress whose price covers cost (lead decision C)
 	_catch_up(e)
-	if _hold_upgrades(e):
-		_st = 0
-		return
 	var left := _left
 	var prod_n := _prod_n
 	var tax_bp := _tax
