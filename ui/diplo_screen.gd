@@ -94,6 +94,8 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _below := false           # letters may have come in under the part of the thread the player is reading
+var _read_at := -1            # where the page stood when they were last looked for
 
 func _init() -> void:
 	name = "DiploScreen"
@@ -428,6 +430,8 @@ func _process(dt: float) -> void:
 			view.live()
 	if phone.step():
 		_place()
+	if _below and _scroll_n == 0 and tab == "players" and not form.is_open() and _page().scroll_vertical != _read_at:
+		_read(false)
 
 func _forget() -> void:
 	_rows_seen = []
@@ -699,15 +703,36 @@ func _thread() -> void:
 	var fresh := _thread_seen.is_empty() or int(_thread_seen[0]) != pid
 	_thread_seen = now
 	var bar := thread_sc.get_v_scroll_bar()
-	var low := fresh or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
+	var low := fresh or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
 	_scroll_to = 1 << 24 if low else thread_sc.scroll_vertical
 	_scroll_n = 3
-	phone.follow(view.list, fresh)       # on a phone the whole page scrolls, not the thread in it
+	var newest := phone.follow(view.list, fresh)       # on a phone the whole page scrolls, not the thread in it
 	view.build(sim, me, pid, roster_fn.call(), log_.list if log_ != null else [], stop_text(pid))
+	if newest if phone.on else low:
+		_read(true)
+	else:
+		_below = true
+		_read_at = -1                    # looked for once the new list has its places (_process)
+
+## What scrolls the thread: its own box, on a phone the whole page.
+func _page() -> ScrollContainer:
+	return phone.scroll if phone.on else thread_sc
+
+## The letters of the open thread are read: all of them, or as far down as the page has come. One that lies below stays
+## unread until the player gets to it.
+func _read(all: bool) -> void:
+	_below = false
+	_read_at = _page().scroll_vertical
+	var end := _page().get_global_rect().end.y + GameTheme.px(6)
 	var ids: Array = []
 	for id in ThreadView.unread_from(sim, me, pid):
-		if not _read_asked.has(id):
-			_read_asked[id] = true
-			ids.append(id)
+		if _read_asked.has(id):
+			continue
+		var card := view.list.get_node_or_null("Letter_%d" % id) as Control
+		if not all and card != null and card.get_global_rect().end.y > end:
+			_below = true
+			continue
+		_read_asked[id] = true
+		ids.append(id)
 	if not ids.is_empty():
 		_send(Commands.letter_read(int(sim.tick), ids))
