@@ -226,7 +226,8 @@ const SH_U := 6         # shooter row (xp credit only while that row is still th
 const SH_HIT := 7       # hit chance (bp) at firing
 const SH_DM := 8        # damage (milli-hp) at firing, quality included
 const SH_MULT := 9      # situational multiplier (per mille) at firing
-const SH_FL := 10       # bit 1 = area fire (FIRE_AREA order: also hits a wall piece on the tile)
+const SH_FL := 10       # bit 1 = area fire (FIRE_AREA order: also hits a wall piece on the tile), SH_ABOVE
+const SH_ABOVE := 2     # orbit O4: SH_FL bit 2 = from a ship overhead (shell_from_above): soldiers and vehicles only
 var shells := PackedInt32Array()
 var shells_n := 0
 var _shell_seq := 0
@@ -245,6 +246,7 @@ static var K_STRC := _mk_k("struct", 1)
 static var K_SPS := _mk_k("supp", 1)
 static var K_FL := _mk_k("flags", 1)
 static var K_SPLR := _mk_k("splash", 0)  # splash radius (SUB), SUB / 2 .. SPLASH_R_MAX
+static var K_ABOVE: int = AD.kind_index("artillery")   # a ship's shell bursts like a howitzer's (2 tiles, pen 150)
 
 static func _mk_k(f: String, mode: int) -> PackedInt32Array:
 	var t := PackedInt32Array()
@@ -298,6 +300,23 @@ static func flight_ticks(d2: int) -> int:
 
 ## Push a shell landing at (px, py) on tick land. Ring full: the oldest lands at once first.
 func shell_push(u: int, px: int, py: int, land: int, hit: int, dm: int, mult: int, fl: int) -> void:
+	_shell_row(kind[u], faction[u], u, px, py, land, hit, dm, mult, fl)
+
+## Orbit O4: a shell from a ship overhead, of the player whose army faction is `fac`, at (px, py) in SUB, landing on
+## tick `land` (THIS planet Sim's tick; now or later) for dm milli-hp. It bursts like a howitzer's shell: soldiers and
+## vehicles of his enemies within 2 tiles, half beyond 1; one hit still takes HIT_CAP_PCT of a soldier's health at
+## most. Never a wall, gun or turret (houses take no shells at all). War, first-days shield and the era rule are asked
+## per target when it LANDS, and so is who is in the game: a shell of a player who left, or on one, does nothing.
+func shell_from_above(fac: int, px: int, py: int, land: int, dm: int) -> void:
+	if live == 0:
+		return               # nobody to hit, and an army with no rows never steps its shells
+	_shell_row(K_ABOVE, fac, -1, px, py, land, AD.HIT_MAX, dm, 1000, SH_ABOVE)
+
+## False only for a player the Sim says is out of the game (sim.gd online: here or on another planet or ship).
+func _in_game(pid: int) -> bool:
+	return sim == null or not sim.has_method("online") or bool(sim.online(pid))
+
+func _shell_row(k: int, fac: int, u: int, px: int, py: int, land: int, hit: int, dm: int, mult: int, fl: int) -> void:
 	if shells_n >= SHELLS_MAX:
 		_impact(0)
 		shells_n -= 1
@@ -310,8 +329,8 @@ func shell_push(u: int, px: int, py: int, land: int, hit: int, dm: int, mult: in
 	shells[b + SH_LAND] = land
 	shells[b + SH_X] = posmod(px, Defs.WORLD_W_SUB)
 	shells[b + SH_Y] = py
-	shells[b + SH_KIND] = kind[u]
-	shells[b + SH_FAC] = faction[u]
+	shells[b + SH_KIND] = k
+	shells[b + SH_FAC] = fac
 	shells[b + SH_SEQ] = _shell_seq
 	shells[b + SH_U] = u
 	shells[b + SH_HIT] = hit
@@ -374,13 +393,17 @@ func _impact(i: int) -> void:
 	var k := shells[b + SH_KIND]
 	var fa := shells[b + SH_FAC]
 	var su := shells[b + SH_U]
+	var above := (shells[b + SH_FL] & SH_ABOVE) != 0
+	if above and AD.faction_pid(fa) >= 0 and not _in_game(AD.faction_pid(fa)):
+		return               # its player left while it flew
 	var by := -1
 	if su >= 0 and su < n and state[su] != AD.St.FREE and state[su] != AD.St.DOWNED and kind[su] == k and faction[su] == fa:
 		by = su
 	var r := K_SPLR[k]
 	var r2 := r * r
 	var h2 := r2 / 4
-	var skf := AD.F_FIXED if K_CLS[k] == AD.Cls.PLANE else 0   # navy-n10: a bomb never hurts an emplacement
+	# navy-n10: a bomb never hurts an emplacement; neither does a shell from above
+	var skf := AD.F_FIXED if above or K_CLS[k] == AD.Cls.PLANE else 0
 	# the SPLASH_MAX lowest ids within r, kept sorted
 	var cnt := 0
 	if _spb.size() < AD.SPLASH_MAX:
@@ -431,6 +454,8 @@ func _impact(i: int) -> void:
 			continue
 		if (flags[w] & AD.F_AIRBORNE) != 0 and (kf & AD.F_AA) == 0:
 			continue     # navy-n4 air rule: a ground burst never reaches a plane
+		if above and AD.faction_pid(faction[w]) >= 0 and not _in_game(AD.faction_pid(faction[w])):
+			continue
 		if PVPF[fa * AD.FACTION_MAX + faction[w]] != 0 and not _pvp_lands(fa, AD.faction_pid(faction[w]), kf):
 			continue
 		if not calm_shell.is_empty() and calm_shell.has(fa * AD.FACTION_MAX + faction[w]):

@@ -107,23 +107,27 @@ const TRAP_REARM_IRON := 1
 ## gun never aims at a PLANE (combat.gd air rule). Both navy guns reach G_RNG only with an own radar post within
 ## RADAR_RADIUS tiles, else RADAR_BLIND_PCT of it (the crew's own sight). Era gate: AD.F_VEHICLE rules (combat.gd
 ## _era_ok) on top of the PvP gate, so they never hit a player two eras behind.
-enum { GUN_TURRET, GUN_MG, GUN_AT, GUN_AA, GUN_COASTAL }
-const GUN_COUNT := 5
+## Orbit O4 appends GUN_SKY (sky_launcher): it aims at nothing on the map (GUN_CLS 0, reach 0). Its rounds and its
+## reload time are spent by sky_shots() when a fight in orbit asks for its shots.
+enum { GUN_TURRET, GUN_MG, GUN_AT, GUN_AA, GUN_COASTAL, GUN_SKY }
+const GUN_COUNT := 6
 const GUN_ROWS := {
 	"mg_nest": {"dmg": 30, "cd": 15, "rng": 180, "pen": 60, "hit": 6000, "ammo": 400},
 	"at_gun": {"dmg": 200, "cd": 150, "rng": 200, "pen": 200, "hit": 7000, "ammo": 40},
 	"aa_gun": {"dmg": 70, "cd": 18, "rng": 160, "pen": 60, "hit": 6000, "ammo": 300},
 	"coastal_gun": {"dmg": 400, "cd": 120, "rng": 240, "pen": 220, "hit": 6000, "ammo": 30},
+	"sky_launcher": {"dmg": 630, "cd": 300, "rng": 0, "pen": 0, "hit": 10000, "ammo": 20},   # one shot in 10 s
 }
 ## Classes each gun may aim at (bit = AD.Cls id), indexed by GUN_*.
 const _ALL_BUT_PLANE := ((1 << AD.CLS_COUNT) - 1) & ~(1 << AD.Cls.PLANE)
-const GUN_CLS := [_ALL_BUT_PLANE, _ALL_BUT_PLANE, _ALL_BUT_PLANE, 1 << AD.Cls.PLANE, 1 << AD.Cls.SHIP]
+const GUN_CLS := [_ALL_BUT_PLANE, _ALL_BUT_PLANE, _ALL_BUT_PLANE, 1 << AD.Cls.PLANE, 1 << AD.Cls.SHIP, 0]
 const RADAR_RADIUS := 14                     # tiles: an own radar post this close gives AA / coastal guns full reach
 const RADAR_BLIND_PCT := 60                  # % of G_RNG without one
 ## The ammo item each gun loads from the armoury (arms.gd Arms ids; 1 item = 1 round). The gun turret takes SHOT
 ## first and falls back to iron (1 iron = ROUNDS_PER_AMMO rounds).
-const AMMO_ITEM := [19, 21, 20, 21, 20]        # Arms.SHOT, CARTRIDGES, SHELLS, then AA CARTRIDGES, coastal SHELLS (tests pin the ids)
-const AMMO_GOOD := ["shot", "cartridges", "shells", "cartridges", "shells"]
+# Arms.SHOT, CARTRIDGES, SHELLS, then AA CARTRIDGES, coastal SHELLS, sky launcher SHELLS (tests pin the ids)
+const AMMO_ITEM := [19, 21, 20, 21, 20, 20]
+const AMMO_GOOD := ["shot", "cartridges", "shells", "cartridges", "shells", "shells"]
 const BUNKER_SLOTS := 4                      # a bunker holds 4 soldiers
 const BUNKER_RANGE := 4 * AD.SUB             # +4 tiles of reach while in a bunker
 # trap kinds (r_kind)
@@ -162,7 +166,8 @@ static func _static_init() -> void:
 			T_PEN = int(row.pen)
 			T_HIT = int(row.hit)
 			T_CAP = int(row.ammo)
-	var rows := [{}, GUN_ROWS["mg_nest"], GUN_ROWS["at_gun"], GUN_ROWS["aa_gun"], GUN_ROWS["coastal_gun"]]
+	var rows := [{}, GUN_ROWS["mg_nest"], GUN_ROWS["at_gun"], GUN_ROWS["aa_gun"], GUN_ROWS["coastal_gun"],
+		GUN_ROWS["sky_launcher"]]
 	for row in AD.UNITS:
 		if String(row.id) == "mg_nest":
 			rows[GUN_MG] = row
@@ -301,6 +306,8 @@ static func gun_of_kind(kd: int) -> int:
 		return GUN_AA
 	if kd == Walls.COASTAL_GUN:
 		return GUN_COASTAL
+	if kd == Walls.SKY_LAUNCHER:
+		return GUN_SKY
 	return -1
 
 ## Registers the gun of the gun piece (Walls.TURRET / MG_NEST / AT_GUN) at (tx, ty) owned by pid. "" = ok.
@@ -432,6 +439,44 @@ func radar_near(k: int, pid: int) -> bool:
 			return true
 	return false
 
+## --- Orbit O4: the ground against ships overhead. Both are asked by the space side (sim/space/), only while a ship
+## of somebody is really up there; nothing here runs in a tick. `now` = THIS planet Sim's tick, not the space clock.
+
+## Shots of player pid's sky launchers at a ship overhead, right now. A launcher shoots when it stands, holds a round,
+## has reloaded (G_CD, 10 s) and pid has a radar post within RADAR_RADIUS tiles of it; each shot spends one round.
+## Ask once a round and only with a real target: the rounds are gone after the call. Order = tile key.
+func sky_shots(pid: int, now: int) -> int:
+	var shots := 0
+	for i in t_key.size():
+		if t_pid[i] != pid or now < t_ready[i] or _gun(i) != GUN_SKY or not _piece_ok(i):
+			continue
+		if not _loaded(i) or not radar_near(t_key[i], pid) or not _spend(i, now):
+			continue
+		t_ready[i] = now + G_CD[GUN_SKY]
+		shots += 1
+	return shots
+
+const FALL_GUNS_MAX := 5         # so many guns at most shoot at one fall (10 % of the soldiers each: half at most)
+
+## How many of player pid's AA guns shoot at soldiers falling from orbit onto tile (x, y) (TILES, not SUB):
+## 0..FALL_GUNS_MAX. A gun counts when it stands, holds a round and reaches the tile (16 tiles, 60 % of it without a
+## radar post); each spends one round. A fall is over in a moment, so the reload time is neither asked nor set.
+func fall_guns(pid: int, x: int, y: int, now: int) -> int:
+	var guns := 0
+	var px := posmod(x, W) * AD.SUB
+	for i in t_key.size():
+		if guns >= FALL_GUNS_MAX:
+			break
+		if t_pid[i] != pid or _gun(i) != GUN_AA or not _piece_ok(i) or not _loaded(i):
+			continue
+		var k := t_key[i]
+		var dx: int = Defs.wrap_delta_sub((k % W) * AD.SUB, px)
+		var dy: int = (k / W - y) * AD.SUB
+		var rng: int = _reach(i, GUN_AA)
+		if dx * dx + dy * dy <= rng * rng and _spend(i, now):
+			guns += 1
+	return guns
+
 ## Nearest hostile live unit in reach; equal distance -> the lower unit id. -1 none.
 func _scan(i: int) -> int:
 	var fac := AD.player_faction(t_pid[i])
@@ -443,6 +488,8 @@ func _scan(i: int) -> int:
 	var py := (k / W) * AD.SUB + AD.SUB / 2
 	var g := _gun_at(k)
 	var cm: int = GUN_CLS[g]
+	if cm == 0:
+		return -1            # the sky launcher: nothing on the map is ever its target
 	var rng: int = _reach(i, g)
 	var cells: int = (rng >> sp.shift) + 1
 	var cnt: int = sp.query(px, py, cells, _buf)

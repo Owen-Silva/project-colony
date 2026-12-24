@@ -126,7 +126,9 @@ const COSTS := [
 ## for any lookup by kind id (never KINDS[i] for an id read off a piece).
 ## navy-n4 appends the coast and air defences (ids 10-12; era 2, tech on the navy nodes): aa_gun and coastal_gun
 ## are guns (defences.gd GUN_AA / GUN_COASTAL), radar_post is not (it lets those two fire at full range).
-const KINDS_V021 := ["concrete_wall", "bunker", "mg_nest", "at_gun", "aa_gun", "coastal_gun", "radar_post"]
+## Orbit O4 appends the sky launcher (id 13): a gun that only ever shoots at ships overhead (defences.gd sky_shots).
+const KINDS_V021 := ["concrete_wall", "bunker", "mg_nest", "at_gun", "aa_gun", "coastal_gun", "radar_post",
+	"sky_launcher"]
 const CONCRETE := 6
 const BUNKER := 7                   # a tower-like garrison piece (defences.gd: 4 slots, +4 tiles reach)
 const MG_NEST := 8                  # gun emplacement (its gun is in defences.gd, like TURRET)
@@ -134,6 +136,7 @@ const AT_GUN := 9                   # gun emplacement (its gun is in defences.gd
 const AA_GUN := 10                  # navy-n4: anti-air gun (shoots PLANE class only)
 const COASTAL_GUN := 11             # navy-n4: coastal gun (shoots SHIP class only)
 const RADAR := 12                   # navy-n4: radar post (no gun; widens AA / coastal reach, defences.gd)
+const SKY_LAUNCHER := 13            # orbit: shoots at ships overhead, needs a radar post (its gun is in defences.gd)
 const STRUCTS_V021 := {
 	"concrete_wall": {"hp": 2000, "arm": 150, "cover": 8500, "los": true, "elev": 0},
 	"bunker": {"hp": 2500, "arm": 180, "cover": 9000, "los": true, "elev": 0},
@@ -142,6 +145,7 @@ const STRUCTS_V021 := {
 	"aa_gun": {"hp": 700, "arm": 100, "cover": 5000, "los": false, "elev": 0},
 	"coastal_gun": {"hp": 1800, "arm": 160, "cover": 7000, "los": false, "elev": 0},
 	"radar_post": {"hp": 500, "arm": 60, "cover": 3000, "los": false, "elev": 0},
+	"sky_launcher": {"hp": 900, "arm": 100, "cover": 5000, "los": false, "elev": 0},
 }
 const COSTS_V021 := [
 	[[Defs.Res.CUT_STONE, 4], [Defs.Res.STEEL, 2]],                                           # concrete_wall (plan)
@@ -151,6 +155,7 @@ const COSTS_V021 := [
 	[[Defs.Res.IRON, 40], [Defs.Res.STEEL, 15]],                                              # aa_gun (navy plan)
 	[[Defs.Res.STONE, 90], [Defs.Res.STEEL, 50]],                                             # coastal_gun (navy plan)
 	[[Defs.Res.IRON, 60], [Defs.Res.PARTS, 10], [Defs.Res.STEEL, 25]],                        # radar_post (plan power -> parts)
+	[[Defs.Res.PARTS, 30], [Defs.Res.STEEL, 40], [Defs.Res.ELECTRONICS, 10]],                 # sky_launcher (orbit plan)
 ]
 ## Upgrade in place (army-modern 6.2): from kind -> to kind. Cost = per-resource max(0, cost(to) - cost(from)).
 const UPGRADE := {0: 1, 1: CONCRETE, GATE: STONE_GATE, TOWER: BUNKER, TURRET: MG_NEST}
@@ -231,9 +236,11 @@ static func kind_name(i: int) -> String:
 		return KINDS_V021[i - KINDS.size()]
 	return ""
 
-## True for the gun emplacements (gun_turret, mg_nest, at_gun, aa_gun, coastal_gun): their gun lives in defences.gd.
+## True for the gun emplacements (gun_turret, mg_nest, at_gun, aa_gun, coastal_gun, sky_launcher): their gun lives in
+## defences.gd.
 static func is_gun(i: int) -> bool:
-	return i == TURRET or i == MG_NEST or i == AT_GUN or i == AA_GUN or i == COASTAL_GUN
+	return i == TURRET or i == MG_NEST or i == AT_GUN or i == AA_GUN or i == COASTAL_GUN \
+		or i == SKY_LAUNCHER
 
 static func _kid(k) -> int:
 	if typeof(k) == TYPE_INT:
