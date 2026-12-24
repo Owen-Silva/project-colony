@@ -111,9 +111,9 @@ $r = Kit @('-Status'); Check 'an almost full disk: Status and the window say so,
 [void](Kit @('-Stop')); [void]$h.WaitForExit(15000); [IO.File]::WriteAllText($Ps, $src)
 
 # The game in a folder with brackets in its name, as in "Project Colony [v0.3.0]" (PowerShell reads those as a pattern),
-# and the host folder in OneDrive.
+# and the host folder in OneDrive. (mklink takes the / in D:/a/... for a switch, so it gets the path with \)
 $ps1 = $Ps; $log1 = $HostLog; $exe1 = $Exe; $one = Join-Path $Repo 'Drive'; $odd = Join-Path $one "Tom's host & more"; [void][IO.Directory]::CreateDirectory($odd)
-$game = Join-Path $env:TEMP 'Project Colony [v0.3.0]'; & cmd.exe /c mklink /J "$game" "$Repo" | Out-Null; $Exe = Join-Path $game 'ProjectColony.exe'
+$game = Join-Path $env:TEMP 'Project Colony [v0.3.0]'; & cmd.exe /c mklink /J "$game" "$([IO.Path]::GetFullPath($Repo))" | Write-Host; $Exe = Join-Path $game 'ProjectColony.exe'
 $Ps = Join-Path $odd 'colony-host.ps1'; [IO.File]::Copy($ps1, $Ps); $HostLog = Join-Path $odd 'logs\host.log'; $env:OneDrive = $one
 $h = Start-Kit; [void]$h.Handle; $came = Wait-Lines $up 1 120; $t = [string](Get-Content -LiteralPath $HostLog -Raw -ErrorAction SilentlyContinue)
 Check 'the game in a folder with brackets in its name works' $came $t
