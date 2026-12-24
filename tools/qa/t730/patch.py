@@ -41,7 +41,7 @@ for root, _, files in os.walk(sim):
         while i < len(lines):
             L = lines[i]
             m = re.match(r'(static )?func (\w+)\(', L)
-            if not m or m.group(2) == '_init':
+            if not m or m.group(2) in ('_init', '_notification'):
                 out.append(L); i += 1; continue
             depth, j = 1, m.end()
             while j < len(L) and depth:
