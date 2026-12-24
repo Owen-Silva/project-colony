@@ -18,6 +18,7 @@ const Desk = preload("res://ui/diplo_screen.gd")
 const Words = preload("res://ui/diplo/deal_words.gd")
 const PactLog = preload("res://ui/diplo/pact_log.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
 
 const L := Defs.Res.LOGS
 const S := Defs.Res.STONE
@@ -667,3 +668,62 @@ func scene_test_offer_to_who_is_away(t) -> void:
 	a.session.list[1].online = true
 	t.check(s.relations.offer_left(0, 1, s.tick) == Rel.PACT_OFFER_TICKS, "he is back: %d ticks to answer" % s.relations.offer_left(0, 1, s.tick))
 	_end(r)
+
+## v032-join: the thread is made anew every game hour (its "just now" words move on). When that fell between pressing
+## Accept and letting go, the button was gone and the click did nothing (the two-player test, 12:59 on the clock).
+func scene_test_click_across_the_full_hour_counts(t) -> void:
+	var r := _setup(t, 751)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var a: Client = r[1]
+	a.ui.open_deals(1)
+	a.tick()
+	_press(t, a, "OfferDeal")
+	_pick(t, a, "GivePick", "logs")
+	_tick_box(a, "WantMap", true)
+	a.tick()
+	_press(t, a, "SendOffer")
+	_road(s)
+	t.check(TD._st(s, 1) == "waiting", "Sam has the offer: " + TD._st(s, 1))
+	# Sam's desk in a window of a real size, so that real mouse events find its buttons
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	var b := _client({"root": sv}, s, 1)
+	r.append(b)
+	b.ui.open_deals(0)
+	for i in 4:
+		b.tick(1)
+		for sc in b.ui.find_children("ThemeScaler", "", true, false):
+			sc._check()
+		Rig._sort(b.ui)
+	var acc: Button = b.find("Accept", b.card(1))
+	var at := acc.get_global_rect().get_center()
+	t.check(acc.is_visible_in_tree() and not acc.disabled and sv.get_visible_rect().encloses(acc.get_global_rect()), "Accept is on the screen: %s" % acc.get_global_rect())
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	sv.push_input(mv, true)
+	_mouse(sv, at, true)
+	t.check(acc.is_pressed(), "the mouse holds Accept down")
+	var n: int = b.desk.view.builds
+	TD._adv(s, (int(s.tick) / Desk.AGO_TICKS + 1) * Desk.AGO_TICKS)
+	b.desk._process(0.6)
+	b.desk._process(0.6)
+	Rig._sort(b.ui)
+	t.check(b.desk.view.builds == n, "no new cards while Accept is held down")
+	_mouse(sv, at, false)
+	t.check(TD._st(s, 1) == "agreed", "let go after the full hour: the deal is " + TD._st(s, 1))
+	b.tick()
+	t.check(b.desk.view.builds > n and b.text("State", b.card(1)) == Deals.state_text(s, s.deals.deal(1), 1), "then the thread moves on: " + b.text("State", b.card(1)))
+	_end(r)
+	sv.queue_free()
+
+static func _mouse(vp: Viewport, at: Vector2, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = at
+	e.global_position = at
+	vp.push_input(e, true)

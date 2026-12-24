@@ -759,6 +759,9 @@ func _thread() -> void:
 		view.live()
 		return
 	var fresh := _thread_seen.is_empty() or int(_thread_seen[0]) != pid
+	if not fresh and view.held():
+		view.live()                   # a button is held down: new cards now would lose the click. Asked again in LIVE_S.
+		return
 	_thread_seen = now
 	var bar := thread_sc.get_v_scroll_bar()
 	var low := fresh or (_scroll_n > 0 and _scroll_to == 1 << 24) or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)

@@ -98,6 +98,10 @@ static func unread_from(s, me_: int, other: int) -> Array:
 
 # --- Drawing ---------------------------------------------------------------------------------------------------------
 
+## Is a button of the list held down right now (pressed, not let go yet)?
+func held() -> bool:
+	return list.find_children("*", "BaseButton", true, false).any(func(b): return not b.toggle_mode and b.is_pressed())
+
 func build(p_sim, p_me: int, p_pid: int, p_roster: Dictionary, pacts: Array, p_stop: String) -> void:
 	sim = p_sim
 	me = p_me
