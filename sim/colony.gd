@@ -4615,7 +4615,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	var fk := Levels._family_kind(fam, mini(top, 1))
 	if fk != "":
 		base = fk
-	if Defs.bdef(base).is_empty():
+	if not Defs.has_kind(base):          # a company's kiln, cement works or glassworks: no building on the map for it yet
 		return 0
 	var p := Defs.key_tile(cell)
 	var s: Vector2i = def(base).size
