@@ -11,7 +11,13 @@ const T = Defs.Terrain
 
 const SLOTS := 64
 var world = null
-var walls = null                    # A3 walls layer or null
+var walls = null:                   # A3 walls layer or null
+	set(w):
+		walls = w
+		walls_free = w
+## The same for tiles that are not in world.blocked. Everything of a civ's town in a fight is in there (war-l4), so
+## town_fight.gd leaves only the colonies' own walls here: every step and sight line asks once instead of three times.
+var walls_free = null
 var _ck := PackedInt32Array()       # cached chunk key per slot (-1 empty)
 var _cg := PackedInt32Array()       # generation the slot was filled in
 var _ca: Array = []                 # PackedByteArray refs
@@ -60,7 +66,7 @@ func walkable(tx: int, ty: int, fac: int, swim: bool = false) -> bool:
 		return false
 	if world.blocked.has(ty * Defs.WORLD_W + wx):     # Defs.tkey(tx, ty)
 		return false
-	if walls != null and walls.blocks_move(tx, ty, fac):
+	if walls_free != null and walls_free.blocks_move(tx, ty, fac):
 		return false
 	return true
 
@@ -168,7 +174,7 @@ func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int, swim: bool = f
 		return WET
 	if world.blocked.has(nty * Defs.WORLD_W + wx):     # Defs.tkey(ntx, nty)
 		return -1
-	if walls != null and walls.blocks_move(ntx, nty, fac):
+	if walls_free != null and walls_free.blocks_move(ntx, nty, fac):
 		return -1
 	if ntx != otx and nty != oty and (not walkable(ntx, oty, fac, swim) or not walkable(otx, nty, fac, swim)):
 		return -1     # no squeezing diagonally between two blocked tiles
@@ -177,8 +183,8 @@ func enter_info(ntx: int, nty: int, otx: int, oty: int, fac: int, swim: bool = f
 		var i := (ly << 5) | lx      # elev's one-chunk case on the bytes read above (c[i] == t)
 		if t == T.ROCK or c[i + 1] == T.MOUNTAIN or c[i - 1] == T.MOUNTAIN or c[i + 32] == T.MOUNTAIN or c[i - 32] == T.MOUNTAIN:
 			e = 1
-		if walls != null:
-			e = maxi(e, walls.elev_at(ntx, nty))
+		if walls_free != null:
+			e = maxi(e, walls_free.elev_at(ntx, nty))
 	else:
 		e = elev(ntx, nty)
 	return e * 2 + (1 if AD.CONCEAL_TERRAIN[t] else 0)
@@ -256,7 +262,7 @@ func line(ax: int, ay: int, bx: int, by: int, raised: bool) -> bool:
 				return false
 		else:
 			forest = 0
-		if walls != null and i > 1 and i < steps - 1 and walls.blocks_los(cx, cy):
+		if walls_free != null and i > 1 and i < steps - 1 and walls_free.blocks_los(cx, cy):
 			return false
 	return true
 

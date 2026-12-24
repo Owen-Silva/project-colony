@@ -13,6 +13,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Hauling = preload("res://sim/hauling.gd")
 const MeView = preload("res://game/me_view.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 
 const CORR_TAU := 0.08            # seconds: a correction fades by e each CORR_TAU
 const CORR_SNAP_SUB := 4 * 256    # a correction over 4 tiles snaps (respawn, unstick teleport)
@@ -142,6 +143,7 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 	var cold: bool = MeView.hero_cold(sim, pid) > 0
 	var pack: Dictionary = MeView.pack(sim, pid)
 	var pack_pct: int = 100 if pack.is_empty() else Hauling.hero_pct(pack)
+	var walk: int = sim.pl_walk        # lane planet-rules: gravity
 	var world = sim.world
 	var pi := 0
 	for k in turns:
@@ -165,6 +167,8 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 			# Sim._move_hero, same integer math in the same order.
 			var v: int = Defs.HERO_SPEED if (dx == 0 or dy == 0) else Defs.HERO_SPEED_DIAG
 			v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100
+			if walk != 100:
+				v = PlanetRules.part(v, walk)
 			if not roads.is_empty() and roads.has(Defs.tkey(x / Defs.SUB, y / Defs.SUB)):
 				v = v * Defs.ROAD_SPEED_PCT / 100
 			if move_pct != 100:

@@ -55,14 +55,28 @@ static func target_reached(c, b: Dictionary) -> bool:
 	var r := output_res(c, b)
 	return r >= 0 and int(c.stock[r]) >= t
 
-## Input buffer size haulers fill to: the restock rule, else the recipe's cap.
+## Input buffer size haulers fill to: the restock rule (never less than one batch takes: rel-fix, a workshop that may
+## not hold a batch never works again), else the recipe's cap.
 static func in_cap(b: Dictionary) -> int:
 	var n := int(b.get("restock", 0))
-	if n > 0:
-		return n
+	return maxi(n, batch_need(b)) if n > 0 else auto_cap(b)
+
+## The most of any one input a single batch takes at the building's level: the least a "Keep" rule can mean.
+static func batch_need(b: Dictionary) -> int:
+	var n := 0
+	for e in inputs(b):
+		n = maxi(n, int(e[1]))
+	return n * Levels.batch_of(Levels.row(b))
+
+## The same without a restock rule: the recipe's cap at the building's own level (the panel's "auto N").
+static func auto_cap(b: Dictionary) -> int:
 	var d := Levels.row(b)
 	var rc: Dictionary = d.get("recipe", d.get("craft", {}))
-	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)) * maxi(1, int(d.get("load", 1)))   # LV-B2: x LOAD
+	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP)) * load_of(b)   # LV-B2: x LOAD
+
+## How many times the kind's buffers building b holds at its level.
+static func load_of(b: Dictionary) -> int:
+	return maxi(1, int(Levels.row(b).get("load", 1)))
 
 ## Command: set a rule on a building. "" = done, else why not.
 static func set_rule(c, id: int, rule: String, v: int) -> String:
@@ -79,7 +93,7 @@ static func set_rule(c, id: int, rule: String, v: int) -> String:
 		"restock":
 			if inputs(b).is_empty():
 				return "it takes no inputs"
-			v = clampi(v, 0, Defs.RESTOCK_MAX * maxi(1, int(Levels.row(b).get("load", 1))))   # LV-B2: x LOAD
+			v = clampi(v, 0, Defs.RESTOCK_MAX * load_of(b))   # LV-B2: x LOAD
 		"prio":
 			v = clampi(v, 0, 2)
 	if (rule == "prio" and v == 1) or (rule != "prio" and v == 0):
@@ -213,7 +227,7 @@ static func tick(c) -> void:
 	var keep := maxi(1, c.agents.size() / Defs.AUTO_IDLE_PER)
 	var open: Array = []
 	for b in c.buildings:
-		if b.done and b.workers < int(Levels.row(b).cap) and _can_work(c, b):
+		if b.done and b.workers < Levels.crew_max(b) and _can_work(c, b):
 			open.append(b)
 	var guard := 0
 	while not open.is_empty() and guard < 64:
@@ -229,13 +243,13 @@ static func tick(c) -> void:
 			return
 		var before: int = pick.workers
 		c.set_workers(pick.id, before + 1)
-		if pick.workers == before or pick.workers >= int(Defs.bdef(pick.kind).cap):
+		if pick.workers == before or pick.workers >= Levels.crew_max(pick):
 			open.erase(pick)
 
 static func _steal_for(c, b: Dictionary) -> void:
 	for i in range(c.buildings.size() - 1, -1, -1):
 		var o: Dictionary = c.buildings[i]
-		if o.done and o.workers > 0 and prio(o) == 0:
+		if o.done and o.workers > 0 and prio(o) == 0 and not o.has("eo"):
 			c.set_workers(o.id, o.workers - 1)
 			c.set_workers(b.id, b.workers + 1)
 			return
@@ -245,6 +259,8 @@ static func _can_work(c, b: Dictionary) -> bool:
 		return false
 	if c.cit != null and int(b.get("own", 0)) != 0:
 		return false             # citizens (lane cit1): auto-fill fills public jobs only; families staff their own
+	if b.has("eo"):
+		return false             # lane fix-1222: a company staffs its own (Colony.set_workers refuses it)
 	var d := Defs.bdef(b.kind)
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return false

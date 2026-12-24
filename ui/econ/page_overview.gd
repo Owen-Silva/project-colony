@@ -33,6 +33,7 @@ const PLAQUES := [
 var plaques := {}            # key -> {pc, arrow, chg, val, sub}
 var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
+const NEWS_W := 400          # art px of a line of a Latest story
 var news_rows: Array = []    # [{row, when, text}]
 var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
 var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
@@ -98,7 +99,8 @@ func build() -> void:
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		var w := EUI.cell(row, "", 96)    # fs-fix-econ #8: "Year 1, day 12"
 		w.add_theme_color_override(&"font_color", EUI.MUTED)
-		var t := EUI.cell(row, "", 60)
+		w.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		var t := EUI.label(row, "")       # look-fix: a long story is broken by hand and takes an older one's line (_fit_news)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		news_rows.append({"row": row, "when": w, "text": t})
 
@@ -186,7 +188,7 @@ func update(s: Dictionary) -> void:
 	# GDP: growth on the change line
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
-	var gt: Array = gdp_card(s)
+	var gt: Array = gdp_card(s, gdp_day(_world(), s))
 	_fill(s, "gdp", String(gt[0]), gt[1], gt[2], String(gt[3]))
 	# Unemployment
 	var u := int(ind.get("u_bp", 0))
@@ -218,8 +220,8 @@ func update(s: Dictionary) -> void:
 	# too), next to Unemployment's share of the labour force: 61% at work beside 14% unemployed read as a contradiction.
 	# The note now names the economy's own count; the hover splits it into the labour force and the rest.
 	var lf_n := _sum(s, "hh", "lf")
-	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["%s citizens" % EUI.short(pop)], [],
-		("People: the top bar's count. The economy counts them as %s citizens. Labour force (citizens who want a job): %s, "
+	_fill(s, "pop", EUI.num(people if people >= 0 else pop), ["in town = %s citizens" % EUI.short(pop), "= %s citizens" % EUI.short(pop)], [],
+		("People: everyone in your town, as the top bar counts them. The economy counts the same people as %s citizens. Labour force (citizens who want a job): %s, "
 		+ "of them %s at work and %s looking. The other %s are children, elders and owners. %s") % [
 			EUI.num(pop), EUI.num(lf_n), EUI.num(at_work), EUI.num(out_of_work), EUI.num(maxi(0, pop - lf_n)), EUI.citizens_tip()])
 	# Debt
@@ -294,9 +296,12 @@ func _fill(s: Dictionary, key: String, val: String, subs: Array, chg: Array, hea
 		return
 	var d := int(chg[0])
 	var col: Color = P.BRASS[1] if up == 0 or d == 0 else EUI.trend_color(d, up > 0)
-	(p.arrow as Arrow).set_dir(signi(d), col)
+	(p.arrow as Arrow).set_dir(signi(d), col if d != 0 else Color(0, 0, 0, 0))     # no change = no arrow, no dash
 	(p.chg as Label).text = String(chg[1])
 	(p.chg as Label).add_theme_color_override(&"font_color", col)
+
+## look-fix: a change that reads as 0: the words, no arrow, no colour.
+const NO_CHANGE := [0, "no change"]
 
 ## Change in percentage points since the first day of the history.
 func _chg_pts(hist: Dictionary, k: String) -> Array:
@@ -304,7 +309,7 @@ func _chg_pts(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, EUI.pct_signed(d).replace("%", " pts")]
+	return [d, EUI.pct_signed(d).replace("%", " pts")] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 ## Relative change (bp of the first value) since the first day of the history.
 func _chg_rel(hist: Dictionary, k: String) -> Array:
@@ -312,14 +317,14 @@ func _chg_rel(hist: Dictionary, k: String) -> Array:
 	if a.size() < 2 or int(a[0]) == 0:
 		return []
 	var d := int((float(a[a.size() - 1]) - float(a[0])) * 10000.0 / absf(float(a[0])))
-	return [d, EUI.pct_signed(d)]
+	return [d, EUI.pct_signed(d)] if EUI.shown_bp(d) != 0 else NO_CHANGE
 
 func _chg_abs(hist: Dictionary, k: String) -> Array:
 	var a: Array = hist.get(k, [])
 	if a.size() < 2:
 		return []
 	var d := int(a[a.size() - 1]) - int(a[0])
-	return [d, ("+" if d > 0 else "") + EUI.short(d)]
+	return [d, ("+" if d > 0 else "") + EUI.short(d)] if d != 0 else NO_CHANGE
 
 func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	var day := int(s.get("day", 0))
@@ -351,7 +356,7 @@ func _update_charts(s: Dictionary, hist: Dictionary) -> void:
 	for k in charts:
 		(charts[k] as Control).tooltip_text = " " if hist_days(hist) > 1 else "History builds up day by day."
 	if not gdp_ready(s):
-		(charts.gdp as Control).tooltip_text = String(gdp_card(s)[3])   # the empty chart says why, in the tile's words
+		(charts.gdp as Control).tooltip_text = String(gdp_card(s, gdp_day(_world(), s))[3])   # the empty chart says why, in the tile's words
 
 ## simp-b: the short summary while fewer than EARLY_DAYS days are recorded (the charts after that).
 func _update_early(s: Dictionary, days: int) -> void:
@@ -380,13 +385,24 @@ func early_text(s: Dictionary, days: int) -> Array:
 			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
 	]
 
+## The Latest card keeps its three lines of text: when a story needs two, the oldest story steps aside.
+func _fit_news() -> void:
+	var used := 0
+	for i in news_rows.size():
+		var row: Control = news_rows[i].row
+		var n := (news_rows[i].text as Label).text.count("\n") + 1
+		var on := i == 0 or used + n <= news_rows.size()
+		used = used + n if on else news_rows.size()
+		if row.visible != on:
+			row.visible = on
+
 func _update_news(s: Dictionary) -> void:
 	var items := _newest(s, news_rows.size())
 	for i in news_rows.size():
 		var r: Dictionary = news_rows[i]
 		if i >= items.size():
 			(r.when as Label).text = ""
-			(r.text as Label).text = "No news yet." if i == 0 else ""
+			GameTheme.set_note(r.text, "No news yet." if i == 0 else "", NEWS_W)
 			(r.text as Label).remove_theme_color_override(&"font_color")
 			(r.row as Control).tooltip_text = ""
 			continue
@@ -395,12 +411,14 @@ func _update_news(s: Dictionary) -> void:
 		var d := h / DE.HOURS_PER_DAY
 		(r.when as Label).text = EUI.day_short(d)
 		var t := EUI.news_text(s, it)
-		(r.text as Label).text = t
+		GameTheme.set_note(r.text, t, NEWS_W)
 		if EUI.is_big(it):
 			(r.text as Label).add_theme_color_override(&"font_color", EUI.BAD)
 		else:
 			(r.text as Label).remove_theme_color_override(&"font_color")
-		(r.row as Control).tooltip_text = "%s\nCause: %s" % [t, EUI.cause_text(int(it.get("cause", 0)))]
+		var why_words := EUI.news_why(it)
+		(r.row as Control).tooltip_text = t + ("\nWhy: " + why_words if why_words != "" else "")
+	_fit_news()
 
 static func _newest(s: Dictionary, n: int) -> Array:
 	var items: Array = []
@@ -501,25 +519,38 @@ static func gdp_chart_series(s: Dictionary, hist: Array) -> Array:
 	return hist.slice(hist.size() - keep)
 
 ## [value, sub tags, change pill, tooltip head] for the GDP plaque (a static so tests read the same words).
-static func gdp_card(s: Dictionary) -> Array:
+## words-1222: `from` = the world day the first full year ends on (gdp_day), 0 = not known.
+static func gdp_card(s: Dictionary, from := 0) -> Array:
 	var ind: Dictionary = s.get("ind", {})
 	var gdp := int(ind.get("gdp_y", 0))
 	var g := int(ind.get("gdp_growth_bp", 0))
 	var closed := int((s.get("stats", {}) as Dictionary).get("days", 0))
+	var subs := ["from day %d" % from, "by day %d" % from, "day %d" % from] if from > 0 else ["%d of %d days" % [closed, DE.YEAR_DAYS], "soon"]
+	var when := (" It shows from Day %d." % from) if from > 0 else ""
 	if closed <= 0:
-		return [GDP_WAIT_SHORT, ["after day 1", "pending"], [],
-			GDP_WAIT + ". GDP is counted at the end of each economy day: the first day isn't over yet."]
+		return [GDP_WAIT_SHORT, subs, [],
+			GDP_WAIT + ". GDP needs a full economy year (%d days) and the first day isn't over yet.%s" % [DE.YEAR_DAYS, when]]
 	if closed < DE.YEAR_DAYS:
 		# gdp_y x days / YEAR_DAYS undoes the sim's scaling: the output of the days so far (to the integer rounding)
 		var so_far: int = gdp * closed / DE.YEAR_DAYS
-		return [GDP_WAIT_SHORT, ["%d of %d days" % [closed, DE.YEAR_DAYS], "pending"], [],
-			GDP_WAIT + ". GDP a year needs a full economy year (%d days): %d %s so far, %s of output. A few days scaled up to a year would mislead." % [
-				DE.YEAR_DAYS, closed, "day" if closed == 1 else "days", EUI.money(s, so_far)]]
+		return [GDP_WAIT_SHORT, subs, [],
+			GDP_WAIT + ". GDP a year needs a full economy year (%d days): %d %s so far, %s of output.%s" % [
+				DE.YEAR_DAYS, closed, "day" if closed == 1 else "days", EUI.money(s, so_far), when]]
 	# stats._growth: the last year on the year before, or (in the second year) the last days/2 on the days/2 before
 	var vs := "real output %s on last year" % EUI.pct_signed(g) if closed >= 2 * DE.YEAR_DAYS \
 		else "real output of the last %d days %s on the %d before" % [closed / 2, EUI.pct_signed(g), closed / 2]
-	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")],
+	return [EUI.money_short(s, gdp), ["output"], [g, EUI.pct_signed(g) + (" yr" if closed >= 2 * DE.YEAR_DAYS else "")] if EUI.shown_bp(g) != 0 else NO_CHANGE,
 		"GDP %s over the last %d days (a year); %s." % [EUI.money(s, gdp), DE.YEAR_DAYS, vs]]
+
+## The world day (the top bar's "Day N") on which the first economy year since the charter is over; 0 = no world.
+static func gdp_day(sim, s: Dictionary) -> int:
+	if sim == null:
+		return 0
+	var left: int = DE.YEAR_DAYS * DE.HOURS_PER_DAY - int(s.get("h", 0))
+	return int(sim.day) + (int(sim.day_time) / DE.HOUR_TICKS + maxi(0, left)) / DE.HOURS_PER_DAY
+
+func _world():
+	return screen.source.sim if screen != null and screen.source != null else null
 
 static func budget_pending(s: Dictionary) -> bool:
 	var b: Dictionary = (s.get("gov", {}) as Dictionary).get("budget", {})
@@ -604,7 +635,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	elif u >= 700:
 		out.append([2, "Unemployment %s is getting high: watch the news for layoffs." % EUI.pct(u)])
 	if g < 0 and gdp_ready(s):   # play-fix: a few days scaled to a year are no trend; the GDP tile says "Not yet" too
-		out.append([2, "Output is shrinking %s a year: demand is weak." % EUI.pct(-g)])
+		out.append([2, "Output is shrinking %s a year: people buy too little. Lower taxes or spend more." % EUI.pct(-g)])
 	var dg := debt_gdp_now(ind)
 	if int(ind.get("gov_debt", 0)) > 0 and dg > 6000:
 		out.append([2, "Debt is %s of GDP: interest costs about %s a year." % [EUI.pct(dg), money_short(debt_interest_y(s))]])

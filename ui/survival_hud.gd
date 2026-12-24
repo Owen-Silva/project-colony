@@ -10,6 +10,7 @@ signal place_storage_pressed      # the STORAGE FULL banner's button (storage in
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")   # look-fix 4: the top bar's short numbers ("215k")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the board refusal text a boarding makes stale
@@ -34,6 +35,7 @@ var _breath_red: StyleBox = null
 var _breath_dim: StyleBox = null
 var _breath_k := 0                 # the ui_scale the breath boxes were built at (rebuilt when it changes)
 var hp_label: Label
+const HEART_ART := 19              # the heart at the left end of the health bar (art px)
 var ko_label: Label        # lane fs-fix-ui: the one knock-out countdown, centred just above the Health + Pack bars
 var hp_hidden := false               # Build mode's "not as the person" (game/build_mode.gd sync_hero_bars)
 var _bcol: BoxContainer              # the banner's text + button column (a row in the map's strip)
@@ -63,6 +65,7 @@ const BANNER_NARROW_W := 70       # art px: the same with a panel open beside it
 
 var _sim
 var _weather_raw := ""           # the warning text before _fit_card() wraps it
+var _shelter_forms := PackedStringArray()   # look-fix: the same line in fewer and fewer words (shelter_forms)
 var _shelter_raw := ""           # the Sheltered line before _fit_card() wraps it
 var _shelter_red := true
 var _dial_t := 0                 # lane sun-l6: the time of day and night the dial draws (refresh; local while the sun is on)
@@ -297,11 +300,16 @@ static func breath_pct(sim) -> int:
 	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
 	return maxi(0, (full - mini(air, full)) * 100 / full)
 
+## Out of breath on dry land: the toxic air of another planet (lane planet-rules), not the water.
+static func _on_land(sim) -> bool:
+	return sim.world.tile(int(Contract.hero_val(sim, "hero_x", "x")) >> 8, int(Contract.hero_val(sim, "hero_y", "y")) >> 8) != Defs.Terrain.WATER
+
 func _update_breath(sim) -> void:
 	var pct := breath_pct(sim)
 	breath_bar.visible = pct >= 0 and hp_bar.visible
 	if not breath_bar.visible:
 		return
+	_place_breath()                    # the goal cards open and close
 	if _breath_k != GameTheme.ui_scale:
 		# the Health capsule's art with a water-blue bubble medallion (not the red gem) and a water-blue fill;
 		# empty: the fill flashes health red / dark red
@@ -314,7 +322,32 @@ func _update_breath(sim) -> void:
 	breath_bar.value = 100 if empty else pct      # empty: the whole bar flashes red (bright / dark, 0.5 s each)
 	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
 		else (_breath_red if (Time.get_ticks_msec() / 500) % 2 == 0 else _breath_dim))
-	breath_label.text = "Drowning!" if empty else "Breath"
+	breath_label.text = "Breath" if not empty else ("No air!" if _on_land(sim) else "Drowning!")
+
+## Breath sits left of Health. Just above Health's right end instead when that spot is taken: a narrow window (320 art
+## px) has no room there (222 art px from the centre), and an open goal column ("Choose a goal") may stand on it.
+func _place_breath() -> void:
+	var k := float(GameTheme.ui_scale)
+	var view := root.size
+	if (view.x <= 0.0 or view.y <= 0.0) and is_inside_tree():
+		view = get_viewport().get_visible_rect().size
+	var spot := Rect2(-222 * k, hp_bar.offset_top, 85 * k, 18 * k)      # from the bottom centre of the window
+	var above := Rect2(hp_bar.offset_right - 85 * k, hp_bar.offset_top - 20 * k, 85 * k, 18 * k)
+	if view.x >= 320.0:                # (smaller: no size yet, or a test window: beside Health)
+		var from := Vector2(view.x * 0.5, view.y)
+		var goals := _goal_rect()
+		if view.x * 0.5 < (222 + 2) * k or (goals.intersects(Rect2(spot.position + from, spot.size))
+				and not goals.intersects(Rect2(above.position + from, above.size))):
+			spot = above
+	breath_bar.offset_left = spot.position.x
+	breath_bar.offset_right = spot.end.x
+	breath_bar.offset_top = spot.position.y
+	breath_bar.offset_bottom = spot.end.y
+
+## The goal column on screen (ui/goal_cards.gd), empty while it is hidden.
+func _goal_rect() -> Rect2:
+	var goals = get_parent().get_node_or_null(^"GoalCards") if get_parent() != null else null
+	return goals.placed if goals != null else Rect2()
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
@@ -343,6 +376,14 @@ func _bar_rect() -> Rect2:
 		return hc.top_rect()
 	return Rect2()
 
+## The words on the health bar. "Cold!" takes the place of "Health": both together ran over the heart.
+static func health_text(hp: int, cold: bool) -> String:
+	return "%s %d/%d" % ["Cold!" if cold else "Health", hp, Defs.HERO_HP]
+
+## Colonists who are down, in words.
+static func hurt_text(n: int) -> String:
+	return "1 colonist is hurt" if n == 1 else "%d colonists are hurt" % n
+
 ## Code-placed pieces, in art px (re-run when the window's ui scale changes).
 func _layout() -> void:
 	var k := GameTheme.ui_scale
@@ -355,26 +396,15 @@ func _layout() -> void:
 	hp_bar.offset_right = -6 * k
 	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
 	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	hp_label.offset_left = HEART_ART * k        # the words start right of the heart on the bar
+	hp_label.offset_right = -4 * k
 	ko_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	ko_label.offset_left = -160 * k
 	ko_label.offset_right = 160 * k
 	ko_label.offset_bottom = hp_bar.offset_top - 3 * k
 	ko_label.offset_top = ko_label.offset_bottom - 18 * k
 	breath_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	breath_bar.offset_right = -137 * k
-	breath_bar.offset_left = -222 * k
-	breath_bar.offset_bottom = hp_bar.offset_bottom
-	breath_bar.offset_top = hp_bar.offset_top
-	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
-	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
-	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 0.0)
-	if vw < 320.0:
-		vw = 1.0e9                     # no size yet / below the smallest supported window (test windows): desktop rule
-	if vw * 0.5 < (222 + 2) * k:
-		breath_bar.offset_right = hp_bar.offset_right
-		breath_bar.offset_left = hp_bar.offset_right - 85 * k
-		breath_bar.offset_bottom = hp_bar.offset_top - 2 * k
-		breath_bar.offset_top = breath_bar.offset_bottom - 18 * k
+	_place_breath()
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
@@ -424,6 +454,23 @@ static func shelter_why(n: Dictionary) -> String:
 		if int(n.get(e[0], 0)) > 0:
 			parts.append("%d %s" % [int(n[e[0]]), e[1]])
 	return ", ".join(parts)
+
+## The Sheltered line, longest wording first: the count, the places, why people are out and what to build. Shorter ones
+## drop the smaller worries, then the places; what to build stays to the end.
+static func shelter_forms(inside: int, pop: int, cap: int, why: String) -> PackedStringArray:
+	var head := "Sheltered %d/%d" % [inside, pop]
+	var build := "build shelters or a campfire" if cap < pop else ""
+	var out := PackedStringArray()
+	for h in [head + " (shelter places %d)" % cap, head]:
+		var parts := why.split(", ", false)
+		while true:
+			var said := ", ".join(parts)
+			var tail := said + (". " if said != "" and build != "" else "") + build
+			out.append(h + (": " + tail if tail != "" else ""))
+			if parts.is_empty():
+				break
+			parts.resize(parts.size() - 1)
+	return out
 
 ## Red only for a real shortage: fewer places than people, or someone with nowhere to go. Walking in, working
 ## late by a lit fire and crossing on a boat are not a shortage (22/26 with 64 places at dusk is people on the way).
@@ -538,9 +585,15 @@ func _fit_card() -> void:
 		_top.custom_minimum_size.x = _chip_w
 	weather_label.text = _wrap(weather_label, _weather_raw, cap)
 	# look-lk5 #10: the red "Sheltered ..." line ran to 4-5 wrapped lines down the screen. It now shows at most
-	# SHELTER_LINES (the count first, then as much of the why as fits, "..." when cut); the full text is its tooltip.
+	# SHELTER_LINES: look-fix: the fullest wording that fits (shelter_forms), never "..."; the full text is its tooltip.
 	var wrapped := _wrap(shelter_label, _shelter_raw, cap)
 	shelter_label.text = clip_lines(shelter_label, wrapped, SHELTER_LINES, cap)
+	if shelter_label.text != wrapped:
+		for f in _shelter_forms:
+			var short := _wrap(shelter_label, f, cap)
+			if short.count("\n") < SHELTER_LINES:
+				shelter_label.text = short
+				break
 	var cut := shelter_label.text != wrapped
 	shelter_label.tooltip_text = _shelter_raw if cut else ""
 	shelter_label.mouse_filter = Control.MOUSE_FILTER_PASS if cut else Control.MOUSE_FILTER_IGNORE   # hover = the full line
@@ -684,17 +737,14 @@ func refresh(sim) -> void:
 	if dusk != "":
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
+	var forms := PackedStringArray()
 	var call: bool = false if c == null else c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
-		sh = "Sheltered %d/%d (shelter places %d)" % [inside, c.population(), cap]
 		var out := shelter_out(c.agents, c) if inside < c.population() else {}
-		var why := shelter_why(out)
-		if why != "":
-			sh += ": " + why
-		if cap < c.population():
-			sh += (". " if why != "" else ": ") + "build shelters or a campfire"
+		forms = shelter_forms(inside, c.population(), cap, shelter_why(out))
+		sh = forms[0]
 		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
@@ -703,7 +753,7 @@ func refresh(sim) -> void:
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
 	if c != null and c.downed_count() > 0:
-		w += ("\n" if w != "" else "") + "%d colonist(s) downed" % c.downed_count()
+		w += ("\n" if w != "" else "") + hurt_text(c.downed_count())
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
 	if _wx != sim.weather_on:
@@ -716,6 +766,7 @@ func refresh(sim) -> void:
 	if _weather_raw != w or _shelter_raw != sh:
 		_weather_raw = w
 		_shelter_raw = sh
+		_shelter_forms = forms
 		_fit_card()
 	var ko := ko_text(Contract.hero_down(sim))
 	ko_label.visible = ko != "" and hp_bar.visible
@@ -723,7 +774,7 @@ func refresh(sim) -> void:
 		ko_label.text = ko
 		hp_label.text = "Knocked out"
 	else:
-		hp_label.text = "Health %d/%d%s" % [Contract.hero_hp(sim), Defs.HERO_HP, "   Cold!" if Contract.hero_cold(sim) > 0 else ""]
+		hp_label.text = health_text(Contract.hero_hp(sim), Contract.hero_cold(sim) > 0)
 	var ride: String = BoardPanel.hero_status(sim)
 	if ride != "":
 		hp_label.text += "\n" + ride
@@ -734,6 +785,7 @@ func refresh(sim) -> void:
 	_ride_was = ride
 	if c != null and not box_waits and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
+		banner_button.visible = true
 		var strip := _map != null and _map.visible
 		var bt := storage_strip_text(c) if strip else storage_full_text(c)
 		if not strip and not _banner_fits_window(bt):   # lane v023-phonebanner: phone widths (393 / 320) take the short text
@@ -747,7 +799,9 @@ func refresh(sim) -> void:
 			_place_banner(true)
 		else:
 			_place_banner(false)
-	else:
+	elif c != null:
+		_show_short(c, sim)
+	else:                                                        # SPACE: a planet with no town of mine yet
 		banner.visible = false
 	if c != null:
 		_warn_storage(c)
@@ -904,6 +958,10 @@ func _banner_wrap(w: float) -> void:
 	var on := w > 0.0
 	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if on else TextServer.AUTOWRAP_OFF
 	banner_label.custom_minimum_size.x = floorf(w) if on else 0.0
+	# look-fix 4: a wrapped label counts its lines at the width it HAS, which the box sets a frame later: the red box was
+	# sized for fewer lines and "Place storage" hung out of it below. It takes its width now.
+	banner_label.size = Vector2(banner_label.custom_minimum_size.x, 0.0)
+	banner_label.update_minimum_size()
 	banner.reset_size()
 
 ## The x intervals (from, to) the rects leave free on the line [top, top + h], between the screen margins.
@@ -972,9 +1030,13 @@ func _on_place_storage() -> void:
 static func storage_full_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return ("STORAGE FULL (%d/%d%s, the last %d kept for food): gathering and production of everything but food"
-			+ " have stopped.\nBuild more storage (1 or E: Build, then click to place).") % [c.stock_total(), c.capacity(), _coming_text(c), kept]
-	return "STORAGE FULL (%d/%d%s): gathering and production have stopped.\nBuild more storage (1 or E: Build, then click to place)." % [c.stock_total(), c.capacity(), _coming_text(c)]
+		return ("STORAGE FULL (%s%s, the last %s kept for food): gathering and production of everything but food"
+			+ " have stopped.\nBuild more storage.") % [_stock_text(c), _coming_text(c), EUI.short(kept)]
+	return "STORAGE FULL (%s%s): gathering and production have stopped.\nBuild more storage." % [_stock_text(c), _coming_text(c)]
+
+## look-fix 4: "215k/4,140", the numbers as the top bar writes them. The banner's button says how to build storage.
+static func _stock_text(c) -> String:
+	return "%s/%s" % [EUI.short(c.stock_total()), EUI.short(c.capacity())]
 
 ## Lane v023-phonebanner: does `text` (the full banner text) fit the window on its own lines, unwrapped, inside the
 ## window margins? No (393 / 320 wide at ui scale 1): the banner takes storage_short_text. Desktop sizes always fit.
@@ -1003,8 +1065,96 @@ static func storage_short_text(c) -> String:
 static func storage_strip_text(c) -> String:
 	var kept := food_kept(c)
 	if kept > 0 and c.storage_free() > 0:
-		return "STORAGE FULL (%d/%d%s, %d kept for food)" % [c.stock_total(), c.capacity(), _coming_text(c), kept]
-	return "STORAGE FULL (%d/%d%s)" % [c.stock_total(), c.capacity(), _coming_text(c)]
+		return "STORAGE FULL (%s%s, %s kept for food)" % [_stock_text(c), _coming_text(c), EUI.short(kept)]
+	return "STORAGE FULL (%s%s)" % [_stock_text(c), _coming_text(c)]
+
+## words-1222: a basic good stands at 0 and something waits for it: one line where STORAGE FULL shows (that one goes
+## first), after SHORT_HOLD_TICKS at 0 so a good that only passes through 0 says nothing. Not on the map.
+const SHORT_HOLD_TICKS := 100    # 5 s at 1x
+var _short_good := -1            # the good at 0 now (Defs.Res), -1 none
+var _short_from := 0             # since this tick
+func _show_short(c, sim) -> void:
+	var r := short_good(c)
+	if r != _short_good or sim.tick < _short_from:
+		_short_good = r
+		_short_from = sim.tick
+	var on: bool = r >= 0 and sim.tick - _short_from >= SHORT_HOLD_TICKS and not (_map != null and _map.visible)
+	banner.visible = on
+	if not on:
+		return
+	var text := short_text(c, r)
+	var swap := banner_button.visible or _bcol.vertical or banner_label.text != text
+	banner_button.visible = false
+	_bcol.vertical = false
+	banner_label.text = text
+	_place_banner(swap)
+
+## What the town's own store holds of r (with citizens the families' goods are theirs, not the town's).
+static func _town_has(c, r: int) -> int:
+	return int(c.stock[r]) if c.get("cit_host") == null else int(c.cit_host.cit.held(0, r))
+
+## The town's own open sites that still need r (none delivered or on the way for the rest of it).
+static func sites_waiting(c, r: int) -> int:
+	var n := 0
+	for b in c.buildings:
+		if b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cost: Array = Defs.cost_of(b)
+		if r < cost.size() and int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]):
+			n += 1
+	return n
+
+## The basic good to speak about: food with none left at all, else stone, logs or planks at 0 with sites waiting.
+static func short_good(c) -> int:
+	if c.sandbox or c.agents.is_empty():
+		return -1
+	if c.food_stored() <= 0:
+		return Defs.Res.FOOD
+	for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+		if _town_has(c, r) <= 0 and sites_waiting(c, r) > 0:
+			return r
+	return -1
+
+## "No stone. 3 sites wait for it. Build a quarry on grey rock."
+static func short_text(c, r: int) -> String:
+	if r == Defs.Res.FOOD:
+		return "No food left. People go hungry. Build a forager near bushes, or a farm."
+	var n := sites_waiting(c, r)
+	return "No %s. %s for %s. %s" % [Defs.RES_NAMES[r], "1 site waits" if n == 1 else "%d sites wait" % n,
+		"it" if r == Defs.Res.STONE else "them", _short_advice(c, r)]
+
+const SHORT_FROM := {Defs.Res.LOGS: ["woodcutter", "near trees", "trees"], Defs.Res.STONE: ["quarry", "on grey rock", "rock"],
+	Defs.Res.PLANKS: ["sawmill", "", ""]}
+static func _short_advice(c, r: int) -> String:
+	var kind: String = SHORT_FROM[r][0]
+	var spot: String = SHORT_FROM[r][1]
+	var place := " " + spot if spot != "" else ""
+	var open := 0      # the town's own, by what holds each one up
+	var idle := 0
+	var dry := 0
+	var works := 0
+	for b in c.buildings:
+		if String(b.kind) != kind or int(b.get("own", 0)) != 0:
+			continue
+		if not b.done:
+			open += 1
+		elif int(b.get("dry", 0)) != 0:
+			dry += 1
+		elif int(b.workers) <= 0:
+			idle += 1
+		else:
+			works += 1
+	if works > 0 and r == Defs.Res.PLANKS and _town_has(c, Defs.Res.LOGS) <= 0:
+		return "The sawmill needs logs first."
+	if works > 0:
+		return "Your %s is too slow: build another one%s." % [kind, place]
+	if idle > 0:
+		return "Put workers in the %s." % kind
+	if open > 0:
+		return "Finish the %s first." % kind
+	if dry > 0:
+		return "The %s has no %s left in reach: build a new one%s." % [kind, SHORT_FROM[r][2], place]
+	return "Build a %s%s." % [kind, place]
 
 ## Free space held back for food right now (colony.room_for: non-food goods never fill it).
 static func food_kept(c) -> int:
@@ -1021,11 +1171,12 @@ static func on_the_way(c) -> int:
 
 static func _coming_text(c) -> String:
 	var n := on_the_way(c)
-	return ", %d on the way" % n if n > 0 else ""
+	return ", %s on the way" % EUI.short(n) if n > 0 else ""
 
 ## The one storage word for the resource bar: "FULL" exactly when the banner is up, "Nearly full" from
 ## NEARLY_FULL_PCT of room left, else "". `room` = goods_room(c).
-const NEARLY_FULL_PCT := 15
+## words-1222: 10, not 15: a new world opens with 70 of 490 free (14%) and said "Nearly full" on its first second.
+const NEARLY_FULL_PCT := 10
 static func storage_word(c, room: int) -> String:
 	if room <= 0:
 		return "FULL"

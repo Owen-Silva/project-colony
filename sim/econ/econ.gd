@@ -7,6 +7,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const F = preload("res://sim/econ/fixed.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Ledger = preload("res://sim/econ/ledger.gd")
 const Market = preload("res://sim/econ/market.gd")
 const Households = preload("res://sim/econ/households.gd")
@@ -497,6 +498,9 @@ func push_shock(kind: int, subject: int, mag_bp: int, days: int, cause: int) -> 
 
 func _drain_shocks() -> void:
 	for sh in shocks:
+		if int(sh[0]) == DE.SHOCK_GONE:
+			firms.building_gone(self, int(sh[1]), int(sh[4]))   # rel-fix: the news names the company, not the town
+			continue
 		firms.apply_shock(int(sh[0]), int(sh[1]), int(sh[2]), int(sh[3]), int(sh[4]))
 		news.log(DE.NewsKind.SHOCK, int(sh[1]), int(sh[4]), int(sh[2]), int(sh[0]), int(sh[3]))
 	shocks.clear()
@@ -581,6 +585,10 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 			gov.set_jobs(int(c.bldg), int(c.n), _by(c))
 		"econ_zone_paint":
 			zoning.paint(int(c.x), int(c.y), int(c.x2), int(c.y2), int(c.z))
+		"econ_district_paint":
+			if bool(c.on) and Levels.level_unlocked(host(), "mill", 6) != "":
+				return "Unlock level 6 to paint a tower district."
+			return zoning.paint_district(int(c.x), int(c.y), int(c.x2), int(c.y2), bool(c.on))
 		"econ_approve_project":
 			construction.approve(int(c.pid), bool(c.yes), _by(c))
 		"econ_post_contract":
@@ -774,7 +782,9 @@ func from_dict(d0: Dictionary) -> void:
 	world_seed = int(d.get("seed", 0))
 	difficulty = int(d.get("difficulty", 1))
 	charter_tick = int(d.get("charter_tick", 0))
-	shocks = d.get("shocks", []).duplicate(true)
+	shocks = []
+	for sh in d.get("shocks", []):         # whole numbers again (JSON has only decimals): the same hash as before the save
+		shocks.append((sh as Array).map(func(x): return int(x)))
 	var ch = d.get("cit", {})
 	cit_hand = ch.duplicate(true) if typeof(ch) == TYPE_DICTIONARY else {}
 	ledger.from_dict(d.get("ledger", {}))

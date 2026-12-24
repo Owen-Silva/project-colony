@@ -38,18 +38,32 @@ static func row_line(sim, me: int, cid: int) -> Array:
 	var s: Dictionary = engine(sim).summary(sim, cid, me)
 	if bool(s.war):
 		return ["At war with you", 2]
-	if int(s.war_in) > 0:
-		return ["War in %s" % Contract.game_span(int(s.war_in)), 2]
+	if int(s.war_in) > 0 or int(s.war_mine) > 0:
+		return ["War in %s" % Contract.game_span(maxi(int(s.war_in), int(s.war_mine))), 2]
 	var o: Dictionary = s.open
 	if not o.is_empty():
 		return ["They want an answer", 1] if String(o.state) == "offered" else ["Your offer is with them", 0]
 	for d in s.signed:
 		if soon(sim, d):
+			if not peace_paper(sim, [d]).is_empty():
+				return ["At peace, %s left" % Contract.game_span(Diplo.left(d, int(sim.tick))), 2]
 			return ["Ends soon: %s" % Contract.game_span(Diplo.left(d, int(sim.tick))), 2]
+	var p := peace_paper(sim, s.signed)
+	if not p.is_empty():
+		return ["At peace" if int(p.until) >= Diplo.FAR else "At peace, %s left" % Contract.game_span(Diplo.left(p, int(sim.tick))), 1]
 	if bool(s.embargo):
 		return ["They stopped trading", 2]
 	var n: int = (s.signed as Array).size()
 	return ["No agreement" if n == 0 else ("1 agreement signed" if n == 1 else "%d agreements signed" % n), 1 if n > 0 else 0]
+
+## The signed paper with a peace in it that holds longest, or {}: they can't attack me while it lasts.
+static func peace_paper(sim, signed: Array) -> Dictionary:
+	var best := {}
+	for d in signed:
+		if String(d.state) == "signed" and (d.terms as Array).any(func(q): return q[0] == Diplo.PEACE) \
+				and int(d.until) > int(sim.tick) and (best.is_empty() or int(d.until) > int(best.until)):
+			best = d
+	return best
 
 ## Does a signed paper end within the time the sim warns about?
 static func soon(sim, d: Dictionary) -> bool:
@@ -83,6 +97,8 @@ static func barred_why(sim, me: int, cid: int) -> String:
 	var s: Dictionary = engine(sim).summary(sim, cid, me)
 	if bool(s.get("war", false)):
 		return "you are at war."
+	if int(s.get("war_mine", 0)) > 0:
+		return "you declared war on them."
 	if bool(s.get("embargo", false)):
 		return "they stopped trading with you because you broke your word."
 	for d in engine(sim).papers_of(me, "signed"):
@@ -99,13 +115,36 @@ static func war_text(sim, me: int, cid: int) -> String:
 	var nm := name_of(sim, cid)
 	var ask := demand_of(sim, cid, me)
 	if not ask.is_empty():
-		return "%s is arming %d soldiers against you. They leave in %s. Sign the demand below before then and they stay home." % [nm,
-			int(sim.civ_war.host_info(cid).soldiers), Contract.game_span(maxi(1, int(ask.at) - int(sim.tick)))]
+		var h: Dictionary = sim.civ_war.host_info(cid)
+		var want: String = sim.civ_war.siege.want(int(h.aim))
+		return "%s is arming %d soldiers against you. %sThey leave in %s. Sign the demand below before then and they stay home.%s" % [nm,
+			int(h.soldiers), want + " " if want != "" else "", Contract.game_span(maxi(1, int(ask.at) - int(sim.tick))),
+			(" They come by sea and mean to land %s." % sim.civ_war.sea.where(cid, Vector2i(int(h.target[0]), int(h.target[1])))) if h.has("sea") else ""]
 	if bool(s.war):
 		return "%s is at war with you. It ends when you both sign peace, or once their anger has cooled." % nm
 	if int(s.war_in) > 0:
 		return "%s warned you: war starts in %s. Why: you broke your word to them. Signing peace before then stops it." % [nm, Contract.game_span(int(s.war_in))]
+	if int(s.war_mine) > 0:
+		return "You declared war on %s. It starts in %s. Signing peace before then stops it." % [nm, Contract.game_span(int(s.war_mine))]
 	return ""
+
+const COST_ROWS := 4
+
+## What declaring war costs, before the click.
+static func declare_text(sim, me: int, cid: int) -> String:
+	var nm := name_of(sim, cid)
+	var all: Array = Diplo.declare_cost(sim, me, cid)
+	if all.is_empty():
+		return ""
+	var s := "War with %s starts one day after you declare it. They stop trading with you and like you less at once: %d now, %d after." % [
+		nm, int(all[0][1]), int(all[0][2])]
+	if all.size() == 1:
+		return s + " You know no other civilization, so nobody else hears of it."
+	var others := PackedStringArray()
+	for e in all.slice(1, 1 + COST_ROWS):
+		others.append("%s %d now, %d after" % [name_of(sim, int(e[0])), int(e[1]), int(e[2])])
+	s += " Every other civilization you know likes you less too: %s" % "; ".join(others)
+	return s + (" and %d more." % (all.size() - 1 - COST_ROWS) if all.size() > 1 + COST_ROWS else ".")
 
 ## The demand of a civ whose soldiers are about to leave for my town, {} = none.
 static func demand_of(sim, cid: int, me: int) -> Dictionary:
@@ -151,4 +190,10 @@ static func state_line(sim, d: Dictionary) -> Array:
 ## What breaking costs, before anything is pressed. i = one term, -1 = all of it.
 static func cost_text(sim, d: Dictionary, i := -1) -> String:
 	var c: int = engine(sim).break_cost(sim, d, i)
-	return "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, name_of(sim, int(d.civ))]
+	var nm := name_of(sim, int(d.civ))
+	var s := "Breaking %s costs %d standing with %s." % ["it" if i < 0 else "this part", c, nm]
+	if i >= 0 and Diplo.breaks_all(d, i):
+		s = "Breaking this part breaks all of it. That costs %d standing with %s." % [c, nm]
+	if Diplo.ends_peace(d, i) and engine(sim).papers_of(int(d.pid), "signed", int(d.civ)).filter(Diplo._keeps_peace).size() < 2:
+		s += " It ends the peace too. If they are still angry, they can go to war a day after they warn you."
+	return s

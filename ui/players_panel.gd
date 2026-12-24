@@ -839,7 +839,9 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		text += ", you offered %s" % ("an alliance" if mine == Rel.PACT_ALLY else "peace")
 		btn = [["Take back", "withdraw", mine]]
 	else:
-		if k == Rel.PACT_NONE or left > 0:     # (an ending pact, of either kind: peace can take its place)
+		# Peace is offered where there is a fight to end (at war, or a pact running out), never to somebody who cannot
+		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222).
+		if left > 0 or (k == Rel.PACT_NONE and r.pair_war(me, pid, s.tick) and not r.protected(me, s.tick) and not r.protected(pid, s.tick)):
 			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
 		if k != Rel.PACT_ALLY or left > 0:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])
@@ -877,9 +879,9 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 			v["ask"] = false
 	_pact_seen[pid] = v
 	var st: Label = h.get_node("Pact")
-	st.text = String(v.get("text", ""))
+	st.text = break_does() if v["ask"] else String(v.get("text", ""))
 	st.visible = st.text != ""
-	st.add_theme_color_override(&"font_color", [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
+	st.add_theme_color_override(&"font_color", EUI.BAD if v["ask"] else [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
 	var bx: Control = h.get_node("PactButtons")
 	if was.get("buttons") != v.get("buttons"):
 		EUI.clear(bx)
@@ -903,6 +905,10 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 ## Peace or an alliance is offered only to a player who is here to answer (the Diplomacy desk asks this too).
 static func pact_away(op: String, on: bool) -> bool:
 	return op == "offer" and not on
+
+## What breaking a pact does, in one line, while the button asks "Break it?" (the Diplomacy desk says it too).
+static func break_does() -> String:
+	return "In %s you can fight again. Everyone hears it." % Contract.game_span(Rel.PACT_NOTICE_TICKS)
 
 static func _pact_tip(op: String, kind: int, who: String, away: bool) -> String:
 	if away:

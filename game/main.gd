@@ -61,6 +61,7 @@ const MeView = preload("res://game/me_view.gd")   # MP-VIEW: the view's reads of
 const Player = preload("res://sim/player.gd")
 const ServerMain = preload("res://game/server_main.gd")   # lane server-mode: --server <id> (a headless world host)
 const DiploScreen = preload("res://ui/diplo_screen.gd")   # civs-c2
+const GTheme = preload("res://ui/game_theme.gd")
 const LettersUI = preload("res://ui/letters/letters_ui.gd")   # lane letters-ui: letters by courier (multiplayer only)
 const LettersView = preload("res://ui/letters/letters_view.gd")
 
@@ -263,6 +264,8 @@ var build_mode                # lane buildmode: game/build_mode.gd (1: free came
 func _ready() -> void:
 	if _arg("print-user-dir") != "":           # lane dev-channel: test-only proof of which user dir this build uses
 		print("USER DIR: %s (%s)" % [OS.get_user_data_dir(), ProjectSettings.get_setting("application/config/version", "")])
+	if not get_tree().node_added.is_connected(GTheme.wrap_tooltip):   # lane nits: no tooltip wider than the screen;
+		get_tree().node_added.connect(GTheme.wrap_tooltip)            # the tree outlives this scene: connect once
 	settings = Settings.new()
 	settings.load_cfg()
 	settings.apply()
@@ -386,6 +389,7 @@ func _ready() -> void:
 	hud_colony.cancel_pressed.connect(request_cancel_selected)
 	hud_colony.close_pressed.connect(deselect)
 	hud_colony.place_pressed.connect(_on_panel_place)   # lane simp-a: the red line's "Place dock"
+	hud_colony.levels.paint_district.connect(command.start_district)   # lane tower2
 	hud_colony.command.connect(_enqueue_ui_command)   # the building panel's automation rules
 	hud_survival = SurvivalHud.new()
 	add_child(hud_survival)
@@ -586,6 +590,9 @@ func _reset_view() -> void:
 	_seen_x = hx
 	_ux = hx
 	laps = 0
+	_hand_lv.clear()       # lane fix-1222: a level picked in one world may be locked in the next
+	if build_mode != null and build_mode.dock != null:
+		build_mode.dock.reset_picks()
 	chunks.clear()
 	colony_view.reset()
 	bridge_layer.reset()   # v0.2.2
@@ -865,7 +872,7 @@ func _process(delta: float) -> void:
 			hud_colony._place_panel()
 		badge_below = maxf(badge_below, hud_colony.planet_end)
 	var badge_spot: Vector2 = hud_colony.status_spot()
-	hud.set_status_right(badge_spot.x)
+	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
 
 	if playing and not frozen and not bench_on:
@@ -1291,6 +1298,14 @@ func _enqueue_ui_command(cmd: Dictionary) -> void:
 
 # --- Hand + menu bar (lane menubar) ------------------------------------------------------------
 
+## What the menu bar's hint bubble goes above: Health, Pack, and over them the breath bar and the knock-out line.
+func _hint_clear() -> Array:
+	var out: Array = []
+	for c: Control in [hud_survival.hp_bar, hud_colony.pack_box, hud_survival.breath_bar, hud_survival.ko_label]:
+		if c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	return out
+
 ## The 9 fixed menus (Owen 12-05): 1 Build, 2 Command mode, 3 Map, 4 People, 5 Tech, 6 Economy, 7 Trade, 8 Army,
 ## 9 More. Lanes not merged yet plug in through MenuRegistry.member_entry (locked "Coming soon" until main has
 ## the member); a new screen registers itself: menus.register(id, {...}).
@@ -1313,6 +1328,7 @@ func _setup_menus() -> void:
 	menus.register("army", MenuRegistry.member_entry(self, "army_screen", MenuRegistry.HINT_ARMY, func(): return sim))
 	menus.register("more", {"open": menu_bar.open_more, "close": menu_bar.close_more, "is_open": menu_bar.more_open})
 	menu_bar.setup(menus, hud_colony.root)
+	menu_bar.hint_clear = _hint_clear
 	menu_bar.slot_pressed.connect(press_menu)
 	menu_bar.recent_pressed.connect(func(_k: String): swap_hand())   # lane qol: a click on the off-hand slot swaps
 	menu_bar.more_pressed.connect(_more_action)
@@ -1879,11 +1895,11 @@ func _attach(w, mp := false, keep := false) -> void:
 	trade_screen.sim = s   # lane trade
 	_army_ui_attach(s, keep)   # army-ui
 	_att_mark("clock+army")
-	chunks.setup(sim.world)
+	chunks.setup(sim.world, keep)
 	_att_mark("chunks.setup")
 	if keep:
 		_repoint_view()
-		map_view.reset(s)
+		map_view.reset(s, true)
 		_att_mark("map")
 		_setup_minimap()
 		_att_mark("minimap")
@@ -1893,6 +1909,8 @@ func _attach(w, mp := false, keep := false) -> void:
 	if space_ui != null:
 		space_ui.reset()
 	_fresh_view(s)
+	if mp and s.players.size() > 1:   # (a host who opens his world alone: no friend waits, no cover)
+		chunks.cover_landing()   # lane join-hitch: a friend who joins again sees no bare ground
 	# A save keeps the intents that were held when it was written (move, attack, gather): drop every
 	# held input and stop them at the loaded tick, or the hero walks and swings on with no key down.
 	if not mp:
@@ -2003,16 +2021,21 @@ func _att_mark(step: String) -> void:
 	_att_steps.append("%s %d" % [step, (now - _att_us) / 1000])
 	_att_us = now
 
-## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame)
+## MP-VIEW: _attach(keep): drop what was drawn from the old Sim object (it is rebuilt from the re-loaded one next frame;
+## the ground stays up and is made again a few chunks per frame: chunk_renderer.setup)
 ## but keep the camera: the unwrapped x, laps and the floating origin carry on (the re-loaded hero stands where it was).
 func _repoint_view() -> void:
-	chunks.clear()
-	_att_mark("chunks.clear")
 	colony_view.reset()
 	_att_mark("colony_view")
 	civ_layer.reset()
 	if border_layer != null:
 		border_layer.reset()   # v0.2.3 outposts
+	wp_dialog.sim = sim        # join-6: windows that keep the Sim they were opened with (their commands went to the old one)
+	if letters_ui != null:
+		letters_ui.write_dialog.sim = sim
+	for w in [hud_colony.ports_row.lines_win, hud_colony.ports_row.board_win]:
+		if w != null:
+			w.sim = sim
 	caravan_layer.reset()
 	army_view.reset()   # lane army-view
 	courier_layer.reset()   # lane letters
@@ -2394,7 +2417,12 @@ func _left_press(sp: Vector2) -> void:
 	_left_mode = "swing"
 	decon_t = 0.0
 	_decon_id = 0
-	var cid := creature_at(sp)
+	if build_kind != "":
+		_update_ghost_at(sp)
+	# click-1222: a building in hand over good ground places it even with an animal at the pointer (the press used to
+	# become a silent attack while the ghost was green). On a red ghost the press still attacks.
+	var places: bool = build_kind != "" and ghost_ok and _dist(screen_to_tile(sp)) <= PLACE_REACH
+	var cid := 0 if places else creature_at(sp)
 	if cid != 0 and hero_far():
 		_left_mode = ""
 		return
@@ -2415,8 +2443,9 @@ func _left_press(sp: Vector2) -> void:
 	if bid != 0:
 		var b = my_building(bid)
 		if b != null and bool(Defs.bdef(b.kind).get("buildable", true)) and _dist(t) <= BREAK_REACH:
-			if ColonyHud.family_keeps(sim, b):   # lane v021-uipolish: a family's own building (jobs on) stays
-				hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+			var keeps := ColonyHud.keeps_toast(sim, b)   # lane v021-uipolish: a family's own building (jobs on) stays, a company's too
+			if keeps != "":
+				hud.toast(keeps)
 				return
 			_left_mode = "decon"
 			_decon_id = bid
@@ -2609,7 +2638,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
 		map_view.ghost = []
 		colony_view.ghost_kind = ""
-		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
+		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true, map_labels() + [_placed_rect(size)])
 		return
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
@@ -2622,7 +2651,27 @@ func _update_ghost_at(mp: Vector2) -> void:
 		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
 	if err != "":
 		text += "\n" + err
-	hud_colony.set_tip(text, mp, ghost_ok)
+	hud_colony.set_tip(text, mp, ghost_ok, map_labels())
+
+## nits-1224: the words drawn on the world now (waypoint pins, the bandit and army labels), screen px.
+func map_labels() -> Array:
+	if map_view.visible:
+		return []
+	var out: Array = army_view.cue_rects() if army_view != null else []
+	if wp_markers != null:
+		out.append_array(wp_markers.mark_rects())
+	return out
+
+## The building just placed, on screen: its "Placed" tip stands beside it (empty on the map).
+func _placed_rect(size: Vector2i) -> Rect2:
+	if map_view.visible:
+		return Rect2()
+	var px := float(Defs.TILE_PX) * zoom
+	return Rect2(tile_to_screen(_placed_tile) - Vector2(px, px) * 0.5, Vector2(size) * px)
+
+## The mouse is still on the thing just placed: only its tip shows there, not the land's own note too.
+func on_just_placed() -> bool:
+	return _placed_kind != "" and hud_colony.tip_rect().has_area()
 
 # --- Road tool (Build item Contract.ROAD): right press/hold paves, left on a road removes it ----------
 
@@ -2772,8 +2821,9 @@ func deselect() -> void:
 
 func request_cancel_selected() -> void:
 	if selected_id != 0 and my_colony() != null:   # no town of mine on the planet I look at: nothing here is mine to cancel
-		if ColonyHud.family_keeps(sim, my_building(selected_id)):   # lane v021-uipolish
-			hud.toast(ColonyHud.FAMILY_KEEPS_TOAST)
+		var keeps := ColonyHud.keeps_toast(sim, my_building(selected_id))   # lane v021-uipolish
+		if keeps != "":
+			hud.toast(keeps)
 			return
 		_enq(Commands.cancel(sim.tick, selected_id))
 		ui_sound("ui_cancel")
@@ -3530,7 +3580,9 @@ func _army_ui_init() -> void:
 	add_child(army_screen)
 	army_screen.command.connect(_enqueue_ui_command)
 	army_screen.place.connect(_army_ui_place)
+	army_screen.make_peace.connect(_army_ui_peace)
 	army_screen.select_squads.connect(func(ids: Array): squad_chips.set_selection(ids))
+	army_screen.show_town.connect(func(sid: int): army_overlay.town.open(sid))   # war-l6
 	army_screen.root.visibility_changed.connect(func(): hud.status_off("army_screen", army_screen.root.visible))
 	squad_chips = preload("res://ui/squad_chips.gd").new()
 	add_child(squad_chips)
@@ -3538,6 +3590,7 @@ func _army_ui_init() -> void:
 	squad_chips.changed.connect(_army_ui_changed)
 	squad_chips.look_at.connect(_army_ui_look)
 	squad_chips.above.append(hud_survival.hp_bar)    # the strip sits over the hero's bars, not on them
+	squad_chips.above.append(hud_survival.breath_bar) # nor on Breath, when it stands above Health
 	squad_chips.above.append(hud_colony.pack_box)
 	squad_chips.above.append(hud_survival.ko_label)   # play-fix: nor on "Knocked out: back at base in N s" above them
 	squad_chips.name_line = hud_colony.menu_bar.item_name   # fs-int (c): never over the hand's name line
@@ -3560,7 +3613,7 @@ func _army_ui_attach(s, keep: bool) -> void:
 	army_screen.sim = s
 	if keep:
 		squad_chips.sim = s
-		army_overlay.sim = s
+		army_overlay.repoint(s)
 		return
 	if army_screen.is_open():
 		army_screen.close()
@@ -3591,6 +3644,12 @@ func _army_ui_changed(ids: PackedInt32Array) -> void:
 	if not ids.is_empty() and selection != null:
 		selection.clear()
 	army_screen.set_selected(Array(ids))
+
+## The Raids tab's "Make peace": the desk at that civilization, with the offer of peace filled in.
+func _army_ui_peace(cid: int) -> void:
+	army_screen.close()
+	open_diplomacy(cid)
+	preload("res://ui/diplo/peace_letter.gd").open(civ_desk if net == null else (letters_ui.desk if letters_ui != null else null), cid)
 
 func _army_ui_look(tx: float, ty: float) -> void:
 	if map_view.visible:

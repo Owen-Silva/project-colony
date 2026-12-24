@@ -3,6 +3,7 @@ extends RefCounted
 ## hud._place_toast: with a window open the toast goes into the strip under it (centred between the window and the
 ## menu bar, else beside the bar). Checked for every menu-bar window at 1280x720 and 1920x1080, citizens on.
 
+const EconFake = preload("res://tools/econ_ui_fake.gd")   # a chartered town, so the Economy shows its tabs
 const Sim = preload("res://sim/sim.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 
@@ -46,7 +47,7 @@ func _windows(m) -> Array:
 	return [
 		["Government", m.cit_ui.gov, func(): m.cit_ui.gov.open()],
 		["People", m.cit_ui.people, func(): m.cit_ui.people.open()],
-		["Economy", m.econ_screen, func(): m.econ_screen.open(s)],
+		["Economy", m.econ_screen, func(): m.econ_screen.use_fake(EconFake.make(EconFake.SCENARIOS[0])); m.econ_screen.open(s)],
 		["Trade", m.trade_screen, func(): m.trade_screen.open(s)],
 		["Tech", m.tech_screen, func(): m.tech_screen.open(s)],
 		["Build", m.inventory, func(): m.inventory.open(s)],
@@ -72,6 +73,23 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 				# these two leave room beside the menu bar at both sizes: the toast must show, not wait
 				t.check(m.hud.toast_box.visible, "%s %s: toast held back though there is room beside the bar" % [vp, nm])
 			t.check(m.hud.toast_box.visible, "%s %s: toast hidden while the window is open" % [vp, nm])
+			if nm == "Economy":
+				# words-1222: in the free gap of its title row, on none of its words and never on the tabs under it
+				t.check(scr.tabs.is_visible_in_tree(), "%s %s: a chartered town shows the tabs" % [vp, nm])
+				for c: Control in [scr.tabs, scr.title, scr.date_label, scr._hint]:
+					t.check(c.get_global_rect().has_area() and not toast.intersects(c.get_global_rect()),
+						"%s %s: toast %s covers %s %s" % [vp, nm, toast, c.name, c.get_global_rect()])
+				# the window's own message, too long for one line: wraps in the gap, off the tabs from its first frame
+				m.hud.toast("")
+				scr.show_toast("Ironworks Company went bankrupt: 40 workers out of a job")
+				_settle(m, scr)
+				var own := Rect2(scr.toast.position, scr.toast.size)
+				t.check(scr.toast.visible and own.has_area() and not own.intersects(scr.tabs.get_global_rect()),
+					"%s %s: its own message %s covers the tabs %s" % [vp, nm, own, scr.tabs.get_global_rect()])
+				scr.toast.visible = false
+				t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(toast), "%s %s: toast %s off screen" % [vp, nm, toast])
+				scr.close()
+				continue
 			if m.hud.toast_over:
 				# lane v021-govfix G11: no free spot round this window: the toast shows at once on the window's top
 				# edge (never waits hidden until it closes: a refused press read as a silent no-op)

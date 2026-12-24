@@ -13,6 +13,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const TL = preload("res://tests/test_letters.gd")
+const Raids = preload("res://sim/army/raids.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _world(seed := 77):
@@ -297,8 +298,8 @@ func test_diplo_tribute(t) -> void:
 	_run(s, s.tick + DAY)
 	t.check(_news(s, "could not pay") == 1 and d.terms.size() == 2, "one miss is a warning")
 	_run(s, s.tick + DAY)
-	t.check(d.terms.size() == 1 and String(d.state) == "signed" and _news(s, "did not pay") == 1, "two break that term")
-	t.check(int(s.diplo.rows[cid * 8][Diplo.GRUDGE]) > 0 and s.diplo.at_peace(cid, 0), "the rest stays in force")
+	t.check(String(d.state) == "broken" and _news(s, "did not pay") == 1, "two break the paper: the tribute was the price of the peace")
+	t.check(int(s.diplo.rows[cid * 8][Diplo.GRUDGE]) > 0 and not s.diplo.at_peace(cid, 0), "and the peace is over")
 
 func test_diplo_civ_writes_first(t) -> void:
 	var s = _world()
@@ -340,6 +341,7 @@ func test_diplo_two_players(t) -> void:
 ## tick's own sync), so a joiner who loads right there has the same tables as the host.
 func test_diplo_war_tables_same_tick(t) -> void:
 	var s = _world()
+	s.tick = Raids.PROTECTION_TICKS      # (a new colony's shield keeps it out of its wars: the next test)
 	var cid := _easy(s, 2)
 	_at(s, cid, 20)
 	for i in 3:
@@ -356,7 +358,40 @@ func test_diplo_war_tables_same_tick(t) -> void:
 	t.check(s.diplo.war(0, f), "a real step declared the war")
 	var q = Sim.new()
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
-	t.check(s.army.HOS[f] == 1 and q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "the same tables at once")
+	t.check(s.army.HOS[f] == 1, "the army knows of the war at once")
+	t.check(q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "the same tables at once")
+
+## A war that starts under a new colony's shield counts from the tick the shield ends. Who loads at any tick round both has the
+## host's tables.
+func test_diplo_war_tables_shield_ends(t) -> void:
+	var s = _world()
+	var cid := _easy(s, 2)
+	_at(s, cid, 20)
+	var f := AD.Faction.CIV_FIRST + cid
+	for i in 3:
+		var d := _signed(s, cid, [{"k": "ally"}], 0)
+		_do(s, 0, Commands.diplo_break(s.tick, int(d.id)))
+	_run(s, s.tick + DAY)                # (the warning comes with the civ's next day, the war a day after it)
+	var warn := int(s.diplo.rows[cid * 8][Diplo.WARN])
+	t.check(warn > 0 and s.diplo.wars == 0, "warned at %d" % warn)
+	_run(s, warn + DAY - 1)
+	for i in 3:
+		_step_and_join(t, s)
+	t.check(s.diplo.war(0, f), "war (tick %d, warned at %d)" % [s.tick, warn])
+	t.check(s.raids.colony_shielded(0, s.tick), "still shielded at %d" % s.tick)
+	t.check(s.army.HOS[f] == 0, "the army is out of it")
+	t.check(s.tick <= Raids.PROTECTION_TICKS - 3, "some of the shield is left at %d" % s.tick)
+	_run(s, Raids.PROTECTION_TICKS - 3)
+	for i in 6:
+		_step_and_join(t, s)
+		t.check(s.army.HOS[f] == int(s.tick >= Raids.PROTECTION_TICKS), "tick %d: in the war is %d" % [s.tick, s.army.HOS[f]])
+	t.check(s.diplo.war(0, f), "the same war, nobody declared it again")
+
+static func _step_and_join(t, s) -> void:
+	s.step()
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "loads")
+	t.check(q.army.HOS == s.army.HOS and q.army.HOSM == s.army.HOSM, "tick %d: the same tables" % s.tick)
 
 ## join-3: the only player with dealings starts over, then somebody joins. The next paper has the same number on both.
 func test_diplo_save_after_restart(t) -> void:

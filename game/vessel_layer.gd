@@ -102,7 +102,6 @@ var _hover_layer: CanvasLayer
 var _hover_box: PanelContainer
 var _hover_label: Label
 var _hover_key := 0
-var _hover_at := Vector2.INF
 var _hover_sec := -1
 
 func _ready() -> void:
@@ -552,28 +551,16 @@ func _update_hover() -> void:
 		if hit_key != _hover_key or sec != _hover_sec or hk != hit.hkey:
 			hit.hkey = hk
 			_hover_sec = sec
-			_hover_label.text = "\n".join(hover_lines(sim, transport_of(sim), hit.rec, me, tick, hit.arrival))
-			_hover_box.reset_size()
-			_hover_at = Vector2.INF
+			GameTheme.set_note(_hover_label, "\n".join(hover_lines(sim, transport_of(sim), hit.rec, me, tick, hit.arrival)))
 	_hover_key = hit_key
 	var on := hit != null
 	if _hover_layer.visible != on:
 		_hover_layer.visible = on
-	if on and scr != _hover_at:
-		_hover_at = scr
-		_hover_box.position = _hover_pos(scr, _hover_box.size, view)
-
-static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
-	var m := GameTheme.px(2)
-	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
-	if p.y < m:
-		p.y = at.y + GameTheme.px(12)
-	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
-	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
-	return p.round()
+	if on:
+		GameTheme.place_note(_hover_box, scr, view)
 
 func hover_text() -> String:
-	return _hover_label.text if hover_shown() else ""
+	return GameTheme.note_text(_hover_label) if hover_shown() else ""
 
 func hover_shown() -> bool:
 	return _hover_layer != null and _hover_layer.visible and _hover_key != 0

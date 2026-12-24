@@ -64,6 +64,7 @@ var _autosave_t := 0.0
 var _play_t := 0.0
 var _was_idle := true
 var _look_t := 0.0
+var _saving_why = null         # the reason of the save being written on the store's thread (null = none runs)
 var _colonies := 0             # colonies in the world as last saved (a new one is saved at once)
 var _stop_at := 0
 var _stop_frames := 0         # frames since stop(): it quits after 3 (the session polls first each frame: 2 full polls send the refusals)
@@ -276,20 +277,57 @@ func _process(delta: float) -> void:
 	if not idle:
 		_play_t += delta
 		_autosave_t += delta
+	_collect(false)
+	if _saving_why != null:
+		_was_idle = _was_idle and idle
+		return   # one save at a time: what asks for the next one still asks when this one is on disk
 	var s = live_sim()
 	if s != null and s.players.size() > _colonies:
 		# mp.json holds the newcomer's key at once: a crash before the next save would forget their colony
-		_report(save(), "a new colony landed")
+		_save_start("a new colony landed")
 	elif idle:
 		if not _was_idle:
-			_report(save(), "the last player left")
+			_save_start("the last player left")
 	else:
 		if _autosave_t >= main.AUTOSAVE_SECONDS:
-			_report(save(), "")
+			_save_start("")
 	_was_idle = idle
 
-## Save the world into its folder (meta + play time + the save, as main.save_world). "" = saved.
+## Save the world into its folder (meta + play time + the save, as main.save_world), all of it now. "" = saved.
 func save() -> String:
+	_collect(true)
+	var s = _save_begin()
+	if s != null:
+		save_error = main.world_store.save_sim(world_id, s, Settings.VERSION)
+		_saved()
+	return save_error
+
+## The running server's save: the world is copied now, the rest is on the store's thread (_collect reports it).
+func _save_start(when: String) -> void:
+	var s = _save_begin()
+	if s != null:
+		save_error = main.world_store.save_sim_start(world_id, s, Settings.VERSION)
+		if main.world_store.save_busy():
+			_saving_why = when
+			return
+		_saved()
+	_report(save_error, when)
+
+## Takes in the save that was being written, once it is done (wait: now, however long it takes).
+func _collect(wait: bool) -> void:
+	if _saving_why == null:
+		return
+	var r: Dictionary = main.world_store.save_wait() if wait else main.world_store.save_poll()
+	if r.is_empty():
+		return
+	var when := String(_saving_why)
+	_saving_why = null
+	save_error = r.error
+	_saved()
+	_report(save_error, when)
+
+## What comes before each save. The world to save, or null (save_error says why).
+func _save_begin():
 	_autosave_t = 0.0
 	saves += 1
 	var s = live_sim()
@@ -297,7 +335,7 @@ func save() -> String:
 	var meta: Dictionary = store.world_meta(world_id)
 	if s == null or meta.is_empty():
 		save_error = "the world is gone"
-		return save_error
+		return null
 	if s.colony != null and bool(s.colony.sandbox):
 		meta["world_type"] = "sandbox"        # the world list tag follows /sandbox on|off (as main.save_world)
 	else:
@@ -306,15 +344,17 @@ func save() -> String:
 	store.add_play_time(world_id, _play_t)
 	_play_t = 0.0
 	_colonies = s.players.size()
-	save_error = store.save_sim(world_id, live_uni(), Settings.VERSION)
+	return live_uni()   # SPACE: the whole game
+
+## After each save: the dated copy. On this thread, with the save on disk: it reads mp.json, which the session writes.
+func _saved() -> void:
 	# Not before it hosts: a new world's first save is made before mp.json is, and that backup would have no invite code.
 	if save_error == "" and state == "ready":
-		var b: Dictionary = Backup.after_save(store.world_dir(world_id), Backup.local_now())
+		var b: Dictionary = Backup.after_save(main.world_store.world_dir(world_id), Backup.local_now())
 		if b.error != "":
 			print("Project Colony server: backup failed: " + b.error)
 		elif b.name != "":
 			print("Project Colony server: backup %s" % b.name)
-	return save_error
 
 func _report(err: String, when: String) -> void:
 	if err != "":
@@ -379,6 +419,7 @@ func _notification(what: int) -> void:
 
 ## Leaving the tree some other way (the engine quitting, a test freeing main): still save and let the port go.
 func _exit_tree() -> void:
+	_collect(true)   # a save still being written lands before the world is let go
 	_unlock()   # lane sm2-lock (the save below needs no lock: this process is the only writer until it exits)
 	if state == "ready" or state == "stopping":
 		if state == "ready":

@@ -9,6 +9,7 @@ extends RefCounted
 ## `ppt` and `tile_pos_to_screen(tx, ty)`), `o` the CanvasItem being drawn (inside its _draw).
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Power = preload("res://sim/power.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony (pid 0 in single player)
 const P = preload("res://game/art/palette.gd")
@@ -134,7 +135,7 @@ static func draw(o: CanvasItem, v, sim, view_size: Vector2, font: Font = null, f
 			if Power.is_generator(b):
 				t = "+%d" % c.power.output_of(b)
 			elif Power.is_consumer(b):
-				t = "-%d" % int(Defs.bdef(b.kind).get("power_use", 0))
+				t = "-%d" % int(Levels.row(b).get("power_use", 0))
 			if t != "":
 				nums.append([rect, t, col, Power.is_generator(b)])
 	# flags on consumers that are short

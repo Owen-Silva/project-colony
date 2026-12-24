@@ -70,6 +70,7 @@ extends RefCounted
 ## 6 offers + 8 requests + 32 deals + the makers; a review is 1 offer check + at most 8 request checks.
 
 const Defs = preload("res://sim/defs.gd")
+const Look = preload("res://sim/look.gd")
 const ArmsScr = preload("res://sim/army/arms.gd")
 
 const DAY := Defs.DAY_TICKS
@@ -192,9 +193,15 @@ var dl := PackedInt32Array()     # deals, ascending id
 var ms := PackedInt32Array()     # recent misses (demand_vp), ascending tick
 var next_id := 1
 
-## Derived, never saved: the armoury's want list (3.6.3), recomputed at most once per tick on use.
-var want := PackedInt32Array()
-var want_tick := -1
+## Derived, never saved: the armoury's want list (3.6.3), recomputed at most once per tick on use. The Arms screens
+## read it between steps: one answer for steps and one for reads (sim/look.gd).
+var _want2: Array[PackedInt32Array] = [PackedInt32Array(), PackedInt32Array()]
+var want: PackedInt32Array:
+	get: return _want2[Look.on]
+var _want_tick2 := PackedInt64Array([-1, -1])
+var want_tick: int:
+	get: return _want_tick2[Look.on]
+	set(v): Look.put(_want_tick2, v)
 ## Tests (or a caller) may inject recipes: {kind: [crafts rows]}; null = read Defs.bdef(kind)["crafts"].
 var crafts_override = null
 
@@ -223,7 +230,8 @@ var host:
 		return _wh.get_ref() if _wh != null else null
 
 func _init(h = null) -> void:
-	want.resize(ARMS_N)
+	for w2 in _want2:
+		w2.resize(ARMS_N)
 	attach(h)
 
 func attach(h) -> void:

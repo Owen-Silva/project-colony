@@ -25,6 +25,7 @@ class LiveSim extends RefCounted:
 	var colony := LiveColony.new()
 	var tick := 0
 	var day := 14            # the world's Day N (sim.gd `day`), shown next to the charter calendar
+	var day_time := 0        # ... and the ticks into it (the Day GDP's first full year ends on)
 
 const SECTION8 := ["chartered", "h", "day", "quarter", "year", "hour_of_day", "currency", "ind", "ledger", "market", "hh",
 	"labor", "stats", "firms", "bank", "construction", "gov", "contracts", "news", "exch", "cur", "officials"]

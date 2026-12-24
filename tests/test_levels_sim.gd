@@ -252,7 +252,7 @@ func test_lvsim_refusals_and_commands(t) -> void:
 	t.check(Levels.can_upgrade(c, a, 3) == "one level at a time", "skipping a level: '%s'" % Levels.can_upgrade(c, a, 3))
 	w.lv = 2
 	var gate: String = Levels.can_upgrade(c, w, 3)
-	t.check(gate.begins_with("research ") or gate.begins_with("needs stage "), "L3 waits on its tech: '%s'" % gate)
+	t.check(gate.begins_with("research ") or gate.begins_with("needs the town charter"), "L3 waits on its tech: '%s'" % gate)
 	w.erase("lv")
 	t.check(Levels.can_upgrade(c, a, 2) == "" and Levels.can_upgrade(c, w, 2) == "", "both may step up to L2")
 	# crews and residents before

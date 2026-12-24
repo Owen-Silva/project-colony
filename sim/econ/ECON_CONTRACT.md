@@ -188,6 +188,8 @@ v0.2.4 LV-C level hooks (optional: the econ reaches each through `has_method`; `
 `DE.level_kind(si)`, e.g. housing -> "house"; `cell` is a tile key, a 3x3 lot's NW tile once zones are painted):
 
 ```
+econ_may_found(kind: String) -> bool           # may companies found this DE.SECTORS kind here (no hook: yes). The map says no
+                                               # to electronics_plant and alloy_foundry outside a sandbox: the town builds them
 econ_level_max(kind: String) -> int            # highest level research allows now (0 = even L1 locked; no ladder: 1)
 econ_desirability(cell: int, kind := "house", lv := 1) -> Dictionary   # LevelsGrowth {score, need, block, parts} of
                                                # the building on cell, else lot_desirability(kind, lv) for an empty lot
@@ -195,7 +197,7 @@ econ_place(kind: String, cell: int, owner_acct: int, lvl := 1) -> int  # foundin
                                                # (L1 at the lot's road-side corner; L2+ fills the lot); a vacant asset
                                                # already there is re-let (ab erased, owner changes). Returns the id (0 = none)
 econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void   # expansion posted: scaffolding ("eup" = to)
-econ_upgrade_end(cell: int, done: bool) -> void                   # done: the building is level `to`; else unchanged
+econ_upgrade_end(cell: int, done: bool) -> bool                   # done: the building is level `to`; else unchanged; never lowers a level; false: done, but there was no room left for the bigger lot
 econ_abandon(cell: int, cause: int) -> void    # firm closed / homes empty: dark, no workers, lot stays claimed ("ab")
 econ_demolish(cell: int, cause: int) -> void   # decayed vacant asset: removed, no refund (no money moves)
 econ_beds() -> int                             # beds of finished, not abandoned homes x ECON_SCALE (public + private)
@@ -454,6 +456,7 @@ ranges ("" = OK); `CE.normalize(cmd)` recasts int fields after JSON (so L1b need
 | `econ_set_pub_wage` | `cls` 0..2, `n` mills/day | 0..DE.MAX_DAILY_MONEY | `gov.set_pub_wage` |
 | `econ_set_jobs` | `bldg` id, `n` jobs | n >= 0 | `gov.set_jobs` |
 | `econ_zone_paint` | `x, y, x2, y2` tiles, `z` DE.Z_* | z valid, area <= DE.ZONE_PAINT_MAX | `zoning.paint` |
+| `econ_district_paint` | `x, y, x2, y2` tiles, `on` bool | area <= DE.ZONE_PAINT_MAX, painting needs level 6 and at most DE.DISTRICT_MAX tiles in total | `zoning.paint_district` |
 | `econ_approve_project` | `pid`, `yes` bool | pid >= 0 | `construction.approve` |
 | `econ_post_contract` | `spec` Dictionary (L4 defines keys; must have `kind`, `budget` mills) | spec is a Dictionary with both | `contracts.post` |
 | `econ_award` | `cid`, `fid` | both >= 0 | `contracts.award` |

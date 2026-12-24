@@ -7,7 +7,6 @@ extends "res://ui/econ/econ_page.gd"
 ## daily cost, Privatise) or jobs by sector (bars). Reads snap.firms (+ the fake header's extension columns), hh,
 ## labor, gov.pub_jobs / pub_wage / benefit / min_wage, ind.u_bp. Rows are rebuilt in update(), never per frame.
 
-const Defs = preload("res://sim/defs.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")   # lane v021-crewwage: ECON_SCALE
 ## [key, header, art width]. Money cells drop the currency symbol (the hint row says which currency).
 const COLS := [
@@ -138,7 +137,7 @@ func build() -> void:
 	nat_btn = EUI.button(ar, "Nationalise")
 	nat_btn.name = "Nationalise"
 	nat_btn.pressed.connect(_nationalise)
-	priv_btn = EUI.button(ar, "Privatise")
+	priv_btn = EUI.button(ar, "Sell it")
 	priv_btn.name = "PrivatiseFirm"
 	priv_btn.pressed.connect(_privatise_selected)
 	ctl_btn = EUI.button(ar, "Jobs & pay")
@@ -666,7 +665,7 @@ func _pub_name(bldg: int, si: int) -> String:
 	if k == "crate":
 		return CREW_NAME
 	if k != "":
-		var nm := String(Defs.bdef(k).get("name", ""))
+		var nm: String = screen.source.building_name(bldg)
 		if nm != "":
 			return "%s #%d" % [nm, bldg]
 	return "Building #%d" % bldg
@@ -700,7 +699,7 @@ func _public_list() -> void:
 		jl.mouse_filter = Control.MOUSE_FILTER_PASS
 		jl.tooltip_text = "%d jobs cost the treasury %s a day in public wages." % [jobs, money(cost)]
 		EUI.spacer(h)
-		var b := EUI.button(h, "Privatise")
+		var b := EUI.button(h, "Sell it")
 		b.name = "Privatise_%d" % bldg
 		b.tooltip_text = "Sell %s as a new private company. The treasury gets the price; its workers move to the company payroll." % nm
 		var bid := bldg

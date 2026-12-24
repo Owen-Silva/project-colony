@@ -454,13 +454,9 @@ static func _rule_node(rule: String) -> String:
 			return d.id
 	return ""
 
-## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it. Only the goods whose name is a
-## plural have a word for one.
-const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
-
+## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it (Defs.amount).
 static func amount(n: int, r: int) -> String:
-	var nm := String(Defs.RES_NAMES[r]) if r >= 0 and r < Defs.RES_NAMES.size() else "goods"
-	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+	return Defs.amount(n, r)
 
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:

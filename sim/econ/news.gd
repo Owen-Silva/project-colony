@@ -34,7 +34,8 @@ const CAUSE_WORDS := ["no single cause", "demand rose", "demand fell", "supply r
 	"the town charter", "a government contract", "earnings", "a change of control", "power shortages", "migration",
 	"your decision", "people living off the land", "an official's decision", "corruption",
 	"market mood", "a budget deficit",
-	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay"]
+	"no road", "no power", "too few services", "low land value", "crowding", "no tenants", "decay",
+	"it is not in a tower district"]
 const CLS_WORDS := ["labourers", "skilled workers", "professionals", "owners"]
 ## Lane ui-follow: the one-person words, so a count of 1 reads "1 skilled worker", not "1 skilled workers".
 const CLS_ONE := ["labourer", "skilled worker", "professional", "owner"]
@@ -266,7 +267,8 @@ func text_of(rec: Dictionary) -> String:
 			if a < 0:           # held back, short of services: -a = the mask of the kinds it misses
 				t = "%s cannot grow past level %d: it %s." % [_firm(s), b, Growth.services_text(Growth.services_of(-a), b + 1)]
 			elif b == a:        # v0.2.4 LV-C: held back (the lot cannot take the next level)
-				t = "%s cannot grow past level %d: %s." % [_firm(s), b,
+				var hp := Growth.help_text(m) if cause == DE.Cause.LOW_LAND_VALUE else ""
+				t = "%s cannot grow past level %d: %s." % [_firm(s), b, ("its land value is too low. " + hp) if hp != "" else \
 					"its grid cannot spare the %d more power it needs" % m if cause == DE.Cause.NO_POWER and m > 0 else c]
 			else:
 				t = ("%s expanded to level %d: %s." if b > a else "%s cut back to level %d: %s.") % [_firm(s), b, c]
@@ -282,6 +284,8 @@ func text_of(rec: Dictionary) -> String:
 			t = "%s of %s joined our exchange." % [_firm(s), _abroad(s, "owner")] if b > 0 else \
 				"We now trade the money of %s, the %s, and shares of %s." % [_abroad(s, "owner"), _abroad(s, "money"),
 				"one of its companies" if a == 1 else "%d of its companies" % a]
+		DE.NewsKind.FIRM_BANKRUPT when cause == DE.Cause.FIRE or cause == DE.Cause.RAID:   # rel-fix (Firms.building_gone)
+			t = "%s closed: its building %s; %d jobs lost." % [_firm(s), "burned down" if cause == DE.Cause.FIRE else "was destroyed", b]
 		DE.NewsKind.FIRM_BANKRUPT:
 			t = "%s went bankrupt: %s; %d jobs lost." % [_firm(s), c, b]
 		DE.NewsKind.HIRE:
@@ -319,7 +323,7 @@ func text_of(rec: Dictionary) -> String:
 		DE.NewsKind.STOCK_MOVE:
 			t = "%s shares %s %s to %s: %s." % [_firm(s), _updown(m, "up", "down"), _pct(m), _money(b), c]
 		DE.NewsKind.CONTROL_STAKE:
-			t = "The state now holds %s of %s (paid %s)." % [_pct(a), _firm(s), _money(b)]
+			t = _stake_text(m, a, b, _firm(s))
 		DE.NewsKind.PRIVATIZED:
 			t = "A public %s was sold to %s for %s." % [_bldg_word(a), _firm(a), _money(b)]
 		DE.NewsKind.NATIONALIZED:
@@ -351,9 +355,12 @@ func text_of(rec: Dictionary) -> String:
 			else:
 				t = "%d %s left town: %s." % [a - b, _cls(s, a - b), c]
 		DE.NewsKind.EXCHANGE_OPEN:
-			t = "The stock exchange opened with %d companies listed." % a
+			t = "The stock exchange opened. %s." % ("No company is listed yet" if a <= 0 else "One company is listed" if a == 1 \
+				else "%d companies are listed" % a)
 		DE.NewsKind.OFFICIAL_HIRED:
-			t = "%s is the new %s, paid %s a day." % [_who(s, true), _role(s), _money(b)]
+			var who: String = String(econ().officials.official_name(s)) if econ() != null else ""
+			t = "%s is the new %s, paid %s a day." % [who, _role(s), _money(b)] if who != "" \
+				else "A new %s started, paid %s a day." % [_role(s), _money(b)]
 		DE.NewsKind.OFFICIAL_FIRED:
 			t = "The %s was dismissed; you hold that lever again." % _role(s)
 		DE.NewsKind.OFFICIAL_DECISION:
@@ -509,7 +516,26 @@ func _firm(fid: int) -> String:
 	return String(e.firms.name_of(fid)) if e != null and fid >= 0 else "A company"
 
 func _sector(si: int) -> String:
-	return String(DE.SECTORS[si].kind).replace("_", " ") if si >= 0 and si < DE.SECTORS.size() else "business"
+	return bldg_word(String(DE.SECTORS[si].kind)) if si >= 0 and si < DE.SECTORS.size() else "business"
+
+## look-fix: what a building kind is called after "a new" / "an empty": the kinds that name a job or a mass noun
+## ("a new housing", "a new weaver") get the building's word, the rest read right as they are.
+const BLDG_WORDS := {"housing": "block of homes", "woodcutter": "woodcutter's camp", "forager": "forager's hut",
+	"butcher": "butcher's shop", "weaver": "weaver's shop", "mason": "mason's yard", "builder": "builder's yard",
+	"mill": "flour mill", "mine": "iron mine"}
+
+static func bldg_word(kind: String) -> String:
+	return String(BLDG_WORDS.get(kind, kind.replace("_", " ")))
+
+## look-fix: a deal in a company's shares (m = the change of the state's part, a = its part now, b = paid, below 0 = got).
+func _stake_text(m: int, a: int, b: int, firm: String) -> String:
+	if b < 0:
+		return "The state sold its shares in %s for %s." % [firm, _money(-b)] if a <= 0 \
+			else "The state sold shares in %s for %s and still holds %s." % [firm, _money(-b), _pct(a)]
+	if b > 0:
+		return "The state bought shares in %s for %s and now holds %s." % [firm, _money(b), _pct(a)]
+	return "The state no longer holds shares in %s." % firm if a <= 0 and m < 0 \
+		else "The state now holds %s of %s." % [_pct(a), firm]
 
 func _bldg_word(fid: int) -> String:
 	var e = econ()
@@ -553,5 +579,5 @@ func _contract(cid: int) -> String:
 			var sp: Dictionary = it.spec
 			if String(sp.get("kind", "")) == "supply":
 				return "%d %s" % [int(sp.get("qty", 0)), _good(DE.good(String(sp.get("good", "")))).to_lower()]
-			return "a new %s" % String(sp.get("bkind", "building")).replace("_", " ")
+			return "a new %s" % bldg_word(String(sp.get("bkind", "building")))
 	return "an old contract"

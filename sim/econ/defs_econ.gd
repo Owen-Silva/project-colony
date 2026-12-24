@@ -66,13 +66,13 @@ enum Cause { NONE, DEMAND_UP, DEMAND_DOWN, SHORTAGE, GLUT, INPUT_COST, WAGE_COST
 	CREDIT_TIGHT, CREDIT_EASY, FIRE, STORM, RAID, DEPLETION, TECH, POP_GROWTH, POP_DECLINE, TRADE, BANKRUPTCY,
 	COMPETITION, POLICY, CHARTER, CONTRACT, EARNINGS, CONTROL, POWER, MIGRATION, PLAYER, SUBSISTENCE, OFFICIAL,
 	CORRUPTION, SENTIMENT, DEFICIT,
-	NO_ROAD, NO_POWER, FEW_SERVICES, LOW_LAND_VALUE, CROWDED, VACANT, DECAYED }   # v0.2.4 LV-C: building levels
+	NO_ROAD, NO_POWER, FEW_SERVICES, LOW_LAND_VALUE, CROWDED, VACANT, DECAYED, NO_DISTRICT }   # v0.2.4 LV-C: building levels
 const CAUSE_IDS := ["none", "demand_up", "demand_down", "shortage", "glut", "input_cost", "wage_cost", "rate", "tax",
 	"gov_spend", "gov_cut", "credit_tight", "credit_easy", "fire", "storm", "raid", "depletion", "tech", "pop_growth",
 	"pop_decline", "trade", "bankruptcy", "competition", "policy", "charter", "contract", "earnings", "control",
 	"power", "migration", "player", "subsistence", "official", "corruption", "sentiment", "deficit",
-	"no_road", "no_power", "few_services", "low_land_value", "crowded", "vacant", "decayed"]
-const CAUSE_COUNT := 43
+	"no_road", "no_power", "few_services", "low_land_value", "crowded", "vacant", "decayed", "no_district"]
+const CAUSE_COUNT := 44
 
 ## News / cause-log record kinds (ECON_CONTRACT 8.1).
 enum NewsKind { CHARTER, PRICE_MOVE, WAGE_MOVE, FIRM_OPEN, FIRM_EXPAND, FIRM_MOTHBALL, FIRM_DISTRESS, FIRM_BANKRUPT,
@@ -112,6 +112,7 @@ const SHOCK_RAID := 2
 const SHOCK_DEPLETION := 3
 const SHOCK_TECH := 4
 const SHOCK_POP := 5
+const SHOCK_GONE := 6                    # rel-fix: the building on lot `subject` burned down or was destroyed (Firms.building_gone)
 const SHOCK_CAUSE := [Cause.FIRE, Cause.STORM, Cause.RAID, Cause.DEPLETION, Cause.TECH, Cause.POP_GROWTH]
 
 ## Hash namespaces (F.hash3(seed, id, NS_*)): one per use so traits, names and headlines never correlate.
@@ -133,7 +134,7 @@ const ROLES := [
 	{"id": "works", "name": "Works minister", "cmds": ["econ_post_contract", "econ_award", "econ_auto_award", "econ_cancel_contract"], "stage": 4},
 	{"id": "labour", "name": "Labour minister", "cmds": ["econ_set_min_wage", "econ_set_benefit", "econ_set_pub_wage", "econ_set_jobs"], "stage": 4},
 	{"id": "trade", "name": "Trade minister", "cmds": [], "stage": 6},
-	{"id": "planning", "name": "Planning and housing minister", "cmds": ["econ_zone_paint", "econ_approve_project"], "stage": 4},
+	{"id": "planning", "name": "Planning and housing minister", "cmds": ["econ_zone_paint", "econ_approve_project", "econ_district_paint"], "stage": 4},
 	{"id": "energy", "name": "Energy minister", "cmds": [], "stage": 4},
 	{"id": "industry", "name": "Industry and research minister", "cmds": ["econ_set_subsidy"], "stage": 4},
 	{"id": "food", "name": "Agriculture and food minister", "cmds": ["econ_set_reserve"], "goods": ["food", "wheat", "flour", "bread", "meat"], "stage": 4},
@@ -270,6 +271,7 @@ const Z_FARM := 4
 const Z_COUNT := 5
 const Z_IDS := ["none", "res", "com", "ind", "farm"]
 const ZONE_PAINT_MAX := 4096            # tiles per zone_paint command
+const DISTRICT_MAX := 4096              # tower district tiles per city
 
 # --- Firms (model 3.3) -----------------------------------------------------------------------------------------
 const FS_FREE := 0

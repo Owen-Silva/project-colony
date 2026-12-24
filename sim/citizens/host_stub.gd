@@ -436,6 +436,10 @@ func cit_upgrades_running() -> int:
 func cit_building_pos(bid: int) -> Dictionary:
 	return cit_building(bid)
 
+## host_colony.gd cit_store_room: the stub has no levels, a test sets the record's own "store".
+func cit_store_room(bid: int) -> int:
+	return int(_b[bid].store) if _b.has(bid) else 0
+
 func cit_terrain(x: int, y: int) -> int:
 	var g := _gi(x, y)
 	return Defs.Terrain.WATER if g < 0 else int(terr[g])

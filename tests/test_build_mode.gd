@@ -198,7 +198,7 @@ func scene_test_ghost_red_with_reason_and_green(t) -> void:
 	m.mouse_override = m.tile_to_screen(home)
 	_frames(m, 1)
 	t.check(m.colony_view.ghost_kind == "campfire" and not m.ghost_ok, "no red ghost over the crate (kind '%s', ok %s)" % [m.colony_view.ghost_kind, m.ghost_ok])
-	t.check(m.hud_colony.tip.text.contains("overlaps a building"), "red ghost without its reason: '%s'" % m.hud_colony.tip.text)
+	t.check(m.hud_colony.tip.text.replace("\n", " ").contains("overlaps a building"), "red ghost without its reason: '%s'" % m.hud_colony.tip.text)
 	# Green: an open spot (the sim's own rule says yes).
 	var p := _spot(m, "campfire", 2, 6)
 	t.check(p.x >= 0 and _pan_to(m, p), "no open campfire spot to pan to")
@@ -408,7 +408,7 @@ func scene_test_mine_spots_light_up(t) -> void:
 			if m.sim.placement_error("mine", tl.x, tl.y).contains("deposit"):
 				m.mouse_override = m.tile_to_screen(q)
 				_frames(m, 1)
-				t.check(not m.ghost_ok and m.hud_colony.tip.text.contains("ore or coal deposit"), "off the deposit: ok %s tip '%s'" % [m.ghost_ok, m.hud_colony.tip.text])
+				t.check(not m.ghost_ok and m.hud_colony.tip.text.replace("\n", " ").contains("ore or coal deposit"), "off the deposit: ok %s tip '%s'" % [m.ghost_ok, m.hud_colony.tip.text])
 				red_done = true
 	t.check(red_done, "no off-deposit tile near the deposit to test the red ghost")
 	# Picking something without a placement rule clears the lit spots.
@@ -601,6 +601,52 @@ func scene_test_dock_category_jump_and_wheel_row(t) -> void:
 	dock._on_scroll_input(_mouse(MOUSE_BUTTON_WHEEL_UP, true, Vector2.ZERO))
 	t.check(dock.scroll.scroll_vertical == 0, "a notch up did not come back (%d)" % dock.scroll.scroll_vertical)
 	dock.queue_free()
+
+func _sort_tree(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	for c in n.get_children():
+		_sort_tree(c)
+
+## Lane nits-1224 (look-1223 #14): the BUILD list cut a row in half at its top and bottom edge.
+func scene_test_dock_no_half_rows(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var WR = load("res://ui/whole_rows.gd").new()
+	var keep: int = GameTheme.ui_scale
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var s = Sim.new()
+		s.new_game(SCENE_SEED)
+		var dock = load("res://ui/build_dock.gd").new()
+		t.root.add_child(dock)
+		dock.refresh(s)
+		dock.size = Vector2(dock.get_combined_minimum_size().x, 210 * k)
+		for i in 3:
+			_sort_tree(dock)
+		var sc: ScrollContainer = dock.scroll
+		t.check(sc.get_v_scroll_bar().max_value > sc.size.y, "scale %d: the list scrolls" % k)
+		var waits := 0
+		for at: int in [0, 7, 19, 41, 90, 133]:
+			sc.scroll_vertical = at
+			WR.flush()
+			var shown := 0
+			for row: Control in dock.list.get_children():
+				if not row.visible or row.size.y > sc.size.y * 0.5:   # taller than half the list: left alone
+					continue
+				var y: float = dock.list.position.y + row.position.y - sc.scroll_vertical
+				var inside: bool = y >= -1.0 and y + row.size.y <= sc.size.y + 1.0
+				var touches: bool = y < sc.size.y and y + row.size.y > 0.0
+				if inside:
+					t.check(row.modulate.a == 1.0, "scale %d, scrolled %d: a whole row shows (%s)" % [k, at, row.name])
+					shown += 1
+				elif touches:
+					waits += 1
+					t.check(row.modulate.a == 0.0, "scale %d, scrolled %d: the cut row waits (%s, y %.0f h %.0f of %.0f)" % [k, at,
+						row.name, y, row.size.y, sc.size.y])
+			t.check(shown >= 2, "scale %d, scrolled %d: rows are there (%d)" % [k, at, shown])
+		t.check(waits > 0, "scale %d: some place cut a row" % k)
+		dock.queue_free()
+	GameTheme.ui_scale = keep
 
 ## Lane fs-int (b): right after a good place the ghost does not turn red over the building just placed; the tip says
 ## "Placed" until the mouse reaches a new tile, and back over it the overlap error shows again (simp-a's place rule kept).

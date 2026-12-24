@@ -94,6 +94,9 @@ func _town(s, at: Vector2i) -> Vector2i:
 		sum += p
 		var b = c.building(id)
 		while town == "mixed" and Lv.lv(b) < 1 + n % 7:
+			if Lv.needs_district(String(b.kind), Lv.lv(b) + 1):
+				b.lv = Lv.lv(b) + 1       # picture hook: the level 7 rule (a tower district) is not what this shows
+				continue
 			var e: String = Lv.apply_upgrade(c, Cmd.upgrade(s.tick, id, Lv.lv(b) + 1))
 			if e != "":
 				refused[e] = int(refused.get(e, 0)) + 1

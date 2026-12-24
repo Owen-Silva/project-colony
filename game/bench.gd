@@ -460,6 +460,9 @@ func _downtown_setup(sim, c) -> void:
 		c.debug_complete(id)
 		var b = c.building(id)
 		while Levels.lv(b) < target:
+			if Levels.needs_district(String(b.kind), Levels.lv(b) + 1):
+				b.lv = Levels.lv(b) + 1            # no economy here, so no tower district to paint: set by hand
+				continue
 			var e := Levels.apply_upgrade(c, Commands.upgrade(sim.tick, id, Levels.lv(b) + 1))
 			if e != "":
 				fails[e] = int(fails.get(e, 0)) + 1

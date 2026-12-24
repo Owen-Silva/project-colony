@@ -20,10 +20,22 @@ const FAMILY_WORD := "Family"
 const PUBLIC_LINE := "Public - the government's. Your works crew work here."
 const PUBLIC_LINE_NO_JOBS := "Public - the government's."   # lane simp-b: a finished store / crate has no crew places
 # polish-1210 (lead: one clear line on a private building: it is private, who runs it, the government can't set its work)
+const SITE_LINE := "Family %d is building this. The government can't set its work."   # map-1222: not finished yet
 const PRIVATE_LINE := "Private - run by Family %d. The government can't set its work."
 const PRIVATE_GONE_LINE := "Private - its family is gone. The government can't set its work."   # own != 0, household dissolved
 const CREW_NO_LINE := "Your works crew can't work here: it's Family %d's."                # crew selected, private thing
 const CREW_NO_GONE_LINE := "Your works crew can't work here: it's private."
+# Lane owner-panel: the economy's buildings (OwnershipView.owner_kind). The "_NO_NAME" lines: the company has left the
+# books (its number may already be another company's), so no name is shown rather than a wrong one.
+const COMPANY_LINE := "Company: %s. It hires its own staff."
+const COMPANY_LINE_NO_NAME := "Company building. The company hires its own staff."
+const CLOSED_LINE := "Closed company: %s. You can remove it, with no refund."
+const CLOSED_LINE_NO_NAME := "Closed company. You can remove it, with no refund."
+const STATE_WORK_LINE := "Public work: the government ordered it. No crew can be sent here."
+const COMPANY_TEXT := Color("#474e69")   # a company has no crest: its line is plain stone, no chip (palette STONE[1])
+const CREW_NO_COMPANY_LINE := "Your works crew can't work here: a company runs it."
+const CREW_NO_CLOSED_LINE := "Your works crew can't work here: the company closed."
+const CREW_NO_STATE_WORK_LINE := "Your works crew can't work here."
 const PUBLIC_TEXT := Color("#a3632a")       # BRASS[1]: the word on parchment
 const PUBLIC_TEXT_DARK := Color("#ffd86b")  # BRASS[3]: the word on dark wood / in the world
 const PUBLIC_LINE_COLOR := Color("#dc9e36") # BRASS[2]: footprint outline in command mode
@@ -224,6 +236,18 @@ static func flag_pole(h: int) -> ImageTexture:
 	Px.outline(im, P.INK)
 	var t := ImageTexture.create_from_image(im)
 	_poles[h] = t
+	return t
+
+## war-l6: the plain flag of a player, in his own colour: it flies over a town he keeps.
+static func player_flag(c: Color) -> ImageTexture:
+	var key := "p" + c.to_html(false)
+	if _flags.has(key):
+		return _flags[key]
+	var im := Px.img(FLAG_SIZE.x, FLAG_SIZE.y)
+	_flag_cloth(im, [c.darkened(0.5), c.darkened(0.25), c, c.lightened(0.3)])
+	_finish(im)
+	var t := ImageTexture.create_from_image(im)
+	_flags[key] = t
 	return t
 
 ## Swallow-tailed cloth x 1..18, y 1..15 in a 4-tone ramp (lit top row, shaded hoist column and bottom rows).

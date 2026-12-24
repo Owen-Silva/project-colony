@@ -34,6 +34,7 @@ const FOODS := [R.BREAD, R.MEAT, R.FOOD]
 const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any. It has room for %d goods."
 const NO_TOWN := C.NO_COLONY + "."
 const NO_GOODS := "There are no free goods in storage."
+const SHORT_LINE := "Not enough in town. %s."
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 
 var root: Control
@@ -47,6 +48,7 @@ var crew_plus: Button
 var crew_note: Label
 var base_line: Label
 var base_btn: Button
+var short_lbl: Label                 # what "Pack for a new base" could not find
 var clear_btn: Button
 var room_lbl: Label
 var room_bar: ProgressBar
@@ -65,6 +67,7 @@ var _open := false
 var _can: Array = []                 # ids of the colonists who can go, eldest first
 var _wait := 0                       # ms: the ship is being emptied for a smaller plan (0 = no)
 var _fit_key := ""
+var _short := ""                     # its words, until the plan is changed by hand
 
 func _init() -> void:
 	layer = 8
@@ -129,6 +132,7 @@ func _left(v: VBoxContainer) -> void:
 	_wrap(hero_lbl)
 	hero_btn = _button(v, "", "HeroGoes")
 	hero_btn.pressed.connect(func():
+		_short = ""
 		plan.hero = not plan.hero
 		refresh(_uni, _sim))
 	crew_lbl = _label(v, "", "CrewLine")
@@ -149,8 +153,13 @@ func _left(v: VBoxContainer) -> void:
 	base_line.add_theme_color_override("font_color", Inventory.HEADING)
 	base_btn = _button(v, "Pack for a new base", "PackBase")
 	base_btn.pressed.connect(pack_base)
+	short_lbl = _label(v, "", "BaseShort")
+	_wrap(short_lbl)
+	short_lbl.add_theme_color_override("font_color", WHY_RED)
+	short_lbl.visible = false
 	clear_btn = _button(v, "Take everything off", "ClearLoad")
 	clear_btn.pressed.connect(func():
+		_short = ""
 		plan = {"hero": false, "people": 0, "goods": {}}
 		refresh(_uni, _sim))
 
@@ -243,6 +252,7 @@ func open(uni, sim, me: int, p_pad: int, to: int) -> void:
 	_me = me
 	_to = to
 	_wait = 0
+	_short = ""
 	_open = true
 	_uni = uni
 	_sim = sim
@@ -285,6 +295,7 @@ static func ship_on(uni, sim, me: int, p_pad: int) -> Dictionary:
 	return {}
 
 func _crew(by: int) -> void:
+	_short = ""
 	plan.people = clampi(int(plan.people) + by, 0, _crew_max(aboard()))
 	refresh(_uni, _sim)
 
@@ -293,6 +304,7 @@ func _good(r: int, by: int) -> void:
 	var left := Manifest.MAX_GOODS - _count(plan)
 	n = clampi(n + mini(by, left), 0, _have(r, aboard()))
 	_set_good(r, n)
+	_short = ""
 	refresh(_uni, _sim)
 
 func _set_good(r: int, n: int) -> void:
@@ -352,7 +364,24 @@ func pack_base() -> void:
 		var n := mini(food, _have(r, on))
 		_set_good(r, n)
 		food -= n
+	_short = short_line(plan)
 	refresh(_uni, _sim)
+
+## "" or what a base pack has too little of: "Not enough in town. Food: 40 of 100. Logs: 10 of 80."
+static func short_line(p: Dictionary) -> String:
+	var out: Array = []
+	var food := 0
+	for r in FOODS:
+		food += int(p.goods.get(r, 0))
+	if int(p.people) < BASE_PEOPLE:
+		out.append("Settlers: %d of %d" % [p.people, BASE_PEOPLE])
+	if food < BASE_FOOD:
+		out.append("Food: %d of %d" % [food, BASE_FOOD])
+	for e in BASE_GOODS:
+		var n := int(p.goods.get(e[0], 0))
+		if n < int(e[1]):
+			out.append("%s: %d of %d" % [String(Defs.RES_NAMES[e[0]]).capitalize(), n, e[1]])
+	return "" if out.is_empty() else SHORT_LINE % ". ".join(out)
 
 ## "" or why the hero can't step aboard.
 func hero_why() -> String:
@@ -459,6 +488,8 @@ func refresh(uni, sim) -> void:
 	_text(crew_note, "%d grown colonists can leave the town." % (_can.size() + int(on.people)) if town != null else NO_TOWN)
 	var fresh: bool = _to >= 0 and not uni.planets_of(_me).has(_to)
 	_show(base_line, fresh)
+	_text(short_lbl, _short)
+	_show(short_lbl, _short != "")
 	var left := Manifest.MAX_GOODS - _count(plan)
 	_text(room_lbl, "Room for %d more of %d" % [left, Manifest.MAX_GOODS])
 	room_bar.value = Manifest.MAX_GOODS - left

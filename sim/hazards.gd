@@ -23,6 +23,7 @@ const Defs = preload("res://sim/defs.gd")
 const Weather = preload("res://sim/weather.gd")   # lane sun-l3: lightning and gale spread by the colony's weather
 const R = Defs.Res
 const Tech = preload("res://sim/tech.gd")
+const Levels = preload("res://sim/levels.gd")
 
 static func active(c) -> bool:
 	if c.difficulty == Defs.Difficulty.PEACEFUL:
@@ -61,7 +62,7 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 		for b in c.buildings:
 			if int(b.get("fire", 0)) > 0:
 				burning = true
-			elif b.done and Defs.burns(b.kind):
+			elif b.done and can_burn(b):
 				wooden.append(b)
 		if not wooden.is_empty() and not (safe and burning):   # lightning rods: one fire at a time
 			var b: Dictionary = wooden[roll(c, 2) * wooden.size() / 1000]
@@ -69,6 +70,10 @@ static func tick_second(c, running: Dictionary, gens: Dictionary) -> void:
 			ignite(c, b)
 	for b in c.buildings.duplicate():
 		if int(b.get("fire", 0)) > 0:
+			if b.has("lv") and not can_burn(b):   # level-nums: grown to stone or concrete while alight, the fire dies
+				put_out(b)
+				fx(c, "fire_out", b)
+				continue
 			_burn(c, b, d, safe)
 	_wear(c, running, gens, d)
 
@@ -83,17 +88,21 @@ static func spread_pct(c, b: Dictionary, d: int) -> int:
 		return int(Defs.FIRE_SPREAD_PCT[d])
 	return 0 if b.has("caught") else int(FIRE_SAFE_SPREAD_PCT[d])
 
+## Can building `b` catch fire? A grown building goes by its own level (level 2 and up never burns), the rest by kind.
+static func can_burn(b: Dictionary) -> bool:
+	return Levels.burns(b) if b.has("lv") else Defs.burns(b.kind)
+
 ## The fire is over (doused, burned out, Peaceful): clear its keys.
 static func put_out(b: Dictionary) -> void:
 	b.erase("fire")
 	b.erase("caught")
 
 static func ignite(c, b: Dictionary) -> bool:
-	if int(b.get("fire", 0)) > 0 or not Defs.burns(b.kind):
+	if int(b.get("fire", 0)) > 0 or not can_burn(b):
 		return false
 	b.fire = 1
 	fx(c, "fire_start", b)
-	c._event("Fire! The %s is burning." % String(Defs.bdef(b.kind).name).to_lower())
+	c._event("Fire! The %s is burning." % Levels.name_of(b).to_lower())
 	return true
 
 static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
@@ -101,17 +110,17 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 	if int(b.fire) % Defs.FIRE_SPREAD_SECONDS == 0 and roll(c, 100 + b.id) < spread_pct(c, b, d) * 10 * (Weather.spread_pct(c) if c.wx_on else 100) / 100:
 		var up: bool = c.wx_on and roll(c, 100 + b.id) >= spread_pct(c, b, d) * 10   # lane sun-l3: the gale's extra odds jump downwind only
 		for o in c.buildings:
-			if o.id != b.id and o.done and Defs.burns(o.kind) and int(o.get("fire", 0)) == 0 and gap(b, o) <= Defs.FIRE_SPREAD_GAP \
+			if o.id != b.id and o.done and can_burn(o) and int(o.get("fire", 0)) == 0 and gap(b, o) <= Defs.FIRE_SPREAD_GAP \
 					and (not up or Weather.downwind(c, b, o)):
 				o.fire = 1
 				if safe:
 					o.caught = 1      # firebreaks: this one won't jump on (only marked after the tech)
 				fx(c, "fire_spread", o)
-				c._event("The fire spread to the %s." % String(Defs.bdef(o.kind).name).to_lower())
+				c._event("The fire spread to the %s." % Levels.name_of(o).to_lower())
 				break
 	if int(Defs.FIRE_DESTROY[d]) > 0 and int(b.fire) >= int(Defs.FIRE_DESTROY[d]):
 		fx(c, "fire_destroyed", b)
-		c._event("The %s burned down." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The %s burned down." % Levels.name_of(b).to_lower())
 		c._release_all_for(b.id)
 		if b.kind == "ranch":
 			c._free_sheep(b, int(b.get("herd", 0)))
@@ -122,7 +131,7 @@ static func _burn(c, b: Dictionary, d: int, safe: bool) -> void:
 			b.out[r] = 0
 			b.inp[r] = 0
 		fx(c, "fire_burnout", b)
-		c._event("The fire in the %s burned itself out; the goods inside are lost." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The fire in the %s burned itself out; the goods inside are lost." % Levels.name_of(b).to_lower())
 
 ## Tiles of open ground between two footprints (0 = touching), wrap-safe.
 static func gap(a: Dictionary, b: Dictionary) -> int:
@@ -162,7 +171,7 @@ static func douse(c, a: Dictionary, b) -> void:
 	if roll(c, 5000 + a.id) < pct * 10:
 		put_out(b)
 		fx(c, "fire_out", b)
-		c._event("The fire in the %s is out." % String(Defs.bdef(b.kind).name).to_lower())
+		c._event("The fire in the %s is out." % Levels.name_of(b).to_lower())
 
 static func _wear(c, running: Dictionary, gens: Dictionary, d: int) -> void:
 	var per: int = int(Defs.WEAR_SECONDS[d]) * c.tech.bonus_pct("maintenance") / 100

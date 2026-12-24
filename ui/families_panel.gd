@@ -58,11 +58,11 @@ func _init() -> void:
 	_births = _kv(flows_col, "Births", "Births", 0)
 	_deaths = _kv(flows_col, "Deaths", "Deaths", 0)
 	_migrants = _kv(flows_col, "Migrants", "Migrants", 0)
-	var lever_head := _label(_body, "Immigration", 17)
-	lever_head.modulate = Color(1, 1, 1, 0.8)
-	var row := HBoxContainer.new()
+	var row := HBoxContainer.new()      # look-fix: the word and its three buttons share a line, so the card's last line fits at 720p
 	GameTheme.set_sep(row, 3)
 	_body.add_child(row)
+	var lever_head := _label(row, "Immigration", 17)
+	lever_head.modulate = Color(1, 1, 1, 0.8)
 	for p in Families.POLICIES:
 		var b := Button.new()
 		b.name = "Policy_" + String(p)
@@ -84,7 +84,7 @@ func _init() -> void:
 	_houses.visible = false
 	_stores = _label(_body, "", 17)
 	_stores.name = "StorageRent"
-	_stores.tooltip_text = "Storage room for rent: families' spare room and any public store the town rents out, paid daily"
+	_stores.tooltip_text = "Storage room for rent: families' spare room and any public store the town rents out. How many stores have room, how many units are rented, and what the renters pay a day, in goods"
 	_stores.mouse_filter = Control.MOUSE_FILTER_PASS
 	_stores.visible = false
 	_body.visible = false
@@ -121,7 +121,7 @@ func refresh(sim) -> void:
 	if jobs:
 		var hl := UiApi.houses_listed(sim)
 		_put_text(_houses, "Houses: %d for sale · %d for rent" % [hl.x, hl.y])
-		_put_text(_stores, UiApi.storage_line(sim))
+		_put_text(_stores, storage_short(UiApi.storage_line(sim)))
 
 ## The policy the buttons currently show (for tests / the lead).
 func shown_policy() -> String:
@@ -200,3 +200,7 @@ func _label(parent: Control, text: String, size: int) -> Label:
 	GameTheme.set_font(l, 1 if size < 22 else 2)
 	parent.add_child(l)
 	return l
+
+## look-fix: the town's storage line in fewer words, so this card never pushes the Buildings card off a 720p screen.
+static func storage_short(line: String) -> String:
+	return line.replace(" units rented", " rented").replace(" in goods a day", " goods a day")

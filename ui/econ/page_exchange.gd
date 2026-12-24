@@ -382,7 +382,8 @@ func _update_index(ex: Dictionary, n: int) -> void:
 	elif ih.size() >= 2:
 		chg = (int(ih[ih.size() - 1]) - int(ih[ih.size() - 2])) * 10000 / maxi(1, int(ih[ih.size() - 2]))
 	idx_value.text = EUI.index_text(v)
-	idx_chg.text = EUI.pct_signed(chg) + " today"
+	chg = EUI.shown_bp(chg)
+	idx_chg.text = (EUI.pct_signed(chg) if chg != 0 else "no change") + " today"
 	idx_chg.add_theme_color_override(&"font_color", EUI.trend_color(chg))
 	idx_note.text = "%d listed" % n
 	var series: Array = ih if ih.size() >= 2 else [v, v]
@@ -412,6 +413,7 @@ func _update_list(stocks: Array) -> void:
 		(cells[0] as Label).text = String(st.get("sym", ""))
 		(cells[1] as Label).text = String(st.get("name", ""))
 		(cells[2] as Label).text = _amt(int(st.get("price", 0)))
+		chg = EUI.shown_bp(chg)
 		(cells[3] as Label).text = EUI.pct_signed(chg)
 		(cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(chg))
 		(cells[4] as Label).text = _amt(_cap(st))
@@ -457,7 +459,7 @@ func _update_tabs(abroad: Array, rates: Array) -> void:
 		var txt := [a.sym, a.name, _amt(a.price), EUI.pct_signed(a.chg_bp), EUI.pct((int(a.div_bp) + 50) / 100 * 100), EUI.pct(_stake_bp(a))]
 		for i in txt.size():
 			(row.cells[i] as Label).text = String(txt[i])
-		(row.cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(a.chg_bp))
+		(row.cells[3] as Label).add_theme_color_override(&"font_color", EUI.trend_color(EUI.shown_bp(int(a.chg_bp))))
 		(row.btn as Button).tooltip_text = "%s, a company of %s: %s a share" % [a.name, a.owner, money(a.price)]
 	var ids: Array = rates.map(func(r): return r.id)
 	if ids != money_rows.keys():
@@ -476,6 +478,7 @@ func _update_tabs(abroad: Array, rates: Array) -> void:
 			(row.cells[i] as Label).text = String(txt[i])
 		(row.cells[4] as Label).add_theme_color_override(&"font_color",
 			EUI.trend_color(1 if head == "rising" else (-1 if head == "falling" else 0)))
+		(row.btn as Button).disabled = not abroad.any(func(a): return String(a.cur) == String(r.id))   # rel-fix: no company to show
 		(row.btn as Button).tooltip_text = ("%s has fallen. Nobody takes its money, the %s, any more." % [r.owner, r.name]) if r.dead else \
 			"The %s is the money of %s. One is worth %s of our coins; it is %s." % [r.name, r.owner, rate_text(int(r.rate_bp)), head]
 
@@ -497,6 +500,7 @@ func _pick_money(id: String) -> void:
 		if String((_by_fid[fid] as Dictionary).cur) == id:
 			_select(int(fid))
 			return
+	_show_detail()                         # none is listed: the card and the marked row stay as they are
 
 func _make_row(fid: int, into: VBoxContainer = null, cols: Array = COLS) -> Dictionary:
 	var b := Button.new()
@@ -612,6 +616,7 @@ func _show_detail() -> void:
 		kind = int(st.sector)
 	d_sector.text = EUI.sector_name(kind) if kind >= 0 else ""
 	d_price.text = money(price)
+	chg = EUI.shown_bp(chg)
 	d_arrow.texture = Art.arrow(chg > 0, false) if chg != 0 else null
 	d_chg.text = EUI.pct_signed(chg)
 	d_chg.add_theme_color_override(&"font_color", EUI.trend_color(chg))
@@ -656,6 +661,15 @@ func _show_detail() -> void:
 	for k in dir_btns:
 		(dir_btns[k] as Button).set_pressed_no_signal(k == cur)
 
+## The shares Buy or Sell trades: the number on the stepper. Abroad never more than there is to buy or to sell, so a last
+## part of a lot can go too (rel-fix; Exchange._trade_foreign does the same).
+func _amount(st: Dictionary, buy: bool) -> int:
+	var n := int(share_step.value)
+	if not bool(st.get("abroad", false)):
+		return n
+	var most := int(st.left) if buy else _gov_shares(st)
+	return mini(n, most) if most > 0 else n
+
 ## Buy / Sell limits, the cost line and the fund-manager lock.
 func _trade_state() -> void:
 	var st := _sel()
@@ -670,9 +684,9 @@ func _trade_state() -> void:
 	var away := bool(st.get("abroad", false))
 	if away:
 		free = int(st.left)
-		cost = n * int(st.ask)
-	buy_btn.disabled = n > free or cost > cash
-	sell_btn.disabled = n > gov
+		cost = _amount(st, true) * int(st.ask)
+	buy_btn.disabled = _amount(st, true) > free or cost > cash
+	sell_btn.disabled = _amount(st, false) > gov
 	buy_btn.tooltip_text = "Buy %s shares for about %s (buying lifts the price)." % [EUI.num(n), money(cost)] if not buy_btn.disabled \
 		else ("Only %s shares are not the treasury's." % EUI.num(free) if n > free else "The treasury has %s." % money(cash))
 	sell_btn.tooltip_text = "Sell %s shares for about %s." % [EUI.num(n), money(cost)] if not sell_btn.disabled \
@@ -680,12 +694,15 @@ func _trade_state() -> void:
 	var part := n * 10000 / maxi(1, int(st.get("shares", 1)))
 	d_hint.text = "%s shares (%s) ~ %s. Treasury %s" % [EUI.num(n), EUI.pct(part), money(cost), money_short(cash)]
 	if away:
-		var back := n * int(st.bid)
-		d_hint.text = "%s shares: buy %s, sell %s. Treasury %s" % [EUI.num(n), _amt(cost), _amt(back), money_short(cash)]
-		buy_btn.tooltip_text = "Buy %s shares for %s, today's price with the traders' fee." % [EUI.num(n), money(cost)] if not buy_btn.disabled \
-			else ("We may buy %s more shares: a quarter of the company at most." % EUI.num(free) if n > free else "The treasury has %s." % money(cash))
+		var nb := _amount(st, true)
+		var ns := _amount(st, false)
+		var back := ns * int(st.bid)
+		d_hint.text = "%s shares: buy %s, sell %s. Treasury %s" % [EUI.num(n), _amt(cost), _amt(back), money_short(cash)] if nb == ns else \
+			"Buy %s for %s, sell %s for %s. Treasury %s" % [EUI.num(nb), _amt(cost), EUI.num(ns), _amt(back), money_short(cash)]
+		buy_btn.tooltip_text = "Buy %s shares for %s, today's price with the traders' fee." % [EUI.num(nb), money(cost)] if not buy_btn.disabled \
+			else ("We may buy %s more shares: a quarter of the company at most." % EUI.num(free) if nb > free else "The treasury has %s." % money(cash))
 		if not sell_btn.disabled:
-			sell_btn.tooltip_text = "Sell %s shares for %s, today's price less the traders' fee." % [EUI.num(n), money(back)]
+			sell_btn.tooltip_text = "Sell %s shares for %s, today's price less the traders' fee." % [EUI.num(ns), money(back)]
 	var own := EUI.owner_row(snap, "econ_buy_shares")
 	var locked := not own.is_empty()
 	d_lock.visible = locked
@@ -705,7 +722,7 @@ func _trade(buy: bool) -> void:
 	var st := _sel()
 	if st.is_empty():
 		return
-	var n := int(share_step.value)
+	var n := _amount(st, buy)
 	var cmd := CE.buy_shares(tick(), sel_fid, n) if buy else CE.sell_shares(tick(), sel_fid, n)
 	send(cmd)
 	if not cmd.is_empty():
@@ -858,6 +875,7 @@ class Tape extends Control:
 		var chg := int(d.get("chg", 0))
 		(it.get_child(0) as Label).text = String(d.get("sym", ""))
 		(it.get_child(1) as Label).text = String(d.get("price", ""))
+		chg = EU.shown_bp(chg)
 		(it.get_child(2) as TextureRect).texture = ART.arrow(chg > 0, true) if chg != 0 else null
 		var l := it.get_child(3) as Label
 		l.text = EU.pct_signed(chg)

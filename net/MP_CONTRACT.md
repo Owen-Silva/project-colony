@@ -798,8 +798,15 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   - a joiner from its welcome on (waiting for its join turn, then the world arrives, loads and its view is built: it
     says nothing until then);
   - every player at a join's or a resync's round trip (every machine re-loads its own world at that turn, and the one
-    resynced waits for the host's), from the host's `snap` until the host has that player's checkpoint `hash` of the
-    load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+    resynced waits for the host's), from the host's `snap` until that player says `loaded` or the host has its
+    checkpoint `hash`, of the load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
+- **`{"t": "loaded", "u": turn}`** (client to host, lane join-hitch, 2026-12-23, PROTO unchanged): the world of turn `u`
+  stands and its view is built; sent at the client's next frame. A line that dies right after a join is the 10 s rule
+  again at once, not after the next checkpoint (up to 6 s, or never if the line died before it: everybody waited up to
+  120 s). It may come before the host is done itself: the host keeps the newest `u` (`loaded_u`) and starts no
+  `LOAD_MS` for a load that is over. An older host ignores the message; an older client is cleared by its `hash`.
+- The same key joins again while its first window is still in: the first connection closes with 4001 and
+  "You joined this world from another window or computer, so it closed here." (`T_ELSEWHERE`).
 - Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows
@@ -807,7 +814,15 @@ The host drops a connected player it hears nothing from, so a dead line never fr
   get the usual "<name> lost connection" line, and the guest is refused with
   "Timed out: the host heard nothing from your game for N seconds. Join again to carry on." (`T_TIMED_OUT_GUEST`, a
   `refuse` message plus a 4001 close carrying it, so `close_why` shows it even if the close overtakes the message).
-- A closed socket (the game quit or crashed) is "left" at once, as before. The client side has no silence timer.
+- A closed socket (the game quit or crashed) is "left" at once, as before.
+- **The client has a silence timer of its own** (`Session._watch_host`, lane srv-fin, 2026-12-22; tests/test_mp_quiet.gd).
+  A host in a world is never quiet on purpose: it sends a bundle every turn, paused or not, and a `ping` every 2 s.
+  Nothing at all for `QUIET_NOTE_MS` (4 s): the line at the top says "Waiting for the server..." ("the host" in a
+  friend's game), whoever the host was waiting for when it last spoke. `QUIET_END_MS` (20 s): the client closes the
+  connection and ends with the usual "Lost connection to the server. It may have closed, or the network dropped."
+  20 s and not 10: a host playing in his own game may freeze for seconds while it saves. Not counted before the
+  client is in the world (joining, naming, downloading) nor while it waits for the host's world (out of step); after
+  a round trip's re-load the host gets `LOAD_MS` until its next word. A long frame of the client's own counts 250 ms.
 - **The round trip itself must not stall the game.** Re-attaching the view to the round trip's new World never waits
   on the main thread for background work: `ChunkRenderer.setup` marks a still-running chunk-gen task stale (dropped
   when it finishes) instead of waiting for it. That low-priority task could sit behind a just-joined game's warm-up
@@ -1004,7 +1019,7 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   on load.
 - **Proof:** `tests/test_civ_diplo.gd`; `tools/cloud_diplo_xplat.sh` (Linux and Windows).
 
-### Planets and ships (lane space-wire, 2026-12-22, PROTO stays 14, `sim/space/universe.gd`)
+### Planets and ships (lane space-wire, 2026-12-22, PROTO 17 since lane join-6, `sim/space/universe.gd`)
 
 - **One game, many planets.** `Lockstep` drives a `Universe`: `sim` is its home planet, `uni.bodies` the planets awake. One
   turn steps every planet awake and the ship clock (`Universe.step`), all at home's speed. A pause stops everything.

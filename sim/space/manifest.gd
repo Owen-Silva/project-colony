@@ -212,6 +212,11 @@ static func _notable(c, aid: int) -> bool:
 static func _squads_error(sim, c, pid: int, sqs: Array, load_: Dictionary) -> String:
 	var heads := soldiers_in(load_)
 	var A = sim.army
+	var laden := {}                             # soldiers with goods of a town in hand: they bring them home first
+	if sim.town_fight != null:
+		for b in sim.town_fight.bags:
+			for u in b.us:
+				laden[int(u)] = true
 	for s in sqs:
 		if A == null or c.mil == null or not A.squads.is_live(s) \
 				or int(A.squads.faction[s]) != AD.player_faction(pid) or A.squads.size(s) == 0:
@@ -227,7 +232,7 @@ static func _squads_error(sim, c, pid: int, sqs: Array, load_: Dictionary) -> St
 				return E_VEHICLE
 			if int(A.state[u]) != AD.St.IDLE and int(A.state[u]) != AD.St.MOVE:
 				return E_SQUAD_BUSY
-			if A.discharge_block(u) != "":
+			if laden.has(int(u)) or A.discharge_block(u) != "":
 				return E_SQUAD_BUSY
 			if _notable(c, int(c.mil.sol[u][ColonyArmy.R_AGENT].id)):
 				return E_NOTABLE
@@ -297,6 +302,7 @@ static func _person(sim, c, a: Dictionary) -> Dictionary:
 ## The town lets go of a colonist that is out of colony.agents already.
 static func _leave(sim, c, a: Dictionary) -> void:
 	var id := int(a.id)
+	c._beds_tick = -1                       # (his bed is free this very tick)
 	var o = c.orders
 	if o != null:
 		if o.has(id):
@@ -571,6 +577,7 @@ static func _arrive(sim, c, e: Dictionary, tile: Vector2i, fam: Dictionary) -> D
 	a.merge((e.a as Dictionary).duplicate(true), true)
 	a.born = int(sim.tick) - int(e.age)
 	c.agents.append(a)
+	c._beds_tick = -1
 	var id := int(a.id)
 	if c.cit_host != null:
 		var f := int(e.fam)
@@ -608,6 +615,7 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		var a := _arrive(sim, c, v.who, tiles[i % tiles.size()], fam)
 		i += 1
 		c.agents.erase(a)                      # a soldier keeps its household but is no worker
+		c._beds_tick = -1
 		var u: int = A.spawn(int(v.unit.kind), AD.player_faction(pid), int(a.x), int(a.y), sq)
 		for f in UNIT_ROWS:
 			var col: PackedInt32Array = A.get(f)

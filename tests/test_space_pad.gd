@@ -151,7 +151,10 @@ func test_pad_research(t) -> void:
 	t.check(tc._missing_req("rocketry") == "electronics", "Rocketry needs Electronics too")
 	tc.done["electronics"] = true
 	t.check(tc._missing_req("rocketry") == "", "Aviation and Electronics open Rocketry")
-	t.check(not tc.available("rocketry"), "but the space stage is still closed in a normal game")
+	t.check(not tc.available("rocketry"), "but it waits for the town charter in a normal game")
+	tc.chartered = true
+	t.check(tc.available("rocketry"), "with the charter a normal game can research it")
+	tc.chartered = false
 	tc.sandbox = true
 	t.check(tc.available("rocketry"), "a sandbox can research it")
 	tc.sandbox = false

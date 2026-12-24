@@ -9,6 +9,7 @@ extends "res://sim/econ/econ_module.gd"
 const Defs = preload("res://sim/defs.gd")
 
 var _zone := {}                      # tile key -> DE.Z_* (lookup only)
+var _district := {}                  # tower district tile keys
 var _claimed := {}                   # tile key -> 1 (lookup only)
 
 # Derived (rebuilt when dirty, never saved).
@@ -18,6 +19,7 @@ var _dirty := true
 
 func reset() -> void:
 	_zone = {}
+	_district = {}
 	_claimed = {}
 	_dirty = true
 
@@ -34,6 +36,29 @@ func paint(x: int, y: int, x2: int, y2: int, z: int) -> void:
 
 func zone_at(x: int, y: int) -> int:
 	return int(_zone.get(Defs.tkey(x, y), DE.Z_NONE))
+
+## The rows of the box above or below the world are cut off (x wraps, y does not): nothing is there to paint, and they
+## must not count against the limit.
+func paint_district(x: int, y: int, x2: int, y2: int, on: bool) -> String:
+	var top := maxi(mini(y, y2), 0)
+	var bottom := mini(maxi(y, y2), Defs.WORLD_H - 1)
+	if top > bottom:
+		return "That area is outside the world."
+	var added := {}
+	for ty in range(top, bottom + 1):
+		for tx in range(mini(x, x2), maxi(x, x2) + 1):
+			var k := Defs.tkey(tx, ty)
+			if not on:
+				_district.erase(k)
+			elif not _district.has(k):
+				added[k] = 1
+				if _district.size() + added.size() > DE.DISTRICT_MAX:
+					return "A tower district can cover at most %d tiles." % DE.DISTRICT_MAX
+	_district.merge(added)
+	return ""
+
+func in_district(x: int, y: int) -> bool:
+	return _district.has(Defs.tkey(x, y))
 
 func _rebuild() -> void:
 	_count = F.zeros(DE.Z_COUNT)
@@ -63,7 +88,12 @@ func to_dict() -> Dictionary:
 	var claimed: Array = []
 	for k in cl:
 		claimed.append(int(k))
-	return {"zones": pairs, "claimed": claimed}
+	var d := {"zones": pairs, "claimed": claimed}
+	if not _district.is_empty():
+		var tiles := _district.keys()
+		tiles.sort()
+		d["district"] = tiles
+	return d
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -71,6 +101,11 @@ func from_dict(d: Dictionary) -> void:
 		_zone[int(p[0])] = int(p[1])
 	for k in d.get("claimed", []):
 		_claimed[int(k)] = 1
+	for k in d.get("district", []):
+		if _district.size() >= DE.DISTRICT_MAX:
+			break
+		if int(k) >= 0 and int(k) < Defs.WORLD_W * Defs.WORLD_H:
+			_district[int(k)] = 1
 
 func snapshot_part() -> Dictionary:
 	if _dirty:

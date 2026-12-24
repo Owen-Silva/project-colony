@@ -499,7 +499,7 @@ func _dict() -> Dictionary:
 	return {"pop": F.unpack(pop_c), "lf": F.unpack(lf_c), "emp": F.unpack(emp_c), "sat": F.unpack(sat),
 		"part": F.unpack(part_bp), "inc": F.unpack(inc_ema), "budget": F.unpack(budget_d), "dep_open": F.unpack(dep_open),
 		"spent": F.unpack(spent_d), "carry": F.unpack(carry), "need_d": F.unpack(need_d), "got_d": F.unpack(got_d),
-		"beds": beds, "migr_w": F.unpack(migr_w), "migr_carry": F.unpack(migr_carry), "host_pop": host_pop,
+		"beds": beds, "migr_w": _save_cause_tallies(migr_w), "migr_carry": F.unpack(migr_carry), "host_pop": host_pop,
 		"meal_carry": F.unpack(meal_carry)}
 
 func from_dict(d: Dictionary) -> void:

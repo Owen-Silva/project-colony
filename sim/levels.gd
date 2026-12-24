@@ -29,6 +29,12 @@ const FAMILY := {
 	"wind_turbine": "wind",
 }
 
+## The families that reach level 7 only inside a tower district, whoever owns the building or pays for the step: every
+## factory kind, farms and ranches. Homes, storage, mines, research and power do not need one for an upgrade.
+const DISTRICT_FAMILIES := ["works", "farm", "ranch"]
+const COMPANY_OWNS := "a company owns it"   # rel-fix-net 3: colony.gd's COMPANY_KEEPS_REASON is this text
+const NO_DISTRICT := "only homes can reach level 7 outside a tower district"
+
 ## The cost shell each family scales from L2 (doc 2.1). Commerce has no kinds yet; it uses the works shell.
 const SHELL := {
 	"homes": "homes", "storage": "storage", "works": "works", "research": "works", "power": "works",
@@ -318,9 +324,9 @@ static func level_unlocked(colony, kind: String, level: int) -> String:
 		if tech == null:
 			return "research %s first" % g
 		if not tech.unlocked(g):
-			var st: int = tech.node_stage(g)
+			var st: int = tech.open_stage(g)
 			if not tech.stage_open(st):
-				return "needs stage %d" % st
+				return tech.stage_need(st)
 			return "research %s first" % tech.name_of(g)
 	return ""
 
@@ -391,6 +397,11 @@ static func workers(kind: String, level: int) -> int:
 	var cap1 := int(Defs.row_lv(kind).get("cap", 0))
 	return int(WORKERS[level]) * cap1 / 2
 
+## How many can work in a placed building: the one answer for the sim and every panel (panel-1222: about 15 places read
+## the kind's level 1 number, so a public building kept its old crew after the player paid for "Workers 3 -> 4").
+static func crew_max(b: Dictionary) -> int:
+	return int(row(b).get("cap", 0))
+
 static func beds(kind: String, level: int) -> int:
 	return int(BEDS[level]) if family(kind) == "homes" and valid_level(kind, level) else 0
 
@@ -459,6 +470,15 @@ static func burns(b: Dictionary) -> bool:
 	if Defs.is_level_kind(kind):
 		return not bool(Defs.row_lv(kind).get("fireproof", false)) and bool(Defs.row_lv(kind).get("wood", false))
 	return Defs.burns(fk if fk != "" else kind)
+
+## Everything building `b` cost at its own level (placed there or grown step by step: the same sum); a bridge its own,
+## a building without "lv" its kind's.
+static func cost_of(b: Dictionary) -> Array:
+	return cost(String(b.kind), int(b.lv)) if b.has("lv") else Defs.cost_of(b)
+
+## Building `b`'s name at its own level ("Brick depot"); without "lv" its kind's.
+static func name_of(b: Dictionary) -> String:
+	return String(row(b).get("name", b.kind))
 
 ## The art key for a level: "homes_5", "works_4:sawmill" (the drawer adds the kind's sign / emblem).
 static func look(b: Dictionary) -> String:
@@ -583,6 +603,16 @@ static func next_level(kind: String, level: int) -> Dictionary:
 # step is done (doc 3.4); the kind / "lv" switch at the finish. Cancelling gives back exactly up_dl and the old lot.
 # The colony lists upgrading ids in `_upg` (sorted, derived from the saved "up" keys on load).
 
+## Does `kind` need a tower district for the step to level `to`?
+static func needs_district(kind: String, to: int) -> bool:
+	return to == 7 and DISTRICT_FAMILIES.has(family(kind))
+
+## Is the middle of a w x h lot at (x, y) inside a painted tower district? No economy: nothing is painted.
+static func in_district(c, x: int, y: int, w: int, h: int) -> bool:
+	var econ = c.get("econ") if c != null else null
+	var zoning = econ.get("zoning") if econ != null else null
+	return zoning is Object and zoning.has_method("in_district") and zoning.in_district(x + w / 2, y + h / 2)
+
 ## "" if `payer` (0 = the government, else a household) may start b's step up to level `to`, else the reason shown
 ## (doc 3.3 order). Homes and storage change kind on the way (shelter -> house -> stone house, storage -> warehouse);
 ## that kind must be unlocked too.
@@ -596,11 +626,15 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 		return "still being built"
 	if b.has("up"):
 		return "already upgrading"
+	if b.has("eup"):
+		return "its company is already making it bigger"
 	if int(b.get("fire", 0)) > 0:
 		return "it is on fire"
 	var own := int(b.get("own", 0))
 	if payer != own:
 		return "a family owns it" if own > 0 else "only the government upgrades public buildings"
+	if payer == 0 and int(b.get("eo", 0)) > 0 and not b.has("ab"):
+		return COMPANY_OWNS      # rel-fix-net 3: ColonySim.company_keeps (colony.gd preloads this file); it expands itself
 	var at := lv(b)
 	if at >= max_level(kind):
 		return "already at the top level"
@@ -612,6 +646,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 	var fk := _family_kind(family(kind), to)
 	if fk != "" and fk != kind and c.get("tech") != null and not c.tech.kind_unlocked(fk):
 		return "%s is still locked" % String(Defs.bdef(fk).get("name", fk))
+	if needs_district(kind, to) and not in_district(c, int(b.x), int(b.y), int(b.w), int(b.h)):
+		return NO_DISTRICT
 	var s := size(kind, to)
 	if (s.x != int(b.w) or s.y != int(b.h)) and grow_anchor(c, b, to).x < 0:
 		return "no room to grow to %dx%d: %s" % [s.x, s.y, grow_error(c, b, int(b.x), int(b.y), s)]
@@ -619,7 +655,8 @@ static func can_upgrade(c, b, to: int, payer: int = 0) -> String:
 
 ## "" if b's lot may grow to size s with its top-left at (ax, ay) (x may run past the seam), else why not. The
 ## building's own tiles are free; every new tile passes placement_error's tile rules, then the reach rule.
-static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> String:
+## Last the heroes, as a placement (rel-fix-net 4): not onto anyone's hero, nor walling one in (heroes = false: not asked).
+static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i, heroes: bool = true) -> String:
 	var kind := String(b.kind)
 	var bid := int(b.id)
 	var remote := false
@@ -645,18 +682,25 @@ static func grow_error(c, b: Dictionary, ax: int, ay: int, s: Vector2i) -> Strin
 				return "on a bridge"
 			if c.civs != null and c.civs.owner_at(tx, ty) >= 0:
 				return "belongs to %s" % c.civs.civ_name(c.civs.owner_at(tx, ty))
-	if remote:
-		return Outp.site_reach_error(c, kind, ax, ay, s)
 	var wx := posmod(ax, Defs.WORLD_W)
-	if c._enclosed(wx, ay, s) or c._cut_off(wx, ay, s):
+	if remote:
+		var oe: String = Outp.site_reach_error(c, kind, ax, ay, s)
+		if oe != "":
+			return oe
+	elif c._enclosed(wx, ay, s) or c._cut_off(wx, ay, s):
 		return "colonists can't reach it"
-	return ""
+	var host = c.get("port_host") if heroes else null
+	return "" if host == null or not host.has_method("hero_block") else String(host.hero_block(wx, ay, s))
+
+## Only a hero keeps b's lot from growing to level `to` now: he will move on, so a company's finished expansion waits.
+static func hero_in_way(c, b: Dictionary, to: int) -> bool:
+	return grow_anchor(c, b, to).x < 0 and grow_anchor(c, b, to, false).x >= 0
 
 ## Where b's lot goes at level `to` (doc 3.3): its own top-left when the size stays, else first the corner that keeps
 ## its road side fixed (v0.2.4 wire: a lot with more road tiles along one edge than the opposite one keeps that edge, so
 ## it grows away from the road), then SE, SW, NE, NW (growing toward that corner), the first that grow_error passes;
 ## (-1, -1) when it is boxed in. No road beside it: SE first, as before.
-static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
+static func grow_anchor(c, b: Dictionary, to: int, heroes: bool = true) -> Vector2i:
 	var s := size(String(b.kind), to)
 	var bx := int(b.x)
 	var by := int(b.y)
@@ -669,7 +713,7 @@ static func grow_anchor(c, b: Dictionary, to: int) -> Vector2i:
 		if o != tries[0]:
 			tries.append(o)
 	for o: Vector2i in tries:
-		if grow_error(c, b, bx + o.x, by + o.y, s) == "":
+		if grow_error(c, b, bx + o.x, by + o.y, s, heroes) == "":
 			return Vector2i(posmod(bx + o.x, Defs.WORLD_W), by + o.y)
 	return Vector2i(-1, -1)
 
@@ -774,7 +818,10 @@ static func finish_upgrade(c, b) -> void:
 		b.erase("lv")
 	else:
 		b.lv = to
+	var state_paid := int(b.get("up_by", 0)) == 0
 	_clear_up(c, b)
+	if state_paid:
+		c.company_level_up(b, to)   # firm-grow: the company in it runs the bigger building from now on
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
 	c._beds_tick = -1
@@ -785,8 +832,10 @@ static func finish_upgrade(c, b) -> void:
 		b.field = c._pick_field(b)
 	if c.port_host != null and c.port_host.transport != null and Defs.bdef(nk).has("store"):
 		c.port_host.ports_restock(c)   # v0.2.3 transport: more room changes what ports may hold
-	if nk != kind and c.cit != null:
-		c.cit.on_building_rekind(int(b.id))
+	if c.cit != null:
+		if nk != kind:
+			c.cit.on_building_rekind(int(b.id))
+		c.cit.on_building_level(int(b.id))   # level-nums: a rented store's room grows with it
 	var bd := beds(nk, to)
 	c._event("The %s is now %s%s." % [level_name(kind, at).to_lower(), a_name(nk, to),
 		"" if bd <= 0 else " (%d beds)" % bd])
@@ -807,7 +856,7 @@ static func think_upgrade(c, a: Dictionary, cit_on: bool) -> bool:
 				continue
 			var avail: int = int(c.stock[r]) - int(c.stock_reserved[r])
 			if cit_on:
-				avail = mini(avail, c.cit_host.avail_for(b, r))
+				avail = mini(avail, c.cit_host.avail_up(b, r))
 			if avail > 0:
 				var n := mini(Defs.CARRY_MAX * maxi(1, int(LOAD[clampi(int(b.up), 1, MAX_LV)])), mini(rem, avail))   # LV-B2: x LOAD[to]
 				c.stock_reserved[r] += n
@@ -885,6 +934,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 	for k in fresh:
 		var p := Defs.key_tile(k)
 		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
+	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the grown lot
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(b, true, false, crate0)
@@ -908,6 +958,7 @@ static func _shrink(c, b: Dictionary) -> void:
 	b.y = int(f[1])
 	b.w = int(f[2])
 	b.h = int(f[3])
+	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the old lot
 	c._cap_memo = -1
 	c._ss_memo = -1
 	c._note_change(big, false, false, crate0)

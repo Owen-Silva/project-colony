@@ -13,6 +13,7 @@ const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
+const Look = preload("res://sim/look.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -309,11 +310,110 @@ func test_flights_full_town_and_no_hero(t) -> void:
 	t.check(u.ship(1).phase_name == "waiting" and u.ship(1).at == near, "a place he picks stays picked: %s" % [u.ship(1)])
 	t.check(Census.diff(was, _count(u)).is_empty(), "it waits: %s" % [Census.diff(was, _count(u))])
 	c._kill(c.agents.back(), "a test")
-	was = _count(u)
+	was = Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))      # no pad under it: it is taken apart
 	u.tick += 1
 	Flights.fly(u)
 	t.check(c.agents.size() == Defs.POP_MAX + 3 and u.ship(1).get("people", 0) == 0, "room again: it lands by itself, %d in town" % c.agents.size())
 	t.check(Census.diff(was, _count(u)).is_empty(), "landed: %s" % [Census.diff(was, _count(u))])
+
+# --- Home off a pad --------------------------------------------------------------------------------------------------
+
+## The hero flies home alone and lands on the ground near his town. -> [universe, the ship's id].
+static func _home_off_a_pad(t) -> Array:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	_arrive(u, 1)
+	_do(u, Commands.space_load(0, -1, {"hero": true}), 0, to)
+	var ground := Vector2i(-1, -1)
+	for q: Vector2i in u.good_spots(0, 0):
+		if Manifest.pad_under(u.home, 0, q) == 0:
+			ground = q
+	t.check(ground.x >= 0, "home has a place that is no pad")
+	_do(u, Commands.space_launch(0, -1, 0, ground.x, ground.y), 0, to)
+	t.check(u.ship(1).get("phase_name") == "on the way", "on the way home: %s" % [u.ship(1)])
+	return [u, 1]
+
+## The whole rocket used to be gone without a word.
+func test_flights_a_ship_off_a_pad_is_taken_apart(t) -> void:
+	var u = _home_off_a_pad(t)[0]
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.BREAD] = 0            # room for all of it
+	t.check(c.storage_free() >= 120, "there is room: %d" % c.storage_free())
+	var was := Census.add(_count(u), Census.of_load({"goods": [[Defs.Res.STEEL, 48], [Defs.Res.ALLOY, 40], [Defs.Res.ENGINE, 8], [Defs.Res.ELECTRONICS, 24]]}))
+	u.home.events.clear()
+	_arrive(u, 1)
+	t.check(u.fleet.rows.is_empty() and _here(u, 0) == [0], "down, the hero is home: %s" % [u.fleet.rows])
+	t.check(Census.diff(was, _count(u)).is_empty(), "all it was built of is in storage: %s" % [Census.diff(was, _count(u))])
+	t.check(u.home.events.any(func(e): return e.begins_with(Flights.APART.get_slice("%", 0)) and e.ends_with(Flights.APART_IN)), "and he is told: %s" % [u.home.events])
+
+func test_flights_parts_wait_for_room(t) -> void:
+	var u = _home_off_a_pad(t)[0]
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.STONE] += c.storage_free() - 7
+	var was := Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))
+	u.home.events.clear()
+	_arrive(u, 1)
+	t.check(Manifest.goods_in(u.fleet.ship(1).get("load", {})) == 113, "7 fit, 113 stay aboard: %s" % [u.ship(1)])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+	t.check(u.home.events.any(func(e): return e.ends_with(Flights.APART_WAIT % 113)), "and he is told: %s" % [u.home.events])
+	var w = _copy(u)
+	t.check(_hash(w) == _hash(u), "saved as it is")
+	for m in [u, w]:
+		var mc = m.home.player(0).colony
+		mc.stock[Defs.Res.STONE] = 0
+		var before := _count(m)
+		_do(m, Commands.space_unload(0, -1))
+		t.check(m.fleet.rows.is_empty(), "now all of it, and the ship is gone: %s" % [m.fleet.rows])
+		t.check(Census.diff(before, _count(m)).is_empty(), "and not a second time: %s" % [Census.diff(before, _count(m))])
+	t.check(_hash(w) == _hash(u), "alike after a load")
+
+# --- A pad that is lost ----------------------------------------------------------------------------------------------
+
+## A ship on a pad away from home keeps its fuel when that pad is taken down or falls: he is not left there for good.
+func test_flights_a_lost_pad_leaves_the_way_home(t) -> void:
+	for down in [true, false]:
+		var g := _game()
+		var u = g[0]
+		var to: int = g[2]
+		_do(u, Commands.space_load(0, g[1], {"people": _people(u, 2)}))
+		var spot: Vector2i = u.good_spots(to, 0)[0]
+		_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+		_arrive(u, 1)
+		var s = u.bodies[to]
+		var at := PadTest._spot(s, 9, 9)
+		var pad := int(PadTest._add(s, "launch_pad", at.x, at.y).id)
+		_do(u, Commands.space_load(0, _rocket(u), {"hero": true}))
+		_do(u, Commands.space_launch(0, g[1], to))
+		var id: int = u.fleet.next_id - 1
+		_arrive(u, id)
+		t.check(int(u.fleet.ship(id).get("pad", 0)) == pad, "he landed on his pad there: %s" % [u.fleet.ship(id)])
+		_do(u, Commands.space_load(0, pad, {"hero": true}), 0, to)
+		var w = _copy(u)
+		t.check(_hash(w) == _hash(u), "saved as it is")
+		for m in [u, w]:
+			var mc = m.bodies[to].player(0).colony
+			m.bodies[to].events.clear()
+			if down:
+				mc.deconstruct(pad)
+			else:
+				mc._release_all_for(pad)
+				mc._remove_building(mc.building(pad))
+			Flights.fly(m)
+			var r: Dictionary = m.fleet.ship(id)
+			t.check(mc.building(pad) == null and int(r.get("fuel", 0)) == 1 and int(r.get("pad", 0)) == -id and m.where(0) == -id, "taken down %s: no pad, the fuel and the hero stay: %s" % [down, r])
+			var told: Array = m.bodies[to].events
+			t.check(told.has(Flights.PAD_LOST) and not told.any(func(e): return e.contains("scrapped")), "he is told, and nothing else: %s" % [told])
+			Flights.fly(m)
+			t.check(told.count(Flights.PAD_LOST) == 1, "once")
+			t.check(Flights.launch_error(m, 0, to, -id, 0) == "", "it can go: %s" % Flights.launch_error(m, 0, to, -id, 0))
+			_do(m, Commands.space_launch(0, -id, 0), 0, to)
+			_arrive(m, id)
+			t.check(_here(m, 0) == [0] and m.where(0) == 0, "home again: %s" % [_here(m, 0)])
+		t.check(_hash(w) == _hash(u), "alike after a load")
 
 # --- A full store ----------------------------------------------------------------------------------------------------
 
@@ -347,3 +447,56 @@ func test_flights_goods_wait_for_room(t) -> void:
 		_do(m, Commands.space_unload(0, -id), 0, to)
 		t.check(m.bodies[to].player(0).colony.stock[Defs.Res.BREAD] == 45 and m.ship(id).get("goods", []) == [], "now all of it: %s" % [m.ship(id)])
 	t.check(_hash(w) == _hash(u), "alike after a load")
+
+## Beds are counted once a tick (Colony._slots_used). In a pause the count is stale when somebody boards: his bed has to be
+## free at once, as it is in a copy that was just loaded.
+func test_flights_a_bed_is_free_at_once(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var c = u.home.player(0).colony
+	var ids := _people(u, 1)
+	var bed: int = g[1]                     # (the count goes by a building's id, whichever building it is)
+	c.agent(ids[0]).sh = bed
+	c._beds_tick = -1
+	t.check(_beds(c, bed) == [1, 1], "he sleeps there: %s" % [_beds(c, bed)])
+	_do(u, Commands.space_load(0, g[1], {"people": ids}))
+	t.check(c.agent(ids[0]) == null and _beds(c, bed) == [0, 0], "aboard, his bed is free: %s" % [_beds(c, bed)])
+
+## What a step and a panel are told now.
+static func _beds(c, id: int) -> Array:
+	var out: Array = []
+	for on in [Look.STEP, Look.LOOK]:
+		Look.on = on
+		out.append(int(c._slots_used(id)))
+	Look.on = Look.LOOK
+	return out
+
+## Writes down which answers count (sim/look.gd) in the middle of the universe's own work.
+class Spy extends "res://sim/space/universe.gd":
+	static var seen: Array = []
+	func _sync_afar() -> void:
+		seen.append(Look.on)
+		super()
+	func _share_research() -> void:
+		seen.append(Look.on)
+		super()
+	func _run_orders() -> void:
+		seen.append(Look.on)
+		super()
+
+## Ships load, fly and land between the planets' own steps: they read a step's answers, never one a panel left behind.
+func test_flights_never_use_a_panels_answer(t) -> void:
+	var u = Spy.new(PadTest._town(0))
+	u.home.add_player("Sam", "", 1)
+	u.home.colony.stock[Defs.Res.BREAD] = 300
+	var pad := _rocket(u)
+	t.check(Look.on == Look.LOOK, "setup: outside a step a panel reads")
+	Spy.seen.clear()
+	_do(u, Commands.space_load(0, pad, {"goods": [[Defs.Res.BREAD, 10]]}))
+	_do(u, Commands.space_launch(0, pad, u.target()))
+	t.check(Spy.seen.size() >= 2 and not Spy.seen.has(Look.LOOK) and u.fleet.rows.size() == 1, "two orders: %s" % [Spy.seen])
+	t.check(Look.on == Look.LOOK, "panels read their own again")
+	Spy.seen.clear()
+	u.step()
+	t.check(Spy.seen.size() >= 2 and not Spy.seen.has(Look.LOOK), "a step: %s" % [Spy.seen])
+	t.check(Look.on == Look.LOOK, "and again")

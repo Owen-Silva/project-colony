@@ -64,6 +64,7 @@ func _init() -> void:
 	add_child(sys_lines)
 	button = LettersButton.new()
 	button.pressed.connect(toggle_mailbox)
+	desk.letters_btn = button
 	set_process(false)
 
 ## Godot turns processing on at READY for any script with _process (after _init), so set it again here: off
@@ -230,6 +231,9 @@ func _check() -> void:
 	if s != null and (int(s.tick) >= _pact_at or int(s.tick) < _pact_at - PactLog.EVERY):   # civs-b2: peace and alliance changes for the desk (the second half: another world, earlier in time)
 		_pact_at = int(s.tick) + PactLog.EVERY
 		pact_log.sample(s, _me(), func(pid): return LettersView.name_of(_sim(), pid, roster()))
+		_pact_news(pact_log.take_news())
+	if desk.is_open() and desk.tab == "players" and pact_log.unseen.erase(desk.pid):
+		_badge()
 	var lt = LettersView.letters_of(s)
 	var sid: int = s.get_instance_id() if s != null else 0
 	if lt == null:
@@ -255,11 +259,26 @@ func _recount(lt, fresh: bool) -> void:
 			news.append(l)
 	_known = now_known
 	unread = now_known.size()
-	button.set_unread(unread)
+	_badge()
 	if mailbox.is_open():
 		mailbox.refresh()
 	if not news.is_empty():
 		_arrived(news)
+
+## The number on the Letters button: unread letters, and what other players did about peace that I have not opened.
+func _badge() -> void:
+	button.set_unread(unread + pact_log.unseen_count())
+
+## playfix-1222: another player offers peace or an alliance, says yes to mine, or breaks one. Said as a deal is.
+func _pact_news(news: Array) -> void:
+	_badge()
+	if news.is_empty():
+		return
+	var n: Dictionary = news.back()
+	var tail := "" if desk.is_open() else " (L to read)"
+	var nm := LettersView.name_of(_sim(), int(n.pid), roster())
+	last_toast = "%s %s%s" % [nm, n.text, tail]
+	_say([[nm, LettersView.color_of(_sim(), int(n.pid), roster())], [n.text + tail]])
 
 ## Toast the newest arrival (or "N letters arrived") and chime once.
 func _arrived(news: Array) -> void:
@@ -284,6 +303,10 @@ func _arrived(news: Array) -> void:
 	else:
 		last_toast = "%d letters arrived%s" % [news.size(), tail]
 		parts = []
+	_say(parts)
+
+## Shows last_toast (`parts` = the same words with the name in its colour) and chimes once.
+func _say(parts: Array) -> void:
 	if desk.is_open():
 		parts = []               # the gap beside the open desk is narrow, and the HUD wraps only a plain toast
 	toasts += 1

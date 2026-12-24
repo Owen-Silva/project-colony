@@ -5,7 +5,7 @@ extends VBoxContainer
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
 ##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
-## Locked rows share one research hint above the rules. Rows that don't apply (no output to count,
+## Locked rows share one research hint BELOW the rules that work (above them it read as if those were locked too). Rows that don't apply (no output to count,
 ## no inputs) stay hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
 ##   auto = preload("res://ui/automation_panel.gd").new(); <building panel vbox>.add_child(auto)
@@ -21,6 +21,7 @@ const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony /
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")
 
 const TARGET_STEP := 10
 const RESTOCK_STEP := 2
@@ -94,6 +95,7 @@ func _init() -> void:
 	assign_btn.name = "AutoAssign"
 	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
+	move_child(lock_summary, -1)
 
 # --- Pure helpers (tests use these) -----------------------------------------------------------------
 
@@ -124,9 +126,10 @@ static func lock_text(sim, rule: String) -> String:
 	return "Research %s" % Contract.colony(sim).tech.name_of(Automation.RULE_TECH[rule])
 
 ## Next value after a +/- step (dir = +1 / -1) from `cur` (0 = off / default).
-static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8) -> int:
+## `least` = one batch: a Keep rule is never less (Automation.in_cap); a step down from there is auto again.
+static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: int = 8, load: int = 1, least: int = 0) -> int:
 	var st := (TARGET_STEP if rule == "target" else RESTOCK_STEP) * (BIG if big else 1)
-	var mx := Defs.TARGET_MAX if rule == "target" else Defs.RESTOCK_MAX
+	var mx := Defs.TARGET_MAX if rule == "target" else Defs.RESTOCK_MAX * load   # a grown building holds more (Automation.set_rule)
 	var base := cur
 	if rule == "restock" and cur <= 0:
 		base = default_cap
@@ -135,6 +138,8 @@ static func stepped(rule: String, cur: int, dir: int, big: bool, default_cap: in
 		v = base - st
 	if dir > 0 and rule == "target" and cur <= 0:
 		v = st
+	if rule == "restock" and v < least:
+		v = 0 if dir < 0 and cur > 0 and cur <= least else least
 	return clampi(v, 0, mx)
 
 # --- Public API ---------------------------------------------------------------------------------------
@@ -174,7 +179,7 @@ func refresh(sim) -> void:
 	lock_summary.visible = not missing.is_empty()
 	if lock_summary.visible:
 		var names := missing[0] if missing.size() == 1 else ", ".join(missing.slice(0, -1)) + " and " + missing[-1]
-		lock_summary.text = "Locked: research %s to set these" % names
+		lock_summary.text = "Locked: research %s for more rules" % names
 		_fit_lock()
 	# target
 	out_name.visible = rows.target.visible   # the HUD may hide a duplicate output name each refresh
@@ -187,7 +192,7 @@ func refresh(sim) -> void:
 	(values.target as Label).text = "off" if tv <= 0 else str(tv)
 	minus.target.disabled = minus.target.disabled or tv <= 0
 	# restock
-	var rv := _shown("restock", int(b.get("restock", 0)))
+	var rv := _keep(b)
 	keep_unit.text = keep_word(b)
 	rows.restock.tooltip_text = "Haulers keep this many %s here (auto = the building's default)" % (
 		"of each input" if keep_unit.text == "each" else keep_unit.text)
@@ -239,8 +244,8 @@ func step(rule: String, dir: int, big: bool = false) -> void:
 	var b = building()
 	if b == null or _private(b) or rule_state(_sim, b, rule) != "":
 		return
-	var cur := _shown(rule, int(b.get(rule, 0)))
-	var v := stepped(rule, cur, dir, big, _default_cap(b))
+	var cur := _keep(b) if rule == "restock" else _shown(rule, int(b.get(rule, 0)))
+	var v := stepped(rule, cur, dir, big, _default_cap(b), Automation.load_of(b), Automation.batch_need(b))
 	if v == cur:
 		return
 	_pending[rule] = [v, int(_sim.tick) + PENDING_TICKS]
@@ -281,14 +286,18 @@ func _shown(rule: String, sim_value: int) -> int:
 		return sim_value
 	return int(p[0])
 
-## A family's own building: the government can't set its per-building rules (UI policy; see PRIVATE_NOTE).
+## Not the government's to run (a family's, a company's, or a public work no crew can staff): no per-building rules.
+## UI policy (see PRIVATE_NOTE); the sim would take them, but its auto staffing skips every economy building.
 static func _private(b: Dictionary) -> bool:
-	return int(b.get("own", 0)) != 0
+	return OwnershipView.owner_kind(b) != OwnershipView.PUBLIC
+
+## The Keep rule as haulers follow it (0 = auto): never less than one batch.
+func _keep(b: Dictionary) -> int:
+	var v := _shown("restock", int(b.get("restock", 0)))
+	return maxi(v, Automation.batch_need(b)) if v > 0 else 0
 
 func _default_cap(b: Dictionary) -> int:
-	var d := Defs.bdef(b.kind)
-	var rc: Dictionary = d.get("recipe", d.get("craft", {}))
-	return int(rc.get("cap", Defs.SAWMILL_INPUT_CAP))
+	return Automation.auto_cap(b)
 
 ## Buildings with nothing to automate (poles, wells, crates...) still show priority + auto-assign
 ## only when they have workers; with no workers and no output the panel hides itself.

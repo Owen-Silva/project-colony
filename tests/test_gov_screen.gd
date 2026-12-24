@@ -230,11 +230,15 @@ func test_crew_line(t) -> void:
 	t.check(GovScreen.crew_status_text(3, 3, 2, true) == GovScreen.crew_status_text(3, 3, 2), "money, under the places: same words")
 	var fmt := func(v: int) -> String: return "$%d" % v
 	t.check(GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt) ==
-		"2 crew (10 public jobs: 7 labour x $100 + 3 skilled x $200) = $1300 a day.",
+		"2 people fill 10 public jobs. Pay: 7 labour jobs at $100 + 3 skilled jobs at $200 = $1300 a day.",
 		GovScreen.crew_money_text(2, [[7, 100], [3, 200], [0, 500]], fmt))
-	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt) == "0 crew (no public jobs) = $0 a day.", GovScreen.crew_money_text(0, [[0, 100]], fmt))
+	t.check(GovScreen.crew_money_text(0, [[0, 100]], fmt) == "0 people on the crew, no public jobs filled. Pay = $0 a day.",
+		GovScreen.crew_money_text(0, [[0, 100]], fmt))
+	t.check(GovScreen.crew_money_text(1, [[4, 100], [1, 200]], fmt) ==
+		"1 person fills 5 public jobs. Pay: 4 labour jobs at $100 + 1 skilled job at $200 = $600 a day.",
+		GovScreen.crew_money_text(1, [[4, 100], [1, 200]], fmt))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 0, 5) ==
-		"Each crew member is 5 public jobs in the economy: 10 jobs, 9 filled. The treasury holds $5.", GovScreen.crew_money_note(10, 9, "$5", 0, 5))
+		"One person does the work of 5 public jobs. The town has 10 public jobs and 9 are filled. The treasury holds $5.", GovScreen.crew_money_note(10, 9, "$5", 0, 5))
 	t.check(GovScreen.crew_money_note(10, 9, "$5", 3, 5).ends_with(" 3 leaving at sunrise, paid one last day."), GovScreen.crew_money_note(10, 9, "$5", 3, 5))
 	t.check(GovScreen.pub_staff_text(3, 4, 4) == "3 of 4" and GovScreen.pub_staff_text(0, 0, 4) == "Stopped: no staff" and
 		GovScreen.pub_staff_text(2, 0, 4) == "Stopped: no staff (2 still there)", GovScreen.pub_staff_text(2, 0, 4))

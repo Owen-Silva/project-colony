@@ -212,7 +212,9 @@ static func gift_only(l: Dictionary) -> bool:
 ## gift on its own.
 static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
 	if not gift_only(l):
-		return String(l.get("text", ""))
+		# a deal's letter is written by the game: one of a good reads "1 log". A player's own words stay as typed.
+		var text := String(l.get("text", ""))
+		return Defs.one_words(text) if int(l.get("deal", 0)) != 0 else text
 	return ("A gift to %s" if sent_view else "A gift from %s") % who
 
 ## The line shown while the write dialog's courier route Job runs (Send pressed), and its failure below. Lane simp-a

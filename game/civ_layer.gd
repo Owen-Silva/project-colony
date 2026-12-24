@@ -47,6 +47,10 @@ const CD = preload("res://sim/civs/civ_defs.gd")
 const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const Contract = preload("res://ui/contract.gd")       # lane ui-words: no name for a civ I have not met
+const AD = preload("res://sim/army/army_defs.gd")       # lane war-l4: who is at war with whom
+const MeView = preload("res://game/me_view.gd")
+const OwnershipView = preload("res://game/ownership_view.gd")   # war-l6: the flag over a town a player keeps
+const OwnMarks = preload("res://game/art/own_marks.gd")
 const GameTheme = preload("res://ui/game_theme.gd")   # the HUD's theme: the hover note matches its tooltips
 const CIV_ART := "res://game/art/civ_art.gd"   # loaded lazily (built by another lane)
 
@@ -67,6 +71,11 @@ const DART_KEEP := 4             # lane ruins: derelict sets kept cached; beyond
 const ABANDONED_MOD := Color(0.62, 0.6, 0.66, 1.0)   # an abandoned building without its own sprite: darkened
 const PEOPLE_MIN_ZOOM := 0.5
 const WALK_SPEED := 22.0         # px/s
+const RUN_SPEED := 90.0          # px/s: people on their way home when a fight starts (lane war-l4)
+const HURT := 1                  # a thing in a town with half its hit points gone, and one that is broken
+const DOWN := 2
+const BAR_BG := Color(0.07, 0.05, 0.09, 0.85)   # the health bars of army_view.gd
+const BAR_FOE := Color(0.95, 0.22, 0.16)
 const WALK_DWELL0 := 2.0         # s at the start of a route (indoors when it starts at a door)
 const MAX_ROUTES_DOOR := 40
 const MAX_ROUTES_FIELD := 10
@@ -176,6 +185,19 @@ class Town extends RefCounted:
 	var layout_gen := 0          # chunks the first layout still had to generate (pre-warm misses)
 	var nodes_ms := 0.0
 	var first := true            # first build (counts as a first-sight build)
+	var fight := false           # lane war-l4: soldiers fight here now: everybody is indoors
+	var flag: Node2D             # war-l6: the flag of the player who keeps it, and who that is
+	var holder := -1
+	var hurt := 0                # what is broken in the installed (or pending) build, as a number (_hurt_key)
+
+## Lane war-l4: health bars over the houses and walls of a town that are being torn down.
+class Bars extends Node2D:
+	var items: Array = []        # [x, y, half width, what is left 0..1] (settlement-local px)
+	func _draw() -> void:
+		for b: Array in items:
+			var w: float = b[2]
+			draw_rect(Rect2(b[0] - w - 1.0, b[1] - 1.0, 2.0 * w + 2.0, 4.0), BAR_BG)
+			draw_rect(Rect2(b[0] - w, b[1], 2.0 * w * float(b[3]), 2.0), BAR_FOE)
 
 ## One pooled cosmetic walker. Its route's data is cached here (bind()) so the per-frame update reads
 ## only typed fields.
@@ -192,6 +214,7 @@ class Walker extends RefCounted:
 	var frame := -1
 	var flip := false
 	var pos := Vector2.INF       # last position written to the sprite
+	var run := -1.0              # lane war-l4: px left to run home in a fight, -1 = no fight
 	var pts := PackedVector2Array()
 	var cum := PackedFloat32Array()
 	var n := 0
@@ -213,8 +236,12 @@ class Walker extends RefCounted:
 		dw1 = rt[3]
 		walk = cum[n - 1] / speed
 		period = 2.0 * walk + WALK_DWELL0 + dw1
+	## How far from home he is (px of his route) at time u of his round.
+	func way(u: float) -> float:
+		return clampf(minf(u - WALK_DWELL0, period - u), 0.0, walk) * speed
 
 var main                         # game/main.gd (optional: tests set the fields below directly)
+var me := 0                      # my player number (main pushes it)
 var sim
 var ysort: Node2D
 var origin_x := 0.0
@@ -272,7 +299,15 @@ var _hover_label: Label
 var _hover_sid := -1             # settlement under the mouse (-1 none)
 var _hover_tile := Vector2i(1 << 30, 0)
 var _hover_t := 99.0             # s since the text was last asked
-var _hover_at := Vector2.INF     # last screen point the note was placed for
+var _fight_layer: CanvasLayer    # lane war-l4: the line over the plaza of a town that is fought over
+var _fight_box: PanelContainer
+var _fight_label: Label
+var _fight_tw: Town = null       # ... of this town
+var _fight_px := Vector2.ZERO    # ... the middle of its plaza (settlement-local px)
+var _fight_t := 99.0
+var _fights := false             # a town in range is fought over or still shows damage
+var _bars: Bars
+var _walk_vt := 0.0              # view time of the last walker update
 static var _art_jobs := {}       # style -> ArtJob in flight (shared by every layer)
 static var _dart_jobs := {}      # style * 8 + tech -> DArtJob in flight (shared by every layer)
 static var _dart_lru: Array = [] # derelict set keys this layer type built or used, least recent first
@@ -331,6 +366,24 @@ func _setup_once() -> void:
 	GameTheme.set_font(_hover_label, 1)
 	_hover_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_box.add_child(_hover_label)
+	# lane war-l4: the line over a plaza, in the same dress
+	_fight_layer = CanvasLayer.new()
+	_fight_layer.layer = HOVER_LAYER
+	_fight_layer.visible = false
+	add_child(_fight_layer)
+	var root2 := Control.new()
+	root2.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.apply(root2)
+	_fight_layer.add_child(root2)
+	_fight_box = PanelContainer.new()
+	_fight_box.theme_type_variation = &"GameTooltip"
+	_fight_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root2.add_child(_fight_box)
+	_fight_label = Label.new()
+	GameTheme.set_font(_fight_label, 1)
+	_fight_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fight_box.add_child(_fight_label)
 
 ## Lit window glass at its daylight colour (the grade's emissive path for the colony's windows): the
 ## vertex colour is the gain, alpha x strength the blend.
@@ -406,6 +459,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, delta: float) -> void
 	if _layout_t >= LAYOUT_S:
 		_layout_t = 0.0
 		_reask()
+	_update_fight(delta)
 	_work(t0)
 	_cull()
 	_update_walkers()
@@ -428,6 +482,8 @@ func _process(_d: float) -> void:
 		_hover_layer.visible = false
 		_hover_sid = -1
 		_hover_tile = Vector2i(1 << 30, 0)
+	if _fight_layer != null and _fight_layer.visible and not is_visible_in_tree():
+		_fight_layer.visible = false
 
 func set_origin(ox: float, oy: float) -> void:
 	origin_x = ox
@@ -467,7 +523,7 @@ func _refresh(vp: Vector2) -> void:
 		var style := int(civs.civs[civ].style)
 		_request_art(style)
 		# lane ruins: a fallen civ's settlement asks for its derelict set ahead (once the live art is in)
-		if not _dart_asked.has(sid) and civs.life != null and not civs.life.alive(civ):
+		if not _dart_asked.has(sid) and civs.life != null and not civs.held.has(sid) and not civs.life.alive(civ):
 			if _request_dart(style, int(civs.settlement(sid).tech)):
 				_dart_asked[sid] = true
 	for sid in civs.settlements_in_rect(x0 - ENTER_MARGIN, y0 - ENTER_MARGIN, mini(vw + 2 * ENTER_MARGIN, Defs.WORLD_W), vh + 2 * ENTER_MARGIN):
@@ -482,6 +538,7 @@ func _refresh(vp: Vector2) -> void:
 		var dx := float(tw.ux - _cam_t.x)
 		var dy := float(tw.sy - _cam_t.y)
 		tw.d2 = dx * dx + dy * dy
+		_fly(tw)
 	_order.sort_custom(func(a: Town, b: Town): return a.d2 < b.d2)
 	_assign_people()
 
@@ -507,7 +564,36 @@ func _add(sid: int) -> void:
 	_order.append(tw)
 	_request_art(tw.style)
 
+## war-l6: the flag of the player who keeps this town, on a pole at the corner of its plaza.
+const FLAG_POLE := 46
+func _fly(tw: Town) -> void:
+	var ht = sim.get("held_towns")
+	var pid: int = ht.holder(tw.sid) if ht != null and tw.rows != null else -1
+	if pid != tw.holder:
+		tw.holder = pid
+		if tw.flag != null:
+			tw.flag.free()
+			tw.flag = null
+		if pid >= 0:
+			var z: Array = sim.civs.layout(tw.sid).plaza
+			var l := _local(tw, int(z[0]), int(z[1]) + 1)
+			tw.flag = Node2D.new()
+			tw.flag.name = "TownFlag"
+			tw.flag.position = Vector2(l) * TPX
+			tw.flag.add_child(OwnershipView.make_pole(Vector2(0, -FLAG_POLE), FLAG_POLE))
+			var f := Sprite2D.new()
+			f.texture = OwnMarks.player_flag(MeView.color(sim, pid))
+			f.position = OwnershipView.pin_flag(f, Vector2(0, -FLAG_POLE))
+			tw.flag.add_child(f)
+			tw.rows.add_child(tw.flag)
+	if tw.flag != null:
+		tw.flag.get_child(1).scale = Vector2.ONE * OwnershipView.mark_k(zoom, 3)
+
 func _release(tw: Town) -> void:
+	if tw.flag != null:
+		tw.flag.free()
+		tw.flag = null
+		tw.holder = -1
 	_towns.erase(tw.sid)
 	_order.erase(tw)
 	for w: Walker in tw.walkers:
@@ -541,6 +627,8 @@ func reset() -> void:
 	_towns.clear()
 	_order.clear()
 	_dart_asked.clear()
+	_fight_tw = null
+	_fight_t = 99.0
 	_refresh_t = 99.0
 	_last_cam = Vector2i(1 << 30, 0)
 	settlements_drawn = 0
@@ -878,13 +966,15 @@ func _new_job(tw: Town, lay: Dictionary) -> Dictionary:
 	var ruins := bool(lay.get("ruins", false))
 	var shrunk: bool = not ruins and int(lay.get("occupied", lay.buildings.size())) < lay.buildings.size()
 	var tech := clampi(int(lay.get("tech", 0)), 0, CD.TECH_MAX)
-	var dk := tw.style * 8 + tech if (ruins or shrunk) and _lib_has("build_derelict") else -1
+	var down := {} if ruins else _broken(tw.sid)       # lane war-l4: what a fight broke, drawn with the ruins' art
+	tw.hurt = _hurt_key(down)
+	var dk := tw.style * 8 + tech if (ruins or shrunk or not down.is_empty()) and _lib_has("build_derelict") else -1
 	if dk >= 0:
 		_request_dart(tw.style, tech)
 	return {"lay": lay, "phase": 0, "i": 0, "ground": [], "rows": {}, "emis": [], "lit": [], "fire": [],
 		"smoke": PackedVector2Array(), "sph": PackedFloat32Array(), "box": Rect2(), "boxed": false,
 		"roads": {}, "walls": {}, "doors": [], "par": {}, "q": [], "qh": 0, "routes": [], "count": 0,
-		"dk": dk, "ruins": ruins, "shrunk": shrunk, "wear": {}, "lived": {}, "burn": _burn_spots(tw, lay) if ruins else []}
+		"dk": dk, "down": down, "ruins": ruins, "shrunk": shrunk, "wear": {}, "lived": {}, "burn": _burn_spots(tw, lay) if ruins else []}
 
 ## A fallen town burned round 0-2 spots (hashed buildings of its layout): [local tile centre, radius^2].
 func _burn_spots(tw: Town, lay: Dictionary) -> Array:
@@ -993,6 +1083,8 @@ func _step_job(tw: Town, t_frame: int) -> bool:
 				for j in range(i, e2):
 					if broken:
 						_wall_ruin(tw, job, walls[j], wk)
+					elif not job.down.is_empty() and job.down.has(Defs.tkey(int(walls[j][0]), int(walls[j][1]))):
+						_wall_hurt(tw, job, walls[j], wk)
 					else:
 						_wall(tw, job, walls[j], wk)
 				job.i = e2
@@ -1166,7 +1258,7 @@ func _building(tw: Town, job: Dictionary, b: Array, tech: int, idx: int) -> void
 	var l := _local(tw, int(b[1]), int(b[2]))
 	var foot := Vector2((l.x + sz.x * 0.5) * TPX, (l.y + sz.y) * TPX)
 	var row := l.y + sz.y - 1
-	var ruins := bool(lay.get("ruins", false))
+	var ruins := bool(lay.get("ruins", false)) or int(job.down.get(Defs.tkey(int(b[1]), int(b[2])), 0)) == DOWN
 	if ruins:
 		var sr := _ruin_sprite(tw, job, name, l, sz)
 		if not sr.is_empty():
@@ -1253,6 +1345,19 @@ func _wall_ruin(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
 			return
 	# a post over a run going south sorts just after that run's first tile (as _wall does)
 	var below: bool = part == "post" and (job.walls as Dictionary).has(l + Vector2i(0, 1))
+	_sprite(job, l.y + (1 if below else 0), sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX), 1 if below else 0)
+
+## Lane war-l4: a wall tile hurt in a fight: half gone it stands broken, broken it is a heap one can walk over.
+func _wall_hurt(tw: Town, job: Dictionary, w: Array, wk: int) -> void:
+	var part := String(w[2])
+	var gone: bool = int(job.down[Defs.tkey(int(w[0]), int(w[1]))]) == DOWN
+	var sp := _sp(tw, "wall/%d/%s" % [wk, "rubble" if gone else part + "r"])
+	if sp.is_empty():
+		if not gone:
+			_wall(tw, job, w, wk)
+		return
+	var l := _local(tw, int(w[0]), int(w[1]))
+	var below: bool = part == "post" and not gone and (job.walls as Dictionary).has(l + Vector2i(0, 1))   # (as in _wall_ruin)
 	_sprite(job, l.y + (1 if below else 0), sp, Vector2((l.x + 0.5) * TPX, (l.y + 1) * TPX), 1 if below else 0)
 
 ## Ruins: grass takes back a street tile in patches (2x2 blocks, about one in three).
@@ -1554,6 +1659,140 @@ func _update_glow() -> void:
 		_zoom_seen = zoom
 		_glow_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
+# --- A fight in the town (lane war-l4) ---------------------------------------------------------------------
+
+## What is broken in a town: tile key (a house: its top left tile) -> HURT / DOWN.
+func _broken(sid: int) -> Dictionary:
+	var out := {}
+	var tf = sim.get("town_fight")
+	if tf == null or not tf.solid.dmg.has(sid):
+		return out
+	var d: Dictionary = tf.solid.dmg[sid]
+	for k: int in d:
+		if int(d[k][0]) >= int(d[k][1]):
+			out[k] = DOWN
+		elif int(d[k][0]) * 2 >= int(d[k][1]):
+			out[k] = HURT
+	return out
+
+## The same as one number (0 = nothing broken); the order of the keys does not matter.
+static func _hurt_key(down: Dictionary) -> int:
+	var h := 0
+	for k: int in down:
+		h += Px.hash3(k, int(down[k]), 4243) + 1
+	return h
+
+## Per frame, next to nothing while no town in range is fought over. Every REFRESH_S: who is indoors, a new build when
+## something broke or was built up again, the health bars, the line over the plaza of the nearest fight. Reads the sim only.
+func _update_fight(delta: float) -> void:
+	var tf = sim.get("town_fight")
+	if tf == null or (not _fights and tf.rows.is_empty() and tf.solid.dmg.is_empty()):
+		return
+	_fight_t += delta
+	if _fight_t >= REFRESH_S:
+		_fight_t = 0.0
+		_fights = false
+		_fight_tw = null
+		for tw: Town in _order:
+			tw.fight = tf.fighting(tw.sid)
+			if tw.fight and _fight_tw == null:
+				_fight_tw = tw
+			if tw.fight or tw.hurt != 0 or tf.solid.dmg.has(tw.sid):
+				_fights = true
+				if tw.state != S_LIVE or tw.art.is_empty():
+					continue
+				var lay: Dictionary = sim.civs.layout(tw.sid)
+				if lay.is_empty() or bool(lay.get("ruins", false)):
+					continue
+				if tw.fight and tw.dkey < 0:       # the broken art is ready before the first wall falls
+					_request_dart(tw.style, int(lay.tech))
+				if tw.job == null and tw.hurt != _hurt_key(_broken(tw.sid)):
+					tw.key = int(lay.key)
+					tw.job = _new_job(tw, lay)
+					rebuilds += 1
+		_fight_signs(tf)
+	if _fight_tw != null:
+		var a := _anchor(_fight_tw)
+		_bars.position = a
+		if _fight_label.text != "":
+			var m := GameTheme.px(2)
+			var view := get_viewport().get_visible_rect().size
+			var at := get_global_transform_with_canvas() * (a + _fight_px)
+			var on := Rect2(Vector2.ZERO, view).has_point(at) and is_visible_in_tree()
+			if on != _fight_layer.visible:
+				_fight_layer.visible = on
+			if on:
+				var sz := _fight_box.size
+				_fight_box.position = Vector2(clampf(at.x - sz.x * 0.5, m, maxf(m, view.x - sz.x - m)),
+					clampf(at.y - sz.y, m, maxf(m, view.y - sz.y - m))).round()
+
+## The bars and the words of the nearest fight ("" and none when there is none).
+func _fight_signs(tf) -> void:
+	if _bars == null or not is_instance_valid(_bars):
+		_bars = Bars.new()
+		_bars.z_index = 1
+		ysort.add_child(_bars)
+	var line := ""
+	var items: Array = []
+	if _fight_tw != null:
+		var tw := _fight_tw
+		var lay: Dictionary = sim.civs.layout(tw.sid)
+		var z: Array = lay.plaza
+		var l := _local(tw, int(z[0]), int(z[1]))
+		_fight_px = Vector2((l.x + float(z[2]) * 0.5) * TPX, (l.y - 1) * TPX)
+		if not (main != null and main.has_method(&"fog_hides_tile") and main.fog_hides_tile(Vector2i(int(z[0]), int(z[1])))):
+			line = _fight_line(tf, tw.sid)
+			items = _fight_bars(tf, tw, lay)
+	if items != _bars.items:
+		_bars.items = items
+		_bars.queue_redraw()
+	if line != _fight_label.text:
+		_fight_label.text = line
+		_fight_box.reset_size()
+	if line == "" and _fight_layer.visible:
+		_fight_layer.visible = false
+
+## The line over the plaza for me: how long till the town falls, or what to do when nobody defends it any more.
+func _fight_line(tf, sid: int) -> String:
+	var r: Dictionary = tf.rows[sid]
+	if int(r.won) != 0 or sim.diplo == null or sim.civs.held.has(sid):   # (war-l6: a rising is not about the plaza)
+		return ""
+	var mine: bool = sim.diplo.war(AD.player_faction(me), AD.Faction.CIV_FIRST + int(r.civ))
+	var left: int = tf.seconds_left(sid)
+	if left >= 0:
+		if mine and MeView.is_mp(sim):
+			mine = tf.holder(sim, sid) == me
+		return ("Ours in %d s" if mine else "Falls in %d s") % left
+	return "Hold this plaza to take the town" if mine and int(r.men) == 0 else ""
+
+func _fight_bars(tf, tw: Town, lay: Dictionary) -> Array:
+	var out: Array = []
+	if not tf.solid.dmg.has(tw.sid) or not tf.solid.boxes.has(tw.sid):
+		return out
+	var d: Dictionary = tf.solid.dmg[tw.sid]
+	var house: Dictionary = tf.solid.boxes[tw.sid].house
+	for k: int in d:
+		var left := 1.0 - float(d[k][0]) / float(maxi(int(d[k][1]), 1))
+		if left <= 0.0:
+			continue
+		var at := Defs.key_tile(k)
+		var l := _local(tw, at.x, at.y)
+		var wide := 1
+		var top := float(l.y * TPX)
+		if house.has(k):
+			var role := String(lay.buildings[int(house[k])][0])
+			var sz: Vector2i = CD.ROLE_SIZE.get(role, Vector2i(2, 2))
+			var sp: Dictionary = tw.art.sprites.get("%s/%d" % [role, int(lay.tech)], {}) if tw.art != null else {}
+			wide = sz.x
+			if not sp.is_empty():          # just over its roof (a house is lower than the ground it stands on is deep)
+				top = (l.y + sz.y) * TPX - float(sp.origin.y)
+		out.append([(l.x + wide * 0.5) * TPX, top - 6.0, 8.0 * wide, left])
+	return out
+
+## What the line over the plaza says now ("" when hidden). Tests / tools.
+func fight_text() -> String:
+	return _fight_label.text if _fight_layer != null and _fight_layer.visible else ""
+
 # --- Hover line -------------------------------------------------------------------------------------------
 
 ## Per frame: hit-test the sites in range when the mouse changes tile (or every REFRESH_S: towns move in
@@ -1587,30 +1826,18 @@ func _update_hover(delta: float) -> void:
 			var line := ""
 			if sid >= 0:
 				line = Contract.hide_unmet(sim, String(sim.civs.settlement(sid).get("line", "")))
-			if line != _hover_label.text:
-				_hover_label.text = line
-				_hover_box.reset_size()
-				_hover_at = Vector2.INF
+				if sim.held_towns != null and sim.held_towns.holder(sid) >= 0:   # war-l6
+					line += "\nYour town. Click a house to see more." if sim.held_towns.holder(sid) == me else "\n%s holds this town." % sim.held_towns._player(sim, sim.held_towns.holder(sid))
+			GameTheme.set_note(_hover_label, line)
 	var show := _hover_sid >= 0 and _hover_label.text != ""
 	if _hover_layer.visible != show:
 		_hover_layer.visible = show
-	if show and scr != _hover_at:
-		_hover_at = scr
-		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size)
-
-## Above-right of the cursor (the HUD's placement tip sits below-right), below it near the top, on screen.
-static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2) -> Vector2:
-	var m := GameTheme.px(2)
-	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
-	if p.y < m:
-		p.y = at.y + GameTheme.px(12)
-	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
-	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
-	return p.round()
+	if show:
+		GameTheme.place_note(_hover_box, scr, vp.get_visible_rect().size)
 
 ## The line shown now ("" when hidden). Tests / tools.
 func hover_text() -> String:
-	return _hover_label.text if hover_shown() else ""
+	return GameTheme.note_text(_hover_label) if hover_shown() else ""
 
 func hover_shown() -> bool:
 	return _hover_layer != null and _hover_layer.visible and _hover_sid >= 0
@@ -1642,6 +1869,7 @@ func _assign_people() -> void:
 			w.v = (h >> 6) % 3
 			w.off = Vector2(float((h >> 12) % 7) - 3.0, float((h >> 15) % 5) - 2.0)
 			w.slot = slot
+			w.run = 0.0 if tw.fight else -1.0      # first seen in a fight: they are indoors
 			w.frame = -1
 			w.pos = Vector2.INF
 			w.bind(tw.routes)
@@ -1664,6 +1892,8 @@ func _free_walker(w: Walker) -> void:
 
 func _update_walkers() -> void:
 	people_active = 0
+	var ran := RUN_SPEED * maxf(_vt - _walk_vt, 0.0)
+	_walk_vt = _vt
 	var show := zoom >= PEOPLE_MIN_ZOOM
 	for tw: Town in _order:
 		if tw.walkers.is_empty():
@@ -1683,7 +1913,21 @@ func _update_walkers() -> void:
 			var s := 0.0
 			var dir := 0
 			var walk := w.walk
-			if u < WALK_DWELL0:
+			if tw.fight:                       # lane war-l4: they run home and stay there
+				if w.run < 0.0:
+					w.run = w.way(u)
+				w.run = maxf(w.run - ran, 0.0)
+				s = w.run
+				dir = -1
+				if s <= 0.0:
+					if w.spr.visible:
+						w.spr.visible = false
+					continue
+			elif w.run >= 0.0:                 # over: out again, not all at once
+				w.run = -1.0
+				w.phase = -_vt + WALK_DWELL0 * float(w.slot % 8) / 8.0
+				continue
+			elif u < WALK_DWELL0:
 				if w.hide:
 					if w.spr.visible:
 						w.spr.visible = false      # indoors

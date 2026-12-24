@@ -16,15 +16,18 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Tech = preload("res://sim/tech.gd")
+const Levels = preload("res://sim/levels.gd")
 const Res = Defs.Res
 
 const OFFER_N := 3
 const CHECK_TICKS := 30          # the completion check cadence (1 s at 30 Hz), on the sim's tick % 30 pass
 
 ## Step kinds: ["b", kind, n] = n finished buildings of kind; ["t", id] = tech researched ("" = any tech);
-## ["p", res, n] = n of res produced (lifetime, colony.produced); ["beds", n] = n beds in finished homes.
+## ["p", res, n] = n of res produced (lifetime, colony.produced); ["beds", n] = n beds in finished homes;
+## ["lv", kind, level] = a finished building of kind at that level or higher.
 ## Every building kind is in Defs (bdef), every tech in sim/tech.gd (tests/test_goals.gd checks both).
-## "tier": 1 = the landing, 2 = once anyone has a bed, 3 = once the first tech is done (as the helper's stages).
+## "tier": 1 = the landing, 2 = once anyone has a bed, 3 = once the first tech is done (as the helper's stages),
+## 4 = once the town charter is signed.
 const CARDS := [
 	{"id": "roof", "tier": 1, "name": "A roof overhead", "desc": "Shelter, warmth and a place to keep things.",
 		"steps": [["b", "shelter", 1], ["b", "campfire", 1], ["b", "storage", 1]]},
@@ -50,6 +53,8 @@ const CARDS := [
 		"steps": [["t", "fire_safety"], ["b", "well", 1], ["t", "wind_power"], ["b", "wind_turbine", 1]]},
 	{"id": "town", "tier": 3, "name": "Found a town", "desc": "Civics, a town hall and stone houses.",
 		"steps": [["t", "civics"], ["b", "town_hall", 1], ["b", "stone_house", 2]]},
+	{"id": "faster", "tier": 4, "name": "Faster research", "desc": "More huts and a Laboratory learn quicker.",
+		"steps": [["t", "brickmaking"], ["b", "research_hut", 3], ["lv", "research_hut", 3]]},
 ]
 
 var active := ""          # the chosen card id ("" = no goal)
@@ -71,8 +76,12 @@ static func name_of(id: String) -> String:
 	var cd := card(id)
 	return String(cd.name) if not cd.is_empty() else id
 
-## The colony's tier (as ui/helper/world_snapshot.gd's stages 1-3): 3 once a tech is done, 2 once it has a bed.
+## The colony's tier: 4 once the charter is signed, 3 once a tech is done, 2 once it has a bed (1-3 as
+## ui/helper/world_snapshot.gd's stages).
 static func tier(c) -> int:
+	var econ = c.get("econ")
+	if econ != null and econ.chartered():
+		return 4
 	if not c.tech.done.is_empty():
 		return 3
 	if c.housing_capacity() > 0:
@@ -94,6 +103,8 @@ static func step_text(st: Array, c = null) -> String:
 			return "Make %d %s" % [int(st[2]), Defs.RES_NAMES[int(st[1])].to_lower()]
 		"beds":
 			return "Have %d beds" % int(st[1])
+		"lv":
+			return "Upgrade a %s to %s" % [String(Defs.bdef(String(st[1])).get("name", st[1])).to_lower(), Levels.a_name(String(st[1]), int(st[2]))]
 	return "?"
 
 ## A tech's display name from the tree (the id if it is unknown).
@@ -154,6 +165,10 @@ static func step_met(c, st: Array, cnt = null) -> bool:
 			return int(c.produced[int(st[1])]) >= int(st[2])
 		"beds":
 			return c.housing_capacity() >= int(st[1])
+		"lv":
+			for b in c.buildings:
+				if b.done and b.kind == String(st[1]) and Levels.lv(b) >= int(st[2]):
+					return true
 	return false
 
 ## Progress of a step for the checklist: [have, need] (need 1 for a yes/no step).
@@ -180,6 +195,22 @@ static func all_met(c, cd: Dictionary, cnt = null) -> bool:
 			return false
 	return true
 
+## Card `cd` makes sense to offer now (words-1222; the offer only: can_pick, so the command, is unchanged): no
+## "Proper homes" once its houses stand, and nothing whose unbuilt buildings cost iron before the town has had any.
+## `cnt` = finished buildings per kind (offer()'s count).
+static func fits(c, cd: Dictionary, cnt: Dictionary) -> bool:
+	if String(cd.id) == "homes" and int(cnt.get("house", 0)) + int(cnt.get("stone_house", 0)) >= int(cd.steps[0][2]):
+		return false
+	if int(c.stock[Res.IRON]) > 0 or int(c.produced[Res.IRON]) > 0:
+		return true
+	for st in cd.steps:
+		if String(st[0]) != "b" or step_met(c, st, cnt):
+			continue
+		var cost: Array = Defs.bdef(String(st[1])).get("cost", [])
+		if cost.size() > Res.IRON and int(cost[Res.IRON]) > 0:
+			return false
+	return true
+
 # ---- this player's state ----
 
 ## A card this player may pick now: known, not done, not active, its tier reached.
@@ -197,7 +228,8 @@ func can_pick(c, id: String) -> String:
 
 ## Up to OFFER_N card ids for colony c and player pid (deterministic, from state only): the current tier's cards
 ## first, rotated by the player's done count and pid so colonies get different first picks, then the lower
-## tiers' leftovers in list order. Skips cards done, active, or already complete. [] with an active goal.
+## tiers' leftovers in list order. Skips cards done, active, already complete, or that do not fit
+## the town yet (fits). [] with an active goal.
 func offer(c, pid := 0) -> Array:
 	var out: Array = []
 	if active != "":
@@ -215,7 +247,7 @@ func offer(c, pid := 0) -> Array:
 	while t >= 1 and out.size() < OFFER_N:
 		var row: Array = []
 		for cd in CARDS:
-			if int(cd.tier) == t and not done.has(cd.id) and not all_met(c, cd, _cnt):
+			if int(cd.tier) == t and not done.has(cd.id) and not all_met(c, cd, _cnt) and fits(c, cd, _cnt):
 				row.append(cd.id)
 		if not row.is_empty():
 			var r := (done.size() + pid) % row.size() if t == top else 0

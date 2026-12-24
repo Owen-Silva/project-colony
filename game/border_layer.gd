@@ -20,6 +20,7 @@ const Defs = preload("res://sim/defs.gd")
 const Outposts = preload("res://sim/outposts.gd")
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
+const CitizenView = preload("res://game/citizen_view.gd")   # tip_spot
 const GameTheme = preload("res://ui/game_theme.gd")
 
 const TPX := Defs.TILE_PX
@@ -56,7 +57,6 @@ var _hover_box: PanelContainer
 var _hover_label: Label
 var _hover_tile := Vector2i(1 << 30, 0)
 var _hover_t := 99.0
-var _hover_at := Vector2.INF
 
 func _ready() -> void:
 	z_index = 2   # above the world fog (z 1): your border shows even over land you haven't walked; others' rings are explored-gated
@@ -146,6 +146,10 @@ func _signature(sim, me: int, view: Rect2) -> int:
 		a.append(e.bid)
 		a.append(e.c)
 		a.append(e.r)
+	if sim.held_towns != null and not sim.held_towns.rows.is_empty():
+		for sid in sim.held_towns.rows:
+			a.append(sid)
+			a.append(sim.held_towns.holder(sid))
 	var others := _others_near           # set before the explored gate: a hidden ring must still see the reveal
 	if not others and sim.civs != null:
 		var g := view.grow(PAD_TILES)
@@ -185,7 +189,7 @@ func _rebuild(sim, me: int, cam_tx: float, area: Rect2) -> void:
 				ceili(area.size.y)):
 			var s: Dictionary = sim.civs.sets[sid]
 			var cid := int(s.civ)
-			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false, civ_color(sim, cid), ctx, area)
+			_ring(ex, "c", cid, Vector2i(int(s.x), int(s.y)), int(s.r), false, false, site_color(sim, sid), ctx, area)
 	segments = _pts.size() / 2
 	queue_redraw()
 
@@ -194,6 +198,11 @@ static func civ_color(sim, cid: int) -> Color:
 	if not sim.civs.civs.has(cid):
 		return Color.WHITE
 	return Color.hex(int(sim.civs.civs[cid].color) << 8 | 0xff)
+
+## war-l6: a town somebody holds has its holder's colour.
+static func site_color(sim, sid: int) -> Color:
+	var pid: int = sim.held_towns.holder(sid) if sim.held_towns != null else -1
+	return MeView.color(sim, pid) if pid >= 0 else civ_color(sim, int(sim.civs.sets[sid].civ))
 
 ## One ring: a square (Chebyshev r round c: tiles c-r .. c+r) or a circle (the tiles dx*dx+dy*dy <= r*r: drawn at
 ## radius r + 0.5 round the tile's centre). Segments of SEG_TILES; a segment of a ring that is not mine is kept only
@@ -272,6 +281,13 @@ func land_text(sim, me: int, t: Vector2i) -> String:
 	if pid >= 0:
 		return "%s's land" % MeView.label(sim, pid)
 	if sim.civs != null:
+		if sim.held_towns != null:                      # war-l6: a town somebody took is no longer theirs
+			for sid in sim.held_towns.rows:
+				var s: Dictionary = sim.civs.sets[sid]
+				var d := Vector2i(Defs.wrap_dx(w.x, int(s.x)), w.y - int(s.y))
+				if d.length_squared() <= int(s.r) * int(s.r):
+					var hp: int = sim.held_towns.holder(sid)
+					return "Land of the town you took" if hp == me else "Land of a town %s took" % MeView.label(sim, hp)
 		var cid: int = sim.civs.owner_at(w.x, w.y)
 		if cid >= 0:
 			if Contract.civ_title(sim, cid, MeView.trade(sim, me) if me > 0 else sim.trade) == Contract.FAR_NATION:
@@ -295,20 +311,21 @@ func _update_hover(sim, me: int, delta: float) -> void:
 		_hover_tile = tile
 		_hover_t = 0.0
 		var line := land_text(sim, me, tile)
-		if line != _hover_label.text:
-			_hover_label.text = line
-			_hover_box.reset_size()
-			_hover_at = Vector2.INF
-	var show := _hover_label.text != ""
+		GameTheme.set_note(_hover_label, line)
+	var show: bool = _hover_label.text != "" and not main.on_just_placed()
 	if _hover_layer.visible != show:
 		_hover_layer.visible = show
 	if not show:
 		return
 	var civ_box = _civ_box()
-	var key := scr + (Vector2(0, civ_box.position.y) if civ_box != null else Vector2.ZERO)
-	if key != _hover_at:
-		_hover_at = key
-		_hover_box.position = _hover_pos(scr, _hover_box.size, vp.get_visible_rect().size, civ_box)
+	GameTheme.fit_note(_hover_box)
+	var view := vp.get_visible_rect().size
+	var p := _hover_pos(scr, _hover_box.size, view, civ_box)
+	var tip: Rect2 = main.hud_colony.tip_rect()
+	if tip.has_area():                        # nits-1224: a building in hand: off its tip and the map's labels
+		p = CitizenView.tip_spot(p, scr, _hover_box.size, view, main.map_labels() + [tip]).round()
+	if _hover_box.position != p:
+		_hover_box.position = p
 
 ## The civ layer's settlement note, when it shows (mine stacks above it).
 func _civ_box():
@@ -318,14 +335,17 @@ func _civ_box():
 	var b = cl.get("_hover_box")
 	return b if b is Control else null
 
-## Above-right of the cursor (the HUD's placement tip sits below-right); above the civ note when that is up.
+## Where every hover note goes (GameTheme.note_spot); above the civ note when that is up, on its side of the mouse.
 static func _hover_pos(at: Vector2, sz: Vector2, view: Vector2, civ_box) -> Vector2:
+	if civ_box == null:
+		return GameTheme.note_spot(at, sz, view)
 	var m := GameTheme.px(2)
-	var p := at + Vector2(GameTheme.px(9), -sz.y - GameTheme.px(5))
-	if civ_box != null:
-		p.y = civ_box.position.y - sz.y - GameTheme.px(2)
+	var cr := Rect2(civ_box.position, civ_box.size)
+	var p := Vector2(cr.position.x, cr.position.y - sz.y - m)
+	if cr.position.x < at.x:                  # the civ note is left of the mouse: share its right edge
+		p.x = cr.end.x - sz.x
 	if p.y < m:
-		p.y = at.y + GameTheme.px(12) + (civ_box.size.y + GameTheme.px(2) if civ_box != null else 0.0)
+		p.y = cr.end.y + m
 	p.x = clampf(p.x, m, maxf(m, view.x - sz.x - m))
 	p.y = clampf(p.y, m, maxf(m, view.y - sz.y - m))
 	return p.round()
@@ -337,7 +357,7 @@ func _hover_off() -> void:
 
 ## The line shown now ("" when hidden). Tests / tools.
 func hover_text() -> String:
-	return _hover_label.text if hover_shown() else ""
+	return GameTheme.note_text(_hover_label) if hover_shown() else ""
 
 func hover_shown() -> bool:
 	return _hover_layer != null and _hover_layer.visible and _hover_label.text != ""

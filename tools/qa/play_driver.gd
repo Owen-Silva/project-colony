@@ -1060,11 +1060,14 @@ func _place(kind: String, x: int, y: int) -> bool:
 	if qa.ui_at(pos) != null:
 		_anomaly("place", "placement point %s for %s is still under the HUD (%s)" % [pos, kind, qa.ui_at(pos).name], "MED")
 	var n0: int = s.colony.buildings.size()
+	var cr_at: int = 0 if via_map else main.creature_at(pos)
+	var far: int = main._dist(main.screen_to_tile(pos)) if not via_map else 0
 	await qa.click(pos)   # simp-a: one place rule, left click places (world view and map alike)
 	var ok: bool = await qa.until(func(): return _building_at_xy(kind, x, y) != null, 2.0)
 	if not ok:
-		await _shot_anomaly("place", "left click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d" % [
-			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size()], "HIGH")
+		await _shot_anomaly("place", "left click%s placed nothing: %s at %s ghost_ok=%s err='%s' buildings %d->%d [diag: animal at the pointer %d, %d tiles from the hero, hand '%s', modal %s]" % [
+			" on the map" if via_map else "", kind, target, main.ghost_ok, s.placement_error(kind, x, y), n0, s.colony.buildings.size(),
+			cr_at, far, main.build_kind, main._modal()], "HIGH")
 	elif via_map:
 		_count("place_from_map", true)
 	_ctl_left(kind, ok, "map" if via_map else "hand")

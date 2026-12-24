@@ -29,6 +29,8 @@ var cell := 0                 # art px per texel now
 var org := Vector2i.ZERO      # window corner, in cells (colony view local px / cell)
 var size := Vector2i.ZERO     # window size in cells
 var _mat: ShaderMaterial = null
+var _key_org := Vector2.ZERO
+var _key_inv := Vector2.ZERO
 static var _lut := {}
 
 ## Int RGB (r | g << 8 | b << 16) -> true for every colour the exact key match takes. Main thread first (LevelsAtlas).
@@ -112,11 +114,18 @@ func feed(mat: ShaderMaterial, lv: Dictionary, stamp_of: Dictionary, cam: Vector
 		dirty = true
 	if dirty:
 		rebuild(lv, stamp_of)
-	if _mat != mat:
+	var bind := _mat != mat
+	if bind:
 		_mat = mat
 		mat.set_shader_parameter("key_mask", tex)
-	mat.set_shader_parameter("key_org", (Vector2(org * cell) - cam) * zoom + vs * 0.5)
-	mat.set_shader_parameter("key_inv", Vector2.ONE / (Vector2(size * cell) * zoom))
+	var key_org := (Vector2(org * cell) - cam) * zoom + vs * 0.5
+	var key_inv := Vector2.ONE / (Vector2(size * cell) * zoom)
+	if bind or key_org != _key_org:
+		_key_org = key_org
+		mat.set_shader_parameter("key_org", key_org)
+	if bind or key_inv != _key_inv:
+		_key_inv = key_inv
+		mat.set_shader_parameter("key_inv", key_inv)
 
 func rebuild(lv: Dictionary, stamp_of: Dictionary) -> void:
 	dirty = false

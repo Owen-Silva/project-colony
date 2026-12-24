@@ -14,6 +14,7 @@ signal closed
 
 const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -199,7 +200,7 @@ func refresh(sim) -> void:
 		return
 	var b = c.building(storage_id)
 	var kind := String(b.kind) if b != null else "storage"
-	title.text = String(Defs.bdef(kind).name) if Defs.has_kind(kind) else "Storage"
+	title.text = Levels.name_of(b) if b != null and Defs.has_kind(kind) else "Storage"
 	var has := Contract.has_pack(sim)
 	var total := Contract.pack_total(sim)
 	var limit := Contract.pack_limit(sim)

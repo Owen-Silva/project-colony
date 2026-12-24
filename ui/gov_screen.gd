@@ -32,6 +32,7 @@ const Commands = preload("res://sim/commands.gd")
 const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never shows half a row
 const MenuRegistry = preload("res://ui/menu_registry.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire buttons ask once, fire on the 2nd press
 
@@ -739,11 +740,14 @@ static func crew_money_text(hired: int, cls: Array, fmt: Callable) -> String:
 		total += w * p
 		jobs += w
 		if w > 0:
-			parts.append("%d %s x %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "worker", fmt.call(p)])
-	# lane v021-govfix C2: plain wording, "4 crew (20 public jobs: 17 labour x 12.00 + 3 skilled x 21.60) = 268.80 TRF a day"
+			parts.append("%d %s job%s at %s" % [w, CLS_WORD[i] if i < CLS_WORD.size() else "other", "" if w == 1 else "s", fmt.call(p)])
+	# lane nits-1224 (look-1223 #21): the people first, then the sum: "4 people fill 20 public jobs. Pay: 17 labour jobs at
+	# 12.00 TRF + 3 skilled jobs at 21.60 TRF = 268.80 TRF a day."
+	var who := "1 person" if hired == 1 else "%d people" % hired
 	if parts.is_empty():
-		return "%d crew (no public jobs) = %s a day." % [hired, fmt.call(total)]
-	return "%d crew (%d public job%s: %s) = %s a day." % [hired, jobs, "" if jobs == 1 else "s", " + ".join(parts), fmt.call(total)]
+		return "%s on the crew, no public jobs filled. Pay = %s a day." % [who, fmt.call(total)]
+	return "%s fill%s %d public job%s. Pay: %s = %s a day." % [who, "s" if hired == 1 else "", jobs, "" if jobs == 1 else "s",
+		" + ".join(parts), fmt.call(total)]
 
 ## Lane v021-govfix C2: the money note turns red only when the treasury cannot pay the day's public wage bill.
 static func crew_money_short(treasury: int, bill: int) -> bool:
@@ -753,8 +757,8 @@ const CLS_WORD := ["labour", "skilled", "professional"]
 
 ## Lane v021-crewwage: the line under the money line: the public jobs, the treasury, and anyone leaving at sunrise.
 static func crew_money_note(posts: int, heads: int, treasury: String, leaving: int, scale: int) -> String:
-	var t := "Each crew member is %d public jobs in the economy: %d jobs, %d filled. The treasury holds %s." % [scale,
-		posts, heads, treasury]
+	var t := "One person does the work of %d public jobs. The town has %d public job%s and %d %s filled. The treasury holds %s." % [
+		scale, posts, "" if posts == 1 else "s", heads, "is" if heads == 1 else "are", treasury]
 	if leaving > 0:
 		t += " %d leaving at sunrise, paid one last day." % leaving
 	return t
@@ -845,6 +849,7 @@ func _build_pub_staff(pg: VBoxContainer) -> void:
 	pub_head = EUI.heading(hr, PUB_HEAD)
 	pub_head.name = "PubHead"
 	pub_box = EUI.scroll(pg, Vector2(0, PUB_ROW_H))
+	WholeRows.watch(pub_box)
 	pub_box.name = "PubRows"
 	pub_scroll = pub_box.get_parent() as ScrollContainer
 	pub_scroll.name = "PubScroll"
@@ -899,7 +904,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			var bid := int(r.id)
 			var h := EUI.hbox(pub_box, 3)
 			h.name = "Pub_%d" % bid
-			var nl := EUI.cell(h, "%s #%d" % [String(r.name), bid], 120)
+			var nl := EUI.cell(h, pub_name(rows, bid), 120)
 			nl.name = "PubName_%d" % bid
 			var sl := EUI.cell(h, "", 110)
 			sl.name = "PubStaff_%d" % bid
@@ -956,6 +961,15 @@ func _send_staff(bid: int, n: int, what := "") -> void:
 	if what == "":
 		what = pub_staff_line(String(_pub_row(bid).get("name", "Building")), bid, n, int(_pub_row(bid).get("cap", n)))
 	_send({"type": "cit_staff", "id": bid, "n": n}, what)
+
+## look-fix: a public building's name in the list; its number only when the town has two of the same kind.
+static func pub_name(rows: Array, bid: int) -> String:
+	var nm := "Building"
+	for r in rows:
+		if int(r.id) == bid:
+			nm = String(r.name)
+	var same := rows.filter(func(r): return String(r.name) == nm).size()
+	return "%s #%d" % [nm, bid] if same > 1 else nm
 
 ## The bottom status line after a staff press (also read by tests).
 static func pub_staff_line(bname: String, bid: int, n: int, cap: int) -> String:
@@ -1026,6 +1040,7 @@ func _build_roster(pg: VBoxContainer) -> void:
 	roster_head = EUI.heading(pg, "Who works where")
 	roster_head.name = "RosterHead"
 	roster_box = EUI.scroll(pg, Vector2(0, 24))   # lane v021-govfix C1: was 46; it takes the rest and scrolls
+	WholeRows.watch(roster_box)
 	roster_box.name = "Roster"
 	_build_picker()
 
@@ -1277,12 +1292,14 @@ func _build_priorities(pg: VBoxContainer) -> void:
 	EUI.heading(l, "Public works waiting")
 	EUI.note(l, "Built by the works crew and the hero")
 	sites_box = EUI.scroll(l, Vector2(0, 150))
+	WholeRows.watch(sites_box)
 	sites_box.name = "Sites"
 	var r := EUI.vbox(row, 2)
 	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	EUI.heading(r, "Haul priority")
 	EUI.note(r, "Haulers serve high-priority public buildings first")
 	prio_box = EUI.scroll(r, Vector2(0, 150))
+	WholeRows.watch(prio_box)
 	prio_box.name = "Prio"
 
 func _refresh_priorities(s) -> void:
@@ -1339,6 +1356,7 @@ func _build_petitions(pg: VBoxContainer) -> void:
 	petitions_note.mouse_filter = Control.MOUSE_FILTER_PASS
 	GameTheme.set_min(petitions_note, Vector2(PAGE_ART.x - 8, 0))
 	petitions_box = EUI.scroll(pg, Vector2(0, 160))
+	WholeRows.watch(petitions_box)
 	petitions_box.name = "Petitions"
 
 func _refresh_petitions(s) -> void:
@@ -1419,6 +1437,7 @@ func _build_bounties(pg: VBoxContainer) -> void:
 	bounty_head = EUI.heading(pg, "")
 	bounty_head.name = "BountyHead"
 	bounty_box = EUI.scroll(pg, Vector2(0, 70))
+	WholeRows.watch(bounty_box)
 	bounty_box.name = "BountyList"
 	EUI.heading(pg, "Post a bounty")
 	var gr := EUI.hbox(pg, 3)
@@ -1608,6 +1627,7 @@ func _build_stock(pg: VBoxContainer) -> void:
 	EUI.cell(hd, "Families", 60, true)
 	EUI.cell(hd, "Total", 60, true)
 	stock_box = EUI.scroll(pg, Vector2(0, 140))
+	WholeRows.watch(stock_box)
 	stock_box.name = "Stock"
 	short_label = EUI.note(pg, "")
 	short_label.name = "Shortage"

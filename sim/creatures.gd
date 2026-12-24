@@ -611,6 +611,8 @@ func _tick_stalker(sim, c: Dictionary, night: bool) -> void:
 	if c.stun > 0:
 		c.stun -= 1
 		return
+	if _leave_alone(sim, c):
+		return
 	if (sim.tick + c.id) % 15 == 0 or not _target_ok(sim, c):
 		_retarget(sim, c)
 	var tgt := _target_pos(sim, c)
@@ -641,6 +643,37 @@ static func bite_hero(sim, dmg: int, pid := -1) -> void:
 		if dmg <= 0:
 			return
 	sim.hurt_hero(dmg, "a night stalker", pid)
+
+## playfix-1222 (the knock-out loop on Hard: 6 s of protection, then the same stalker again): for HERO_RESPAWN_CALM
+## ticks after a hero comes back, the stalkers round him walk away and hunt nobody there. Hitting one ends it (hit()).
+## A guard above that is a ride on a vessel (Sim.ABOARD_GUARD): nothing changes there.
+static func _calm(guard: int, down: int) -> bool:
+	return guard > 0 and guard <= Defs.HERO_RESPAWN_CALM and down == 0
+
+## True when stalker c keeps off a present hero who just came back (pid order; the first one near enough decides).
+func _leave_alone(sim, c: Dictionary) -> bool:
+	for i in _pres.size():
+		var pid: int = _pres[i]
+		if not sim.players[pid].present:   # SPACE: his place in the list is his home, and his guard stands still while he is away
+			continue
+		var h = null if pid == sim.acting else sim.players[pid].hero
+		if _calm(sim.hero_guard if h == null else h.guard, sim.hero_down if h == null else h.down) \
+				and _walk_off(sim, c, _hero_t[i], _hero_s[i]):
+			return true
+	return false
+
+## One step away from a hero at tile `at` (`from` in SUB) when within HERO_CALM_TILES, or a wait just outside.
+## False = too far off to care. No random draw: the side it slides round a wall comes from its id.
+func _walk_off(sim, c: Dictionary, at: Vector2i, from: Vector2i) -> bool:
+	var d := Defs.tile_dist(tile_of(c), at)
+	if d > Defs.HERO_CALM_TILES + Defs.HERO_CALM_EDGE:
+		return false
+	c.tg = -1
+	if d <= Defs.HERO_CALM_TILES:
+		if c.sd == 0:
+			c.sd = 1 if c.id % 2 == 0 else -1
+		_away(sim, c, from.x, from.y, Defs.STALKER_SPEED, true)
+	return true
 
 func _nearest_fire(p: Vector2i) -> Vector2i:
 	var best: Vector2i = _fires[0]
@@ -732,6 +765,8 @@ func hit(sim, c: Dictionary, dmg: int) -> void:
 				o.s = "flee"
 				o.t = Defs.GRAZER_FLEE_TICKS
 	else:
+		if _calm(sim.hero_guard, 0):
+			sim.hero_guard = 0      # playfix-1222: he picked the fight, so the calm after a knock-out is over
 		c.stun = 8
 		_away(sim, c, sim.hero_x, sim.hero_y, SUB / 2, true)    # knock-back
 		if c.hp <= 0:
@@ -882,6 +917,8 @@ func _tick_stalker1(sim, c: Dictionary, night: bool) -> void:
 		return
 	if c.stun > 0:
 		c.stun -= 1
+		return
+	if sim.hero_guard > 0 and _calm(sim.hero_guard, sim.hero_down) and _walk_off(sim, c, sim.hero_tile(), Vector2i(sim.hero_x, sim.hero_y)):
 		return
 	if (sim.tick + c.id) % 15 == 0 or not _target_ok1(sim, c):
 		_retarget1(sim, c)

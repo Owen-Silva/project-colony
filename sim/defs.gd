@@ -66,6 +66,25 @@ const RES_NAMES := ["logs", "stone", "food", "planks", "wheat", "flour", "bread"
 ## Defs.res_index() also accepts the display name or the index.
 const RES_IDS := ["logs", "stone", "food", "planks", "wheat", "flour", "bread", "wool", "cloth", "meat", "cut_stone", "coal", "iron_ore", "iron", "parts",
 	"saltpeter", "steel", "oil", "fuel", "gunpowder", "explosive", "engine", "bricks", "concrete", "glass", "electronics", "alloy"]
+## Only the goods whose name is a plural have a word for one.
+const SINGULAR := {"logs": "log", "planks": "plank", "parts": "part", "bricks": "brick"}
+
+## "12 planks", "1 plank", "1 stone": n of good r (a Res index).
+static func amount(n: int, r: int) -> String:
+	var nm := String(RES_NAMES[r]) if r >= 0 and r < RES_NAMES.size() else "goods"
+	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
+
+static var _one_re: RegEx = null
+
+## The same rule for a finished line: "You pay 1 logs a day" -> "You pay 1 log a day". For lines the world saves and
+## hashes (trade news, a deal's letter): those keep their old text, the screen shows this one.
+static func one_words(text: String) -> String:
+	if not text.contains("1 "):
+		return text
+	if _one_re == null:
+		_one_re = RegEx.create_from_string("(?<![\\w.,/])1 (log|plank|part|brick)s\\b")
+	return _one_re.sub(text, "1 $1", true)
+
 ## Meals one unit feeds (0 = not food). Colonists eat plain food first, so the better food
 ## (bread, meat: more meals per unit, i.e. per storage slot) keeps.
 const MEAL_VALUE := [0, 0, 1, 0, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -295,7 +314,10 @@ const FOOD_ROOM_MIN := 20               # storage slots colonists never fill wit
 const FOOD_ROOM_PER_COLONIST := 10                # ... or this many per colonist if more (= GROWTH_MEALS_PER_COLONIST; at most half the capacity)
 const UNREACH_RETRY_TICKS := 30 * 60    # a building colonists can't walk to is skipped this long, then retried
 const REACH_FLOOD_TILES := 400          # placement: ground round a site closing off within this many tiles = unreachable
-const HERO_RESPAWN_GUARD := 30 * 6      # after a respawn: no damage and no stalker targets the hero for 6 s
+const HERO_RESPAWN_GUARD := 30 * 6      # after a respawn: no damage at all for 6 s ...
+const HERO_RESPAWN_CALM := 30 * 30      # ... and night stalkers walk away and leave him alone for 30 s, unless he hits one (hero_guard counts this down)
+const HERO_CALM_TILES := 24             # stalkers this close to him walk away meanwhile (over STALKER_AGGRO)
+const HERO_CALM_EDGE := 4               # ... and wait this many tiles further out, so they do not turn back and forth
 const HERO_TRAP_TILES := 48             # a pocket smaller than this, closed off by buildings, traps the hero
 const HERO_UNSTICK_TICKS := 45          # pushing in such a pocket this long: moved to the nearest free tile outside
 const LANDING_MIN_AREA := 500           # a landing needs this many reachable tiles ...
@@ -337,6 +359,11 @@ static func wrap_dx(a: int, b: int) -> int:
 	if d > WORLD_W / 2:
 		d -= WORLD_W
 	return d
+
+## No damage and no soldier's target: riding a vessel, or just back from a knock-out (hero_guard counts down from
+## HERO_RESPAWN_CALM; what is left after HERO_RESPAWN_GUARD ticks only keeps the night stalkers off).
+static func hero_safe(guard: int) -> bool:
+	return guard > HERO_RESPAWN_CALM - HERO_RESPAWN_GUARD
 
 ## Chebyshev tile distance with east-west wrap.
 static func tile_dist(a: Vector2i, b: Vector2i) -> int:

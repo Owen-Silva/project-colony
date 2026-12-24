@@ -164,7 +164,7 @@ func _update_prices(market: Dictionary, day: int) -> void:
 	for g in DE.G:
 		var now := int(market.price[g])
 		var avg := average(closes(_history, day, g, WEEK))
-		var bp := trend_bp(now, avg)
+		var bp := EUI.shown_bp(trend_bp(now, avg))
 		var color := EUI.trend_color(bp, false)  # Like News, a price rise costs buyers more.
 		var r: Dictionary = rows[g]
 		r.now.text = money(now)
@@ -179,9 +179,9 @@ static func _days(n: int) -> String:
 	return "1 day" if n == 1 else "%d days" % n
 
 static func _trend_text(bp: int) -> String:
-	if bp == 0:
+	if EUI.shown_bp(bp) == 0:
 		return "steady"
-	return "<0.1%" if absi(bp) < 10 else EUI.pct(absi(bp))
+	return EUI.pct(absi(bp))
 
 func _select(g: int) -> void:
 	rows[selected].button.set_pressed_no_signal(false)

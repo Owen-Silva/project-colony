@@ -169,12 +169,12 @@ func _turn_on() -> void:
 			if threads and Time.get_ticks_msec() - _turn_ms < TURN_WAIT_MS:
 				if main.chunks.bake_pending() and not flight.is_open():
 					return                    # I still look at a planet that is being painted itself
-				if not Bake.recipes_ready() or not Bake.ready(Bake.begin(s.world.biome_set())):
+				if not Bake.recipes_ready() or not Bake.ready(Bake.begin_for(s.world)):
 					return
 			main.space_ui.close()
 			flight.hold()                     # the sky goes dark, and the ground comes up out of it
 		1:
-			var p = Bake.begin(s.world.biome_set(), PackedByteArray(), threads)
+			var p = Bake.begin_for(s.world, threads)
 			if Bake.ready(p):
 				Bake.finish(p)
 		2:

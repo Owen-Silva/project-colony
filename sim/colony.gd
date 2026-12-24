@@ -32,7 +32,9 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
+const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
 
 const PATHS_PER_TICK := 4
@@ -229,6 +231,11 @@ var econ = null:
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
 var cit_host = null
+# Lane planet-rules (derived from the world's params in _init; never saved or hashed; plain at home):
+var pl_work := 100               # outdoor work in per cent (air)
+var pl_even := Defs.COLONIST_SPEED        # a straight step in SUB a tick on even tiles (gravity)
+var pl_odd := Defs.COLONIST_SPEED         # the same on odd tiles
+var pl_diag := Defs.COLONIST_SPEED_DIAG
 var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
@@ -248,21 +255,35 @@ var ocl := PackedInt32Array()    # v0.2.3 outposts (derived, never saved or hash
 var ocl_ok := false              # v0.2.3 outposts: false = sim/outposts.gd rebuilds ocl on the next query
 var _op_n := -1                  # v0.2.3 outposts (lane out-colony; derived, never saved or hashed): outpost rows (-1 = recount)
 var _opc := {}                   # v0.2.3 outposts (lane out-colony; derived): building id -> bid of the claim's outpost (0 = home)
-var _beds := {}                  # derived per tick: housing id -> colonists with a bed there
-var _beds_tick := -1
+## derived per tick: housing id -> colonists with a bed there
+var _beds2 := [{}, {}]
+var _beds: Dictionary:
+	get: return _beds2[Look.on]
+	set(v): _beds2[Look.on] = v
+var _beds_tick2 := PackedInt64Array([-1, -1])
+var _beds_tick: int:
+	get: return _beds_tick2[Look.on]
+	set(v): Look.put(_beds_tick2, v)
 var _upg: Array = []              # v0.2.4 LV-B (derived from the saved "up" keys): ids of upgrading buildings, sorted
-var _beds_gen := 0               # fs-perf-2 (derived): bumped on every _beds recount; between recounts counts only go up
+## fs-perf-2 (derived): bumped on every _beds recount; between recounts counts only go up
+var _beds_gen2 := [0, 0]
+var _beds_gen: int:
+	get: return _beds_gen2[Look.on]
+	set(v): _beds_gen2[Look.on] = v
 var _bld_epoch := 0              # fs-perf-2 (derived): bumped when a building is added, finished or removed
-var _rf_b: Array = []            # fs-perf-2 (derived, never saved or hashed): finished housing with beds, building order
-var _rf_beds := PackedInt32Array()   # ... its beds
-var _rf_cx := PackedInt32Array()     # ... its center tile
-var _rf_cy := PackedInt32Array()
-var _rf_id := PackedInt64Array()     # ... int(id) (fs-perf-3)
-var _rf_full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
-var _rf_tick := -1
-var _rf_epoch := -1
-var _rf_n := -1
-var _rf_gen := -1
+## fs-perf-2 (derived, never saved or hashed): _refuge_bed's list of finished housing with beds, building order
+class RefugeList:
+	var b: Array = []
+	var beds := PackedInt32Array()   # ... its beds
+	var cx := PackedInt32Array()     # ... its center tile
+	var cy := PackedInt32Array()
+	var id := PackedInt64Array()     # ... int(id) (fs-perf-3)
+	var full := PackedByteArray()    # ... 1 = full for this _beds_gen (counts only rise inside one gen)
+	var at := -1                     # the tick it was built for
+	var epoch := -1
+	var n := -1
+	var gen := -1
+var _rf := [RefugeList.new(), RefugeList.new()]   # look.gd: [a step's, a look's]
 var _reach_memo := {}            # derived: _enclosed / _cut_off / _gather_reach answers, [answer, change no., ...]
 var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Pathfind.area_sig, starts, result]
 ## perf5: the building changes the memo above has not checked yet live in the world's change log (MP-CORE: moved to
@@ -304,6 +325,11 @@ func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	if p_world != null:
 		_dk = p_world.decks
 	rng = p_rng
+	var pr = PlanetRules.of(p_world)   # lane planet-rules
+	pl_work = pr.work_pct
+	pl_even = pr.step[0]
+	pl_odd = pr.step[1]
+	pl_diag = pr.step[2]
 	tech.levels_switch_on()      # v0.2.4 LV-B: building levels are part of the game (their research rows show)
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
@@ -514,6 +540,13 @@ func capacity() -> int:
 		_cap_memo_tech = tech.done.size()
 		_cap_memo_crate = int(cit_host.crate_store) if on else 0
 	return c
+
+## What building b adds to capacity() (the same sums as its walk): its level's own store, Big storage and a pantry.
+func capacity_of(b: Dictionary) -> int:
+	if not b.done:
+		return 0
+	var n: int = int(Levels.row(b).get("store", 0)) if b.has("lv") else _store_of(b.kind)
+	return n + Industry.store_bonus(self, b) + (int(DefsCit.PANTRY.get(b.kind, 0)) if cit_host != null else 0)
 
 ## Lane dawn: a kind's "store" from Defs (kinds and their defs never change at run time; read by capacity()).
 static var _store_kind := {}
@@ -849,6 +882,10 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var le := Levels.place_level_error(self, kind, lv)
 		if le != "":
 			return le
+		if Levels.needs_district(kind, lv):     # the upgrade's own rule: no way round it by placing at level 7
+			var ls := Levels.size(kind, lv)
+			if not Levels.in_district(self, x, y, ls.x, ls.y):
+				return Levels.NO_DISTRICT
 	if Defs.BUILDINGS_ARMY.has(kind):       # army wave 1 (H14): pieces go through the wall tool; tech locks
 		if Defs.is_army_piece(kind):
 			return "placed with the wall tool"
@@ -905,9 +942,21 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 	if kind == "farm" and _pick_field({"x": posmod(x, Defs.WORLD_W), "y": y, "w": s.x, "h": s.y, "kind": kind}).is_empty():
 		return "no soil for fields here"
 	if remote:
-		return Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		var re: String = Outp.site_reach_error(self, kind, x, y, s)   # v0.2.3 outposts: reach rule for a site in a claim
+		return outpost_short() if re == "" and is_op else re
 	if _enclosed(posmod(x, Defs.WORLD_W), y, s) or _cut_off(posmod(x, Defs.WORLD_W), y, s):
 		return "colonists can't reach it"
+	return ""
+
+## words-1222: an outpost is far away, so it is not started while the town's store has none at all of a good it costs
+## (a part of it is enough to start): "no stone, an outpost needs 20" ("" = fine). Sim state only, so every machine agrees.
+func outpost_short() -> String:
+	if sandbox:
+		return ""
+	var cost: Array = Defs.bdef(Outp.KIND).cost
+	for r in cost.size():
+		if int(cost[r]) > 0 and int(stock[r] if cit_host == null else cit_host.cit.held(0, r)) <= 0:
+			return "no %s, an outpost needs %d" % [Defs.RES_NAMES[r], int(cost[r])]
 	return ""
 
 # --- v0.2.3 transport (sim/transport/API.md 2, 6) ----------------------------------------------------------------
@@ -1668,14 +1717,35 @@ func family_keeps(b) -> bool:
 	var own := int(b.get("own", 0))
 	return own > 0 and cit.hh.is_alive(own) and int(cit.hh.crest[own]) > 0
 
+## Lane fix-1222: the same for a company: a building it paid for (or took over: "eo") is its own while the company is
+## there. Once it closed ("ab") the state may clear it away, for the goods inside and no share of the building cost.
+## ("eo" 0 is the state itself: a public work it ordered and paid for is removed as any public building.)
+const COMPANY_KEEPS_REASON := Levels.COMPANY_OWNS
+static func company_keeps(b) -> bool:
+	return b != null and int(b.get("eo", 0)) > 0 and not b.has("ab")
+
+## rel-fix-net 4: a hero stands where the economy's building on `cell` is about to grow (its expansion is done), or on
+## the empty 3x3 lot of a new one: it waits for him (construction.gd asks every hour, entry.gd at its next look).
+func lot_waits(cell: int) -> bool:
+	if cell < 0 or port_host == null or not port_host.has_method("hero_block"):
+		return false
+	var b = econ_building_at(cell)
+	if b != null:
+		return b.has("eup") and Levels.hero_in_way(self, b, int(b.eup))
+	var p := Defs.key_tile(cell)
+	return port_host.hero_block(p.x, p.y, Vector2i(3, 3)) != ""
+
 ## Cancels a construction site: everything delivered or on its way comes back to the stockpile.
-## Refused (false) for a site a living family owns with jobs on (family_keeps).
+## Refused (false) for a site a living family owns with jobs on (family_keeps), or a company (company_keeps).
 func cancel(id: int) -> bool:
 	var b = building(id)
 	if b == null or b.done:
 		return false
 	if family_keeps(b):
 		_event("Can't cancel that: %s." % FAMILY_KEEPS_REASON)
+		return false
+	if company_keeps(b):
+		_event("Can't cancel that: %s." % COMPANY_KEEPS_REASON)
 		return false
 	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
 	if oe != "":
@@ -1716,8 +1786,8 @@ func _release_all_for(id: int) -> void:
 
 ## Deconstruct (stage 2): a site is cancelled (full refund of what was delivered); a finished
 ## building is removed and DECONSTRUCT_REFUND_PCT of its cost plus the goods in its buffers go
-## back into storage, as much as fits (the rest is lost; the event says so). Penned sheep go
-## back to the wild. The crate can't be removed, nor a storage building whose capacity is
+## back into storage, as much as fits (the rest is lost; the event says so); a closed company's building gives only the
+## goods in it. Penned sheep go back to the wild. The crate can't be removed, nor a storage building whose capacity is
 ## holding goods. Returns "" or the reason it was refused.
 func deconstruct(id: int) -> String:
 	var b = building(id)
@@ -1729,6 +1799,8 @@ func deconstruct(id: int) -> String:
 		return Charter.LOCKED_REASON   # lane charter2: the chartered Town Hall stays
 	if family_keeps(b):
 		return FAMILY_KEEPS_REASON     # lane v021-simfollow: a living family's building or site is theirs (jobs on)
+	if company_keeps(b):
+		return COMPANY_KEEPS_REASON
 	var oe: String = Outp.removal_error(self, b)   # v0.2.3 outposts rule 8: not while buildings stand in its claim
 	if oe != "":
 		return oe
@@ -1742,16 +1814,18 @@ func deconstruct(id: int) -> String:
 		var inside := _slots_used(id)
 		if inside > 0:
 			return "%d colonist%s sheltering in it; wait for daylight" % [inside, " is" if inside == 1 else "s are"]
-	var store := int(def(b.kind).get("store", 0))
+	# Lane fix-1222: its real room (a level 4 depot holds far more than its kind's first size). Homes: as before, no test.
+	var store := capacity_of(b) if Levels.family(b.kind) == "storage" or _store_of(b.kind) > 0 else 0
 	if store > 0 and stock_total() + storage_incoming > capacity() - store:
 		return "the goods inside wouldn't fit anywhere else"
 	if b.has("up"):
 		Levels.cancel_upgrade(self, b)   # v0.2.4 LV-B: the step's goods go back first, then the old lot comes down
 	_release_all_for(id)
 	var back := Defs.zeros()
-	var cost: Array = Defs.cost_of(b)
+	var cost: Array = Levels.cost_of(b)   # level-nums: what was paid up to its own level
+	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
-		back[r] = int(cost[r]) * Defs.DECONSTRUCT_REFUND_PCT / 100 + b.out[r] + b.inp[r]
+		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
 	Pad.add_salvage(self, b, back)   # SPACE pad: fuel in the tank of a rocket standing on it
 	if b.kind == "ranch":
 		_free_sheep(b, int(b.get("herd", 0)))
@@ -1762,7 +1836,7 @@ func deconstruct(id: int) -> String:
 		var put := deposit(r, back[r])
 		got += put
 		lost += back[r] - put
-	_event("%s removed: %d goods back in storage%s." % [def(b.kind).name, got,
+	_event("%s removed: %d goods back in storage%s." % [Levels.name_of(b), got,
 		"" if lost == 0 else " (%d lost: storage full)" % lost])
 	return ""
 
@@ -1770,7 +1844,7 @@ func set_workers(id: int, n: int) -> void:
 	var b = building(id)
 	if b == null or not b.done or (cit_host != null and int(b.get("own", 0)) != 0) or b.has("eo"):
 		return                   # citizens: a family's building is staffed by the family; LV-C: a firm's by the economy
-	var want := clampi(n, 0, int(Levels.row(b).cap))   # LV-B2: a level's workers
+	var want := 0 if b.has("held") else clampi(n, 0, Levels.crew_max(b))   # war-l5: nobody works at an outpost a civ holds; LV-B2: a level's workers
 	while b.workers < want:
 		var pick = null
 		for a in agents:
@@ -1834,10 +1908,21 @@ func debug_complete(id: int) -> void:
 	b.delivered = Defs.cost_of(b).duplicate()
 	complete(b)
 
+## rel-fix: a building of the economy leaves the map (fire, a siege, the player clearing an empty one). Its company hears
+## of it at the start of the next hour of the economy; the word waits in the saved shocks. The economy's own pulling down
+## (econ_demolish) finds no lot here: it let go of it first.
+func _econ_gone(b: Dictionary) -> void:
+	for cell in econ.firms.lots_of(int(b.eo), b.has("ab")):
+		if is_same(econ_building_at(cell), b):
+			econ.push_shock(Econ.DE.SHOCK_GONE, cell, 0, 0,
+				Econ.DE.Cause.FIRE if int(b.get("fire", 0)) > 0 else Econ.DE.Cause.RAID)
+
 func _remove_building(b: Dictionary) -> void:
 	var crate0 = buildings[0] if not buildings.is_empty() else null
 	if b.has("ax"):
 		Bridges.on_remove(self, b)     # v0.2.2: the deck goes back to water; anyone on it steps off
+	if b.has("eo") and econ != null:
+		_econ_gone(b)              # rel-fix: before its lot is cleared
 	for t in footprint(b):
 		world.blocked.erase(t)
 	for a in agents:
@@ -2119,7 +2204,7 @@ func _move(a: Dictionary) -> void:
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
 	var dx := Defs.wrap_delta_sub(tx, ax)
 	var dy: int = ty - ay
-	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	var sp: int = pl_diag if (dx != 0 and dy != 0) else (pl_even if ((n.x + n.y) & 1) == 0 else pl_odd)   # (gravity: lane planet-rules)
 	var on_road := false
 	if not roads.is_empty() or not _dk.is_empty():
 		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
@@ -2795,8 +2880,8 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 	if cit_host != null:
 		avail = mini(avail, cit_host.avail_for(b, r))   # citizens: recipe input from the owner's share
 	var n := mini(Levels.trip(b), mini(space, avail))
-	if n <= 0 or (space < 2 and b.inp[r] > 0):
-		return false
+	if n <= 0 or (space < 2 and b.inp[r] > 0 and int(b.inp[r]) + int(b.inp_inc[r]) >= Automation.batch_need(b)):
+		return false                       # rel-fix: the last one a batch is short of is never too small a carry
 	stock_reserved[r] += n
 	b.inp_inc[r] += n
 	a.task = {"k": "haul", "s": "src", "from": 0, "to": b.id, "r": r, "n": n}
@@ -2809,7 +2894,7 @@ func _check_exhausted(b: Dictionary) -> void:
 	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
 		return
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
-	var nm := String(def(b.kind).name).to_lower()
+	var nm := Levels.name_of(b).to_lower()
 	if gather_count(b.kind, b.x, b.y, false) > 0:
 		b["dry"] = 2              # simfix4: there is some left in range, but colonists can't walk to any of it
 		_event("Colonists can't reach any more %s around the %s: build a new one elsewhere." % [what, nm])
@@ -3504,16 +3589,17 @@ func _refuge(a: Dictionary):
 ## tick, skipping houses already full for this bed count (at dusk every colonist asks at once; at 500
 ## colonists the full scan was ~47 ms in one tick).
 func _refuge_bed(a: Dictionary, at: Vector2i):
-	if _rf_tick != tick or _rf_epoch != _bld_epoch or _rf_n != buildings.size():
-		_rf_tick = tick
-		_rf_epoch = _bld_epoch
-		_rf_n = buildings.size()
-		_rf_gen = -1
-		_rf_b.clear()
-		_rf_beds.resize(0)
-		_rf_cx.resize(0)
-		_rf_cy.resize(0)
-		_rf_id.resize(0)
+	var rf: RefugeList = _rf[Look.on]
+	if rf.at != tick or rf.epoch != _bld_epoch or rf.n != buildings.size():
+		rf.at = tick
+		rf.epoch = _bld_epoch
+		rf.n = buildings.size()
+		rf.gen = -1
+		rf.b.clear()
+		rf.beds.resize(0)
+		rf.cx.resize(0)
+		rf.cy.resize(0)
+		rf.id.resize(0)
 		for b in buildings:
 			if not b.done:
 				continue
@@ -3521,38 +3607,42 @@ func _refuge_bed(a: Dictionary, at: Vector2i):
 			if nb == 0:
 				continue
 			var cpos := center(b)
-			_rf_b.append(b)
-			_rf_beds.append(nb)
-			_rf_cx.append(cpos.x)
-			_rf_cy.append(cpos.y)
-			_rf_id.append(int(b.id))
-	var n := _rf_b.size()
+			rf.b.append(b)
+			rf.beds.append(nb)
+			rf.cx.append(cpos.x)
+			rf.cy.append(cpos.y)
+			rf.id.append(int(b.id))
+	var n := rf.b.size()
 	if n == 0:
 		return null
-	_slots_used(int(_rf_b[0].id))   # the same once-per-tick recount the full scan's first housing check made
-	if _rf_gen != _beds_gen:
-		_rf_gen = _beds_gen
-		_rf_full.resize(n)
-		_rf_full.fill(0)
+	_slots_used(int(rf.b[0].id))   # the same once-per-tick recount the full scan's first housing check made
+	if rf.gen != _beds_gen:
+		rf.gen = _beds_gen
+		rf.full.resize(n)
+		rf.full.fill(0)
 	var best = null
 	var best_d := 1 << 30
 	var half := Defs.WORLD_W / 2
 	# fs-perf-3: distance first. A house no nearer than the best so far cannot win (strict <, earlier house wins a
-	# tie) whatever its beds, so its bed count and may_sleep (pure) are not read. Same answer; _rf_full is a cache.
+	# tie) whatever its beds, so its bed count and may_sleep (pure) are not read. Same answer; rf.full is a cache.
+	var taken := _beds   # (a getter each: read once)
+	var full := rf.full
+	var cx := rf.cx
+	var cy := rf.cy
 	for i in n:
-		if _rf_full[i] != 0:
+		if full[i] != 0:
 			continue
-		var dx := posmod(at.x - _rf_cx[i], Defs.WORLD_W)
+		var dx := posmod(at.x - cx[i], Defs.WORLD_W)
 		if dx > half:
 			dx -= Defs.WORLD_W
-		var d := maxi(absi(dx), absi(at.y - _rf_cy[i]))
+		var d := maxi(absi(dx), absi(at.y - cy[i]))
 		if d >= best_d:
 			continue
-		var b: Dictionary = _rf_b[i]
+		var b: Dictionary = rf.b[i]
 		if not b.done:
 			continue
-		if int(_beds.get(_rf_id[i], 0)) >= _rf_beds[i]:   # int key, as _slots_used(shelter_id: int) read it
-			_rf_full[i] = 1
+		if int(taken.get(rf.id[i], 0)) >= rf.beds[i]:   # int key, as _slots_used(shelter_id: int) read it
+			rf.full[i] = 1
 			continue
 		if cit_host != null and not cit_host.may_sleep(a, b):
 			continue
@@ -3569,6 +3659,7 @@ func _work(a: Dictionary) -> void:
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
+	if pl_work != 100 and PlanetRules.OUTDOOR.has(t.k): prod = prod * pl_work / 100   # lane planet-rules: thin or toxic air
 	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)
@@ -4208,7 +4299,8 @@ static func _pairs(d: Dictionary) -> Array:
 
 # --- Save / hash ----------------------------------------------------------------------
 
-func to_dict() -> Dictionary:
+## lend: see Sim.to_dict.
+func to_dict(lend := false) -> Dictionary:
 	var rg: Array = []
 	for k in regrow:
 		rg.append([k, regrow[k][0], regrow[k][1], regrow[k][2]])
@@ -4217,8 +4309,8 @@ func to_dict() -> Dictionary:
 		rs.append([k, reserved[k]])
 	var out := {
 		"stock": stock.duplicate(), "stock_reserved": stock_reserved.duplicate(),
-		"storage_incoming": storage_incoming, "buildings": buildings.duplicate(true),
-		"agents": agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
+		"storage_incoming": storage_incoming, "buildings": buildings if lend else buildings.duplicate(true),
+		"agents": agents if lend else agents.duplicate(true), "next_id": next_id, "home": [home.x, home.y],
 		"regrow": rg, "reserved": rs, "eat_timer": eat_timer, "hunger": hunger,
 		"produced": produced.duplicate(), "growth": growth, "meal_credit": meal_credit,
 		"tech": tech.to_dict(), "roads": _sorted_keys(roads), "mined": _pairs(mined), "auto_assign": auto_assign,
@@ -4237,12 +4329,18 @@ func to_dict() -> Dictionary:
 		out["econ"] = econ.to_dict()                  # stage 4 (optional key: absent = unchartered)
 	return out
 
+## Parts of a saved colony that load themselves from the raw dictionary (from_dict): casting them here was wasted work.
+const RAW_PARTS := {"econ": 1, "mil": 1, "arms": 1, "arms_market": 1}
+
 ## keep_blocked (MP-CORE): leave the other colonies' footprints in world.blocked (Sim loads players >= 1 this way),
 ## keep the world's id counter at least this save's (`next_id` is the world's), and leave the world's change log to
 ## the others, only moving its numbers past every stamp they hold (this colony's footprints arrive unlogged).
 ## false: today's load exactly (footprints, id counter and log reset to this colony's).
 func from_dict(d0: Dictionary, keep_blocked := false) -> void:
-	var d: Dictionary = _ints(d0)
+	var d := {}
+	for k in d0:
+		if not RAW_PARTS.has(k):
+			d[k] = _ints(d0[k])
 	stock = _pad(d.stock)
 	stock_reserved = _pad(d.stock_reserved)
 	storage_incoming = d.storage_incoming
@@ -4301,7 +4399,8 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 			b.merge(_ranch_fields(), false)
 	_upg.sort()
 	_beds_tick = -1
-	_rf_tick = -1              # fs-perf-2: _refuge's housing list rebuilds
+	for rf in _rf:
+		rf.at = -1              # fs-perf-2: _refuge's housing list rebuilds
 	_reach_memo.clear()
 	if keep_blocked:
 		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
@@ -4333,20 +4432,34 @@ static func _pad(a: Array) -> Array:
 	return out
 
 ## JSON turns ints into floats; colony state has no real floats, so cast them all back.
+## (Numbers and texts are handled in the loops: a call per value was most of the time.)
 static func _ints(v):
-	match typeof(v):
-		TYPE_FLOAT:
-			return int(v)
-		TYPE_ARRAY:
-			var out: Array = []
-			for e in v:
+	var t := typeof(v)
+	if t == TYPE_FLOAT:
+		return int(v)
+	if t == TYPE_ARRAY:
+		var out: Array = []
+		for e in v:
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out.append(int(e))
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
 				out.append(_ints(e))
-			return out
-		TYPE_DICTIONARY:
-			var out := {}
-			for k in v:
-				out[k] = _ints(v[k])
-			return out
+			else:
+				out.append(e)
+		return out
+	if t == TYPE_DICTIONARY:
+		var out := {}
+		for k in v:
+			var e = v[k]
+			t = typeof(e)
+			if t == TYPE_FLOAT:
+				out[k] = int(e)
+			elif t == TYPE_DICTIONARY or t == TYPE_ARRAY:
+				out[k] = _ints(e)
+			else:
+				out[k] = e
+		return out
 	return v
 
 # --- Stage 4 economy host API (ECON_CONTRACT 3.2; same shape as sim/econ/host_stub.gd) ---------------------------
@@ -4361,7 +4474,7 @@ func econ_charter_input() -> Dictionary:
 			spare += 1
 	for b in buildings:
 		var w := int(b.workers) * ECON_SCALE
-		var cap := int(Levels.row(b).get("cap", 0)) * ECON_SCALE
+		var cap := Levels.crew_max(b) * ECON_SCALE
 		if b.kind == "crate":
 			w += spare * ECON_SCALE
 			cap += spare * ECON_SCALE
@@ -4454,6 +4567,14 @@ func econ_level_max(kind: String) -> int:
 			break
 		best = l
 	return best
+
+## space-open: plants only the town itself builds. Their research opens for the player's rocket, not for companies: the
+## first launch pad site makes the town ask for electronics, and a company would answer with a plant of its own.
+const TOWN_ONLY := ["electronics_plant", "alloy_foundry"]
+
+## May companies found a business of this kind here? A sandbox keeps the whole economy.
+func econ_may_found(kind: String) -> bool:
+	return tech.sandbox or not TOWN_ONLY.has(kind)
 
 ## The building on econ cell `cell` (the cell itself, or a lot's centre tile: an L1 2x2 sits in a lot corner), or null.
 func econ_building_at(cell: int):
@@ -4563,8 +4684,10 @@ func _econ_level(b: Dictionary, to: int, at: Vector2i = Vector2i(-1, -1)) -> boo
 	_bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	_cap_memo = -1
 	_ss_memo = -1
-	if String(b.kind) != kind and cit != null:
-		cit.on_building_rekind(int(b.id))
+	if cit != null:
+		if String(b.kind) != kind:
+			cit.on_building_rekind(int(b.id))
+		cit.on_building_level(int(b.id))
 	return true
 
 ## An econ expansion of the building on `cell` to level `to` was posted: scaffolding ("eup") goes up.
@@ -4572,30 +4695,54 @@ func econ_upgrade_begin(cell: int, owner_acct: int, to: int) -> void:
 	var b = econ_building_at(cell)
 	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
 		return
+	if int(b.get("own", 0)) == 0 and not b.has("eo"):
+		return                 # rel-fix: a public building on a cell a company still counts as its own
 	b.eup = to
 	if owner_acct > 0 and int(b.get("own", 0)) == 0:
 		b.eo = owner_acct      # (a citizens family's building, grown by its charter firm, stays the family's: no "eo")
 
+## firm-grow-2: can the building on `cell` stand at level `to`? A step that needs a bigger lot needs free ground round
+## it; true too when there is nothing to grow. Reads only (Levels.grow_anchor). A hero standing there does not count: he
+## moves on, and the finished job waits for him (lot_waits).
+func econ_lot_fits(cell: int, to: int) -> bool:
+	var b = econ_building_at(cell)
+	if b == null or not Levels.valid_level(String(b.kind), to) or to <= Levels.lv(b):
+		return true
+	var s := Levels.size(String(b.kind), to)
+	return (s.x == int(b.w) and s.y == int(b.h)) or Levels.grow_anchor(self, b, to, false).x >= 0
+
 ## The expansion on `cell` ended: done -> the building is its new level (the lot grows if it must); else it stays.
-func econ_upgrade_end(cell: int, done: bool) -> void:
+## False: it was done, but the ground round it was built up meanwhile, so the building stays as it is.
+func econ_upgrade_end(cell: int, done: bool) -> bool:
 	var b = econ_building_at(cell)
 	if b == null or not b.has("eup"):
-		return
+		return true
 	var to := int(b.eup)
 	b.erase("eup")
-	if not done:
-		return
+	if not done or to <= Levels.lv(b):      # firm-grow: a building the state raised meanwhile never goes down
+		return true
 	var kind := String(b.kind)
 	var at := Levels.lv(b)
-	if _econ_level(b, to):
-		var bd := Levels.beds(String(b.kind), to)
-		_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
-			"" if bd <= 0 else " (%d beds)" % bd])
+	if not _econ_level(b, to):
+		_event("The %s could not get bigger: there is no room around it." % Levels.level_name(kind, at).to_lower())
+		return false
+	var bd := Levels.beds(String(b.kind), to)
+	_event("The %s is now %s%s." % [Levels.level_name(kind, at).to_lower(), Levels.a_name(String(b.kind), to),
+		"" if bd <= 0 else " (%d beds)" % bd])
+	return true
+
+## firm-grow: the state paid b's step to level `to`: the company working in it goes to that level too.
+func company_level_up(b: Dictionary, to: int) -> void:
+	if econ == null:
+		return
+	var fid := LevelsGrowth.company_of(econ, b)
+	if fid >= 0:
+		econ.firms.raise_level(fid, to)
 
 ## The firm on `cell` closed or its homes stood empty: the building goes dark (no workers), the lot stays claimed.
 func econ_abandon(cell: int, _cause: int) -> void:
 	var b = econ_building_at(cell)
-	if b == null:
+	if b == null or not b.has("eo"):   # rel-fix: only the economy's own (as econ_demolish), never a public one
 		return
 	b.ab = tick / Defs.DAY_TICKS
 	b.abandoned = true

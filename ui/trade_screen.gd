@@ -551,7 +551,7 @@ func _deal_row(s, d: Dictionary) -> Control:
 	h.mouse_filter = Control.MOUSE_FILTER_PASS
 	deals_box.add_child(h)
 	var who := Contract.civ_title(s, int(d.get("civ", -1)))
-	h.tooltip_text = "%s: %s" % [who, Trade.deal_text(d)]
+	h.tooltip_text = "%s: %s" % [who, Defs.one_words(Trade.deal_text(d))]
 	var when := _label(h, when_text(s, int(d.get("tick", 0))), DIM)
 	GameTheme.set_min(when, Vector2(_w.when, 0))
 	var nm := _label(h, who, HEADING)
@@ -857,7 +857,7 @@ static func news_lines(s, n: int = NEWS_ROWS) -> Array:
 	var j := 0
 	while out.size() < n and (i < trade.size() or j < life.size()):
 		if j >= life.size() or (i < trade.size() and int(trade[i].tick) >= int(life[j].tick)):
-			var txt := Contract.hide_unmet(s, String(trade[i].get("text", "")), tr)
+			var txt := Defs.one_words(Contract.hide_unmet(s, String(trade[i].get("text", "")), tr))
 			out.append({"tick": int(trade[i].get("tick", 0)), "civ": int(trade[i].get("civ", -1)), "text": txt, "tip": txt})
 			i += 1
 		else:

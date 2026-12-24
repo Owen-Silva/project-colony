@@ -40,6 +40,7 @@ var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pa
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
 var orders = null                   # OrdersArmy (lane A2): queues, posts, leashes, formation slots; saved when non-empty
+var steer = null                    # war-l4 (sim/civs/town_solid.gd): the way through a solid town; null = no fight in one
 var defences = null                 # Defences (defences.gd H7, set by the Sim): spike-trap slows; never saved here
 var on_dead := Callable()           # barracks.gd B4 (set by the Sim): on_dead.call(u, faction, cause) before the row frees
 var veh = null                      # Vehicles (v0.2.1 lane L7): paths, repair, wrecks, bail-out records; saved when non-empty
@@ -77,6 +78,7 @@ var _rp := PackedInt32Array()       # v021-ladder2: a kill's attackers due to re
 var _npk := 0                       # v021-ladder3: target picks so far this tick (0 between ticks: reset at both ends of tick; never saved)
 var _fp := false                    # v021-ladder3: true while _rethink_due runs a put-off re-pick (the pick runs whatever the budget)
 var _pcap := 0                      # v021-ladder5: _pick scans rows only this far (sub units) when > 0 (set round a call; never saved)
+var _sighted := false              # war-l4: _pick leaves out who this row can't see (a melee row: who stands behind a house); same
 var _swim_live := false             # some row is in water or still getting its breath back (_breath_tick runs)
 var _stx := 0                       # _step's target (SUB): _enter weighs a swim toward it before wading in
 var _sty := 0
@@ -115,6 +117,9 @@ func attach(s) -> void:
 
 func attach_world(w) -> void:
 	los.world = w
+	if w != null and "chunk_holders" in w:
+		w.chunk_holders.append(weakref(los))     # lane look-pure: World.drop_chunks
+	walk_pct = PlanetRules.of(w).walk_pct   # lane planet-rules: gravity (units.gd alloc)
 
 ## The walls layer (lane A3) or any object with the "Walls hook" methods; null = none.
 func set_walls(w) -> void:
@@ -893,7 +898,8 @@ func _think(u: int) -> void:
 			acq = mini(acq, maxi(reach_of(u, 0), MELEE_REACH))   # wavering: starts no new fight, only what is in reach
 	if dry and op == AD.Op.ATTACK and sq >= 0:
 		var ot: int = squads.otarget[sq]
-		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and HOS[faction[u] * AD.FACTION_MAX + faction[ot]] != 0:
+		if ot >= 0 and ot != v and is_live(ot) and state[ot] != AD.St.DOWNED and HOS[faction[u] * AD.FACTION_MAX + faction[ot]] != 0 \
+				and (steer == null or mover[u] != 0 or not steer.hides(self, u, ot, sq)):   # (war-l4: he goes there by the streets)
 			_set_target(u, ot)
 			v = ot
 	# idle units look round on a quarter of their thinks (hot: every 32 ticks; warm: every 2nd step = 30 ticks),
@@ -917,6 +923,8 @@ func _think(u: int) -> void:
 	elif scan and (v == -1 or (acq > 0 and stand[u] == 0 and now >= wait_t[u] and (look or wait_t[u] < 0 or _fp))):
 		_npk += 1
 		var best := -1
+		var town: bool = steer != null and mover[u] == 0 and steer.inside(self, u, sq)   # war-l4
+		_sighted = town and (flags[u] & AD.F_RANGED) == 0
 		if acq > 0 and (flags[u] & AD.F_INDIRECT) != 0:
 			best = indirect_pick(u)   # v0.2.1 L6: a hostile in range its side knows of, no line of sight needed
 		if best == -1:
@@ -932,6 +940,17 @@ func _think(u: int) -> void:
 				_pcap = 0
 			else:
 				best = _pick(u, acq, det)
+			if town and best >= 0 and (flags[u] & (AD.F_RANGED | AD.F_INDIRECT)) == AD.F_RANGED and not _los_now(u, best):
+				_sighted = true     # the best one is behind a house: the best of those he can see
+				best = _pick(u, acq, det)
+		if town:
+			# war-l4: between the houses of a solid town a man goes only for somebody he can see (or, hand to hand, walk
+			# to). Nobody: he lets go and follows his order through the streets instead of standing at a house wall
+			_sighted = false
+			if best == -1 and v != -1:
+				release_target(u)
+				stand[u] = 0
+				v = -1
 		wait_t[u] = now + AD.RETARGET_TICKS - (AD.WARM_K / 2 if _wide else 0)   # warm: next re-pick 30 ticks on (hot 32-39)
 		if best != -1 and (op != AD.Op.ATTACK or best != squads.otarget[sq]) and _wet_way(u, best):
 			# its own pick across water (not its ATTACK order's target): a chase never wades in (_enter stops it at
@@ -967,6 +986,9 @@ func _think(u: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # holding: idle members walk back to their slot
 		gx[u] = g.x
 		gy[u] = g.y
+		if steer != null and mover[u] == 0:
+			steer.guide(self, u, sq)     # war-l4
+			g = Vector2i(gx[u], gy[u])
 		_dry_goal(u)
 		state[u] = AD.St.IDLE if g.x == x[u] and g.y == y[u] else AD.St.MOVE
 	else:
@@ -1036,6 +1058,8 @@ func _order_goal(u: int, sq: int) -> void:
 		var g: Vector2i = orders.slot_goal(self, sq, u)     # formations.gd slots around the order point
 		gx[u] = g.x
 		gy[u] = g.y
+		if steer != null and mover[u] == 0:
+			steer.guide(self, u, sq)     # war-l4: round the houses and through the gates of a solid town
 		_dry_goal(u)
 		return
 	var m: PackedInt32Array = squads.members[sq]
@@ -1293,7 +1317,7 @@ func _hero_ok(u: int, lim: int, pid: int = 0) -> bool:
 		return false
 	var p = sim.players[pid]
 	var h = p.hero
-	if h.down > 0 or h.guard > 0 or not p.present:
+	if h.down > 0 or Defs.hero_safe(h.guard) or not p.present:
 		return false
 	var dx := Defs.wrap_delta_sub(h.x, x[u])
 	var dy: int = h.y - y[u]
@@ -1354,6 +1378,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 	var cu := cls[u]
 	var crow := cu * AD.CLS_COUNT
 	var nvu := flags[u] & NAVY_FLAGS     # navy-n5: a ship or plane row (else only a navy target pays engage_ok)
+	if _sighted:
+		nvu |= flags[u] & AD.F_RANGED     # war-l4: a shooter that must see its target pays a line of sight here too
 	var tu := target[u]
 	var ranged := (flags[u] & AD.F_RANGED) != 0
 	var fin := difficulty == Defs.Difficulty.HARD and ((flags[u] & AD.F_FINISHER) != 0 or faction[u] == AD.Faction.BANDIT)   # _can_finish(u)
@@ -1429,7 +1455,8 @@ func _pick(u: int, acq: int, det: int) -> int:
 									# navy-n5 (combat.gd air / shore rule): never pick what this row cannot hit (an AA-less row and a
 									# plane, a ship and a land row beyond SHORE_RANGE); past the score bound, so land-only worlds pay
 									# one flags read per bound-passing row
-									if (nvu != 0 or (flags[w] & NAVY_FLAGS) != 0) and not engage_ok(u, w, d2):
+									if (nvu != 0 or (flags[w] & NAVY_FLAGS) != 0) and (not engage_ok(u, w, d2) or ((nvu & AD.F_RANGED) != 0 \
+											and not los.line(xu >> 8, yu >> 8, x[w] >> 8, y[w] >> 8, elev[u] > 0))):
 										w = nxt[w]
 										continue
 									# a squad with a post fights only within its leash (checked past the score bound: a row that cannot win needs no check)
@@ -1530,6 +1557,8 @@ func _pick_walled(u: int, nc: int) -> int:
 				g = _gap_tile(b, fu)
 			var via: bool = g == -2 or (g >= 0 and los.first_block(g % Defs.WORLD_W, g / Defs.WORLD_W, wx, wy, fu) < 0)
 			if not via:
+				if _sighted and not los.walls.blocks_move(b % Defs.WORLD_W, b / Defs.WORLD_W, fu):
+					continue     # war-l4: behind a house, which nobody hacks through on his way
 				sc /= 8
 		if sc > best_s or (sc == best_s and w < best):
 			best_s = sc
@@ -1561,6 +1590,8 @@ func _take_slot(u: int, v: int) -> void:
 	for k in 8:
 		var off := (k + 1) / 2 * (1 if (k & 1) == 1 else -1)
 		var s := (d0 + off) & 7
+		if reachable > 0 and (mmask[v] & (1 << s)) != 0:
+			continue     # (taken, and one that can be reached is known already)
 		var sx: int = vx + Los.DX8[s]
 		var sy: int = vy + Los.DY8[s]
 		if not los.walkable(sx, sy, faction[u]):
@@ -1568,7 +1599,9 @@ func _take_slot(u: int, v: int) -> void:
 		if walled and los.first_block(ux, uy, sx, sy, faction[u]) >= 0:
 			continue
 		reachable += 1
-		if full or (mmask[v] & (1 << s)) != 0:
+		if full:
+			return
+		if (mmask[v] & (1 << s)) != 0:
 			continue
 		mmask[v] |= 1 << s
 		slot[u] = s
@@ -1633,6 +1666,11 @@ func _act(u: int, dt: int) -> void:
 			_act_hero(u, dt, -2 - v)
 			return
 		if v < 0 or state[v] == AD.St.FREE:
+			stand[u] = 0
+			return
+		if HOS[faction[u] * AD.FACTION_MAX + faction[v]] == 0:
+			release_target(u)     # the war is off since his last think (a player left, a shield, a peace): no blow more
+			stuck[u] = 0
 			stand[u] = 0
 			return
 		var wav := morale[u] < AD.WAVER and (flags[u] & AD.F_NO_ROUT) == 0     # _wavers(u), inline
@@ -1749,6 +1787,10 @@ func _los_now(u: int, v: int) -> bool:
 func _act_hero(u: int, dt: int, pid: int) -> void:
 	if sim == null or pid >= sim.players.size():
 		target[u] = -1
+		return
+	if HOS[faction[u] * AD.FACTION_MAX + (0 if pid == 0 else AD.PLAYER_FAC_BASE + pid - 1)] == 0:     # (as in _act)
+		target[u] = -1
+		stand[u] = 0
 		return
 	var h = sim.players[pid].hero
 	var hx: int = h.x
@@ -3159,6 +3201,7 @@ func to_dict() -> Dictionary:
 
 func from_dict(d: Dictionary) -> void:
 	clock = int(d.get("clock", 0))
+	now = maxi(0, clock - 1)   # lane first-turn: the last tick, as on the machine that played on (orders of the first turn read it)
 	rows_from_dict(d.get("rows", {}))
 	squads.from_dict(d.get("squads", {}))
 	focus = PackedInt32Array()

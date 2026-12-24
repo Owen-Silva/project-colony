@@ -40,6 +40,7 @@ const Industry = preload("res://game/art/recipes/industry.gd")
 const ObjectLayer = preload("res://game/object_layer.gd")
 const MeView = preload("res://game/me_view.gd")
 const Hauling = preload("res://sim/hauling.gd")
+const Hazards = preload("res://sim/hazards.gd")
 const TBA = preload("res://game/art/transport_building_art.gd")   # v0.2.3 transport: port art per water side
 const T = Defs.Terrain
 const TPX := Defs.TILE_PX
@@ -808,6 +809,8 @@ func owns_tree(tile: Vector2i) -> bool:
 ## is the pine; a biome tree (bio/<key>/<species><n>...) by its species word. Cached per sprite name.
 const NEEDLE_WORDS := ["pine", "spruce", "fir", "larch", "juniper", "cypress"]
 const BARE_WORDS := ["cactus", "charred"]
+## Biomes whose trees are mushrooms, crystals, iron, salt, bone, coral, sinter or stone: nothing green falls off them.
+const BARE_BIOMES := ["fungal", "crystal", "rust", "salt", "barren", "bone", "coral", "geyser"]
 var _leaf_of := {}
 func _leaves(name: String) -> int:
 	var v = _leaf_of.get(name)
@@ -821,7 +824,7 @@ func _leaves(name: String) -> int:
 		while seg.length() > 0 and seg.unicode_at(seg.length() - 1) >= 48 and seg.unicode_at(seg.length() - 1) <= 57:
 			seg = seg.left(seg.length() - 1)
 		seg = seg.get_slice("_", 0)
-		ls = S_NEEDLE if seg in NEEDLE_WORDS else (-1 if seg in BARE_WORDS else S_LEAF)
+		ls = S_NEEDLE if seg in NEEDLE_WORDS else (-1 if seg in BARE_WORDS or name.get_slice("/", 1) in BARE_BIOMES else S_LEAF)
 	_leaf_of[name] = ls
 	return ls
 
@@ -1169,7 +1172,7 @@ func collapse(b: Dictionary) -> void:
 	f.wx = foot.x
 	f.wy = foot.y
 	f.length = r.size.x
-	f.leafset = 0 if Defs.burns(String(b.kind)) else 1      # 0 = wood / thatch, 1 = stone
+	f.leafset = 0 if Hazards.can_burn(b) else 1      # 0 = wood / thatch, 1 = stone
 	var cols := clampi(int(round(r.size.x / 22.0)), 2, 4)
 	var rows := clampi(int(round(r.size.y / 24.0)), 2, 4)
 	var cw := ceilf(r.size.x / cols)

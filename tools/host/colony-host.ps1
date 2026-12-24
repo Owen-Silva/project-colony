@@ -51,6 +51,7 @@ function Find-Worlds {
 }
 
 function Pick([string]$title, $items, [scriptblock]$show) {
+    $items = @($items)      # (a list of one arrives as the thing itself, and that has no Count)
     Write-Host ''
     Write-Host $title
     for ($i = 0; $i -lt $items.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), (& $show $items[$i])) }
@@ -84,8 +85,11 @@ function Set-Address($c, [bool]$again) {
         if ($null -eq $a) { throw "That is not an address: $Address. Give a name like play.example.org." }
         $c.address = $a
     } elseif (($again -or $new) -and -not $Unattended -and -not $Restore) {
+        # (Enter keeps what is set: this also runs when somebody only picks another world, and must not lose it unseen)
+        $keep = if ($c.address) { "Enter = keep $($c.address), none = no address" } else { 'Enter = none' }
         do {
-            $a = Clean-Address (Read-Host 'The address friends join through, like play.example.org (the public hostname of your tunnel; Enter = none)')
+            $a = (Read-Host "The address friends join through, like play.example.org (the public hostname of your tunnel; $keep)").Trim()
+            $a = if ($a -eq '') { [string]$c.address } elseif ($a -eq 'none') { '' } else { Clean-Address $a }
             if ($null -eq $a) { Write-Host 'That is not an address.' }
         } while ($null -eq $a)
         $c.address = $a
@@ -108,7 +112,7 @@ function Get-Setup([bool]$again) {
     }
     if ($again -or -not $c.world -or -not (Test-Path (Join-Path $Worlds $c.world))) {
         if ($Unattended) { throw "The world '$($c.world)' is not on this PC. Run Start Server.cmd once by hand." }
-        $all = Find-Worlds
+        $all = @(Find-Worlds)
         if ($all.Count -eq 0) { throw 'There is no world on this PC yet. Open the game, make a world, save, close the game, then try again.' }
         $c.world = (Pick 'Which world is the friends server?' $all { param($w) '{0}   (last played {1:yyyy-MM-dd HH:mm})' -f $w.Name, $w.When }).Id
     }
@@ -210,7 +214,9 @@ function Start-Host {
                     if ($n % 10 -eq 0) { Limit-Log $log; Limit-Log $err }
                     if (-not $told) {
                         $ready = Last-Line $log 'COLONY SERVER READY'
-                        if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])" }
+                        if ($ready -match 'code=(\S+)') { $told = $true; Say "The server is up. Invite code: $($Matches[1])"
+                            # (the game shares this window's console, so Windows ends it together with the window)
+                            if (-not $Unattended) { Write-Host 'Leave this window open: closing it stops the server without saving. To stop, use Stop Server.cmd.' } }
                     }
                 }
                 $p.WaitForExit()
@@ -238,7 +244,9 @@ function Stop-Host {
     Set-Content (Join-Path (Join-Path $Worlds $c.world) 'server.stop') '' -Encoding ASCII
     Write-Host 'Asking the server to save and stop...'
     if ($p.WaitForExit(60000)) { Write-Host 'Stopped. The world is saved.'; return 0 }
-    Write-Host 'It has not stopped after a minute. Look at the newest file in the logs folder.'
+    Write-Host 'It has not stopped after a minute, and it is still running.'
+    Write-Host 'Is the game v0.2.11 or older? That one can only be stopped in the game: join the server, press Esc, Stop server & Leave.'
+    Write-Host 'If not, look at the newest file in the logs folder.'
     return 1
 }
 

@@ -313,6 +313,9 @@ func work_hour(h: int) -> void:
 	if not _touch.is_empty():
 		todo = _merge(_work, _touch)
 		_touch = {}
+	var lots = e.host()
+	if lots != null and not lots.has_method("lot_waits"):
+		lots = null
 	for p in todo:
 		if not _live(p):
 			continue
@@ -341,6 +344,10 @@ func work_hour(h: int) -> void:
 			p.last_h = h
 			p.state = "active"
 		if int(p.done_mh) >= int(p.work_h) * 1000 and _mat_frac(p) >= DE.BP:
+			if lots != null and lots.lot_waits(int(p.cell)):
+				p.last_h = h                 # rel-fix-net 4: all done, a hero stands on the lot: asked again next hour
+				_touch[int(p.pid)] = p
+				continue
 			_finish(e, p, h)
 	if _dirty:
 		_reindex()
@@ -625,6 +632,13 @@ func _made_rate_h(e, g: int) -> int:
 	return t
 
 func _finish(e, p: Dictionary, h: int) -> void:
+	var ho = e.host()
+	# firm-grow-2: the building on the map grows first. When it cannot (its ground was built up meanwhile) the job
+	# ends as a cancelled one, so the owner is never at a higher level than its building.
+	if p.has("x") and ho != null and int(p.cell) >= 0 and ho.has_method("econ_upgrade_end"):
+		if not ho.econ_upgrade_end(int(p.cell), true):
+			cancel(int(p.pid), DE.Cause.NONE)
+			return
 	p.state = "done"
 	p.end_h = h
 	p.bid_c = 0
@@ -634,13 +648,9 @@ func _finish(e, p: Dictionary, h: int) -> void:
 	if own >= DE.ACC_FIRM:
 		e.firms.on_project_done(own - DE.ACC_FIRM, int(p.pid))
 	# Only a real cell is placed on the map; cell -1 is an abstract site (a firm or public works without a map tile).
-	var ho = e.host()
-	if ho == null or int(p.cell) < 0:
+	if ho == null or int(p.cell) < 0 or p.has("x"):
 		return
-	if p.has("x"):
-		if ho.has_method("econ_upgrade_end"):
-			ho.econ_upgrade_end(int(p.cell), true)
-	elif ho.has_method("econ_place"):
+	if ho.has_method("econ_place"):
 		var si := _sec(String(p.kind))
 		ho.econ_place(DE.level_kind(si) if si >= 0 else String(p.kind), int(p.cell), own, int(p.get("lv", 1)))
 

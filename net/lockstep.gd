@@ -75,6 +75,10 @@ const CMD_BURST := 4096
 # So one bundle holds at most BYTES_BURST per player, and always fits the send buffer (Session.WS_BUNDLES).
 const BYTES_PER_TURN := 8192
 const BYTES_BURST := 524288
+# Lane fix-1222: lists inside lists in one command. Godot reads JSON to a fixed depth, and a bundle holds a command two
+# levels deeper than the message it came in: one at the limit parsed here and then made the whole turn unreadable, for
+# the host and every client. A real command goes 3 deep (a letter's route: command, list, point).
+const CMD_DEPTH_MAX := 16
 const HASH_EVERY := 90            # turns (3 s) between state-hash checkpoints
 const MAX_TURNS_PER_FRAME := 12
 const CATCH_UP := 1               # a client more than this many bundles behind runs them without waiting for the clock
@@ -83,7 +87,10 @@ const KEEP_RECS := 4              # windows of slice records kept (the desync re
 const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN turns; the next desync drops them instead
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
-const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue"]
+# Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
+# never depends on who made one first.
+const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
+	"w:relations"]
 
 var uni = null                    # SPACE: the whole game, every planet of it; the turns step this
 var sim = null:                   # its home planet; setting it (a lone Sim or a Universe) sets uni too
@@ -117,6 +124,11 @@ var _resync_at := {}              # host: slot -> turn of its last "rs" bundle (
 var _resync_log := {}             # host: pid -> turns of its recent "rs" bundles (the RESYNC_MAX cap)
 var _await_snap := false          # client: I ran my "rs" bundle; the turns wait for the host's world
 var _snap_ready = null            # client: [sim, turn, roster] from the host, kept until I reach my "rs" bundle
+var spread := false               # a round trip takes several frames, not one (a real session; only with pace)
+var step_ms := 12                 # ... and one frame loads parts of the world for about this long
+var hold_ms := 0                  # how long the last spread round trip held the turns
+var packed: Array = []            # host, while snapshot_out fires: [bytes of the text, the text packed] if already made
+var _rj = null                    # the round trip that is running: {slots, rs, b, u, box, th, sim, ds, i}
 var _acc := 0.0
 var turns_run := 0
 var turns_per_advance := MAX_TURNS_PER_FRAME   # tools that act between turns set 1
@@ -196,6 +208,7 @@ func local_command(cmd: Dictionary) -> void:
 	_outbox.append(cmd)
 
 func stop() -> void:
+	_rj_drop()
 	if sim != null:
 		uni.set_net_out(null)
 	if _active != null and _active.get_ref() == self:
@@ -350,9 +363,13 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 		return []
 	var out: Array = []
 	var over := 0
+	var deep := 0
 	for c in cmds:
 		if typeof(c) != TYPE_DICTIONARY or not (c.get("type") is String):
 			continue                             # (a type that is no text would stop _build_bundle half way)
+		if _too_deep(c):
+			deep += 1
+			continue
 		if credit > 0:
 			credit -= 1
 			out.append(c)
@@ -361,7 +378,23 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 	_cmd_credit[slot] = [credit, turn, room - bytes]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
+	if deep > 0:
+		input_refused.emit(slot, "%d commands nested too deep" % deep)
 	return out
+
+## A command with more than CMD_DEPTH_MAX dictionaries and lists inside each other (itself the first). Level by level, no recursion.
+static func _too_deep(cmd: Dictionary) -> bool:
+	var level: Array = [cmd]
+	for i in CMD_DEPTH_MAX:
+		var below: Array = []
+		for e in level:
+			for v in (e.values() if e is Dictionary else e):
+				if v is Dictionary or v is Array:
+					below.append(v)
+		if below.is_empty():
+			return false
+		level = below
+	return true
 
 ## A joiner (validated by the session) playing colony `pid`. It is listed in the next bundle ("j") with its SYS
 ## command: player_join for a new colony (pid -1 = the next free one; tests pass no civ name), player_online for a
@@ -448,6 +481,9 @@ func _build_bundle() -> String:
 			var scope := Commands.scope_of(String(cmd.get("type", "")))
 			if scope == Commands.PLAYER:
 				var t := String(cmd.get("type", ""))
+				if _malformed(cmd):   # rel-fix-net 2: never sent on, and its sender is told
+					letter_dropped.emit(pid_of_slot(s), "bad")
+					continue
 				if t == "letter" or t == "letter_read" or t == "deal" or t == "diplo":   # the host's gates (below)
 					var ok := _gate(t, pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
@@ -519,7 +555,7 @@ func _build_bundle() -> String:
 ## the host after it arrives), also bounded by WS_BUFFER. Snapshots are cut into Session.CHUNK parts; bundles are not.
 ## tests/test_letters_net.gd measures these numbers.
 
-signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok); a deal: also "banned"
+signal letter_dropped(pid: int, why: String)   # host: a letter was dropped: "slow" (rate limit) or "route" (land_ok); a deal: also "banned", "asleep"
 
 const Letters = preload("res://sim/letters.gd")
 const LETTER_BURST := 3                  # letters a colony may send at once...
@@ -551,6 +587,9 @@ func _gate(t: String, pid: int, cmd: Dictionary, u: int) -> Dictionary:
 		on = uni.bodies.get(body)
 		cmd = cmd.duplicate()
 		cmd.erase("body")
+	if t == "deal" and body != 0 and on == null and cmd.get("op") is String and cmd.op in ["counter", "accept"]:
+		letter_dropped.emit(pid, "asleep")   # (nobody can look up here whose deal it is, so a ban could not stop it)
+		return {}
 	var ok := {}
 	match t:
 		"deal": ok = deal_gate(pid, cmd, u, on)
@@ -719,6 +758,17 @@ func deal_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 ## credit (the same bucket), answers pass free.
 const Diplo = preload("res://sim/civs/diplo.gd")
 
+## Is a field of this command missing, of the wrong type or out of range? (rel-fix-net 2; the sim asks the same again)
+const CmdCheck = preload("res://sim/cmd_check.gd")
+
+static func _malformed(cmd: Dictionary) -> bool:
+	match String(cmd.get("type", "")):
+		"deal":
+			return Deals.read(cmd).is_empty()
+		"diplo":
+			return Diplo.read(cmd).is_empty()
+	return CmdCheck.refusal(cmd) != ""
+
 func diplo_gate(pid: int, cmd: Dictionary, u: int, on = sim) -> Dictionary:
 	if pid < 0:
 		return {}
@@ -797,6 +847,12 @@ func advance(delta: float) -> float:
 		if _adv_ms > 0 and now - _adv_ms > 100:
 			_rt_quiet_until = maxi(_rt_quiet_until, next_in + 15)   # my frame hitched: inputs waited on me, not the link
 		_adv_ms = now
+	if _rj != null:                              # the world is being loaded again: the turns hold, the screen goes on
+		_acc = minf(_acc + delta, TURN_DT)
+		last_stall_ms = 0
+		_rt_quiet_until = maxi(_rt_quiet_until, next_in + 15)
+		_rj_run()
+		return clampf(_acc / TURN_DT, 0.0, 1.0)
 	_acc = minf(_acc + delta, TURN_DT * 4)       # never bank more than a few turns: a stall must not end in a burst
 	var ran := 0
 	while ran < turns_per_advance and stopped == "":
@@ -814,7 +870,7 @@ func advance(delta: float) -> float:
 
 ## The next turn can run now (host: every needed input is in; client: its bundle arrived).
 func ready() -> bool:
-	return stopped == "" and not _await_snap and sim != null and (_host_ready() if is_host else _bundles.has(turn))
+	return stopped == "" and not _await_snap and _rj == null and sim != null and (_host_ready() if is_host else _bundles.has(turn))
 
 ## Milliseconds the next turn has been waiting (0 = not waiting).
 func stall_ms() -> int:
@@ -857,10 +913,20 @@ func run_next() -> void:
 	if reload_mine:
 		_await_snap = true
 	elif not rt.is_empty():
+		if spread and pace:
+			_rj_start(rt, rs, b, u)
+			return                               # (advance ends this turn once the world is loaded: _rj_run)
 		_round_trip(rt)
-		if is_host and not rs.is_empty() and stopped == "":
-			resyncs += rs.size()
-			resynced.emit({"turn": turn, "slots": rs})
+		_round_trip_said(rs)
+	_end_turn(b, u, reload_mine)
+
+func _round_trip_said(rs: Array) -> void:
+	if is_host and not rs.is_empty() and stopped == "":
+		resyncs += rs.size()
+		resynced.emit({"turn": turn, "slots": rs})
+
+## The rest of turn u after any reload: my next inputs leave, the turn's hashes are taken.
+func _end_turn(b: Dictionary, u: int, reload_mine: bool) -> void:
 	# My inputs through u + delay (the host keeps its own; a client with pace sent them when bundle u arrived).
 	_mine.erase(u)
 	if is_host:
@@ -1003,6 +1069,81 @@ func _round_trip(slots: Array) -> void:
 	if is_host:
 		snapshot_out.emit(slots, turn, text)
 
+# --- The same round trip over several frames (lane join-hitch) -------------------------------------------------------
+## With `spread` the game does not stand still for it: this frame copies the world (nothing changes it while the turns
+## hold), a thread writes the copy as text and reads that text back, and the next frames load it part by part
+## (Universe.load_step, on the main thread, the order from_dict has). Same data, same way, same turn as _round_trip.
+
+## Everything a frame does before the thread starts. The save's text is SaveSystem.to_json's: same dictionary.
+func _rj_start(slots: Array, rs: Array, b: Dictionary, u: int) -> void:
+	var box := {"save": SaveSystem.to_save_copy(uni, settings_version), "pack": is_host}
+	_rj = {"slots": slots, "rs": rs, "b": b, "u": u, "box": box, "t0": Time.get_ticks_msec(), "sim": null, "ds": {}, "i": 0}
+	var th := Thread.new()
+	if th.start(_rj_text.bind(box)) == OK:
+		_rj["th"] = th
+	else:
+		_rj_text(box)                            # no thread to be had: here, now
+
+## On the thread: only `box` is touched. The host's packed text for the joiners is made here too.
+static func _rj_text(box: Dictionary) -> void:
+	var text := SaveSystem.to_text(box.save)
+	box.erase("save")
+	box["text"] = text
+	if box.pack:
+		var raw := text.to_utf8_buffer()
+		box["raw"] = raw.size()
+		box["z"] = raw.compress(FileAccess.COMPRESSION_ZSTD)
+	box["parsed"] = JSON.parse_string(text)
+
+## One frame of it: at least one part, more while they fit in step_ms.
+func _rj_run() -> void:
+	var t0 := Time.get_ticks_msec()
+	if _rj.has("th"):
+		if _rj.th.is_alive():
+			return
+		_rj.th.wait_to_finish()
+		_rj.erase("th")
+	if _rj.sim == null:
+		var got: Array = SaveSystem.unpack(_rj.box.get("parsed"))
+		_rj.box.erase("parsed")
+		if got[0] != "":
+			_rj = null
+			_stop("Could not reload the world for a new player: " + String(got[0]))
+			return
+		_rj.ds = got[1]
+		_rj.sim = Universe.new()
+	if _rj.i >= 0:
+		while _rj.i >= 0:
+			_rj.i = _rj.i + 1 if _rj.sim.load_step(_rj.ds, _rj.i) else -1
+			if Time.get_ticks_msec() - t0 >= step_ms:
+				break
+		return                                   # (the view gets a frame of its own)
+	var j: Dictionary = _rj
+	_rj = null
+	uni.set_net_out(null)
+	_attach(j.sim)
+	hold_ms = Time.get_ticks_msec() - int(j.t0)
+	reloaded.emit(sim)
+	if is_host and stopped == "":
+		packed = [j.box.raw, j.box.z]
+		snapshot_out.emit(j.slots, turn, j.box.text)
+		packed = []
+	_round_trip_said(j.rs)
+	_end_turn(j.b, j.u, false)
+
+## The world is being loaded again, over some frames.
+func loading() -> bool:
+	return _rj != null
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _rj != null and _rj.has("th"):
+		_rj.th.wait_to_finish()                  # in place: while a RefCounted is freed no function of its own can be called
+
+func _rj_drop() -> void:
+	if _rj != null and _rj.has("th"):
+		_rj.th.wait_to_finish()
+	_rj = null
+
 # --- Hash ----------------------------------------------------------------------------------------------------------
 
 ## After turn u: hash slice u mod S and the pulse (the list is rebuilt from shared state, so every machine picks the
@@ -1132,6 +1273,14 @@ static func slice_hash(s, nm: String) -> int:
 			return JSON.stringify(s.civs.to_save(), "", true).hash() if s.civs != null else 0
 		"w:queue":
 			return JSON.stringify(s._queue, "", true).hash()
+		# rel-fix-net 5: the same words, under the same conditions, as Sim.state_array() (0 = nothing there).
+		"w:deals":
+			return hash(s.deals.canonical()) if s.deals != null and s.deals.has_state() else 0
+		"w:diplo":
+			return hash(s.diplo.canonical()) if s.diplo != null and s.diplo.has_state() else 0
+		"w:relations":                 # pacts, and who fought whom once a fight between players was recorded
+			var rc: PackedInt32Array = s.relations.canonical() if s.relations != null else PackedInt32Array()
+			return hash(rc) if not rc.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
@@ -1226,6 +1375,9 @@ func part_name(nm: String) -> String:
 		"w:army": return "the world (armies)"
 		"w:civs": return "the world (other civilizations)"
 		"w:queue": return "the world (command queue)"
+		"w:deals": return "the world (deals between players)"
+		"w:diplo": return "the world (agreements with other civilizations)"
+		"w:relations": return "the world (pacts and fights between players)"
 		"w:space": return "the ships and who is where"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):

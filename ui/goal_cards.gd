@@ -13,6 +13,8 @@ extends CanvasLayer
 ##   opens: it closes on a pick, the x, Esc or a click outside (shown "panel").
 ## - Build, Command and the building panel fold the strip locally. Pressing Goals keeps it open until
 ##   one of them opens again. The pinned checklist and dismissed goals keep their usual behaviour.
+## - After day 2 the strip folds to the same "Goals" button by itself, once per world (playfix-1222): pressing it
+##   opens the cards, and in that world they never fold by themselves again (UiPrefs.goals_open).
 ## - An active goal: a small pinned checklist, the next missing step highlighted; its x drops the goal.
 ## - Ignoring goals is fine: nothing here ever blocks play.
 ## Placement: the left column under the clock card, under the Controls card while that is up, under the STORAGE
@@ -43,6 +45,7 @@ const DESC_COL := Color(0.20, 0.16, 0.20, 0.85)
 const HOLD_S := 2.0                          # after a click, wait this long for the command to land
 const DESC_GAP := 5.0                        # art px between a card's description and its steps line
 const HEAD_PAD := 0.45                       # the "Choose a goal" header keeps this share of the panel's top/bottom pad
+const FOLD_DAY := 3                          # the unchosen cards fold by themselves from this day on
 const FIRST_TITLE := "Your first steps"
 const FIRST_DAYS := 30                       # economy days after the charter the first-steps card may stay up
 const FIRST_TAX := "Set a tax rate: %s, Taxes & levers"
@@ -69,6 +72,8 @@ var _open_views := 0
 var _chip := Rect2()                         # the multiplayer chip where the column was last placed under it
 var _command := Rect2()
 var _collapsed := false
+var _folded := false                         # the cards folded by themselves (after day 2, not opened since)
+var _opened: Array = []                      # stands in for main.prefs.goals_open where there are no prefs
 var first_rows: Array = []                   # simp-b: the first-steps card's [text, done] rows while it shows
 var first_hidden := false                    # its x was pressed (this game)
 var first_done_s := 4.0                      # how long the all-ticked card stays before it goes
@@ -206,6 +211,7 @@ func refresh() -> void:
 		form = ""                                # the choice is over (picked, hidden or nothing offered)
 	elif form == "panel":
 		mode = "panel"
+	_folded = _folds() and mode == "strip"
 	var sig := "%s|%s|%d|%s|%s" % [mode, form, GameTheme.ui_scale, g.active, ",".join(PackedStringArray(offered))]
 	if mode == "check":
 		for row: Array in g.checklist(c):      # one pass over the buildings (sim/goals.gd count_kinds)
@@ -214,10 +220,10 @@ func refresh() -> void:
 	if first_rows.is_empty():
 		_first_only = false
 	else:
-		if mode == "" or _first_only:
+		if mode == "" or _first_only or _folded:
 			mode = "first"                       # (with too little room for both, the goals wait under them)
 			offered = []
-		sig += "|first"
+		sig += "|first|goals" if _folded else "|first"
 		for r: Array in first_rows:
 			sig += "1" if bool(r[1]) else "0"
 	if _hold > 0.0 and sig == _hold_sig:
@@ -227,9 +233,41 @@ func refresh() -> void:
 	if sig != _sig:
 		_sig = sig
 		_build(mode, g, c)
-	_show("wait" if _collapsed and mode in ["strip", "panel"] else mode)
+	_show("wait" if (_collapsed or _folded) and mode in ["strip", "panel"] else mode)
 	if mode != "":
 		_place()
+
+## The world's key in the prefs: its folder name, or the seed (a friend's side of a multiplayer world has no folder).
+func _world_key() -> String:
+	var id := String(main.world_id) if "world_id" in main else ""
+	return id if id != "" else "seed_%d" % int(main.sim.seed)
+
+func _opened_worlds() -> Array:
+	var p = main.get("prefs")
+	return p.goals_open if p != null and "goals_open" in p else _opened
+
+## Unchosen cards fold by themselves after day 2 until they are opened once. A world still in its first days starts
+## over (a new world on an old seed).
+func _folds() -> bool:
+	var key := _world_key()
+	var open := _opened_worlds()
+	if int(main.sim.day) >= FOLD_DAY:
+		return not key in open
+	if key in open:
+		open.erase(key)
+		_save_opened()
+	return false
+
+## He asked for the cards himself: in this world they stay open from now on.
+func _keep_open() -> void:
+	if int(main.sim.day) >= FOLD_DAY and not _world_key() in _opened_worlds():
+		_opened_worlds().append(_world_key())
+		_save_opened()
+
+func _save_opened() -> void:
+	var p = main.get("prefs")
+	if p != null and p.has_method("save_cfg"):
+		p.save_cfg()
 
 func _show(mode: String) -> void:
 	shown = mode
@@ -248,6 +286,7 @@ func _show(mode: String) -> void:
 ## on screen. Put the Controls card away; still no room: the compact strip; still none: the centred panel.
 func _on_wait() -> void:
 	_collapsed = false
+	_keep_open()
 	var hs = main.hud_survival if "hud_survival" in main else null
 	if hs != null and hs.has_method("close_help"):
 		hs.close_help()
@@ -256,8 +295,9 @@ func _on_wait() -> void:
 			continue
 		form = f
 		_sig = ""
+		_first_only = false
 		refresh()
-		if shown != "wait":
+		if shown != "wait" and shown != "first":
 			return
 
 ## The panel closes (Esc, a click outside) without hiding goals: the choice waits again (button or strip).
@@ -285,11 +325,16 @@ func _build(mode: String, g, c) -> void:
 	GameTheme.set_sep(col, int(GAP))
 	if not first_rows.is_empty():
 		_build_first(first_rows)
+		if _folded:                              # the folded cards' button stands under the first steps
+			var g_btn := _button("Goals", "A goal is waiting: show the goal cards", _on_wait)
+			g_btn.name = "GoalsUnder"
+			g_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			col.add_child(g_btn)
 	match mode:
 		"strip", "panel": _build_strip(c)
 		"check": _build_check(g, c)
 		"reopen":
-			var b := _button("Goals", "Choose a goal (goal cards)", func(): _send(Commands.goal_op(_tick(), "show")))
+			var b := _button("Goals", "Choose a goal (goal cards)", func(): _keep_open(); _send(Commands.goal_op(_tick(), "show")))
 			b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			col.add_child(b)
 	col.reset_size()
@@ -450,7 +495,40 @@ func hide_first() -> void:
 	_sig = ""
 	refresh()
 
+## One step left: the text of that step for its small line (without the page inside the window; the tip has it all).
+static func first_line(rows: Array) -> String:
+	var left: Array = rows.filter(func(r): return not bool(r[1]))
+	return String(left[0][0]).get_slice(", ", 0) if left.size() == 1 else ""
+
+## words-1222: the card for a single step that is left (or for "done") is one small line, not the whole list.
+func _build_first_line(rows: Array) -> void:
+	var nxt := -1
+	for i in rows.size():
+		if not bool(rows[i][1]):
+			nxt = i
+	var pan := _panel()
+	pan.name = "FirstSteps"
+	col.add_child(pan)
+	_trim_pad(pan)
+	var hb := HBoxContainer.new()
+	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pan.add_child(hb)
+	var l := _label(hb, "")
+	l.name = "FirstTitle" if nxt < 0 else "First%d" % nxt
+	l.text = FIRST_TITLE + ": done" if nxt < 0 else _wrap(l, "> " + first_line(rows), GameTheme.px(CARD_TEXT_W))
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if nxt >= 0:
+		l.add_theme_color_override("font_color", NEXT_COL)
+		pan.tooltip_text = String(rows[nxt][0])
+	var x := _button("x", "Hide this step (it ticks off by itself)", hide_first)
+	x.name = "FirstHide"
+	hb.add_child(x)
+
 func _build_first(rows: Array) -> void:
+	if rows.filter(func(r): return not bool(r[1])).size() <= 1:
+		_build_first_line(rows)
+		return
 	var pan := _panel()
 	pan.name = "FirstSteps"
 	col.add_child(pan)                           # in the tree first: _wrap measures with the theme's pixel font

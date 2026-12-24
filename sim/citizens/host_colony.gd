@@ -15,6 +15,7 @@ const Weather = preload("res://sim/weather.gd")   # lane sun-l3: this colony's s
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
+const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
@@ -79,19 +80,76 @@ const FOOD_PAYS_X := 2
 const NO_CREW := "No free crew. Hire more in Government (G); the job fills when one is free."
 var _commons := {}                # derived: hid * 8 + res -> stand-in building for Colony._find_gather (never saved)
 var _commons_far := {}            # derived (lane cit-idle3, bit 128): the same at COMMONS_FAR_RADIUS (never saved)
-var _lit_tick := -1               # derived (lane gov-laws): the sim tick _lit was built for (never saved)
-var _lit := {}                    # derived: finished building id -> true within warmth of a finished campfire
-var _need_tick := -1              # derived (lane cit-idle2): the sim tick _need was counted for (never saved)
-var _need := {}                   # derived: own * RES_COUNT + res -> what that owner's open sites still need of it
-var _short_tick := -1             # derived (lane cit-idle2): the sim tick _short was judged for (never saved)
-var _short := false              # derived: pub_food_short() at _short_tick
-var _bank_tick := -1              # derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
-var _bank := 0                    # derived: bank_places() at _bank_tick
-var _psj_tick := -1               # derived (lane v021-crewwage): the sim tick _psj was counted for (never saved)
-var _psj := 0                     # derived: pub_staff_jobs() at _psj_tick
-var _room_tick := -1              # derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
-var _room := false                # derived: hand_food_room() at _room_tick
-var _ok_at := []                  # derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+## derived (lane gov-laws): the sim tick _lit was built for (never saved)
+var _lit_tick2 := PackedInt64Array([-1, -1])
+var _lit_tick: int:
+	get: return _lit_tick2[Look.on]
+	set(v): Look.put(_lit_tick2, v)
+## derived: finished building id -> true within warmth of a finished campfire
+var _lit2 := [{}, {}]
+var _lit: Dictionary:
+	get: return _lit2[Look.on]
+	set(v): _lit2[Look.on] = v
+## derived (lane cit-idle2): the sim tick _need was counted for (never saved)
+var _need_tick2 := PackedInt64Array([-1, -1])
+var _need_tick: int:
+	get: return _need_tick2[Look.on]
+	set(v): Look.put(_need_tick2, v)
+## derived: own * RES_COUNT + res -> what that owner's open sites still need of it
+var _need2 := [{}, {}]
+var _need: Dictionary:
+	get: return _need2[Look.on]
+	set(v): _need2[Look.on] = v
+## derived with _need: res -> the part of the public need that is level ups (panel-1222)
+var _need_up2 := [{}, {}]
+var _need_up: Dictionary:
+	get: return _need_up2[Look.on]
+	set(v): _need_up2[Look.on] = v
+## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
+var _short_tick2 := PackedInt64Array([-1, -1])
+var _short_tick: int:
+	get: return _short_tick2[Look.on]
+	set(v): Look.put(_short_tick2, v)
+## derived: pub_food_short() at _short_tick
+var _short2 := [false, false]
+var _short: bool:
+	get: return _short2[Look.on]
+	set(v): _short2[Look.on] = v
+## derived (lane cit-idle4): the sim tick _bank was judged for (never saved)
+var _bank_tick2 := PackedInt64Array([-1, -1])
+var _bank_tick: int:
+	get: return _bank_tick2[Look.on]
+	set(v): Look.put(_bank_tick2, v)
+## derived: bank_places() at _bank_tick
+var _bank2 := [0, 0]
+var _bank: int:
+	get: return _bank2[Look.on]
+	set(v): _bank2[Look.on] = v
+## derived (lane v021-crewwage): the sim tick _psj was counted for (never saved)
+var _psj_tick2 := PackedInt64Array([-1, -1])
+var _psj_tick: int:
+	get: return _psj_tick2[Look.on]
+	set(v): Look.put(_psj_tick2, v)
+## derived: pub_staff_jobs() at _psj_tick
+var _psj2 := [0, 0]
+var _psj: int:
+	get: return _psj2[Look.on]
+	set(v): _psj2[Look.on] = v
+## derived (lane cit-idle4 bit 32768): the sim tick _room was judged for (never saved)
+var _room_tick2 := PackedInt64Array([-1, -1])
+var _room_tick: int:
+	get: return _room_tick2[Look.on]
+	set(v): Look.put(_room_tick2, v)
+## derived: hand_food_room() at _room_tick
+var _room2 := [false, false]
+var _room: bool:
+	get: return _room2[Look.on]
+	set(v): _room2[Look.on] = v
+## derived (lane cit-perf): the last full check that passed [kind, x, y, tick, world mark]
+var _ok_at2 := [[], []]
+var _ok_at: Array:
+	get: return _ok_at2[Look.on]
+	set(v): _ok_at2[Look.on] = v
 # derived (lane charter-perf; never saved): the firm sync cache (_firm_sync / _firm_rows). Per handover row: building
 # id, owner household, ceil(firm workers / ECON_SCALE), the kind the cap was read for ("" = not yet) and min(cap, that).
 var _fs_econ = null
@@ -100,9 +158,14 @@ var _fs_bid := PackedInt64Array()
 var _fs_owner := PackedInt64Array()
 var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
+var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
 var _fs_kind: Array = []
 var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
-var _fr_tick := -1                 # lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
+## lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
+var _fr_tick2 := PackedInt64Array([-1, -1])
+var _fr_tick: int:
+	get: return _fr_tick2[Look.on]
+	set(v): Look.put(_fr_tick2, v)
 var _bf_key := -1                  # lane fs-fix-econ #1: tech.done.size() _bf was built for (derived, never saved)
 var _bf := PackedInt64Array()      # derived: per resource, the most one unlocked building costs of it
 # Profiling (lane cit-perf; tools/citizens_sim.gd --fixture=real): usec of the last tick's parts while prof_on:
@@ -149,9 +212,13 @@ func attach(saved: Dictionary = {}) -> void:
 				if typeof(e) == TYPE_ARRAY and e.size() == 2:
 					skip_commons(int(e[0]), int(e[1]))
 		var ps = hs.get("posts", {})
-		if typeof(ps) == TYPE_DICTIONARY:
+		if typeof(ps) == TYPE_DICTIONARY:      # saves before net-small: the order they were left in is lost
 			for k in ps:
 				posts[int(k)] = int(ps[k])
+		elif typeof(ps) == TYPE_ARRAY:
+			for e in ps:
+				if typeof(e) == TYPE_ARRAY and e.size() == 2:
+					posts[int(e[0])] = int(e[1])
 		var hd = hs.get("held", {})
 		if typeof(hd) == TYPE_DICTIONARY:
 			for k in hd:
@@ -212,8 +279,16 @@ var _jobs_new := false             # this world is landing new with jobs (land_t
 ## A STUDY student sits this many ticks at a time at the school; each sit counts STUDY_SIT / DC.WORK_DAY_DIV attended
 ## (the work-day unit, defs_cit WORK_DAY; cit_take_worked).
 const STUDY_SIT := 60
-var _eng_tick := -1                # derived: the colony tick _eng was answered for (never saved)
-var _eng := {}                     # derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
+## derived: the colony tick _eng was answered for (never saved)
+var _eng_tick2 := PackedInt64Array([-1, -1])
+var _eng_tick: int:
+	get: return _eng_tick2[Look.on]
+	set(v): Look.put(_eng_tick2, v)
+## derived: bid -> a CRED_ENG hand works there this tick (lead engineer)
+var _eng2 := [{}, {}]
+var _eng: Dictionary:
+	get: return _eng2[Look.on]
+	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
@@ -399,7 +474,7 @@ func to_save() -> Dictionary:
 	if not _commons_skip.is_empty():
 		d["host"]["commons_skip"] = _commons_skip.duplicate(true)
 	if not posts.is_empty():
-		d["host"]["posts"] = posts.duplicate()
+		d["host"]["posts"] = _posts_rows()     # rows, not a dictionary: saving sorts a dictionary's keys, and _take_post goes by order
 	if not held.is_empty():
 		d["host"]["held"] = held.duplicate()
 	if not pins.is_empty():
@@ -422,7 +497,19 @@ func canonical() -> Array:
 		for k in pk:
 			pv.append([int(k), int(pins[k])])
 		out.append(pv)
+	# Lane net-small: tagged, and only when set (older hashes unchanged). Both in their own order: it decides what happens.
+	if not posts.is_empty():
+		out.append(["posts", _posts_rows()])
+	if not _commons_skip.is_empty():
+		out.append(["commons_skip", _commons_skip])
 	return out
+
+## The jobs left open, oldest first: [[building id, jobs], ...].
+func _posts_rows() -> Array:
+	var rows: Array = []
+	for k in posts:
+		rows.append([int(k), int(posts[k])])
+	return rows
 
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
 func step(tick: int) -> void:
@@ -456,7 +543,7 @@ func step(tick: int) -> void:
 ## hour ran), a few compares per firm; a building over the count lets its highest-id workers go, one under it takes
 ## idle grown-ups: the owning family's first, then anyone's, ascending id. Nothing here when the counts already match.
 ## (Lane charter-perf: the rows and each firm's ceil(workers / ECON_SCALE) are cached and rebuilt only when the economy
-## state they come from changed (econ.handover_same); the cap is looked up again only when a building's kind changes.
+## state they come from changed (econ.handover_same); the cap is looked up again only when a building's kind or level changes.
 ## Same rows, same order, same counts as reading them every tick: the results are identical.)
 func _firm_sync() -> void:
 	var e = c.econ
@@ -469,9 +556,11 @@ func _firm_sync() -> void:
 		var b = by.get(_fs_bid[i])
 		if b == null or not b.done:
 			continue
-		if b.kind != _fs_kind[i]:
+		var lvl := int(b.get("lv", -1))
+		if b.kind != _fs_kind[i] or lvl != _fs_lv[i]:
 			_fs_kind[i] = b.kind
-			_fs_want[i] = mini(int(Defs.bdef(b.kind).get("cap", 0)), _fs_need[i])
+			_fs_lv[i] = lvl
+			_fs_want[i] = mini(Levels.crew_max(b), _fs_need[i])
 		var want: int = _fs_want[i]
 		var have := int(b.workers)
 		if have > want:
@@ -488,6 +577,7 @@ func _firm_rows(e) -> void:
 	_fs_need.clear()
 	_fs_want.clear()
 	_fs_kind.clear()
+	_fs_lv.clear()
 	_fs_set.clear()
 	var scale := ECON_SCALE
 	for row in e.handover_firms():
@@ -500,6 +590,7 @@ func _firm_rows(e) -> void:
 		_fs_need.append((w + scale - 1) / scale)
 		_fs_want.append(0)
 		_fs_kind.append("")
+		_fs_lv.append(-2)
 
 func _firm_shed(bid: int, n: int) -> void:
 	var i: int = c.agents.size() - 1
@@ -631,6 +722,12 @@ func _fr_post(a: Dictionary) -> bool:
 
 # --- Staffing public buildings (lane cit-crew2) -------------------------------------------------------------------
 
+## Lane fix-1222: building b is the state's to staff: no family's ("own") and no company's ("eo", kept by an abandoned one
+## until it is let again or pulled down). Colony.set_workers refuses the others, so a staffing pass that picked one
+## saw no change and stopped, and every newer public building stayed empty.
+static func _state_staffs(b: Dictionary) -> bool:
+	return int(b.get("own", 0)) == 0 and not b.has("eo")
+
 ## Owen's + / - on a public building (the cit_staff command): the count is his from now on (the auto fill keeps to
 ## it); at the cap the building is back on auto. A family's building, a site or a gone building: refused with why.
 func staff(bid: int, n: int) -> String:
@@ -639,10 +736,12 @@ func staff(bid: int, n: int) -> String:
 	if b == null:
 		return "That building is gone."
 	if not b.done:
-		return "%s is not finished yet." % Defs.bdef(b.kind).name
+		return "%s is not finished yet." % Levels.name_of(b)
 	if int(b.get("own", 0)) != 0:
-		return "A family staffs its own %s." % Defs.bdef(b.kind).name
-	var cap := int(Levels.row(b).cap)
+		return "A family staffs its own %s." % Levels.name_of(b)
+	if b.has("eo"):
+		return "A company staffs its own %s." % Levels.name_of(b)
+	var cap := Levels.crew_max(b)
 	var want := clampi(n, 0, cap)
 	if want >= cap:
 		held.erase(bid)
@@ -662,8 +761,8 @@ func pub_jobs_set(bid: int, posts: int) -> String:
 	var b = c.building(bid)
 	if b == null:
 		return "That building is gone."
-	if int(Defs.bdef(b.kind).get("cap", 0)) <= 0:
-		return "%s has no jobs to set." % Defs.bdef(b.kind).get("name", b.kind)
+	if Levels.crew_max(b) <= 0:
+		return "%s has no jobs to set." % Levels.name_of(b)
 	return staff(bid, (maxi(0, posts) + ECON_SCALE - 1) / ECON_SCALE)
 
 ## Lane v021-crewsim: the staff count public building bid keeps (Owen's or the minister's, else its places; 0 when
@@ -672,7 +771,7 @@ func pub_staff_want(bid: int) -> int:
 	var b = c.building(bid)
 	if b == null:
 		return 0
-	return int(held.get(bid, int(Defs.bdef(b.kind).get("cap", 0))))
+	return int(held.get(bid, Levels.crew_max(b)))
 
 ## Lane v021-crewsim: the economy's posts per crew member at a public building (read only).
 func pub_jobs_scale() -> int:
@@ -743,9 +842,9 @@ func _staff_step(tick: int) -> void:
 		guard += 1
 		var pick = null
 		for b in col.buildings:          # fewest workers first, then the older building (ascending id)
-			if not b.done or int(b.get("own", 0)) != 0:
+			if not b.done or not _state_staffs(b):
 				continue
-			var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+			var want: int = int(held.get(int(b.id), Levels.crew_max(b)))
 			if int(b.workers) >= want or not Automation._can_work(col, b) or pub_stocked(b, 3):
 				continue
 			if col.cit_jobs and not _crew_fits(String(b.kind)):
@@ -802,9 +901,9 @@ func _crew_auto() -> void:
 		if a != null and _free_crew(a):
 			return                       # someone on the crew has no job yet
 	for b in col.buildings:
-		if not b.done or int(b.get("own", 0)) != 0:
+		if not b.done or not _state_staffs(b):
 			continue
-		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		var want: int = int(held.get(int(b.id), Levels.crew_max(b)))
 		if int(b.workers) < want and Automation._can_work(col, b) and not pub_stocked(b, 3):
 			g.crew_slots += 1
 			return
@@ -872,8 +971,8 @@ func bank_places() -> int:
 		if not b.done:
 			site = true
 			continue
-		if Automation._can_work(col, b) and not pub_stocked(b, 3):
-			jobs += int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		if _state_staffs(b) and Automation._can_work(col, b) and not pub_stocked(b, 3):
+			jobs += int(held.get(int(b.id), Levels.crew_max(b)))
 	if site:
 		jobs += DC.ADOPT_CREW_SPARE
 	_bank = mini(by_food, jobs)
@@ -890,9 +989,9 @@ func pub_staff_jobs() -> int:
 	_psj_tick = t
 	_psj = 0
 	for b in c.buildings:
-		if int(b.get("own", 0)) != 0 or not b.done:
+		if not _state_staffs(b) or not b.done:
 			continue
-		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		var cap := Levels.crew_max(b)
 		if cap > 0:
 			_psj += int(held.get(int(b.id), cap))
 	return _psj
@@ -903,14 +1002,14 @@ func pub_staff_jobs() -> int:
 func pub_staff_rows() -> Array:
 	var out: Array = []
 	for b in c.buildings:
-		if int(b.get("own", 0)) != 0 or not b.done:
+		if not _state_staffs(b) or not b.done:
 			continue
 		var d := Defs.bdef(b.kind)
-		var cap := int(d.get("cap", 0))
+		var cap := Levels.crew_max(b)
 		if cap <= 0:
 			continue
 		var bid := int(b.id)
-		out.append({"id": bid, "kind": String(b.kind), "name": String(d.get("name", b.kind)), "staff": int(b.workers),
+		out.append({"id": bid, "kind": String(b.kind), "name": Levels.name_of(b), "staff": int(b.workers),
 			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid)})
 	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
 	return out
@@ -923,10 +1022,10 @@ func pub_staff_rows() -> Array:
 ## (GovScreen.pub_why_face, 212 art px at 1280x720 and 1920x1080); the rest is on its hover.
 func pub_staff_why(bid: int) -> String:
 	var b = c.building(bid)
-	if b == null or not b.done or int(b.get("own", 0)) != 0:
+	if b == null or not b.done or not _state_staffs(b):
 		return ""
 	var d := Defs.bdef(b.kind)
-	var cap := int(d.get("cap", 0))
+	var cap := Levels.crew_max(b)
 	if cap <= 0 or int(b.workers) >= int(held.get(bid, cap)):
 		return ""
 	if int(b.get("fire", 0)) > 0:
@@ -988,14 +1087,14 @@ func crew_qual_gaps() -> Array:
 			free.append(int(aid))
 	var bs: Array = []
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0:
+		if b.done and _state_staffs(b):
 			bs.append(b)
 	bs.sort_custom(func(x, y) -> bool: return int(x.id) < int(y.id))
 	for b in bs:
 		var kind := String(b.kind)
 		if OPEN_POST_KINDS.has(kind) or int(DC.qual_of_kind(kind)[3]) == DC.QM_NONE:
 			continue
-		var cap := int(Defs.bdef(b.kind).get("cap", 0))
+		var cap := Levels.crew_max(b)
 		var open: int = int(held.get(int(b.id), cap)) - int(b.workers)
 		if open <= 0 or not Automation._can_work(c, b) or pub_stocked(b, 3):
 			continue
@@ -1081,9 +1180,9 @@ func _food_pick(paying: bool = false):
 	var col = c
 	var pick = null
 	for b in col.buildings:
-		if not b.done or int(b.get("own", 0)) != 0 or not FOOD_KINDS.has(String(b.kind)):
+		if not b.done or not _state_staffs(b) or not FOOD_KINDS.has(String(b.kind)):
 			continue
-		var want: int = int(held.get(int(b.id), int(Defs.bdef(b.kind).cap)))
+		var want: int = int(held.get(int(b.id), Levels.crew_max(b)))
 		if int(b.workers) >= want or (paying and not _food_pays(b)) or not Automation._can_work(col, b):
 			continue
 		if pick == null or int(b.workers) < int(pick.workers):
@@ -1102,7 +1201,7 @@ func _food_pays(b) -> bool:
 func _food_crew() -> int:
 	var n := 0
 	for b in c.buildings:
-		if b.done and int(b.workers) > 0 and int(b.get("own", 0)) == 0 and FOOD_KINDS.has(String(b.kind)) and _food_pays(b):
+		if b.done and int(b.workers) > 0 and _state_staffs(b) and FOOD_KINDS.has(String(b.kind)) and _food_pays(b):
 			n += int(b.workers)
 	return mini(n, cit.crew_ids().size())
 
@@ -1128,7 +1227,7 @@ func _busiest(skip_food: bool):
 	var most = null
 	var most_n := 0
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0 and int(b.workers) > 0:
+		if b.done and _state_staffs(b) and int(b.workers) > 0:
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
@@ -1198,14 +1297,16 @@ func cit_set_post(aid: int, bid: int, any_fit := false, dry := false) -> String:
 	var b = col.building(bid)
 	if b == null:
 		return "That building is gone."
-	var nm: String = Defs.bdef(b.kind).name
+	var nm: String = Levels.name_of(b)
 	if not b.done:
 		return "%s is not finished yet." % nm
 	if int(b.get("own", 0)) != 0:
 		return "A family staffs its own %s." % nm
+	if b.has("eo"):
+		return "A company staffs its own %s." % nm
 	if c.cit_jobs and not any_fit and int(a.b) != bid and not _post_ok(aid, String(b.kind)):
 		return qual_why(String(b.kind))   # v0.2.1 jobs
-	var cap := int(Defs.bdef(b.kind).cap)
+	var cap := Levels.crew_max(b)
 	if dry:
 		return "%s is full (%d of %d)." % [nm, int(b.workers), cap] if int(a.b) != bid and int(b.workers) >= cap else ""
 	if int(a.b) != bid:
@@ -1260,7 +1361,7 @@ func _prune_pins() -> void:
 		var a = _agent(int(aid))
 		var b = c.building(int(pins[aid]))
 		if a == null or int(a.get("gov", 0)) != 1 or int(a.b) != int(pins[aid]) or b == null or not b.done \
-				or int(b.get("own", 0)) != 0:
+				or not _state_staffs(b):
 			pins.erase(aid)
 
 func _stop_order(a: Dictionary) -> void:
@@ -1363,7 +1464,7 @@ static func may_site(a: Dictionary, b: Dictionary) -> bool:
 ## families staff their own buildings through their reviews. v0.2.1 jobs (lane v021-J2): with jobs on, only a crew
 ## member who qualifies for the kind (DefsCit.QUAL_OF_KIND: skill level and / or credential).
 func may_staff(a: Dictionary, b: Dictionary) -> bool:
-	if int(b.get("own", 0)) != 0 or int(a.get("gov", 0)) != 1:
+	if not _state_staffs(b) or int(a.get("gov", 0)) != 1:
 		return false
 	return not c.cit_jobs or _post_ok(int(a.id), String(b.kind))
 
@@ -1424,6 +1525,15 @@ func avail_for(b: Dictionary, r: int) -> int:
 			keep += _state_keep(r)
 	return have - keep
 
+## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
+## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
+## new site draws it too (panel-1222: a level 4 storage waited on its last steel and concrete for good).
+func avail_up(b: Dictionary, r: int) -> int:
+	if int(b.get("own", 0)) != 0:
+		return avail_for(b, r)
+	var have: int = cit.held(0, r)
+	return have if have <= 0 else have - (_site_need(0, r) - int(_need_up.get(r, 0)))
+
 ## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building
 ## materials only, never a meal good: food stays the families' and the crew's), else 0.
 func _state_keep(r: int) -> int:
@@ -1470,12 +1580,13 @@ func _build_floor(r: int) -> int:
 					_bf[q] = int(cost[q])
 	return int(_bf[r])
 
-## What `own`'s open (reachable) sites still need of good r, counted once per sim tick (derived, never saved).
+## What `own`'s open (reachable) sites (and, for the public, level ups) still need of good r, counted once per sim tick (derived, never saved).
 func _site_need(own: int, r: int) -> int:
 	var t := int(sim.tick)
 	if _need_tick != t:
 		_need_tick = t
 		_need.clear()
+		_need_up.clear()
 		var col = c
 		for s in col.buildings:
 			if s.done or col._skip_unreachable(s):
@@ -1486,6 +1597,18 @@ func _site_need(own: int, r: int) -> int:
 				var rem: int = int(cost[q]) - int(s.delivered[q])
 				if rem > 0:
 					_need[so + q] = int(_need.get(so + q, 0)) + rem
+		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
+		# steel put in for a level 4 storage went on the market) and the workshops use them up.
+		for id in col._upg:
+			var u = col.building(int(id))
+			if u == null or not u.has("up") or int(u.get("own", 0)) != 0 or col._skip_unreachable(u):
+				continue
+			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
+			for q in mini(step.size(), Defs.RES_COUNT):
+				var left: int = int(step[q]) - int(u.up_dl[q])
+				if left > 0:
+					_need[q] = int(_need.get(q, 0)) + left
+					_need_up[q] = int(_need_up.get(q, 0)) + left
 	if _need.is_empty():
 		return 0
 	return int(_need.get(own * Defs.RES_COUNT + r, 0))
@@ -1894,7 +2017,7 @@ static func idle_capped(col) -> bool:
 func _take_post(a: Dictionary) -> bool:
 	for bid in posts.keys():
 		var b = c.building(int(bid))
-		if b == null or not b.done or int(b.get("own", 0)) != 0 or int(b.workers) >= int(Defs.bdef(b.kind).cap):
+		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b):
 			posts.erase(bid)
 			continue
 		posts[bid] = int(posts[bid]) - 1
@@ -1907,12 +2030,16 @@ func _take_post(a: Dictionary) -> bool:
 	return false
 
 func _post_left(b) -> void:
-	if b != null and b.done and int(b.get("own", 0)) == 0:
+	if b != null and b.done and _state_staffs(b):
 		posts[int(b.id)] = int(posts.get(int(b.id), 0)) + 1
 
 func _public_site_open() -> bool:
 	for b in c.buildings:
 		if not b.done and int(b.get("own", 0)) == 0:
+			return true
+	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
+		var u = c.building(int(id))
+		if u != null and int(u.get("own", 0)) == 0:
 			return true
 	return false
 
@@ -2119,13 +2246,20 @@ func cit_upgrades_running() -> int:
 			n += 1
 	return n
 
-## cit_building's kind, x, y and done only (lane cit-perf-2: the land value sweep and the planner's collect read no
+## cit_building's kind, x, y, done (and a grown one's "lv") only (lane cit-perf-2: the land value sweep and the planner's collect read no
 ## more; no cost / need arrays built). {} = no such building.
 func cit_building_pos(bid: int) -> Dictionary:
 	var b = c.building(bid)
 	if b == null:
 		return {}
+	if b.has("lv"):
+		return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done), "lv": int(b.lv)}
 	return {"kind": b.kind, "x": int(b.x), "y": int(b.y), "done": bool(b.done)}
+
+## The room of finished store `bid`: its level's own and Big storage, the same answer as the colony's capacity.
+func cit_store_room(bid: int) -> int:
+	var b = c.building(bid)
+	return 0 if b == null else int(c.capacity_of(b))
 
 func cit_terrain(x: int, y: int) -> int:
 	return int(c.world.tile(posmod(x, Defs.WORLD_W), y))

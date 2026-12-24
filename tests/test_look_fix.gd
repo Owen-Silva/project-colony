@@ -1,0 +1,420 @@
+extends RefCounted
+## Lane look-fix (research look-1223): display faults a player reads as broken. One block per fix group: news lines, changes
+## that read as 0, where messages stand, the storage banner, cut text, small ones. Rects and words, no pictures.
+
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const Host = preload("res://sim/econ/host_stub.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const PageNews = preload("res://ui/econ/page_news.gd")
+
+func _econ():
+	var host = Host.new(7, 2000)
+	var e = Econ.new()
+	e.charter(host.colony.econ_charter_input(), 0)
+	return e
+
+func _rec(kind: int, subject: int, mag: int, a: int, b: int, cause := 0) -> Dictionary:
+	return {"kind": kind, "subject": subject, "cause": cause, "mag_bp": mag, "a": a, "b": b}
+
+func _screen(t, snap: Dictionary):
+	var s = EconScreen.new()
+	t.root.add_child(s)
+	s.use_fake(snap)
+	s.open(null)
+	return s
+
+func _drop(t, s) -> void:
+	t.root.remove_child(s)
+	s.free()
+
+# --- 1. News lines -------------------------------------------------------------------------------------------------
+
+func test_g1_share_deals_read_as_deals(t) -> void:
+	var e = _econ()
+	var fid: int = e.firms.create("sawmill", 0, DE.ACC_HH + DE.Cls.OWN)
+	var sold: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, -4000, 0, -120000))
+	t.check(sold.begins_with("The state sold its shares in") and not sold.contains("-") and not sold.contains("0%"), "a full sale: '%s'" % sold)
+	var part: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, -1000, 3000, -120000))
+	t.check(part.begins_with("The state sold shares in") and part.contains("30%") and not part.contains("-"), "a part sale: '%s'" % part)
+	var buy: String = e.news.text_of(_rec(DE.NewsKind.CONTROL_STAKE, fid, 3000, 3000, 120000))
+	t.check(buy.begins_with("The state bought shares in") and buy.contains("30%"), "a buy: '%s'" % buy)
+
+func test_g1_exchange_official_and_buildings(t) -> void:
+	var e = _econ()
+	var none: String = e.news.text_of(_rec(DE.NewsKind.EXCHANGE_OPEN, 0, 0, 0, 0))
+	t.check(none == "The stock exchange opened. No company is listed yet.", none)
+	var one: String = e.news.text_of(_rec(DE.NewsKind.EXCHANGE_OPEN, 0, 0, 1, 0))
+	t.check(one == "The stock exchange opened. One company is listed.", one)
+	var off: String = e.news.text_of(_rec(DE.NewsKind.OFFICIAL_HIRED, 0, 0, 0, 5000))
+	t.check(off.begins_with("A new ") and not off.contains(" is the new "), "an official with no name: '%s'" % off)
+	for si in DE.SECTORS.size():
+		var w: String = e.news._sector(si)
+		t.check(not w in ["housing", "woodcutter", "forager", "butcher", "weaver", "mason", "builder"], "'a new %s' names no building" % w)
+
+func test_g1_news_page_why_and_tag(t) -> void:
+	var snap: Dictionary = Fake.make("boom")
+	snap.news.items = [
+		{"seq": 903, "h": 99, "kind": DE.NewsKind.EXCHANGE_OPEN, "subject": 0, "cause": 1,
+			"mag_bp": 0, "a": 0, "b": 0, "text": "The stock exchange opened."},
+		{"seq": 902, "h": 98, "kind": DE.NewsKind.RECESSION, "subject": 0, "cause": 11, "mag_bp": -300, "a": 0, "b": 0, "text": "A recession started."}]
+	var s = _screen(t, snap)
+	s.show_page("news")
+	var pg = s.pages["news"]
+	var rows: Array = pg.list.get_children().filter(func(c): return c is Control and not c.is_queued_for_deletion() and c.tooltip_text != "")
+	t.check(rows.size() == 2, "two stories (%d)" % rows.size())
+	var boxes := {}
+	for r: Control in rows:
+		var why: String = (r.get_child(3) as Label).text
+		if r.tooltip_text.contains("stock exchange"):
+			t.check(why == "-", "no made-up reason for the exchange opening: '%s'" % why)
+		else:
+			t.check(why.length() > 3, "a recession says why: '%s'" % why)
+		var tag := r.get_child(1) as Label
+		if tag.text == "BIG":
+			boxes[(tag.get_theme_stylebox(&"normal") as StyleBoxFlat).bg_color] = true
+	t.check(boxes.size() == 1, "every BIG tag has the one colour the footer names (%d colours)" % boxes.size())
+	_drop(t, s)
+
+# --- 2. Changes that read as 0 -------------------------------------------------------------------------------------
+
+func test_g2_a_change_that_reads_as_zero(t) -> void:
+	for bp in [-4, 4]:
+		var x: String = EUI.pct_signed(bp)
+		t.check(not x.contains("+") and not x.contains("-"), "%d bp has no sign: '%s'" % [bp, x])
+		t.check(String(PageNews.magnitude(_rec(DE.NewsKind.PRICE_MOVE, 0, bp, 0, 0))[0]) == "", "news size of %d bp is empty" % bp)
+	t.check(EUI.pct_signed(120) == "+1.2%" and EUI.pct_signed(-120) == "-1.2%", "a real change keeps its sign")
+	var snap: Dictionary = Fake.make("boom")
+	var s = _screen(t, snap)
+	var ov = s.pages["overview"]
+	for case in [["_chg_pts", [500, 503]], ["_chg_pts", [500, 497]], ["_chg_rel", [100000, 100030]], ["_chg_abs", [70, 70]]]:
+		var c: Array = ov.call(case[0], {"k": case[1]}, "k")
+		t.check(int(c[0]) == 0 and String(c[1]) == "no change", "%s %s says no change: %s" % [case[0], case[1], c])
+	var up: Array = ov._chg_pts({"k": [500, 620]}, "k")
+	t.check(int(up[0]) == 120 and String(up[1]) == "+1.2 pts", "a real rise still shows: %s" % [up])
+	_drop(t, s)
+
+# --- 3. Where messages stand ---------------------------------------------------------------------------------------
+
+const LONG := "The town has a charter: the economy feeds people now. Set the unemployment benefit in Economy, Taxes & levers, instead of rations."
+
+func scene_test_g3_messages_leave_titles_tabs_and_bars_free(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = help._main_at(t, vp)
+		var k := float(GameTheme.ui_scale)
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		for w in help._windows(m):
+			if vp.x < 480 and w[0] != "Government":
+				continue
+			var scr = w[1]
+			(w[2] as Callable).call()
+			m.hud.toast(LONG)
+			help._settle(m, scr)
+			var tr: Rect2 = m.hud.toast_box.get_global_rect()
+			print("SAY g3 %s %s: toast %s over %s" % [vp, w[0], tr, m.hud.toast_over])
+			t.check(m.hud.toast_box.visible and view.encloses(tr), "%s %s: the message is on screen %s" % [vp, w[0], tr])
+			var off: Array = []
+			if w[0] == "Government":
+				off = [scr.tabs, scr.title, scr.econ_header_button]
+			elif w[0] == "Economy":
+				off = [scr.tabs, scr.title, scr.date_label]
+			for c: Control in off:
+				if c.is_visible_in_tree():
+					t.check(not tr.intersects(c.get_global_rect()), "%s %s: the message %s hides %s %s" % [vp, w[0], tr, c.name, c.get_global_rect()])
+			for x: Button in scr.panel.find_children("*", "Button", true, false):
+				if x.is_visible_in_tree() and (x.name.to_lower().contains("close") or x.text.to_lower() in ["x", "close"]):
+					t.check(not tr.intersects(x.get_global_rect()), "%s %s: the message %s hides the close button %s" % [vp, w[0], tr, x.get_global_rect()])
+			scr.close()
+		# no window: off the bars at the top and the Health and Pack bars, and never a bar right across the game
+		for card in [false, true]:
+			var bid := 0
+			if card:                                     # a building panel on the right, as when Add crew is pressed
+				for b in m.sim.colony.buildings:
+					bid = int(b.id)
+					break
+				if bid > 0:
+					m.hud_colony.show_building(m.sim, bid)
+			m.hud.toast(LONG)
+			help._settle(m, m.cit_ui.gov)
+			var r: Rect2 = m.hud.toast_box.get_global_rect()
+			print("SAY g3 %s no window, panel %s: toast %s" % [vp, card and bid > 0, r])
+			t.check(view.encloses(r), "%s: on screen %s" % [vp, r])
+			t.check(r.size.x <= 330.0 * k, "%s: a sensible width, %s" % [vp, r])
+			if vp.x >= 480:
+				for o: Rect2 in m.hud_colony.bottom_rects():
+					t.check(not r.intersects(o), "%s: the message %s keeps off Health and Pack %s" % [vp, r, o])
+			t.check(not r.intersects(m.hud_colony.top_rect()), "%s: and the resource bar" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+func test_g3_no_pay_words(t) -> void:
+	var BC = load("res://ui/bldg_crew.gd")
+	for w: String in [BC.JOINS_NO_PAY, BC.NO_HIRE_PAY]:
+		t.check(not w.contains("0 meals") and w.contains("pay") and w.contains("Government (G)"), "no pay, said plainly: '%s'" % w)
+
+# --- 4. The red storage box ----------------------------------------------------------------------------------------
+
+func scene_test_g4_storage_box_holds_its_button(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	const Defs = preload("res://sim/defs.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = help._main_at(t, vp)
+		var c = m.sim.colony
+		c.stock[Defs.Res.LOGS] += 215000
+		var bid := 0
+		for b in c.buildings:
+			bid = int(b.id)
+			break
+		for open in [false, true]:
+			if open and bid > 0 and vp.x > 480:
+				m.hud_colony.show_building(m.sim, bid)
+				m.hud_colony._place_panel()
+			m.hud_survival.refresh(m.sim)
+			var bn: Control = m.hud_survival.banner
+			t.check(bn.visible, "%s: the box is up" % vp)
+			m.hud_survival._place_banner(true)
+			var box := Rect2(bn.position, bn.size)       # as placed, before any later layout
+			# the label's own line count at the width it stands at
+			var lab: Label = m.hud_survival.banner_label
+			help._sort(m.hud_survival.root)
+			var need := bn.get_combined_minimum_size()
+			var btn: Rect2 = m.hud_survival.banner_button.get_global_rect()
+			print("SAY g4 %s panel %s: box %s need %s button %s lines %d" % [vp, open, box, need, btn, lab.get_line_count()])
+			t.check(box.size.y >= need.y - 0.5, "%s panel %s: the box %s is as tall as its lines %s" % [vp, open, box, need])
+			t.check(Rect2(bn.global_position, box.size).encloses(btn), "%s panel %s: Place storage %s is inside %s" % [vp, open, btn, box])
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(box), "%s panel %s: on screen %s" % [vp, open, box])
+			t.check(lab.text.contains("k/") and not lab.text.contains("2150"), "%s: numbers as the top bar: %s" % [vp, lab.text])
+		m.overview.open(m.sim)
+		t.check(m.overview.values["Stored"].text.contains("k / "), "Stored as the top bar: %s" % m.overview.values["Stored"].text)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+# --- 5. Cut text ---------------------------------------------------------------------------------------------------
+
+func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var m = help._main_at(t, vp)
+		for r in m.sim.colony.stock.size():
+			m.sim.colony.stock[r] += 2000 + r
+		var ov = m.overview
+		ov.open(m.sim)
+		for i in 4:
+			ov.refresh(m.sim)
+			ov._fit()
+			help._sort(ov.root)
+		var body: Rect2 = ov.body.get_global_rect()
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		var last := 0.0
+		for c: Control in ov._bld_grid.get_children():
+			if c.is_visible_in_tree():
+				last = maxf(last, c.get_global_rect().end.x)
+		print("SAY g5 overview %s: body %s last column ends %d, stock grid %d wide" % [vp, body, last, ov._stock_grid.columns])
+		t.check(last > 0.0 and last <= body.end.x + 0.5, "%s: the last Buildings column ends at %d, the window's inside at %d" % [vp, last, body.end.x])
+		t.check(view.encloses(ov.panel.get_global_rect()), "%s: the panel %s is on screen" % [vp, ov.panel.get_global_rect()])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## The window at scale k, as the game sets it.
+func _at_scale(s, k: int) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	GameTheme.ui_scale = k
+	s.root.theme = GameTheme.get_theme(k)
+	GameTheme.rescale_tree(s.root)
+
+## One layout, as the engine runs it: the window takes its least size, every box sorts and says so, then the frame is drawn.
+func _layout(n: Control, wr) -> void:
+	n.get_minimum_size()   # a ScrollContainer learns how far it can scroll when its parent box asks this
+	if n is PanelContainer:
+		n.size = n.get_combined_minimum_size()
+	_sort_all(n)
+	_drawn(wr)
+
+func _sort_all(n: Node) -> void:
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		n.sort_children.emit()
+	for c in n.get_children():
+		_sort_all(c)
+
+func _drawn(wr) -> void:
+	if wr.has_method("flush"):
+		wr.flush()
+
+func _shown(row: Control) -> bool:
+	return row.modulate.a > 0.0
+
+func scene_test_g5_no_half_rows(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var WR = load("res://ui/whole_rows.gd").new()
+	var help = load("res://tests/test_toast_screens.gd").new()
+	# the levers: at rest and at any scroll place
+	for k: int in [2, 3]:
+		var s = _screen(t, Fake.make("boom"))
+		_at_scale(s, k)
+		s.show_page("levers")
+		var pg = s.pages["levers"]
+		_layout(s.panel, WR)
+		var sc: ScrollContainer = pg.lever_scroll
+		var list: Container = sc.get_child(0)
+		# the brass "Run by" frame is drawn 2 art px past its box: the words under it start lower than that
+		var brass: Control = pg.locks["tax"].row
+		var under: Control = pg.tax_pending.get_parent()
+		var air := under.get_global_rect().position.y - brass.get_global_rect().end.y
+		t.check(brass.visible and air >= 2 * k, "scale %d: 'Income tax by class' starts %d px under the brass line, needs %d" % [k, air, 2 * k])
+		var max_v := sc.get_v_scroll_bar().max_value - sc.size.y
+		t.check(max_v > 20.0, "scale %d: the levers scroll (%d px)" % [k, max_v])
+		for at: int in [0, 7, 19, 41]:
+			sc.scroll_vertical = at
+			_drawn(WR)
+			t.check(WR.ok_deep(list), "scale %d, scrolled %d: no lever row is cut in half" % [k, at])
+		var shown: int = WR.rows_deep(list).filter(func(r): return (r[0] as Control).modulate.a > 0.0).size()
+		t.check(shown > 5, "scale %d: the rows are there (%d)" % [k, shown])
+		_drop(t, s)
+	# the Government lists: watched, and a list too short for its rows hides the cut one and shows it again
+	var m = help._main_at(t, Vector2i(1280, 720))
+	var gov = m.cit_ui.gov
+	gov.open()
+	for nm in ["roster_box", "pub_box", "sites_box", "prio_box", "petitions_box", "bounty_box", "stock_box"]:
+		var box: Container = gov.get(nm)
+		t.check(box != null and not box.sort_children.get_connections().is_empty(), "%s keeps its rows whole" % nm)
+	m.get_parent().queue_free()
+	var one := ScrollContainer.new()
+	one.size = Vector2(100, 95)
+	t.root.add_child(one)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override(&"separation", 0)
+	one.add_child(v)
+	WR.watch(v)
+	for i in 6:
+		var row := Control.new()
+		row.custom_minimum_size = Vector2(50, 30)
+		v.add_child(row)
+	_layout(one, WR)
+	t.check((v.get_child(2) as Control).modulate.a == 1.0 and (v.get_child(3) as Control).modulate.a == 0.0, "3 whole rows, the 4th waits")
+	var fourth: Control = v.get_child(3)
+	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
+	one.scroll_vertical = 30
+	_drawn(WR)
+	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
+	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
+	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
+	one.scroll_vertical = 0
+	for i in 5:
+		v.sort_children.emit()
+	t.check(_shown(v.get_child(4)) == false, "not measured before the frame is drawn")
+	t.check(wr_waiting(WR) == 1, "one list waits, once (%d)" % wr_waiting(WR))
+	_drawn(WR)
+	t.check(wr_waiting(WR) == 0 and _shown(v.get_child(4)) and not _shown(fourth), "then it is")
+	t.root.remove_child(one)
+	one.free()
+	GameTheme.ui_scale = keep
+
+func wr_waiting(wr) -> int:
+	return wr.get("_todo").size() if wr.get("_todo") != null else -1
+
+func scene_test_g5_advice_is_never_cut(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	var long := "Prices rose fast: food costs 12% more than a year ago and families have less left to spend on clothes and tools this season."
+	var WR = load("res://ui/whole_rows.gd").new()
+	for k: int in [2, 3]:
+		var snap: Dictionary = Fake.make("boom")
+		for it: Dictionary in snap.news.items:
+			it["text"] = long
+		var s = _screen(t, snap)
+		_at_scale(s, k)
+		var room := Vector2(608, 258) * k
+		s.show_page("levers")
+		var pg = s.pages["levers"]
+		_layout(s.panel, WR)
+		var most := 0
+		for key: String in pg.lv:
+			var d: Dictionary = pg.lv[key]
+			if not d.st.is_visible_in_tree():
+				continue
+			d.st.nudge(1)
+			_layout(s.panel, WR)
+			for l: Label in [pg.fx_a, pg.fx_b, d.dl]:
+				t.check(_wide(l) <= l.size.x + 0.5, "scale %d %s: '%s' is %d wide in %d" % [k, key, l.text, _wide(l), l.size.x])
+			most = maxi(most, pg.fx_a.get_line_count() + pg.fx_b.get_line_count())
+			var need: Vector2 = pg.get_combined_minimum_size()
+			t.check(need.x <= room.x + 0.5 and need.y <= room.y + 0.5, "scale %d %s: the page needs %s, has %s" % [k, key, need, room])
+		# the longest words the box can get: a rate with the bank on Auto that an official runs
+		for w: Array in [[pg.fx_a, "Rate 5.25% -> 5.50%: loans dearer; businesses pay +$12,400 a year on $4.9M of loans."],
+				[pg.fx_b, "The treasury pays +$12,400 a year on its debt. Borrowing and building react first; inflation follows in about 2 quarters. Auto is on: the bank may move it again at its next meeting.  Run by the treasurer: Apply overrules them (they stay on)."]]:
+			(w[0] as Label).text = GameTheme.wrap_note(w[1], pg.get_script().get_script_constant_map().get("FX_W", 100000))
+		_layout(s.panel, WR)
+		var tall: Vector2 = pg.get_combined_minimum_size()
+		t.check(tall.y <= room.y + 0.5, "scale %d: with the longest words the page needs %s, has %s" % [k, tall, room])
+		print("SAY g5 scale %d: Expected at most %d lines, page %s of %s" % [k, most, tall, room])
+		var page: Rect2 = pg.get_global_rect()
+		var fx: Rect2 = pg.fx_b.get_global_rect()
+		t.check(fx.end.y <= s.panel.get_global_rect().end.y, "scale %d: the Expected box %s stays in the window %s" % [k, fx, page])
+		s.show_page("overview")
+		_layout(s.panel, WR)
+		var rows: Array = s.pages["overview"].news_rows
+		var lines := 0
+		for r: Dictionary in rows:
+			var l: Label = r.text
+			if not (r.row as Control).visible:
+				continue
+			t.check(_wide(l) <= l.size.x + 0.5, "scale %d: a Latest line of %d fits in %d" % [k, _wide(l), l.size.x])
+			t.check(l.text.replace("\n", " ").ends_with("this season."), "scale %d: the story is whole: '%s'" % [k, l.text])
+			t.check(l.clip_text == false and l.size.y >= l.get_combined_minimum_size().y - 0.5, "scale %d: all of its lines show" % k)
+			lines += l.get_line_count()
+		var needs: Vector2 = s.pages["overview"].get_combined_minimum_size()
+		t.check(needs.x <= room.x + 0.5 and needs.y <= room.y + 0.5, "scale %d: Overview needs %s, has %s" % [k, needs, room])
+		print("SAY g5 scale %d: Latest %d lines" % [k, lines])
+		t.check(lines > 0 and lines <= 3, "scale %d: Latest keeps to 3 lines (%d)" % [k, lines])
+		_drop(t, s)
+	# the shelter line on the clock card
+	GameTheme.ui_scale = keep
+	var m = help._main_at(t, Vector2i(1280, 720))
+	var hud = m.hud_survival
+	var why := "12 at a fire with no room left, 7 on a work trip far from home, 3 waiting for a bed to be built"
+	hud._shelter_raw = "Sheltered 10/32 (shelter places 10): " + why + ". build shelters or a campfire"
+	if "_shelter_forms" in hud:
+		hud._shelter_forms = hud.shelter_forms(10, 32, 10, why)
+	hud._fit_card()
+	var said: String = hud.shelter_label.text
+	print("SAY g5 shelter: ", said.replace("\n", " / "))
+	t.check(not said.contains("...") and said.count("\n") < hud.SHELTER_LINES and said.begins_with("Sheltered 10/32"), "the shelter line is whole: '%s'" % said)
+	t.check(said.replace("\n", " ").contains("build shelters"), "and says what to do: '%s'" % said)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## The widest line of a label, px.
+static func _wide(l: Label) -> float:
+	var most := 0.0
+	for line in l.text.split("\n"):
+		most = maxf(most, l.get_theme_font(&"font").get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x)
+	return most
+
+# --- 6. Small ones -------------------------------------------------------------------------------------------------
+
+func test_g6_names_words_and_chart(t) -> void:
+	var Gov = load("res://ui/gov_screen.gd")
+	var rows := [{"id": 63, "name": "Research hut"}, {"id": 7, "name": "Farm"}, {"id": 9, "name": "Farm"}]
+	t.check(Gov.pub_name(rows, 63) == "Research hut" and Gov.pub_name(rows, 9) == "Farm #9", "a number only for two of a kind")
+	var BC = load("res://ui/bldg_crew.gd")
+	t.check(BC.staff_words("Learning 0 Novice\n6 meals/day") == "new to Learning\n6 meals/day", BC.staff_words("Learning 0 Novice\n6 meals/day"))
+	t.check(BC.staff_words("Learning 10 Novice") == "Learning 10 Novice" and BC.staff_words("") == "", "others unchanged")
+	t.check(EUI.citizens_note().contains("about 5 per person"), EUI.citizens_note())
+	var ch = load("res://ui/econ/econ_chart.gd").new()
+	ch.set_data([[50000, 80000, 97000]], [Color.RED], {"zero": true})
+	t.check(ch._lo_v == 0, "a treasury never below 0 has a scale from 0, not %d" % ch._lo_v)
+	ch.set_data([[-500, 800]], [Color.RED], {"zero": true})
+	t.check(ch._lo_v < -500, "one that was still shows it (%d)" % ch._lo_v)
+	ch.free()

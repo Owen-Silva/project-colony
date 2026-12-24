@@ -289,7 +289,9 @@ func _process(delta: float) -> void:
 	if not _open:
 		return
 	_since += delta
-	if _since >= POLL_S:
+	# Lane click-1222: new figures remake a page's rows, and a button that is remade while it is held down loses the
+	# click (it acts on release). So they wait for the button to come up.
+	if _since >= POLL_S and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_since = 0.0
 		_poll()
 		if phone and _page_too_wide():
@@ -481,12 +483,27 @@ func show_toast(text: String) -> void:
 ## old spot (the panel's bottom) half-covered the footer buttons; now it sits on the title row (labels only), in the
 ## gap between the date and "G or Esc to close" when it fits, its bottom kept above the tab row. Laid out from
 ## min sizes because the panel's rects lag a frame on open.
+const TOAST_MAX_ART := 320      # as ui/hud.gd
 func _place_toast() -> void:
 	if toast == null or not toast.visible:
 		return
+	if toast_label.autowrap_mode != TextServer.AUTOWRAP_OFF:
+		toast_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		toast_label.custom_minimum_size.x = 0.0
 	toast.reset_size()
 	var view := (toast.get_parent() as Control).size
 	var ts := toast.size
+	var room := toast_room(view)
+	if room <= 0.0:      # look-fix 3: no title-row gap (closed, or the phone layout): a sensible width, more lines
+		room = minf(view.x - float(GameTheme.px(8)), float(GameTheme.px(TOAST_MAX_ART)))
+	if ts.x > room:      # words-1222: wraps into the gap, never over the tabs
+		toast_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		toast_label.custom_minimum_size.x = floorf(room - (ts.x - toast_label.get_combined_minimum_size().x))
+		toast_label.size = Vector2(toast_label.custom_minimum_size.x, 0.0)
+		toast.reset_size()
+		# the label counts its lines a frame later: its height now, from the font
+		ts = Vector2(toast.size.x, ts.y + float(_toast_lines() - 1) * float(toast_label.get_line_height()
+			+ toast_label.get_theme_constant(&"line_spacing")))
 	var y := view.y - ts.y - GameTheme.px(80)
 	var x := view.x * 0.5 - ts.x * 0.5
 	if _open and panel != null and _header != null:
@@ -496,7 +513,11 @@ func _place_toast() -> void:
 		var sep := float(_header.get_theme_constant(&"separation"))
 		var gap_l := r.position.x + title.get_combined_minimum_size().x + date_label.get_combined_minimum_size().x + sep * 2.0
 		var gap_r := r.end.x - _hint.get_combined_minimum_size().x - sep
-		if ts.x <= gap_r - gap_l:
+		var spot := toast_spot(view, ts)
+		if spot.x >= 0.0:
+			x = spot.x
+			y = spot.y
+		elif ts.x <= gap_r - gap_l:
 			x = (gap_l + gap_r - ts.x) * 0.5
 		else:
 			# v024-simp (item 14): too wide for the gap: under the tab row, never over the date and currency name
@@ -504,6 +525,41 @@ func _place_toast() -> void:
 			var tab_row: Control = tabs_grid if tabs_grid.visible else tabs
 			y = tabs_top + tab_row.get_combined_minimum_size().y + float(GameTheme.px(1))
 	toast.position = Vector2(clampf(x, 0.0, maxf(view.x - ts.x, 0.0)), maxf(y, 0.0))
+
+func _toast_lines() -> int:
+	var font := toast_label.get_theme_font(&"font")
+	var fs := toast_label.get_theme_font_size(&"font_size")
+	return maxi(1, roundi(font.get_multiline_string_size(toast_label.text, HORIZONTAL_ALIGNMENT_LEFT,
+		toast_label.custom_minimum_size.x, fs).y / maxf(1.0, font.get_height(fs))))
+
+## words-1222: where a message covers nothing while this window is open: the gap on the title row between the date and
+## the close hint. toast_room = its width (0 = none: closed, or the phone layout); the game HUD's toast asks too.
+func toast_room(view: Vector2) -> float:
+	if not _open or panel == null or _header == null or close_btn.visible or not _hint.visible:
+		return 0.0
+	var g := _toast_gap(view)
+	return maxf(0.0, g.y - g.x)
+
+## Left and right end of that gap.
+func _toast_gap(view: Vector2) -> Vector2:
+	var r := open_header_rect(view)
+	var sep := float(_header.get_theme_constant(&"separation"))
+	return Vector2(r.position.x + title.get_combined_minimum_size().x + date_label.get_combined_minimum_size().x + sep * 2.0,
+		r.end.x - _hint.get_combined_minimum_size().x - sep)
+
+## The spot in it for a message of this size, its bottom above the tab row; (-1, -1) = it does not fit there.
+func toast_spot(view: Vector2, ts: Vector2) -> Vector2:
+	if ts.x > toast_room(view):
+		return Vector2(-1, -1)
+	var g := _toast_gap(view)
+	var r := open_header_rect(view)
+	var tabs_top := r.end.y + float((_header.get_parent() as Control).get_theme_constant(&"separation"))
+	var y := minf(r.position.y + (r.size.y - ts.y) * 0.5, tabs_top - float(GameTheme.px(1)) - ts.y)
+	return Vector2(floorf((g.x + g.y - ts.x) * 0.5), floorf(y)) if y >= 0.0 else Vector2(-1, -1)
+
+## A message of this window's own is up (the game HUD's one waits for it: they share the gap).
+func toast_up() -> bool:
+	return _open and toast != null and toast.visible
 
 ## Where the open panel's title row lands on a view of this size (the centred panel's min size + its stylebox
 ## margins; tests + the shot tool read it).

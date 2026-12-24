@@ -312,8 +312,8 @@ static func home_text(c: Dictionary) -> String:
 	if dy != 0:
 		where.append("%d %s" % [absi(dy), "south" if dy > 0 else "north"])
 	if where.is_empty():
-		return "%s, next to the landing crate" % _kind_name(String(c.home_kind))
-	return "%s, %s of the landing crate (tiles)" % [_kind_name(String(c.home_kind)), " and ".join(where)]
+		return "%s, next to the landing crate" % String(c.get("home_name", _kind_name(String(c.home_kind))))
+	return "%s, %s of the landing crate (tiles)" % [String(c.get("home_name", _kind_name(String(c.home_kind)))), " and ".join(where)]
 
 func refresh() -> void:
 	if not _open:
@@ -339,7 +339,7 @@ func refresh() -> void:
 	var sig := ""
 	for hid in ids:
 		var c: Dictionary = cards[hid]
-		sig += "%d:%d:%d:%s|" % [hid, int(c.crest), int(c.size), state_word(c)]
+		sig += "%d:%d|" % [hid, int(c.crest)]
 	if not ids.has(selected):
 		selected = ids[0] if ids.size() > 0 else 0
 	if _sig.get("list", "") != sig:
@@ -356,13 +356,18 @@ func refresh() -> void:
 			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			# lane fs-fix-ui (item 7): a long plan wraps to a second line ("Supplying forag..." lost the building)
 			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			b.tooltip_text = b.text                                      # ... and the whole line on hover
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var id: int = hid
 			b.pressed.connect(func(): select(id))
 			rows[hid] = b
 	for hid in rows:
-		(rows[hid] as Button).set_pressed_no_signal(hid == selected)
+		var b: Button = rows[hid]
+		var line := row_text(cards[hid])     # lane click-1222: a new state changes the text, never the row under a click
+		if b.text != line:
+			b.text = line
+		if b.tooltip_text != line:
+			b.tooltip_text = line            # the whole line on hover
+		b.set_pressed_no_signal(hid == selected)
 	detail.visible = selected != 0 and side == "families"
 	none_label.visible = selected == 0 and side == "families"
 	if side == "notables":
@@ -422,13 +427,13 @@ func _fill_detail(c: Dictionary) -> void:
 	var ow: Array = []
 	var od: Dictionary = c.get("owned", {})
 	for k in od:
-		var parts := String(k).split(" ")
+		var nm := String(k).trim_suffix(" (site)")
 		var n := int(od[k])
-		var site := parts.size() > 1
+		var site := nm != String(k)
 		if n == 1:
-			ow.append(_kind_name(parts[0]) + (" (site)" if site else ""))
+			ow.append(nm + (" (site)" if site else ""))
 		else:   # lane v021-uipolish: "2 Houses", not "2 House"
-			ow.append("%d %s%s" % [n, plural_name(_kind_name(parts[0])), " (sites)" if site else ""])
+			ow.append("%d %s%s" % [n, plural_name(nm), " (sites)" if site else ""])
 	_put(d["owns"], (", ".join(ow) if not ow.is_empty() else "no buildings") + UiApi.houses_note(s, int(c.hid)))
 	var sat: Array = c.sat
 	for i in mini(sat.size(), need_bars.size()):

@@ -11,13 +11,15 @@ extends "res://ui/econ/econ_page.gd"
 ## from them add "Set by you: ..." and a "Hand back" button at the end of the heading row (v021-edminister).
 
 const SpendList = preload("res://ui/econ/spend_list.gd")
-const SCROLL_H := 196        # art px of the scrolling lever area
+const SCROLL_H := 150        # least art px of the scrolling lever area: it takes what the page leaves (look-fix: the Expected box may need more lines)
+const FX_W := 536            # art px of a line of the Expected box
 const COL_W := 290           # art px of each lever column
 const NAME_W := 64
 const MONEY_NAME_W := 74
 const PCT_PLAQUE := 44
 const MONEY_PLAQUE := 46
 
+const WholeRows = preload("res://ui/whole_rows.gd")
 const TAX_STEP := [50, 50, 50, 10]       # bp per click: income, profit, sales, land
 const RATE_STEP := 25
 const MONEY_STEP := 500                  # mills per click (0.50 coin)
@@ -79,6 +81,7 @@ func build() -> void:
 	spend_list.build(self)
 	_build_money(_col(cols))
 	_build_goods(body)
+	WholeRows.watch_deep(body)
 	_build_effect()
 
 ## v021-spendlist: scroll the lever area so the whole "Where the money goes" list shows (Spending cell click).
@@ -130,6 +133,10 @@ func _build_taxes(outer: VBoxContainer) -> void:
 	var caps := EUI.hover_label(h, "caps 60/50/30/5%", "Highest rates: income 60%, profit 50%, sales 30%, land 5%.")
 	caps.add_theme_color_override(&"font_color", EUI.MUTED)
 	_lock_row(col, h, "tax", "econ_set_tax")
+	var air := Control.new()     # the brass frame is drawn 2 art px past its box: it covered the top of the next line
+	air.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	GameTheme.set_min(air, Vector2(0, 2))
+	col.add_child(air)
 	var sub := EUI.hbox(col, 3)
 	var inc := EUI.hover_label(sub, "Income tax by class", "Each class pays a share of its income: wages, or for owners "
 		+ "profits, dividends and rent.")
@@ -344,16 +351,25 @@ func _build_effect() -> void:
 	GameTheme.set_min(t, Vector2(42, 0))
 	var v := EUI.vbox(h, 1)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fx_a = EUI.cell(v, "", 60)
+	fx_a = _fx_line(v)
 	fx_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	fx_b = EUI.cell(v, "", 60)
+	fx_b = _fx_line(v)
 	fx_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fx_b.add_theme_color_override(&"font_color", EUI.MUTED)
 	_idle_effect()
 
+## A line of the Expected box: long words go on to the next line, so an estimate is always read whole. Broken by hand
+## (set_note): an autowrapping label asks for a very tall box until it is laid out, and pushed the page off the screen.
+static func _fx_line(parent: Control) -> Label:
+	return EUI.label(parent, "")
+
+func _set_fx(a: String, b: String) -> void:
+	GameTheme.set_note(fx_a, a, FX_W)
+	GameTheme.set_note(fx_b, b, FX_W)
+
 func _idle_effect() -> void:
-	fx_a.text = "Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it."
-	fx_b.text = "Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters."
+	_set_fx("Change a lever with - and + (Shift-click: 10 steps) to see its effect here before you apply it.",
+		"Revenue and costs move at once; spending reacts within a day; prices and jobs over the next quarters.")
 
 ## One lever row: [name] [- plaque +] [Apply] [estimate]. `shared`: no Apply of its own (a tax: the card's TaxApply).
 func _lever(parent: Control, key: String, label: String, ty: String, fmt: Callable, step: int, lo: int, hi: int,
@@ -489,12 +505,9 @@ func _changed(d: Dictionary, _v: int) -> void:
 
 func _show_effect(d: Dictionary) -> void:
 	var r: Array = (d.fx as Callable).call(int(d.st.value))
-	fx_a.text = String(r[1])
 	var own := owner_of((d.make as Callable).call(int(d.st.value)))
-	fx_b.text = String(r[2]) + (("  Run by the %s: Apply overrules them (they stay on)." % String(own.role_name).to_lower())
-		if not own.is_empty() and not bool(own.get("held", false)) else ("  Set by you." if not own.is_empty() else ""))
-	fx_a.tooltip_text = fx_a.text
-	fx_b.tooltip_text = fx_b.text
+	_set_fx(String(r[1]), String(r[2]) + (("  Run by the %s: Apply overrules them (they stay on)." % String(own.role_name).to_lower())
+		if not own.is_empty() and not bool(own.get("held", false)) else ("  Set by you." if not own.is_empty() else "")))
 
 func _apply(d: Dictionary) -> void:
 	if not bool(d.dirty):
@@ -510,7 +523,7 @@ func _apply(d: Dictionary) -> void:
 	(d.ap as Button).disabled = true
 	_update_tax_gap()
 	if not cmd.is_empty():
-		status("Sent: %s. It takes effect within the hour." % fx_a.text.get_slice(":", 0))
+		status("Sent: %s. It takes effect within the hour." % GameTheme.note_text(fx_a).get_slice(":", 0))
 
 ## Tax keys with a pending (changed, not sent) rate, in TAX_KEYS order.
 func pending_taxes() -> Array:
@@ -705,9 +718,8 @@ func _apply_taxes() -> void:
 func _toggle_auto() -> void:
 	var on := not bool((snap.get("bank", {}) as Dictionary).get("auto", false))
 	auto_btn.set_pressed_no_signal(on)
-	fx_a.text = ("Auto rate on: the central bank sets the rate each meeting, following inflation and jobs." if on
-		else "Auto rate off: the rate stays where you set it.")
-	fx_b.text = "The bank's moves show in the news."
+	_set_fx("Auto rate on: the central bank sets the rate each meeting, following inflation and jobs." if on
+		else "Auto rate off: the rate stays where you set it.", "The bank's moves show in the news.")
 	send(CE.set_rate_auto(tick(), on))
 
 func _update_lock(group: String) -> void:
@@ -728,7 +740,7 @@ func _update_lock(group: String) -> void:
 	var r := int(row.get("role", -1))
 	lk.role_id = String(row.get("id", DE.ROLE_IDS[r] if r >= 0 and r < DE.ROLE_COUNT else ""))
 	var role_name := String(row.get("name", EUI.role_name(r)))
-	var style := String(off.get("style", ""))
+	var style := EUI.style_text(String(off.get("style", "")))
 	var t := "Run by %s, %s%s" % [String(off.get("name", "an official")), role_name, (" (%s)" % style) if style != "" else ""]
 	var mine: Array = []
 	for h in row.get("held", []):
@@ -990,7 +1002,7 @@ func _fx_rate(v: int) -> Array:
 			"Raise it to cool prices; cut it to get businesses borrowing and hiring."]
 	var df := lf * float(v - old) / 10000.0
 	var dg := lg * float(v - old) / 10000.0
-	return ["firms %s/yr" % _ms(df), "Rate %s -> %s: loans %s; businesses pay %s a year on %s of loans." % [EUI.pct(old), EUI.pct(v),
+	return ["%s/year" % _ms(df), "Rate %s -> %s: loans %s; businesses pay %s a year on %s of loans." % [EUI.pct(old), EUI.pct(v),
 		"dearer" if v > old else "cheaper", _ms(df), money_short(int(lf))],
 		"The treasury pays %s a year on its debt. Borrowing and building react first; inflation follows in about 2 quarters.%s" % [
 			_ms(dg), " Auto is on: the bank may move it again at its next meeting." if auto else ""]]
@@ -999,13 +1011,13 @@ func _fx_min_wage(v: int) -> Array:
 	var w0 := _ai("labor", "wage", 0)
 	var emp := _ai("hh", "emp", 0)
 	if v == 0:
-		return ["off" if int(lv.min_wage.cur) == 0 else "off: no floor", "Minimum wage off: the market sets every wage (Labour earns %s)." % money(w0),
+		return ["off" if int(lv.min_wage.cur) == 0 else "no floor", "Minimum wage off: the market sets every wage (Labour earns %s)." % money(w0),
 			"A floor above the market wage raises Labour pay but makes hiring dearer."]
 	if v <= w0:
 		return ["below market", "Minimum wage %s: below the Labour wage (%s), no effect today." % [money(v), money(w0)],
 			"It becomes a floor if wages fall in a slump."]
 	var extra := float(emp) * float(v - w0)
-	return ["pay %s/day" % _ms(extra), "Minimum wage %s: %s above the Labour wage (%s)." % [money(v), EUI.pct((v - w0) * 10000 / maxi(1, w0)), money(w0)],
+	return ["%s/day" % _ms(extra), "Minimum wage %s: %s above the Labour wage (%s)." % [money(v), EUI.pct((v - w0) * 10000 / maxi(1, w0)), money(w0)],
 		"Labour pay rises by up to %s a day in total; businesses that can't afford it hire fewer or lay off." % _ms(extra, false)]
 
 func _fx_benefit(v: int) -> Array:
@@ -1015,7 +1027,7 @@ func _fx_benefit(v: int) -> Array:
 	if v == old:
 		return ["%s/day" % _ms(cost, false), "%s out of work: the benefit costs about %s a day." % [EUI.num(u), _ms(cost, false)],
 			"It keeps spending up in a slump; it is paid from the treasury."]
-	return ["cost %s/day" % _ms(float(u) * float(v - old)), "Benefit %s -> %s a day: %s people out of work cost %s a day (%s)." % [money(old), money(v),
+	return ["%s/day" % _ms(float(u) * float(v - old)), "Benefit %s -> %s a day: %s people out of work cost %s a day (%s)." % [money(old), money(v),
 		EUI.num(u), _ms(cost, false), _ms(float(u) * float(v - old))],
 		"A higher benefit keeps spending up when jobs are scarce; a lower one saves the treasury."]
 
@@ -1027,7 +1039,7 @@ func _fx_pub(c: int, v: int) -> Array:
 	if v == old:
 		return ["market %s" % money(mkt), "%s public jobs at %s a day (market wage %s)." % [EUI.num(n), money(old), money(mkt)],
 			"Businesses must pay close to the public wage to keep %s workers." % cname]
-	return ["payroll %s/day" % _ms(float(n) * float(v - old)), "Public %s wage %s -> %s: payroll %s a day (%s jobs)." % [cname, money(old), money(v),
+	return ["%s/day" % _ms(float(n) * float(v - old)), "Public %s wage %s -> %s: payroll %s a day (%s jobs)." % [cname, money(old), money(v),
 		_ms(float(n) * float(v - old)), EUI.num(n)],
 		"Market %s wage is %s: %s" % [cname, money(mkt), "businesses must raise pay to keep staff." if v > mkt else "public jobs pay less than businesses."]]
 
@@ -1044,7 +1056,7 @@ func _fx_subsidy(v: int) -> Array:
 		return ["%s/day" % _ms(day * float(old) / 10000.0, false) if old > 0 else "none",
 			"%s subsidy %s: costs about %s a day at today's sales." % [nm, EUI.pct(old), _ms(day * float(old) / 10000.0, false)],
 			"Producers get a share of the price back on each unit: they make more and the price eases."]
-	return ["cost %s/day" % _ms(day * float(v - old) / 10000.0), "%s subsidy %s -> %s: about %s a day at today's sales." % [nm, EUI.pct(old), EUI.pct(v),
+	return ["%s/day" % _ms(day * float(v - old) / 10000.0), "%s subsidy %s -> %s: about %s a day at today's sales." % [nm, EUI.pct(old), EUI.pct(v),
 		_ms(day * float(v) / 10000.0, false)],
 		"Producers %s; the price %s over the next days." % ["make more" if v > old else "make less", "eases" if v > old else "firms up"]]
 

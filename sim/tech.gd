@@ -166,6 +166,10 @@ const SPACE_NODES := [
 ## The highest stage whose nodes may be researched outside a sandbox (stage 4 also needs the charter). Each stage
 ## integration bumps it (building-levels 2.9).
 const STAGE_OPEN_MAX := 4
+## Space open (Owen 12-23): the way to the first rocket. These cards sit on the pages of stages 6 and 8 but open with the
+## charter, like stage 4 (open_stage). This list is the ONE place that says so. Their stages stay shut, so Skyscrapers
+## (level 6 buildings) and Arcologies (level 7) still wait.
+const LATE_OPEN := ["electronics", "space_alloys", "rocketry", "space_flight"]
 
 ## v0.2.1: the first BASE_NODE_COUNT rows are the v0.2.0 tree (ids, costs, reqs frozen). unlock_all() unlocks only
 ## these unless asked for the modern tree too (the sandbox, /unlock_tech all and bench ask: all 34).
@@ -297,6 +301,15 @@ func node_level(id: String) -> int:
 func node_stage(id: String) -> int:
 	return int(node(id).get("stage", 3))
 
+## The stage a node opens with: its own, or the charter's for the LATE_OPEN cards. Every gate asks this; node_stage only
+## says which page a card is on.
+func open_stage(id: String) -> int:
+	return 4 if LATE_OPEN.has(id) else node_stage(id)
+
+## May this node be researched as far as stages go (its own needs are a separate matter)?
+func node_open(id: String) -> bool:
+	return stage_open(open_stage(id))
+
 ## Stage 3 always; 4 once chartered; 5..8 only up to STAGE_OPEN_MAX; everything in a sandbox.
 func stage_open(stage: int) -> bool:
 	if stage <= 3 or sandbox:
@@ -304,6 +317,10 @@ func stage_open(stage: int) -> bool:
 	if stage > STAGE_OPEN_MAX:
 		return false
 	return stage != 4 or chartered
+
+## Why a stage that is not open is shut, for the player (rel-fix: stage 4 is the town charter).
+static func stage_need(stage: int) -> String:
+	return "needs the town charter (Town Hall)" if stage == 4 else "not in the game yet"
 
 ## L0-L2 always; L3+ once the LEVELS_NODES node with that level is researched (needs levels_on).
 func level_unlocked(lv: int) -> bool:
@@ -317,7 +334,7 @@ func level_unlocked(lv: int) -> bool:
 ## Only LEVELS_NODES carry a stage today; every other node is stage 3 (open), checked without a lookup.
 func _stage_ok(id: String) -> bool:
 	var i: int = int(_idx.get(id, 0))
-	return i < _lv0 or stage_open(node_stage(id))
+	return i < _lv0 or node_open(id)
 
 func progress(id: String) -> int:
 	return int(points.get(id, 0))
@@ -457,7 +474,7 @@ func unlock_all(modern: bool = false) -> void:
 			done[n.id] = true
 	if modern and levels_on:   # v0.2.4 LV-A: open stages only, every stage in a sandbox (/unlockall, section 9 G)
 		for n in LEVELS_NODES:
-			if stage_open(int(n.stage)):
+			if stage_open(int(n.stage)):   # by its own stage: /unlock_tech all gives what it always gave, LATE_OPEN is earned
 				done[n.id] = true
 	current = ""
 	points.clear()
@@ -533,7 +550,7 @@ func _refuse(id: String) -> String:
 	if unlocked(id):
 		return "already researched"
 	if not _stage_ok(id):
-		return "needs stage %d" % node_stage(id)
+		return stage_need(open_stage(id))
 	return ""
 
 ## First prereq of id that isn't researched ("" = none).

@@ -205,7 +205,7 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 			_assign(c, ids[i], {"k": "build", "b": int(b.id), "spot": spots[i]})
 		return
 	if b != null:
-		var cap := int(c.def(b.kind).cap)
+		var cap := Levels.crew_max(b)
 		var walkers: Array = []
 		for id in ids:
 			var a = c.agent(id)
@@ -217,7 +217,7 @@ func _target(c, ids: Array, x: int, y: int) -> void:
 				walkers.append(id)
 		if not walkers.is_empty():
 			if cap > 0:
-				c._event("No free job at the %s" % String(c.def(b.kind).get("name", b.kind)).to_lower())
+				c._event("No free job at the %s" % Levels.name_of(b).to_lower())
 			var spots := _ring_spots(c, b, walkers.size())
 			for i in walkers.size():
 				_assign(c, walkers[i], {"k": "walk", "spot": spots[i]})
@@ -483,7 +483,7 @@ func _stop(c, id: int) -> void:
 func _hire(c, a: Dictionary, b: Dictionary) -> bool:
 	if b.has("eo") or (c.cit_host != null and (int(b.get("own", 0)) != 0 or not c.cit_host.may_staff(a, b))):
 		return false
-	if not Families.can_work(a) or int(b.workers) >= int(Levels.row(b).cap):
+	if not Families.can_work(a) or int(b.workers) >= Levels.crew_max(b):
 		return false
 	_drop_probe(c, int(a.id))
 	_leave(int(a.id))

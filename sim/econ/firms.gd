@@ -151,6 +151,10 @@ var _day_plan := false               # transient: _plan runs from the firm's own
 # posts it keeps, pay 0 = Auto else bp of the class market wage. Sparse and saved only when set, so a game that never
 # uses them hashes and saves exactly as before (and an old save loads as Auto).
 var ovr := {}
+## Lane old-lvl: fid -> [serial, posts], companies of a world from before building levels that had more posts than their
+## level has now. They keep those posts while people sit on them (sim/econ/old_firms.gd fills it, once, at that load;
+## _keep_day lowers it). Saved when set: absent in every other world.
+var kept := {}
 
 const _FIELDS := ["status", "kind", "level", "cell", "owner_pool", "trait_eff", "trait_risk", "wage_mult", "inv_out",
 	"prod_acc", "rev_d", "cost_d", "age_d", "distress_d", "serial", "gov_bp", "dir_kind", "dir_arg", "loss_bp", "loss_d",
@@ -189,6 +193,7 @@ const SUFFIXES := [" & Sons", " Co.", " Works", " Ltd.", " Brothers", " Guild"]
 func reset() -> void:
 	n = 0
 	occ = {}
+	kept = {}
 	grace_h = -1
 	grace = {}
 	free = PackedInt32Array()
@@ -646,7 +651,9 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	sold_acc[fid] = 0
 	rev_acc[fid] = 0
 	var upw := _upw(fid, si)
-	var cap_mu: int = jobs_at(si, level[fid]) * upw
+	if not kept.is_empty():
+		_keep_day(fid)
+	var cap_mu: int = posts(fid) * upw
 	util_ema[fid] = F.ema(util_ema[fid], mini(DE.BP, F.ratio_bp(prod_d[fid] * 1000, cap_mu)), EMA_BP)
 	prod_d[fid] = 0
 	# 3 payroll (borrow working capital when short)
@@ -823,7 +830,7 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 		_mothball(e, fid, si, acct)
 		return
 	var upw := maxi(1, _upw(fid, si))
-	var jmax := jobs_at(si, level[fid])
+	var jmax := posts(fid)
 	var cap: int = jmax * upw
 	var S: int = sales_ema[fid]
 	var why := DE.Cause.DEMAND_UP
@@ -901,6 +908,9 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 	for c in DE.WORK_CLS:
 		wts.append(s_cls[si * DE.WORK_CLS + c])
 	var split := F.alloc_largest_remainder(tgt, wts)
+	if tgt == w_now and kept.has(fid) and w_now > jobs_at(si, level[fid]):
+		for c in DE.WORK_CLS:      # an old company full on its kept posts: its own people, not the sector's class mix
+			split[c] = workers_c[fid * DE.CLS_COUNT + c]
 	# v0.2.4 merge-cd: a charter firm in its grace keeps every worker it was handed (no class's posts below its staff),
 	# even above its level's posts; the player's own jobs order still rules.
 	var hold: bool = oj < 0 and e.h < grace_h + GRACE_HOLD_D * DE.HOURS_PER_DAY and in_grace(e.h, fid)
@@ -982,13 +992,15 @@ func _settle(e, fid: int, acct: int) -> void:
 	if b > 0:
 		_pay_out(e, fid, acct, b, DE.Tag.LIQUIDATION, DE.Cause.BANKRUPTCY)
 
-func _bankrupt(e, fid: int, cause: int) -> void:
+## `gone` (rel-fix): its building no longer stands, so nothing is left empty: the lot is free at once.
+func _bankrupt(e, fid: int, cause: int, gone := false) -> void:
 	var si: int = kind[fid]
 	var acct := DE.ACC_FIRM + fid
 	var jobs := 0
 	for c in DE.WORK_CLS:
 		jobs += e.labor.workers_at(acct, c)
 	e.news.log(DE.NewsKind.FIRM_BANKRUPT, fid, cause, 0, si, jobs)
+	kept.erase(fid)
 	ovr.erase(fid)
 	var built: bool = status[fid] != DE.FS_BUILDING
 	status[fid] = DE.FS_LIQUIDATING
@@ -1018,7 +1030,7 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
 	occ.erase(fid)
-	if built:
+	if built and not gone:
 		# v0.2.4 LV-C: the building stands empty on the map (abandoned) until entry re-lets it or it decays.
 		var ho = e.host()
 		if c0 >= 0 and ho != null and ho.has_method("econ_abandon"):
@@ -1030,6 +1042,34 @@ func _bankrupt(e, fid: int, cause: int) -> void:
 	else:
 		e.zoning.release(c0)
 	cell[fid] = -1
+
+## rel-fix: the lots whose building the economy counts on, as a building of account `eo` stands there: a live company's own
+## lot, or the lot of an empty one (`ab`).
+func lots_of(eo: int, ab: bool) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	if ab:
+		for a in vacant:
+			if int(a[1]) >= 0:
+				out.append(int(a[1]))
+		return out
+	var fid := eo - DE.ACC_FIRM
+	if fid >= 0 and fid < n and status[fid] != DE.FS_FREE and cell[fid] >= 0:
+		out.append(cell[fid])
+	return out
+
+## rel-fix: the building on lot c burned down or was destroyed. Its company closes as any bankrupt one does (staff let
+## go, loans settled, the rest to the owners); an empty one comes off the list. Either way the lot is free again.
+func building_gone(e, c: int, cause: int) -> void:
+	if c < 0:
+		return
+	for i in range(vacant.size() - 1, -1, -1):
+		if int(vacant[i][1]) == c:
+			vacant.remove_at(i)
+			e.zoning.release(c)
+	for fid in n:
+		if cell[fid] == c and status[fid] != DE.FS_FREE and status[fid] != DE.FS_LIQUIDATING:
+			_bankrupt(e, fid, cause, true)
+			return
 
 ## v0.2.4 LV-C: an empty asset is pulled down (no refund: its value was written off at the bankruptcy); the lot is free.
 func _demolish(e, a: Array, cause: int) -> void:
@@ -1167,6 +1207,13 @@ func to_dict() -> Dictionary:
 		for fid in ok:
 			orows.append([int(fid), int(occ[fid][0]), int(occ[fid][1])])
 		d["occ"] = orows
+	if not kept.is_empty():
+		var kk: Array = kept.keys()
+		kk.sort()
+		var krows: Array = []
+		for fid in kk:
+			krows.append([int(fid), int(kept[fid][0]), int(kept[fid][1])])
+		d["kept"] = krows
 	for f in _FIELDS:
 		var a: PackedInt64Array = get(f)
 		d[f] = F.unpack(a.slice(0, n))
@@ -1209,6 +1256,9 @@ func from_dict(d: Dictionary) -> void:
 	for r in d.get("occ", []):
 		if int(r[0]) >= 0 and int(r[0]) < n:
 			occ[int(r[0])] = [int(r[1]), int(r[2])]
+	for r in d.get("kept", []):
+		if int(r[0]) >= 0 and int(r[0]) < n:
+			kept[int(r[0])] = [int(r[1]), int(r[2])]
 	_dirty = true
 
 func snapshot_part() -> Dictionary:
@@ -1235,7 +1285,7 @@ func snapshot_part() -> Dictionary:
 		wg.append(_wage_mix(fid, kind[fid]) if kind[fid] >= 0 else 0); pay.append(pay_d[fid])
 		stt.append(1 if gov_bp[fid] >= DE.BP else 0); lst.append(1 if e.exchange.listed(fid) else 0)
 		oj.append(state_jobs(fid)); op.append(state_pay(fid))
-		jm.append(jobs_at(kind[fid], level[fid]) if kind[fid] >= 0 else 0)
+		jm.append(posts(fid) if kind[fid] >= 0 else 0)
 		wmk.append(market_wage_mix(kind[fid]) if kind[fid] >= 0 else 0)
 		var s: int = status[fid]
 		why.append(diagnose(fid) if s == DE.FS_DISTRESS or s == DE.FS_MOTHBALL or s == DE.FS_LIQUIDATING else DE.Cause.NONE)
@@ -1255,6 +1305,24 @@ func snapshot_part() -> Dictionary:
 ## Jobs of a sector-si firm at level lvl.
 func jobs_at(si: int, lvl: int) -> int:
 	return s_jobs[si] * s_mult[si * (DE.LEVEL_TOP + 1) + clampi(lvl, 1, s_lvmax[si])] / DE.BP
+
+## The posts firm fid may fill: its level's, or the more it kept from before building levels (kept).
+func posts(fid: int) -> int:
+	var j := jobs_at(kind[fid], level[fid])
+	var r = kept.get(fid)
+	return maxi(j, int(r[1])) if r != null and int(r[0]) == serial_of(fid) else j
+
+## Lane old-lvl: posts kept from before building levels go with the people on them: never more than the staff at the
+## firm's day, and forgotten once its level seats them all (or the fid is another firm's by now).
+func _keep_day(fid: int) -> void:
+	var r = kept.get(fid)
+	if r == null:
+		return
+	var k := mini(int(r[1]), _staff(fid))
+	if int(r[0]) != serial_of(fid) or k <= jobs_at(kind[fid], level[fid]):
+		kept.erase(fid)
+	else:
+		kept[fid] = [int(r[0]), k]
 
 ## Jobs / output / capex weight of a sector-si firm at level lvl, bp of level 1 (LV-C: from the level tables).
 func mult_bp(si: int, lvl: int) -> int:
@@ -1539,10 +1607,21 @@ func on_project_done(fid: int, pid: int) -> void:
 		e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, DE.BP, 0, level[fid])
 		return
 	var old: int = level[fid]
+	if lvl <= old:
+		return      # firm-grow: the state paid for this level meanwhile: a company never goes down by growing
 	var si: int = kind[fid]
 	level[fid] = lvl
 	var jo := jobs_at(si, old)
 	e.news.log(DE.NewsKind.FIRM_EXPAND, fid, cs, (jobs_at(si, lvl) - jo) * DE.BP / maxi(1, jo), old, lvl)
+
+## Lane firm-grow: the state paid for a bigger building: the company runs it at that level from now on. Never down.
+func raise_level(fid: int, to: int) -> void:
+	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE or status[fid] == DE.FS_BUILDING:
+		return
+	var lv := mini(to, s_lvmax[kind[fid]])
+	if lv > level[fid]:
+		level[fid] = lv
+		_dirty = true
 
 ## Construction dropped project pid (refused approval, cancelled): the firm unwinds it.
 func on_project_failed(fid: int, pid: int, cause: int) -> void:
@@ -1565,7 +1644,7 @@ func capacity_day(fid: int) -> int:
 	if fid < 0 or fid >= n or status[fid] == DE.FS_FREE:
 		return 0
 	var si: int = kind[fid]
-	return jobs_at(si, level[fid]) * _upw(fid, si) / 1000
+	return posts(fid) * _upw(fid, si) / 1000
 
 ## Take up to qty units of the firm's output out of inv_out for a contract delivery; returns units taken.
 func deliver(fid: int, qty: int) -> int:

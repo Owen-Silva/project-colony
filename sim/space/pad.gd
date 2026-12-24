@@ -4,6 +4,7 @@ extends RefCounted
 ##
 ## All state is ONE key in the building's own row, there only while a rocket is on the pad (being built or whole):
 ##   b.rk = {"s": step (index into STEPS), "n": bundles finished in this step}
+## and "own": 1 when it is a ship that landed here away from home: that one flies on without the pad (flights.gd).
 ## s = FUEL_STEP: built, being filled; s = STEPS.size(): ready. A world without a rocket never writes it, so saves and
 ## hashes stay as they were. A crew member at work holds one bundle of goods in its task (an ordinary "craft" task):
 ## dropped, the bundle goes back into the pad's own buffer (b.inp), so no good is ever taken twice.
@@ -129,17 +130,29 @@ static func _stop(c, b: Dictionary) -> String:
 			return "There is no rocket on this pad."
 		FILLING, READY:
 			return "The rocket is already built."
+	var left := _hand_back(c, b, 0)
+	c._event("Rocket stopped. Unused goods went back to storage%s." % ("" if left == 0
+		else ", %d wait on the pad (storage full)" % left))
+	return ""
+
+## A ship that landed here leaves on its own fuel: what the crew has pumped so far goes back to storage.
+static func leave(c, b: Dictionary) -> void:
+	var left := _hand_back(c, b, fuel_in(b))
+	if left > 0:
+		c._event("Storage is full. Goods wait on the launch pad: %d." % left)
+
+## The pad is empty again and its crew lets go of it; its goods and `tank` fuel go to storage. -> how many had no room
+static func _hand_back(c, b: Dictionary, tank: int) -> int:
 	c._release_all_for(int(b.id))                  # bundles in hand go back to b.inp, carried goods to storage
 	b.erase("rk")
+	b.inp[R.FUEL] += tank
 	var left := 0
 	for r in Defs.RES_COUNT:
 		var n := int(b.inp[r])
 		if n > 0:
 			b.inp[r] = n - int(c.deposit(r, n))   # storage full: the rest waits on the pad for the next rocket
 			left += int(b.inp[r])
-	c._event("Rocket stopped. Unused goods went back to storage%s." % ("" if left == 0
-		else ", %d wait on the pad (storage full)" % left))
-	return ""
+	return left
 
 # --- The crew (colony.gd _think_worker, industry.gd craft tasks) ------------------------------------------------------------
 
@@ -240,7 +253,8 @@ static func add_salvage(c, b: Dictionary, back: Array) -> void:
 	if not b.has("rk"):
 		return
 	back[R.FUEL] += fuel_in(b)
-	c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
+	if not b.rk.has("own"):
+		c._event("The rocket on the launch pad was scrapped with it. The goods built into it are gone.")
 
 ## Fuel in the rocket's tank.
 static func fuel_in(b: Dictionary) -> int:
@@ -295,6 +309,18 @@ static func missing(c, b: Dictionary) -> int:
 		if int(b.inp[r]) < int(e[1]) and int(b.inp_inc[r]) == 0 and _avail(c, b, r) <= 0:
 			return r
 	return -1
+
+## The goods built into a whole rocket, without the fuel: [[res, n], ...] in resource order.
+static func parts() -> Array:
+	var got := Defs.zeros()
+	for i in FUEL_STEP:
+		for e in STEPS[i]["in"]:
+			got[e[0]] += int(e[1]) * int(STEPS[i].n)
+	var out: Array = []
+	for r in Defs.RES_COUNT:
+		if int(got[r]) > 0:
+			out.append([r, int(got[r])])
+	return out
 
 ## True while the crew has something to do here (staffing asks).
 static func busy(b: Dictionary) -> bool:

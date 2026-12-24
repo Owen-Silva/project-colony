@@ -21,6 +21,7 @@ signal move(aid: int)
 signal toast(text: String)
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Automation = preload("res://sim/automation.gd")   # fs-int (d): read-only (target_reached)
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
@@ -49,7 +50,7 @@ const UNFIT := "%d free crew member%s, but none qualifies: %s"   # fs-sim; unuse
 ## (besides a full building), and the toast when an idle grown-up joins the crew to go there.
 const NOBODY_IDLE := "Nobody is idle: every grown-up works, is on an order you gave, or can't work (children and the hurt)."
 const JOINS := "No free crew, so an idle grown-up joins the works crew and goes here."
-const JOINS_NO_PAY := " At 0 meals a day they may leave again: raise the Pay in Government (G)."
+const JOINS_NO_PAY := " They get no pay, so they may leave again. Raise the Pay in Government (G)."
 ## Lane v021-crewwage (Owen 12-11: "an easy way to fire the people that manage buildings"): the panel's Fire staff
 ## sets the building's staff count to 0 (cit_staff, the Works crew tab's own command): the building stops and its
 ## crew go back to the works crew (and, after the charter, the places and public jobs follow at sunrise). Stopped,
@@ -134,9 +135,9 @@ func show_building(sim, b: Dictionary) -> void:
 	if building_id != int(b.id):
 		FireConfirm.disarm(fire_button)   # another building: its Fire never inherits an ask
 	building_id = int(b.id)
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var k := OwnershipView.code(sim, b)
-	_pub = k < 0
+	_pub = k == OwnershipView.PUBLIC   # a company's or a state public work: colony_hud hides this section
 	_jobs = UiApi.jobs_on(sim)
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
@@ -144,7 +145,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
-	var nt := "" if _pub or k == 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
+	var nt := "" if k <= 0 or _jobs else PRIVATE_NOTE % k   # jobs on: the badge names the owner; staff are hires
 	if _note.text != nt:
 		_note.text = nt
 		_note.visible = nt != ""
@@ -212,7 +213,7 @@ func show_building(sim, b: Dictionary) -> void:
 func _show_tails(sim, kind: String) -> void:
 	for aid in _tails:
 		var t: Label = _tails[aid]
-		var s := "   " + UiApi.staff_tail(sim, int(aid), kind).replace("\n", "\n   ")
+		var s := "   " + staff_words(UiApi.staff_tail(sim, int(aid), kind)).replace("\n", "\n   ")
 		if t.text != s:
 			t.text = s
 
@@ -255,7 +256,7 @@ func fire_staff() -> void:
 	var b = col.building(building_id) if col != null else null
 	if b == null:
 		return
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var n := cap if staff_want(_sim, building_id, cap) == 0 else 0
 	# simp-b item 8: firing anyone asks first ("Fire 2? Click again"); Restart and an empty building go at once
 	if n == 0 and _staff_n > 0 and not FireConfirm.press(fire_button, FireConfirm.ask(_staff_n, false)):
@@ -335,7 +336,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 	var b = col.building(bid)
 	if b == null:
 		return {"aid": 0, "why": "That building is gone."}
-	var cap := int(Defs.bdef(b.kind).get("cap", 0))
+	var cap := Levels.crew_max(b)
 	var sent := {}                                       # cit_posts still queued (rapid clicks): taken, and the room
 	var n := int(b.workers)
 	var queued = sim.get("_queue")
@@ -346,7 +347,7 @@ static func add_pick(sim, bid: int) -> Dictionary:
 				if int(q.get("bid", 0)) == bid:
 					n += 1
 	if n >= cap:
-		return {"aid": 0, "why": FULL % [String(Defs.bdef(b.kind).name), mini(n, cap), cap]}
+		return {"aid": 0, "why": FULL % [String(Levels.row(b).name), mini(n, cap), cap]}
 	if col.cit == null:
 		return {"aid": 0, "why": NO_CREW}
 	var ids = col.cit.crew_ids()
@@ -432,7 +433,7 @@ const HIRE_DAWN := "No free crew, so the state hires one more at sunrise: %d pla
 ## what a press of Add crew would do right now. "" = it goes (a free crew member is sent, or the crew takes one more
 ## via hire_pick); else the one-line reason, the same text the press would toast. Read-only.
 const NO_HIRE_IDLE := "%s, and nobody is free to hire: every grown-up already works somewhere (children and the hurt can't join)."
-const NO_HIRE_PAY := "%s, and nobody joins at 0 meals a day: raise the Pay in Government (G)."
+const NO_HIRE_PAY := "%s, and nobody joins without pay. Raise the Pay in Government (G)."
 const NO_HIRE_MAX := "%s, and the crew is at its most (%d places)."
 static func add_refusal(sim, bid: int) -> String:
 	var col = _cit_col(sim)
@@ -492,3 +493,9 @@ func add_crew() -> void:
 	if bool(p.get("join", false)):
 		var cit = _cit_col(_sim).cit
 		toast.emit(JOINS + (JOINS_NO_PAY if int(cit.gov.crew_pay) <= 0 else ""))
+
+## look-fix: "Learning 0 Novice" says nothing: someone with no skill in the job yet is "new to Learning".
+static func staff_words(tail: String) -> String:
+	var first := tail.get_slice("\n", 0)
+	var at := first.find(" 0 ")
+	return tail if at < 0 else "new to " + first.substr(0, at) + tail.substr(first.length())
