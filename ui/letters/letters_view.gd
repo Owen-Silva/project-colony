@@ -14,6 +14,7 @@ const CourierRoute = preload("res://sim/courier_route.gd")
 const Contract = preload("res://ui/contract.gd")
 
 const TPS := 30.0            # sim ticks per second
+const HOUR_TICKS := Defs.DAY_TICKS / 24     # one hour of the game's clock
 const WIND := 1.2            # a land route winds ~1.2x the straight (Chebyshev) distance
 
 ## Tests and shots only: a hand-filled sim/letters.gd to read instead of sim.letters (null = the sim's own).
@@ -218,7 +219,7 @@ static func card_text(l: Dictionary, sent_view: bool, who: String) -> String:
 	return ("A gift to %s" if sent_view else "A gift from %s") % who
 
 ## The line shown while the write dialog's courier route Job runs (Send pressed), and its failure below. Lane simp-a
-## (review item 7): "A colonist is walking your letter to Mia's colony: about 8 min." (`secs` < 0: no time).
+## (review item 7): "A colonist is walking your letter to Mia's colony: about 20 game hours." (`secs` < 0: no time).
 static func finding_text(who: String, secs: float = -1.0) -> String:
 	if secs < 0.0:
 		return "A colonist is walking your letter to %s's colony." % who
@@ -275,22 +276,20 @@ static func set_off_text(who: String, secs: float) -> String:
 
 ## The Sent card's state while a foot courier walks it out: the real road time of its path.
 static func road_state_text(secs: float) -> String:
-	return "On the way: a colonist carries it, %s walk" % travel_text(secs)
+	return "On the way on foot, %s" % travel_text(secs)
 
+## How long a trip takes, in the game's own time like every other span on a letter or a deal (qa-1223 row 20).
 static func travel_text(secs: float) -> String:
-	if secs < 45.0:
-		return "under a minute"
-	var m := maxi(1, roundi(secs / 60.0))
-	return "about %d min" % m
+	var ticks := int(secs * TPS)
+	return "under a game hour" if ticks < HOUR_TICKS else "about " + Contract.game_span(ticks)
 
-## "just now" / "4 min ago" / "2 h ago" from a sim tick.
+## "just now" / "4 game hours ago" / "2 days ago" from a sim tick: the game's clock, never real minutes beside "ends in
+## 13 game hours" on the same card.
 static func ago_text(now_tick: int, tick: int) -> String:
-	var s := maxf(0.0, float(now_tick - tick) / TPS)
-	if s < 60.0:
+	var h := maxi(0, now_tick - tick) / HOUR_TICKS
+	if h < 1:
 		return "just now"
-	if s < 3600.0:
-		return "%d min ago" % int(s / 60.0)
-	return "%d h ago" % int(s / 3600.0)
+	return Contract.game_span((h if h < 24 else h / 24 * 24) * HOUR_TICKS) + " ago"
 
 ## The gift line of a letter ("" without one): inbox "+ 20 logs", sent "20 logs, Jake kept 18".
 static func gift_text(l: Dictionary, sent_view: bool, to_name: String = "") -> String:

@@ -23,6 +23,7 @@ const ThreadView = preload("res://ui/diplo/thread_view.gd")
 const DealForm = preload("res://ui/diplo/deal_form.gd")
 const CivView = preload("res://ui/diplo/civ_view.gd")
 const CivWords = preload("res://ui/diplo/civ_words.gd")
+const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
 
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
@@ -32,7 +33,7 @@ const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
-const AGO_TICKS := 1200       # the "N min ago" words move on about once a minute
+const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
 const T_BANNED := "That player is banned, so you can't make a deal with them."   # net/session.gd T_DEAL_BANNED
 
 signal write(pid: int)
@@ -65,6 +66,7 @@ var finder := WayFinder.new()
 var view := ThreadView.new()
 var form: DealForm
 var civs: CivView
+var phone: DeskPhone          # the desk in a window narrower than itself
 var solo := false             # single player: no players, no letters
 var mailbox = null
 var log_ = null               # ui/diplo/pact_log.gd (letters_ui's)
@@ -93,6 +95,8 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _below := false           # letters may have come in under the part of the thread the player is reading
+var _read_at := -1            # where the page stood when they were last looked for
 
 func _init() -> void:
 	name = "DiploScreen"
@@ -190,6 +194,8 @@ func _init() -> void:
 	civs = CivView.new(col)
 	civs.send = _send
 	civs.badge = _badge
+	phone = DeskPhone.new(panel, top, [players_box, letters_box, civs.box], [rows_box.get_parent(), civs.rows_box.get_parent()],
+			[form.box, civs.form.box])
 	root.visible = false
 	set_process(false)
 
@@ -261,6 +267,8 @@ func escape() -> void:
 		close()
 
 func show_tab(t: String) -> void:
+	if t != tab:
+		phone.top()
 	tab = "civs" if solo else (t if t in ["letters", "civs"] else "players")
 	for b in [tab_players, tab_letters, tab_civs]:
 		b.visible = not solo
@@ -370,6 +378,7 @@ static func _version(s) -> int:
 func refresh() -> void:
 	if not _open:
 		return
+	phone.due = true
 	_vd = _version(sim)
 	var lt = LettersView.letters_of(sim)
 	_vl = int(lt.version) if lt != null else -1
@@ -424,6 +433,10 @@ func _process(dt: float) -> void:
 			form.refresh()
 		else:
 			view.live()
+	if phone.step():
+		_place()
+	if _below and _scroll_n == 0 and tab == "players" and not form.is_open() and _page().scroll_vertical != _read_at:
+		_read(false)
 
 func _forget() -> void:
 	_rows_seen = []
@@ -504,9 +517,18 @@ func _place() -> void:
 	var art := root.size / k
 	var w := minf(PANEL_ART.x, art.x - EDGE_ART - MAP_ART)
 	var x := maxf(EDGE_ART, floorf((art.x - MAP_ART - w) / 2.0))
+	var tall := PANEL_ART.y
+	# under 320 px (the smallest window the game is made for) it is a test window: the desktop page, as in colony_hud.gd
+	var narrow := w < PANEL_ART.x and art.x >= 320.0
+	if narrow:                        # no room beside the minimap: the desk stands over it, as tall as the window lets it
+		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
+		x = floorf((art.x - w) / 2.0)
+		tall = art.y
+	if _open:
+		phone.place(narrow, w * k)
 	var top := _top_px(k, x * k)
 	var at := Vector2(x * k, top)
-	var sz := Vector2(w * k, minf(PANEL_ART.y * k, root.size.y - top - EDGE_ART * k))
+	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
 	if panel.position != at or panel.size != sz:
 		panel.position = at
 		panel.size = sz
@@ -658,7 +680,7 @@ func _head() -> void:
 		var b := EUI.button(pact_box, String(row[0]), 17)
 		b.name = "Pact_%s_%d" % [op, kind]
 		var away := PlayersPanel.pact_away(op, on)
-		b.disabled = away or gone or _pact_rest > 0
+		b.disabled = gone or _pact_rest > 0
 		b.tooltip_text = PlayersPanel._pact_tip(op, kind, who, away)
 		if op == "accept" or op == "decline":
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
@@ -667,7 +689,7 @@ func _head() -> void:
 			say = PlayersPanel.break_does()
 		b.pressed.connect(_pact_pressed.bind(op, kind))
 		if away and not gone and say == "":
-			say = "%s is offline. Try again when they are back." % who
+			say = PlayersPanel.AWAY_WAITS
 	pact_why.text = say
 	pact_why.visible = say != ""
 
@@ -691,14 +713,38 @@ func _thread() -> void:
 	var fresh := _thread_seen.is_empty() or int(_thread_seen[0]) != pid
 	_thread_seen = now
 	var bar := thread_sc.get_v_scroll_bar()
-	var low := fresh or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
+	var low := fresh or (_scroll_n > 0 and _scroll_to == 1 << 24) or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
 	_scroll_to = 1 << 24 if low else thread_sc.scroll_vertical
 	_scroll_n = 3
+	var newest := phone.follow(view.list, fresh)       # on a phone the whole page scrolls, not the thread in it
 	view.build(sim, me, pid, roster_fn.call(), log_.list if log_ != null else [], stop_text(pid))
+	if newest if phone.on else low:
+		_read(true)
+	else:
+		_below = true
+		_read_at = -1                    # looked for once the new list has its places (_process)
+
+## What scrolls the thread: its own box, on a phone the whole page.
+func _page() -> ScrollContainer:
+	return phone.scroll if phone.on else thread_sc
+
+## The letters of the open thread are read: all of them, or as far down as the page has come. One that lies below stays
+## unread until the player gets to it.
+func _read(all: bool) -> void:
+	_below = false
+	_read_at = _page().scroll_vertical
+	# in the places of the list itself: just after a scroll what is in it still has its old place in the window
+	var top := (_page().get_child(0) as Control).global_position.y
+	var end := _read_at + _page().size.y + GameTheme.px(6)
 	var ids: Array = []
 	for id in ThreadView.unread_from(sim, me, pid):
-		if not _read_asked.has(id):
-			_read_asked[id] = true
-			ids.append(id)
+		if _read_asked.has(id):
+			continue
+		var card: Control = view.card_of(id)
+		if not all and card != null and card.get_global_rect().end.y - top > end:
+			_below = true
+			continue
+		_read_asked[id] = true
+		ids.append(id)
 	if not ids.is_empty():
 		_send(Commands.letter_read(int(sim.tick), ids))

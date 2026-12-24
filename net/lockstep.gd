@@ -83,9 +83,12 @@ const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order":
 	"bridge": COST_DRAG, "econ_district_paint": 25, "econ_zone_paint": 10}
 # wall 85: the longest drag took 8.1 ms, each piece looks whether it closes something off. wall_remove 30: 2.8 ms.
 # econ_district_paint 25: the biggest box (64 x 64) took 2.3 ms. econ_zone_paint 10: the same box took 0.9 ms.
+# cit_zone goes by its box (_zone_cost), wide x high: 129 x 129 (the whole colony) took 4.5 ms, 65 x 65 1.3, 21 x 21 0.3,
+# 11 x 11 0.1, 3 x 129 0.8 (each row looks at the whole width), 129 x 3 0.1.
 const COST_ROUTE := 200           # a way over water of up to 3000 tiles, checked tile by tile
 const COST_DRAG := 15             # the longest trap drag took 1.6 ms, a road 0.7 (a bridge was not measured)
 const COST_OTHER := 2
+const ZONE_SIDE := 129            # a land use box is cut to the colony: 2 * Defs.COLONY_RADIUS + 1
 # What waits is gone ten seconds after the player's last order: the rest of a longer pile is dropped, and the player reads
 # why (_hold_back). That is 300 ways the simulation plans, 600 water routes or 1200 orders for people: nobody gives so
 # many by hand. Cheap orders alone never reach it: a whole CMD_BURST of them is out in 20 turns.
@@ -95,6 +98,7 @@ const WAIT_TURNS := 10 * TURN_HZ
 # at most BYTES_BURST a turn (or one single order), so every bundle fits the send buffer (Session.WS_BUNDLES).
 const BYTES_PER_TURN := 8192
 const BYTES_BURST := 524288
+const BYTES_MSG := 256   # every message costs this on top of its size, an empty one too: one a turn is 3 % of what comes back
 const BYTES_WAIT := 2 * BYTES_BURST   # what may wait of one player: a whole burst, numbers written longer ("5" is "5.0")
 # Lane fix-1222: lists inside lists in one command. Godot reads JSON to a fixed depth, and a bundle holds a command two
 # levels deeper than the message it came in: one at the limit parsed here and then made the whole turn unreadable, for
@@ -165,6 +169,7 @@ var _send_u := 0                  # client: the next bundle whose send-through I
 var _mine := {}                   # turn -> my non-empty commands sent for it (prediction reads them; view only)
 var _sent_at := {}                # host: input turn -> msec the bundle that first asked for it left (round trips)
 var _rt := {}                     # host: slot -> recent round-trip samples (ms)
+var _late_at := {}                # host: slot -> the newest turn it answered after that turn ran
 var _rt_need := {}                # host: slot -> turns its round trips need (cached when a sample lands)
 var _low := 0                     # host: turns in a row the need stayed below the delay
 var _dl_said := INPUT_DELAY       # host: the delay the clients last heard (a change goes out as "dl")
@@ -324,6 +329,7 @@ func _rt_sample(slot: int, u: int) -> void:
 func _rt_forget(slot: int) -> void:
 	_rt.erase(slot)
 	_rt_need.erase(slot)
+	_late_at.erase(slot)
 
 ## Tests and tools: the delay for the next bundle (>= 1); with adaptive + pace the pick takes over again after it.
 func host_set_delay(d: int) -> void:
@@ -357,7 +363,13 @@ func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 			input_refused.emit(slot, "for turn %d while the host is at %d" % [u, turn])
 			return
 		cmds = _allowed(slot, cmds, bytes)
-		_rt_sample(slot, u)
+		var again: bool = _inputs.get(u, {}).has(slot) if u >= turn else u <= int(_late_at.get(slot, -1))
+		if not again:
+			_rt_sample(slot, u)                  # the first answer to a turn is the round trip
+			if u < turn:
+				_late_at[slot] = u
+		elif cmds.is_empty():
+			return                               # lane kept-fix: nothing new in it, so it costs nothing more
 	if u < turn:
 		# Late (the host ran u without it; the turn rule should make this impossible): history is never re-ordered and
 		# nothing is dropped: its commands go in the next bundle built, so every machine runs them at the same turn.
@@ -372,16 +384,14 @@ func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 
 ## net-fix A3: the commands of one input that may go on: well-formed ones, as long as this player has credit. The credit
 ## fills by CMD_PER_TURN each turn up to CMD_BURST; what is over it is dropped, never kept for later. net-fix B7: so does
-## a credit for the message's size (`bytes`); a message over it loses its commands, never its turn.
+## a credit for the message's size (`bytes`, and BYTES_MSG); a message over it loses its commands, never its turn.
 func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
-	if cmds.is_empty():
-		return cmds
 	var b: Array = _cmd_credit.get(slot, [CMD_BURST, turn, BYTES_BURST])
 	var credit := mini(CMD_BURST, int(b[0]) + maxi(0, turn - int(b[1])) * CMD_PER_TURN)
 	var room := mini(BYTES_BURST, int(b[2]) + maxi(0, turn - int(b[1])) * BYTES_PER_TURN)
-	if bytes > room:
+	if bytes + BYTES_MSG > room:
 		_cmd_credit[slot] = [credit, turn, room]
-		input_refused.emit(slot, "%d KB of commands at once" % (bytes / 1024))
+		input_refused.emit(slot, "too many messages at once" if cmds.is_empty() else "%d KB of commands at once" % (bytes / 1024))
 		return []
 	var out: Array = []
 	var over := 0
@@ -397,7 +407,7 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 			out.append(c)
 		else:
 			over += 1
-	_cmd_credit[slot] = [credit, turn, room - bytes]
+	_cmd_credit[slot] = [credit, turn, room - bytes - BYTES_MSG]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
 	if unfit > 0:
@@ -530,6 +540,8 @@ func _build_bundle() -> String:
 					var ok := _gate(t, pid_of_slot(s), cmd, u)
 					if not ok.is_empty():
 						keep.append(ok)
+				elif t == "pact" and String(cmd.get("op", "")) == "offer" and deal_bar.is_valid() and bool(deal_bar.call(int(cmd.get("to", -1)))):
+					letter_dropped.emit(pid_of_slot(s), "banned")   # he never comes back to answer it
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -585,7 +597,20 @@ static func cost_of(cmd: Dictionary) -> int:
 			return COST_ROUTE if pts is Array and not pts.is_empty() else COST_PER_TURN
 		"trade":
 			return COST_ROUTE if cmd.get("op") is String and cmd["op"] == "route" else COST_OTHER
+		"cit_zone":
+			return _zone_cost(cmd)
 	return int(COST.get(ty, COST_OTHER))
+
+## A land use box: a little for each row and for each tile, always above what it took. A small box costs 2, the colony 49.
+static func _zone_cost(cmd: Dictionary) -> int:
+	var rows := _side(cmd.get("y0", 0), cmd.get("y1", 0))
+	return COST_OTHER + rows / 16 + rows * _side(cmd.get("x0", 0), cmd.get("x1", 0)) / 420
+
+## Tiles from a to b, at most ZONE_SIDE. What is no number counts as the whole side.
+static func _side(a, b) -> int:
+	if not (a is int or a is float) or not (b is int or b is float):
+		return ZONE_SIDE
+	return int(minf(absf(float(b) - float(a)) + 1.0, ZONE_SIDE))
 
 ## Whether an order must wait for the next turn. The first one of a turn always goes.
 static func _turn_full(spent: int, written: int, cost: int, size: int) -> bool:
@@ -1082,7 +1107,7 @@ func _landing_failed(f: int) -> void:
 		for i in range(_sys.size() - 1, -1, -1):
 			var c: Dictionary = _sys[i]
 			var t := String(c.get("type", ""))
-			if t == "player_join" or t == "player_online" or t == "player_offline":
+			if t == "player_join" or t == "player_online" or t == "player_offline" or t == "player_banned":
 				var p := int(c.get("pid", -1))
 				if p == f:
 					_sys.remove_at(i)

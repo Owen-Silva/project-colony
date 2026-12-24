@@ -574,12 +574,12 @@ static func road_run(x: int, y: int, x2: int, y2: int) -> Array:
 	y2 = clampi(y2, 0, Defs.WORLD_H - 1)
 	var dx := Defs.wrap_dx(x2, x)
 	var sx := signi(dx)
-	for i in absi(dx) + 1:
+	for i in mini(absi(dx) + 1, ROAD_RUN_MAX):          # (never more than it keeps)
 		out.append(Vector2i(posmod(x + sx * i, Defs.WORLD_W), y))
 	var sy := signi(y2 - y)
-	for i in range(1, absi(y2 - y) + 1):
+	for i in range(1, mini(absi(y2 - y), ROAD_RUN_MAX - out.size()) + 1):
 		out.append(Vector2i(posmod(x2, Defs.WORLD_W), y + sy * i))
-	return out.slice(0, ROAD_RUN_MAX)
+	return out
 
 ## Command: lay road on a run. "" = all laid (or nothing new), else why it stopped.
 static func road(c, x: int, y: int, x2: int, y2: int) -> String:

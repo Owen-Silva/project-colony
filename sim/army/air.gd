@@ -227,7 +227,7 @@ static func _airport_at(a, pid: int, t: Vector2i) -> int:
 static func _take_off(a, u: int) -> void:
 	if (a.flags[u] & AD.F_AIRBORNE) != 0:
 		return
-	a._occ_dec(a.tk[u])
+	a._occ_dec(a.tk[u], a.faction[u])
 	a.flags[u] = a.flags[u] | AD.F_AIRBORNE
 	a.state[u] = AD.St.MOVE
 	a.stand[u] = 0

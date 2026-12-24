@@ -20,13 +20,16 @@ const Defences = preload("res://sim/army/defences.gd")
 const Contract = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
 const CommandsArmy = preload("res://sim/army/commands_army.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const REFRESH_S := 0.2
 const WARN := Color(1.0, 0.62, 0.5)
 const DIM := Color(1, 1, 1, 0.75)
 const SURE_MS := 3000   # "Take down" asks for a second press within this time
 const FAR := 1 << 24     # men_for's sort key
-const FOOT := [AD.Cls.SPEAR, AD.Cls.BLADE, AD.Cls.ARCHER, AD.Cls.RIFLE, AD.Cls.MEDIC]   # who climbs into a tower
+const LINE_W := 140     # widest line of the two cost lists, art px: as wide as the gate's own lines (a phone-narrow screen is 393)
+const FOOT := AD.CLIMBERS   # who climbs into a tower (the sim asks the same list)
 const NICE := {"mg_nest": "MG nest", "at_gun": "AT gun", "gun_turret": "Gun turret",
 	"aa_gun": "AA gun", "coastal_gun": "Coastal gun", "radar_post": "Radar post"}   # navy-n8: the N1 defences
 
@@ -48,6 +51,8 @@ var out_button: Button
 var lock_button: Button
 var down_button: Button
 var squads_of := Callable()   # () -> the picked squads' ids (ui/map_overlays.gd)
+var clear_of := Callable()    # () -> screen rects the card keeps off: the squad strip, the hero's bars, the menu bar (ui/map_overlays.gd)
+var _placed := 0              # hash of the rects the card was last placed by
 var _sure_until := 0          # Time.get_ticks_msec() up to which the next press takes it down
 var _next := 0.0
 var _last := ""
@@ -128,6 +133,22 @@ func _layout() -> void:
 	# Bottom-left like the selection card (ui/selection_panel.gd): clear of the HUD's Goals panel and banners, and
 	# short lines (the cost has its own line) keep it left of the hotbar and the health bar at 720p.
 	card.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 6 * k)
+	if not card.is_inside_tree():
+		return
+	# Lane own-levers: the squad strip (a layer above this one) lay over the card's last lines at 1280x720, and on a
+	# narrow window the menu bar did too. The card goes above whatever it would lie under.
+	var over := _blocks()
+	_placed = over.hash()
+	var view := card.get_viewport_rect().size
+	var sz := card.get_combined_minimum_size()
+	var at := Vector2(6 * k, view.y - 6 * k - sz.y)
+	var y := maxf(0.0, GameMenuBar.lift_over(at, sz, over, 3.0 * k))
+	if y != at.y:
+		card.offset_top = y - view.y
+		card.offset_bottom = y + sz.y - view.y
+
+func _blocks() -> Array:
+	return clear_of.call() if clear_of.is_valid() else []
 
 ## Open on MY piece at (tx, ty). False (and closed) when there is no piece of mine there.
 func open(p_sim, p_me: int, tx: int, ty: int) -> bool:
@@ -162,6 +183,8 @@ func _process(delta: float) -> void:
 	_next = REFRESH_S
 	if not _refresh():
 		close()
+	elif _blocks().hash() != _placed:   # a squad was picked or let go: the strip grew or went
+		_layout()
 
 ## Rebuild the card's text when its facts changed. False = the piece is gone (or not mine any more).
 func _refresh() -> bool:
@@ -217,7 +240,7 @@ static func card_text(f: Dictionary) -> String:
 		out.append("Upgrading to %s" % pretty(Walls.kind_name(int(f.pending))))
 		out.append("waiting for the crew")
 	elif int(f.up_to) >= 0:
-		out.append("Cost: %s" % String(f.get("cost", "")))
+		out.append(_wrap_list("Upgrade costs:", String(f.get("cost", "")), ""))
 	else:
 		out.append("No upgrade for this piece")
 	if bool(f.get("gate", false)):
@@ -226,12 +249,26 @@ static func card_text(f: Dictionary) -> String:
 	out.append(_back_line(f))
 	return "\n".join(out)
 
-## "If taken down: 2 logs back", on two lines when the list is long.
+## "If taken down: 2 logs back", on more lines when the list is long.
 static func _back_line(f: Dictionary) -> String:
 	var b := String(f.get("back", ""))
 	if b == "":
 		return "If taken down: nothing back"
-	return "If taken down:%s%s back" % ["\n" if b.length() > 14 else " ", b]
+	return _wrap_list("If taken down:", b, " back")
+
+## "head a, b, c tail", broken after the head or a comma so that no line is wider than LINE_W.
+static func _wrap_list(head: String, list: String, tail: String) -> String:
+	var out := ""
+	var line := head
+	var items := (list + tail).split(", ")
+	for i in items.size():
+		var it := items[i] + ("," if i < items.size() - 1 else "")
+		if PixelFont.text_width(line + " " + it) > LINE_W:
+			out += line + "\n"
+			line = it
+		else:
+			line += " " + it
+	return out + line
 
 ## Facts of MY piece at (tx, ty); {} = no piece of mine there. Keys: kind, name, hp, hp_max (whole hp), slots,
 ## garrison, gun_cap, ammo, up_to (kind id, -1 none), cost (text), pending (kind id, -1 none), why ("" = can upgrade),

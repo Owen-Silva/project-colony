@@ -63,6 +63,7 @@ var pack_scroll: ScrollContainer  # QA V-4: each column's rows scroll on their o
 var store_scroll: ScrollContainer
 var _grids: Array = []            # the two row grids (pack, storage)
 var _fit_key := ""                # visible rows + viewport the scroll height was fitted for
+var _cols: BoxContainer           # the two lists' boxes
 var _cit_on := false              # lane pub-priv: citizens on in the shown sim (public counts, family cells, the key)
 var cit_key: Control              # the Public / Family key under the Storage head (made on first citizens on)
 var fam_cells: Array = []         # per resource: the families' share cell (chip + count) after the Storage count
@@ -104,7 +105,8 @@ func _init() -> void:
 	building_btn.pressed.connect(_on_building)
 	_label(top, "Esc to close", 14).modulate = Color(1, 1, 1, 0.7)
 
-	var cols := HBoxContainer.new()
+	var cols := BoxContainer.new()        # side by side; nits-3: one over the other in a very narrow window (_fit_width)
+	_cols = cols
 	GameTheme.set_sep(cols, 7)
 	col.add_child(cols)
 	var goods: Array = []          # icons come from Inventory.good_icon (placeholders for undrawn goods)
@@ -406,6 +408,26 @@ func _button(parent: Control, text: String, size: int) -> Button:
 	parent.add_child(b)
 	return b
 
+## nits-3: what the fit depends on. Taken again after _fit_width, so a page that is already narrow stays as it is.
+func _state(vp: Vector2, want: float) -> String:
+	return "%s|%d|%d|%d" % [vp, int(want), int(_other()), int(panel.get_combined_minimum_size().x)]
+
+## Height of the page without its lists' rows.
+func _other() -> float:
+	return panel.get_combined_minimum_size().y - pack_scroll.custom_minimum_size.y - (store_scroll.custom_minimum_size.y if _cols.vertical else 0.0)
+
+## nits-3: a window narrower than the page: first closer columns (1024x768 is 512 art px across, the page 518), then the
+## pack's list over the storage's (a phone). Any other window keeps the desktop page.
+func _fit_width(vp: Vector2, k: float) -> void:
+	var room := vp.x - 2.0 * FIT_MARGIN * k
+	_cols.vertical = false
+	for step in 3:
+		for g: GridContainer in _grids:
+			g.add_theme_constant_override("h_separation", 4 if step == 1 else 8)
+		_cols.vertical = step == 2
+		if vp.x < 320.0 or panel.get_combined_minimum_size().x <= room:      # under 320: a stub window (tests)
+			return
+
 ## Height of the two lists' scrolls: all rows when they fit the screen above the menu bar, else what's left of it
 ## (15 resources don't fit 720p or 1080p). The root stops at the bar's reserve (as GameMenuBar.fit_above: the bar stays
 ## visible and clickable; a menu key closes this screen). Recomputed only when the rows or the screen change.
@@ -415,15 +437,17 @@ func _fit_rows() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
 	var want := maxf(_grids[0].get_combined_minimum_size().y, _grids[1].get_combined_minimum_size().y)
-	var other := panel.get_combined_minimum_size().y - pack_scroll.custom_minimum_size.y
-	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	var key := _state(vp, want)
 	if key == _fit_key:
 		return
-	_fit_key = key
+	_fit_width(vp, k)
+	_fit_key = _state(vp, want)
+	var lists := 2.0 if _cols.vertical else 1.0
+	var other := _other()
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
-	var h := floorf(clampf(avail, minf(want, MIN_ROWS * k), want))
+	var h := floorf(clampf(avail / lists, minf(want, MIN_ROWS * k), want))
 	for sc: ScrollContainer in [pack_scroll, store_scroll]:
 		sc.custom_minimum_size = Vector2(0, h)
 		sc.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k   # themed bar, as the inventory

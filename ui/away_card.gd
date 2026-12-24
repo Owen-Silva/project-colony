@@ -105,7 +105,8 @@ static func text(sim, me: int) -> String:
 		by.append("%s %d" % [cause, int(b.died[cause])])
 	var c = sim.players[me].colony
 	for row in [["Born", int(b.born)], ["Died", dead], ["Moved in", int(b.came)], ["Buildings finished", int(b.built)],
-			["Research finished", int(b.tech)]]:
+			["Research finished", int(b.tech)], ["Buildings lost", int(b.get("lost", 0))], ["Walls broken", int(b.get("walls", 0))],
+			["Outposts lost", int(b.get("posts", 0))], ["Goods lost", int(b.get("goods", 0))]]:
 		if int(row[1]) > 0:
 			out.append("%s: %d" % row)
 			if row[0] == "Died":

@@ -1060,7 +1060,7 @@ func _command_card_rect() -> Rect2:
 	var c = cm.get("card")
 	if c == null or not is_instance_valid(c) or not (c is Control) or not (c as Control).is_visible_in_tree():
 		return Rect2()
-	return (c as Control).get_global_rect()
+	return cm.tools_rect() if cm.has_method("tools_rect") else (c as Control).get_global_rect()   # own-levers: with the zone row
 
 ## lane cit-ui2: a full-screen window (Government, People, Economy, Trade, Tech, Build, Storage, Overview...) is open:
 ## the toast never covers it (it sat on Government's tab row). ONE rule for all of them: the toast goes into the
@@ -1506,16 +1506,6 @@ func _place_notice(box: Control = notice_box) -> void:
 	if _colony_hud != null and _colony_hud.has_method("side_rects"):
 		keep.append_array(_colony_hud.side_rects())
 	var pos := _notice_spot(sz, keep, bars, view, k)
-	if box == army_banner:                # a long line that meets the goal cards is broken in two and stays at the top
-		var both: Array = army_banner.sizes()
-		sz = both[0]
-		pos = _notice_spot(sz, keep, bars, view, k)
-		var two := _notice_spot(both[1], keep, bars, view, k)
-		var broken := two.y >= 0.0 and (pos.y < 0.0 or two.y < pos.y)
-		if broken:
-			sz = both[1]
-			pos = two
-		army_banner.break_lines(broken)
 	if pos.y < 0.0:
 		if box == notice_box:
 			_notice_between(keep, bars, view)
@@ -1571,8 +1561,18 @@ func place_banner(box: Control) -> void:
 	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
 		and not menu_open()
 	if box.visible:
+		if box.has_method("fit"):
+			box.fit(_banner_room())
 		_place_notice(box)
 
+## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
+## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.
+func _banner_room() -> float:
+	var w := _view().x
+	var strip := w - 2.0 * _goal_cards_rect().end.x
+	return strip if strip >= GameTheme.px(BANNER_ART) and strip < w else w
+
+const BANNER_ART := 200
 func army_banner_rect() -> Rect2:
 	return army_banner.get_global_rect() if army_banner != null and army_banner.is_visible_in_tree() else Rect2()
 

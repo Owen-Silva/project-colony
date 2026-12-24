@@ -903,11 +903,19 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			if away and (d.terms as Array).any(func(q): return int(q[0]) == TRIBUTE):
 				_rest(sim, d, t)
 				continue
+			var short: Array = []                                     # what you owed today and could not pay
+			var owed := false
 			for q in (d.terms as Array).duplicate():
-				if int(q[0]) == TRIBUTE and String(d.state) == "signed":
-					_pay(sim, d, q, w)
+				if int(q[0]) == TRIBUTE:
+					owed = owed or int(q[1]) == 0
+					if not _pay(sim, d, q):
+						short.append(q)
 				elif int(q[0]) == MAP and int(q[2]) == 1:
 					_map(sim, d, q, t)
+			if not short.is_empty():
+				_missed(sim, d, short)
+			elif owed:
+				d.erase("miss")
 	if sim.civ_war == null or not sim.civ_war.busy_with(cid, pid):     # nobody calms down with an army out
 		w[GRUDGE] = maxi(0, int(w[GRUDGE]) - 1)
 	var aim := aim_of(sim, cid, pid, int(w[GRUDGE]), int(word[pid]))
@@ -925,7 +933,7 @@ func _day(sim, cid: int, pid: int, t: int) -> void:
 			w[WARN] = 0
 			_tell(sim, cid, pid, "%s took back its warning." % nm)
 		elif away and _unpaid(cid, pid):                              # he can't sign now: his day to do it waits for him
-			w[WARN] = mini(t, int(w[WARN]) + DAY)
+			pass                                                          # (warnings_wait moves it when he is back)
 		elif t - int(w[WARN]) >= DAY:
 			w[WARN] = 0
 			w[WAR] = 1
@@ -957,6 +965,15 @@ func _rest(sim, d: Dictionary, t: int) -> void:
 	if t - DAY < sim.away_from(int(d.pid)):
 		_tell(sim, int(d.civ), int(d.pid), "The tribute between you and %s rests while you are away." % Trade.civ_name(sim, int(d.civ)))
 
+## He is back (the player_online command, before his presence is stored; only while sim.away(pid)): a warning for a missed
+## tribute stood still from the tick the shield went up (or from its own start, when that was later), so he has as long
+## to sign as he had then.
+func warnings_wait(sim, pid: int) -> void:
+	for key: int in rows:
+		var w: Array = rows[key]
+		if key % 8 == pid and int(w[WARN]) > 0 and _unpaid(key / 8, pid):
+			w[WARN] = int(w[WARN]) + sim.tick - maxi(sim.away_from(pid), int(w[WARN]))
+
 ## The last agreement of theirs you broke was broken because a payment never came.
 func _unpaid(cid: int, pid: int) -> bool:
 	for i in range(papers.size() - 1, -1, -1):
@@ -965,8 +982,8 @@ func _unpaid(cid: int, pid: int) -> bool:
 			return String(d.why) == "unpaid"
 	return false
 
-## A day's tribute. What they pay comes out of their surplus, what you pay out of your storage.
-func _pay(sim, d: Dictionary, q: Array, w: Array) -> void:
+## A day's tribute. What they pay comes out of their surplus, what you pay out of your storage. False: you were short.
+func _pay(sim, d: Dictionary, q: Array) -> bool:
 	var cid := int(d.civ)
 	var pid := int(d.pid)
 	var p = sim.player(pid)
@@ -977,19 +994,29 @@ func _pay(sim, d: Dictionary, q: Array, w: Array) -> void:
 		n = mini(n, Trade.units_of(r, int(p.trade._civ_stock(sim, p.trade._cs(sim, cid), sim.tick)[0][com])))
 		n = p.colony.deposit_goods(r, n) if n > 0 else 0
 		p.trade._civ_add(sim, cid, com, -Trade.pm_of(r, n))
-		return
+		return true
 	if int(p.colony.stock[r]) - int(p.colony.stock_reserved[r]) >= n:
 		var got: int = p.colony.hand_out(r, n)
 		p.trade._civ_add(sim, cid, com, Trade.pm_of(r, got))
-		w[MISS] = 0
+		return true
+	return false
+
+## One day on which you could not pay all you owe on this agreement: one missed day, however many goods were short. The
+## count is the agreement's own (d.miss, only there while it is not 0): paying another agreement does not clear it.
+func _missed(sim, d: Dictionary, short: Array) -> void:
+	var ts: Array = d.terms
+	var n := int(d.get("miss", 0)) + 1
+	if n >= MISS_MAX:
+		d.erase("miss")
+		_break(sim, d, ts.find(short[0]), "unpaid")
 		return
-	w[MISS] = int(w[MISS]) + 1
-	if int(w[MISS]) >= MISS_MAX:
-		w[MISS] = 0
-		_break(sim, d, (d.terms as Array).find(q), "unpaid")
-	else:
-		_tell(sim, int(d.civ), pid, "You could not pay %s today's %d %s. Miss it again and the agreement is broken%s." % [
-			Trade.civ_name(sim, cid), n, Defs.RES_NAMES[r], ", and the peace with it" if ends_peace(d, (d.terms as Array).find(q)) else ""])
+	d["miss"] = n
+	var what := PackedStringArray()
+	for q in short:
+		what.append("%d %s" % [int(q[2]), Defs.RES_NAMES[_res(q)]])
+	_tell(sim, int(d.civ), int(d.pid), "You could not pay %s today's %s. Miss it again and the agreement is broken%s." % [
+		Trade.civ_name(sim, int(d.civ)), " and ".join(what),
+		", and the peace with it" if short.any(func(q): return ends_peace(d, ts.find(q))) else ""])
 
 # --- How a civ decides -------------------------------------------------------------------------
 
@@ -1418,6 +1445,9 @@ func canonical() -> Array:
 		a.append("decl")
 		for key in _decl_keys():
 			a.append_array([key, int(decl[key])])
+	for d in papers:
+		if int(d.get("miss", 0)) != 0:
+			a.append_array(["miss", int(d.id), int(d.miss)])
 	return a
 
 func to_dict() -> Dictionary:
@@ -1455,11 +1485,19 @@ func from_dict(sim, d: Dictionary) -> void:
 			"made": int(e.made), "at": int(e.at), "until": FAR if int(e.until) < 0 else int(e.until), "start": int(e.start),
 			"days": int(e.days), "renew": int(e.renew), "round": int(e.round), "why": String(e.why), "soon": int(e.soon),
 			"prev": int(e.prev), "next": int(e.next), "terms": ts})
+		if int(e.get("miss", 0)) != 0:
+			papers[-1]["miss"] = int(e.miss)
 	for r in d.get("rows", []):
 		var w: Array = []
 		for i in ROW_N:
 			w.append(int(r[i + 1]))
 		rows[int(r[0])] = w
+		if w[MISS] != 0:                                              # an older save counted per pair, not per agreement
+			for p in papers:
+				if int(p.civ) * 8 + int(p.pid) == int(r[0]) and String(p.state) == "signed" \
+						and (p.terms as Array).any(func(q): return int(q[0]) == TRIBUTE and int(q[1]) == 0):
+					p["miss"] = w[MISS]
+			w[MISS] = 0
 	for e in d.get("truce", []):
 		truce[int(e[0])] = int(e[1])
 	for e in d.get("decl", []):

@@ -534,18 +534,20 @@ func _wire_others() -> void:
 		if p.colony != null:
 			p.colony.sync_chg()
 
-## Online: the hero stands at home (_safe_spot rules) and sees again. Offline: the hero leaves the world (not
+## Online: the hero stands at home (_safe_spot rules) and sees again; with `stay` (he was gone less than the grace) he
+## stands where he left the world, so a dropped line in a fight takes nobody home with a full pack. Offline: the hero leaves the world (not
 ## moved, no health tick, no damage, not a vision source; intents cleared, pack kept).
-func set_present(pid: int, on: bool) -> void:
+func set_present(pid: int, on: bool, stay := false) -> void:
 	var p = player(pid)
 	if p == null or p.present == on:
 		return
 	var was := _acting
 	_enter_player(p)
 	if on:
-		var spot := _safe_spot()
-		hero_x = spot.x * Defs.SUB + Defs.SUB / 2
-		hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+		if not (stay and (hero_riding() or hero_swim_free(hero_x, hero_y))):
+			var spot := _safe_spot()
+			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 		prev_x = hero_x
 		prev_y = hero_y
 		hero_stuck = 0
@@ -1177,6 +1179,7 @@ func apply_due() -> void:
 	_queue = keep
 	if paused:
 		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
+		if not world.fell.is_empty(): Bridges.rescue(self)   # a bridge pulled down in the pause: `fell` is not saved
 	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.
@@ -1513,19 +1516,28 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
+			var soon: bool = relations != null and relations.just_left(pid_on, tick)
 			if ty == "player_online" and (player(pid_on) != null or arriving(pid_on)): _wake_idle(pid_on)
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
-			set_present(pid_on, ty == "player_online" and bool(cmd.get("hero", true)))   # SPACE: "hero" false = his hero is elsewhere
+			set_present(pid_on, ty == "player_online" and bool(cmd.get("hero", true)), soon)   # SPACE: "hero" false = his hero is elsewhere
 			if player(pid_on) != null and players[pid_on].colony != null:      # v0.3.1 away: "While you were away" (SPACE: no town here, no book)
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
 				else: AwayBook.finish(player(pid_on), tick)
 			if relations != null and player(pid_on) != null and players[pid_on].colony != null:   # (SPACE: no colony, no shield clocks)
+				if ty == "player_online" and diplo != null and away(pid_on): diplo.warnings_wait(self, pid_on)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
 				deals.presence(pid_on, ty == "player_online", tick)
+		"world_opened":   # v0.3.1 away: a saved world is open again, and was shut for nobody knows how long
+			_rest_away(int(cmd.get("pid", -1)))
+		"player_banned":   # v0.3.1 away: nobody is coming back to answer them
+			var pid_b := int(cmd.get("pid", -1))
+			if player(pid_b) != null:
+				if relations != null: relations.banned(self, pid_b)
+				if deals != null: deals.banned(self, pid_b)
 		"player_names":
 			var pl = player(int(cmd.get("pid", -1)))
 			if pl != null:
@@ -1547,6 +1559,12 @@ func _wake_idle(pid: int) -> void:
 	for j: Dictionary in joining:   # (on the way in and not dropped: he is here)
 		if not bool(j.get("off", false)):
 			return
+	_rest_away(pid)
+
+## Everybody who is away but pid has his shield now.
+func _rest_away(pid: int) -> void:
+	if relations == null or raids == null:
+		return
 	for p in players:
 		if p.pid != pid:
 			relations.past_grace(p.pid, tick)
@@ -1589,7 +1607,7 @@ func _foes_in(c) -> bool:
 			return true
 	return false
 
-## A colony lost in a shared world (Hard, everybody dead and the hero down): one day later its people land again at a new
+## A colony lost in a shared world (mp_world; Hard, everybody dead and the hero down): one day later its people land again at a new
 ## place, by themselves. Pid order, every 30 ticks. Who is away waits until he is back. People who still found their way
 ## to the lost town (a ship already at sea) keep it.
 func _lost_pass() -> void:
@@ -1733,6 +1751,7 @@ func _step_multi() -> void:
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
 	if live != 0:
+		_calm_sync()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if _def_gate[0] != 0 and not defences.is_empty():
 		_defences_tick()   # defences.gd H3: turrets, traps, garrisons (none placed = this one check)
@@ -1825,6 +1844,7 @@ func _step_multi() -> void:
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
 		if not transport._sim_ev.is_empty(): _transport_events()
+	if not world.fell.is_empty(): Bridges.rescue(self)   # a deck that fell in this tick (a fire, a siege, a lost town): `fell` is not saved
 	tick += 1
 	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
 
@@ -1915,6 +1935,7 @@ func _step() -> void:
 		_rel_sync()   # war-l1: alone too, a civ at war is an enemy to soldiers and turrets
 	var live: int = army.live
 	if live != 0:
+		_calm_sync()
 		_flush_hero()
 		army.tick(self)     # stage 5 (army.tick returns at once with no unit rows: the call is skipped)
 	if _def_gate[0] != 0 and not defences.is_empty():
@@ -1937,6 +1958,8 @@ func _step() -> void:
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
+	if game_over and tick % 30 == 0 and mp_world():
+		_lost_pass()   # a hosted world with one colony in it (a server with its first player): it lands again too
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -1969,7 +1992,11 @@ func _step() -> void:
 		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0 and not kept.has(_acting):
 		game_over = true
-		event("The colony is lost: every colonist is dead.", _acting)
+		if mp_world():   # as in _step_multi: a world that is or was hosted goes on, whoever else lives in it
+			players[0].lost_at = maxi(1, tick)
+			event("The colony is lost: every colonist is dead. Your people will land again in one day.", 0)
+		else:
+			event("The colony is lost: every colonist is dead.", _acting)
 	if tick % 30 == 0 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
 	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
@@ -3807,6 +3834,8 @@ func _load_end(d: Dictionary) -> void:
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
 		deals.from_dict(d["deals"], self)
+		deals.load_rest(self)
+	relations.load_rest(tick)
 	if typeof(d.get("held_towns")) == TYPE_DICTIONARY:   # war-l6 (after civs and players, before the wars and fights)
 		held_towns.from_dict(self, d["held_towns"])
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
@@ -3944,6 +3973,25 @@ func _raid_spawn_tile(x: int, y: int) -> Vector2i:
 					return Vector2i(tx, ty)
 	return Vector2i(posmod(x, Defs.WORLD_W), clampi(y, 0, Defs.WORLD_H - 1))
 
+## away-fix 9: bandits and a civ's soldiers who came for a player whose shield is up by now do him no harm any more, from
+## this very tick until they are off the map. Only them and only him: the men of a camp or a town he attacks fight as ever.
+func _calm_sync() -> void:
+	if not army.calm.is_empty():
+		army.calm.clear()
+		army.calm_shell.clear()
+	if not raids.parties.is_empty():
+		for rid in raids.party_raids():
+			var pid: int = raids.raid_info(rid).get("pid", -1)
+			if pid >= 0 and raids.colony_shielded(pid, tick):
+				for sq in raids.party_squads(rid):
+					_calm_add(sq, AD.Faction.BANDIT, pid)
+	if not civ_war.rows.is_empty():
+		civ_war.calm(self)
+
+func _calm_add(sq: int, fac: int, pid: int) -> void:
+	army.calm[sq] = AD.player_faction(pid)
+	army.calm_shell[fac * AD.FACTION_MAX + AD.player_faction(pid)] = true
+
 ## raids.gd H6: raiders on the map (every PARTY_CHECK_TICKS, only while a party exists). At the target's home (or out
 ## of rations) the party robs and turns back; at its edge (or out of time) it leaves the map: survivors and loot go
 ## home to the camp (resolve_raid). A party wiped out is resolved by _on_army_dead.
@@ -3974,21 +4022,26 @@ func _raids_parties() -> void:
 			var pl = player(pid)
 			var home: Array = info.target
 			var near := maxi(absi(Defs.wrap_dx(lx, int(home[0]))), absi(ly - int(home[1]))) <= Raids.LOOT_REACH_TILES
-			if pl == null or pl.colony == null or near or tick >= arrive + Raids.STAY_TICKS:
+			# (away-fix 2: the shield went up, or the player landed again, after they came: they turn round wherever they are)
+			var safe: bool = raids.colony_shielded(pid, tick)
+			if pl == null or pl.colony == null or near or safe or tick >= arrive + Raids.STAY_TICKS:
 				var got := 0
-				if near and pl != null and pl.colony != null:
+				if near and not safe and pl != null and pl.colony != null:
 					got = _raid_rob(pl.colony, int(info.loot_cap_pct), alive * Raids.CARRY_PER_UNIT)
 				var got_arms := 0
-				if near and pl != null and pl.colony != null:   # v0.2.1 L11 (L9 item 3): arms stock and private shops
+				if near and not safe and pl != null and pl.colony != null:   # v0.2.1 L11 (L9 item 3): arms stock and private shops
 					got_arms = Raids.loot_arms(pl.colony.get("arms"), pl.colony.get("arms_market"), int(info.loot_cap_pct),
 						alive * Raids.CARRY_PER_UNIT - got)
 					got += got_arms
 				raids.add_loot(rid, got)
+				note_away(pid, "goods", got, "")
 				raids.set_raid_state(rid, Raids.RS_LEAVING)
 				var edge: Array = info.edge
 				for sq in sqs:
 					if army.squads.is_live(sq):
 						army.set_order(sq, AD.Op.RETREAT, int(edge[0]), int(edge[1]))
+				if safe:
+					event(RaidWords.turned_back(info), pid)
 				if got - got_arms > 0:
 					event(RaidWords.carried(info, got - got_arms, "goods"), pid)
 				if got_arms > 0:
@@ -4414,7 +4467,11 @@ func _rel_restart(p, loot := true) -> void:
 	var pid: int = p.pid
 	var old = p.colony
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
-		_enter_player(players[1 if pid == 0 else 0])
+		if players.size() > 1:
+			_enter_player(players[1 if pid == 0 else 0])
+		else:            # nobody else to act meanwhile (a hosted world with one colony): nobody does
+			_act = null
+			_ah = null
 	_rel_clear_army(pid, old)
 	held_towns.on_restart(self, pid)   # war-l6: his towns go home
 	if diplo != null: diplo.on_restart(self, pid)   # civs-c1: its agreements end
@@ -4570,6 +4627,7 @@ func _rel_rob() -> void:
 			if got <= 0:
 				continue
 			_take_split(c, got, total, pa.colony)
+			note_away(pv.pid, "goods", got, "")
 			event("Raiders from %s carried off %d goods." % [pa.name, got], pv.pid)
 			event("Your soldiers carried off %d goods from %s." % [got, pv.name], att)
 
@@ -4657,6 +4715,7 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	if b.kind == "ranch":
 		c._free_sheep(b, int(b.get("herd", 0)))
 	c._remove_building(b)
+	note_away(vic, "lost", 1, "")
 	var pa = player(att)
 	event("Soldiers from %s destroyed your %s." % [pa.name if pa != null else "a rival", what], vic)
 	event("Your soldiers destroyed a %s of %s." % [what, pv.name], att)
@@ -4743,6 +4802,7 @@ func _walls_breached() -> void:
 		event("Your wall was breached at %d, %d!" % [b0 % Defs.WORLD_W, b0 / Defs.WORLD_W], p.pid)
 		if p.families != null:
 			p.families.note_raid(tick)   # walls.gd W6b (wire-d): a breach scares migrants off like a raid
+		note_away(p.pid, "walls", c.walls.breaches.size(), "")
 		c.walls.clear_breaches()
 	any = town_fight.breached(self) or any   # war-l4
 	if any:

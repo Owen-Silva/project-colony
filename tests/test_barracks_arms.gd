@@ -31,6 +31,7 @@ class FakeSquads:
 
 class FakeArmy:
 	var squads := FakeSquads.new()
+	var defences = null   # as army.gd: no towers in this test
 	var live_ := {}
 	var x := {}
 	var y := {}

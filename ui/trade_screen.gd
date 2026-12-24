@@ -44,6 +44,7 @@ const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.
 
 const CivWords = preload("res://ui/diplo/civ_words.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 
 signal command(cmd: Dictionary)
 signal agreements(cid: int)              # civs-c2: "Agreements" on a civ's card (game/main.gd opens the Diplomacy desk there)
@@ -56,6 +57,8 @@ const STEP_BIG := 25
 const DEAL_ROWS := 5
 const FIT_MARGIN := 4                    # art px kept clear above and below the panel (and above the menu bar)
 const PANEL_W := 620                     # art px (the canvas is 640 wide)
+const STACK_ART := 420                   # nits-3: a page narrower than this puts the civ cards above the goods
+const CIV_STACK_H := 70                  # art px of the civ cards' list there (it scrolls)
 const ICON := 11                         # icon size in art px (as the inventory's stock rows)
 const ROW_H := 11                        # one text line with an icon
 const CIV_REFRESH_TICKS := 30            # caravan times in the civ cards move this often (1 s at 1x)
@@ -83,7 +86,7 @@ var deals_box: VBoxContainer
 var deals_scroll: ScrollContainer        # the deal rows: DEAL_ROWS tall when the panel fits above the menu bar, else less (scrolls)
 var _fit_key := ""
 var lever_scroll: ScrollContainer        # v0.2.1: the lever tables: all rows when the panel fits above the menu bar, else less (scrolls)
-var _lever_cols: Control                 # the tables inside lever_scroll (its min height = every visible row)
+var _lever_cols: BoxContainer              # the tables inside lever_scroll (its min height = every visible row)
 var _lever_card: Control                 # the levers card in the middle row (beside the civ column)
 var _civ_col: Control
 var no_deals_label: Label
@@ -109,6 +112,12 @@ var _small: Array = []                   # buttons drawn with the compact style
 var _flows: Array = []                   # icon rows (HFlowContainer separations follow the scale)
 var _check: Texture2D                   # the "on" mark of the Sell / Buy toggles, at the current scale
 var _parts: Array = []                   # per civ card: {id, name, tag, mood, where, offers, wants, o, w, orow, wrow}
+var _narrow := Vector2.ZERO              # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
+var _mid: BoxContainer
+var _lever_sep: VSeparator
+var _lever_pad: MarginContainer          # round the goods tables: holds the scroll bar's room in the narrow layout
+var _sub: Label
+var _title_gap: Control
 var _civ_ids: Array = []
 var _for_sim := 0                        # instance ids the caches belong to
 var _for_trade := 0
@@ -157,9 +166,10 @@ func _init() -> void:
 	GameTheme.set_sep(col, 4)
 	panel.add_child(col)
 	_build_title(col)
-	var mid := HBoxContainer.new()
+	var mid := BoxContainer.new()          # side by side; one above the other in a phone's width
 	GameTheme.set_sep(mid, 6)
 	col.add_child(mid)
+	_mid = mid
 	_build_civ_column(mid)
 	_build_levers(mid)
 	_build_deals(col)
@@ -180,14 +190,16 @@ func _fit() -> void:
 		return
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
+	_fit_width(vp)
 	var reserve := GameMenuBar.reserve_px(vp)
 	var want := (news_box if _news_on else deals_box).get_combined_minimum_size().y
 	var lever_want := _lever_cols.get_combined_minimum_size().y
 	var lever_cmin := lever_scroll.custom_minimum_size.y
-	var mid_min := maxf(_civ_col.get_combined_minimum_size().y, _lever_card.get_combined_minimum_size().y)
+	var mid_min := _mid.get_combined_minimum_size().y
 	var chrome := _lever_card.get_combined_minimum_size().y - lever_cmin   # the card without its rows
 	var other := panel.get_combined_minimum_size().y - deals_scroll.custom_minimum_size.y - mid_min
 	var civ_min := _civ_col.get_combined_minimum_size().y
+	var above := civ_min + _mid.get_theme_constant(&"separation") if _mid.vertical else 0.0   # the civ cards over the levers
 	var key := "%s|%d|%d|%d|%d|%d" % [vp, int(want), int(lever_want), int(other), int(chrome), int(civ_min)]
 	if key == _fit_key:
 		return
@@ -198,10 +210,43 @@ func _fit() -> void:
 	# (every row when it fits, else at least 4 and they scroll), then the deals take the rest
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	var deals_min := minf(want, 2 * ROW_H * k)
-	var lev := floorf(clampf(avail - deals_min - chrome, minf(lever_want, 4 * ROW_H * k), lever_want))
+	var lev := floorf(clampf(avail - deals_min - chrome - above, minf(lever_want, 4 * ROW_H * k), lever_want))
 	lever_scroll.custom_minimum_size = Vector2(0, lev)
-	var mid_h := maxf(civ_min, chrome + lev)
+	var mid_h := maxf(civ_min, chrome + lev) if above == 0.0 else above + chrome + lev
 	deals_scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail - mid_h, deals_min, want)))
+
+## nits-3: a window narrower than the page (1024x768 is 512 art px across): the two goods tables go one under the other
+## and scroll, the line by the title wraps, and long deals and news take a second line. Wide windows keep the desktop page.
+func _fit_width(vp: Vector2) -> void:
+	var w := EconPhone.narrow(vp, PANEL_W, FIT_MARGIN)
+	var now := Vector2(w, GameTheme.ui_scale if w > 0.0 else 0)
+	var thin := w > 0.0
+	if now != _narrow:
+		if _narrow.x > 0.0:
+			EconPhone.restore(deals_box)
+			EconPhone.restore(news_box)
+		_narrow = now
+		GameTheme.set_min(panel, Vector2(w if thin else float(PANEL_W), 0))
+		_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
+		_sub.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+		_title_gap.visible = not thin
+		_lever_cols.vertical = thin
+		_lever_sep.visible = not thin
+		# the engine keeps room only for the theme's thin bar: the margin holds the whole one, as in the build dock
+		_lever_pad.add_theme_constant_override(&"margin_right", (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale if thin else 0)
+		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale if thin else 0
+		_mid.vertical = thin and w < STACK_ART
+		GameTheme.set_min(civ_scroll, Vector2(0, CIV_STACK_H if _mid.vertical else 0))
+		_fit_key = ""
+	if not thin:
+		return
+	var room := w * GameTheme.ui_scale - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale
+	for c: Control in [panel, deals_scroll.get_parent().get_parent()]:
+		var sb := c.get_theme_stylebox(&"panel")
+		room -= sb.get_minimum_size().x if sb != null else 0.0
+	EconPhone.settle(deals_box, room)
+	EconPhone.settle(news_box, room)
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -624,9 +669,10 @@ func _build_title(col: Control) -> void:
 	top.add_child(title)
 	sub = _label(top, "Civilizations you have met send caravans to swap goods. You set the rules.", DIM)
 	sub.size_flags_vertical = Control.SIZE_SHRINK_END
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(gap)
+	_sub = sub
+	_title_gap = Control.new()
+	_title_gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(_title_gap)
 	clock_label = _label(top, "", HEADING)
 	clock_label.size_flags_vertical = Control.SIZE_SHRINK_END
 
@@ -677,14 +723,18 @@ func _build_levers(mid: Control) -> void:
 	lever_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER   # wheel scrolls; no bar eats the Buy column
 	v.add_child(lever_scroll)
-	var cols := HBoxContainer.new()
+	var cols := BoxContainer.new()
 	GameTheme.set_sep(cols, 0)
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lever_scroll.add_child(cols)
+	_lever_pad = MarginContainer.new()
+	_lever_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lever_scroll.add_child(_lever_pad)
+	_lever_pad.add_child(cols)
 	_lever_cols = cols
 	_lever_card = card
 	var a := _lever_table(cols)
-	cols.add_child(VSeparator.new())
+	_lever_sep = VSeparator.new()
+	cols.add_child(_lever_sep)
 	var b := _lever_table(cols)
 	_gap(cols, LEVER_PAD)          # QA sb2560 07: the Buy column sat on the card's right frame
 	for r in Defs.RES_COUNT:

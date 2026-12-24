@@ -448,11 +448,15 @@ static func parts_line(parts: Array) -> String:
 		out.append("%s %+d" % [String(PART_WORDS.get(String(p[0]), String(p[0]).replace("_", " "))), int(p[1])])
 	return ", ".join(out)
 
+## The highest level this building can really get here (Contract.top_here).
+static func top_here(c, kind: String, at: int) -> int:
+	return Contract.top_here(c, kind, at)
+
 ## mode: "top" | "upgrading" | "private" | "public".
 static func state(c, b: Dictionary) -> Dictionary:
 	var kind := String(b.kind)
 	var at := Levels.lv(b)
-	var top := Levels.max_level(kind)
+	var top := top_here(c, kind, at)
 	var out := {"mode": "public", "head": "Level %d of %d" % [at, top], "lines": [], "why": "", "warn": "", "button": "",
 		"cancel": false, "paint": false}
 	var lines: Array = out.lines

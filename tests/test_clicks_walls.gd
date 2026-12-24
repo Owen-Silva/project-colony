@@ -17,6 +17,8 @@ const NetPorts = preload("res://tests/net_ports.gd")
 const WallInspector = preload("res://ui/wall_inspector.gd")
 const ScreenTest = preload("res://tests/test_army_screen.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 
 const VP := Vector2i(1280, 720)
 
@@ -194,6 +196,104 @@ func scene_test_clicks_the_picked_squad_goes_in(t) -> void:
 			t.check(inside.size() == 2, "two climbed in (%s)" % [inside])
 			for u in inside:
 				t.check(int(a.squad[u]) == sq, "soldier %d is of the picked squad" % u)
+	Rig.done(m)
+
+## Lane own-levers: at 1280x720 the squad strip lay over "If taken down: ... back", and on narrow windows the menu bar did.
+## Red without ui/wall_inspector.gd's lift in _layout.
+func scene_test_clicks_card_clear_of_the_squad_strip(t) -> void:
+	var r: Array = ScreenTest._with_squad(6161)
+	if int(r[1]) <= 0 or r[2].is_empty():
+		t.check(false, "a squad")
+		return
+	var was := GameTheme.ui_scale
+	var m = _main(t, "cardclear", r[0])
+	var p := _piece(t, m, "tower")
+	if p.x >= 0:
+		m.squad_chips.select_only(int(r[2][0]))
+		var ins = _open(t, m, p, "a tower with a squad picked")
+		for vp: Vector2i in [VP, Vector2i(1024, 768), Vector2i(393, 852), Vector2i(1920, 1080)]:
+			m.get_parent().size = vp
+			Rig.settle(m)
+			m.squad_chips.refresh()
+			Rig._sort(m)
+			_see(ins)
+			Rig._sort(m)
+			var card: Rect2 = ins.card.get_global_rect()
+			t.check(ins.is_open() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "%s: the whole card is on the screen (%s)" % [vp, card])
+			var strip: Array[Rect2] = m.squad_chips.strip_rects()
+			t.check(not strip.is_empty(), "%s: the squad strip shows" % vp)
+			var over: Array = strip.filter(func(x: Rect2): return x.intersects(card))
+			t.check(over.is_empty(), "%s: no squad button lies over the card (%s, %s)" % [vp, card, over])
+			t.check(not m.hud_colony.menu_bar.bar_rect().intersects(card), "%s: nor the menu bar (%s, %s)" % [vp, card, m.hud_colony.menu_bar.bar_rect()])
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## Lane own-levers: on a phone (393x852) the goal cards lie over the ground up and left of the hero. A tower there: the x
+## puts the cards away, and then a tap opens the tower's card, whole on the screen.
+func scene_test_clicks_tower_on_a_phone(t) -> void:
+	var was := GameTheme.ui_scale
+	var vp := Vector2i(393, 852)
+	var m = _main(t, "phonetower")
+	m.get_parent().size = vp
+	m.hud_survival.close_help()
+	var g = m.get_node_or_null("GoalCards")
+	if g == null:
+		g = load("res://ui/goal_cards.gd").attach(m)
+	g.auto_refresh = false
+	for i in 2:
+		Rig.settle(m)
+		g.refresh()
+		Rig._sort(g.root)
+	g.refresh()
+	t.check(g.shown == "strip" and g.placed.has_area(), "the goal cards show (%s, %s)" % [g.shown, g.placed])
+	var under: Rect2 = g.placed.grow_individual(-8, -50, -8, -8)      # clear of the "Goals" button that stays
+	var hero: Vector2i = m.my_hero_tile()
+	var p := Vector2i(-1, -1)
+	for dy in range(-8, 9):
+		for dx in range(-8, 9):
+			var q := Vector2i(posmod(hero.x + dx, Defs.WORLD_W), hero.y + dy)
+			if p.x < 0 and under.has_point(m.tile_to_screen(q)) and m.building_at(q) == 0 and m.sim._wall_tile_why(m.sim.colony, q.x, q.y) == "":
+				p = q
+	t.check(p.x >= 0, "a free tile under the goal cards (%s)" % under)
+	if p.x >= 0:
+		_apply(m.sim, [Commands.wall(0, p.x, p.y, p.x, p.y, "tower")])
+		t.check(m.sim.colony.walls.kind_at(p.x, p.y) == Walls.kind_id("tower"), "a tower stands there (%s)" % p)
+		var ins = m.army_overlay.inspector
+		Rig.click_tile(m, p)
+		t.check(not ins.is_open(), "the cards take the tap while they lie over it")
+		var x: Array = g.col.find_children("*", "Button", true, false).filter(func(b): return b.text == "x" and b.tooltip_text.begins_with("Hide goals"))
+		t.check(x.size() == 1, "the cards have an x")
+		if x.size() == 1 and Rig.press(t, m, x[0], "the x of the goal cards"):
+			Rig.steps(m, 2)
+			g.refresh()
+			Rig._sort(g.root)
+			g.refresh()
+			t.check(not g.placed.has_point(m.tile_to_screen(p)), "the x uncovers the tower (%s, %s)" % [g.shown, g.placed])
+			_open(t, m, p, "a tower on a phone")
+			_see(ins)
+			Rig._sort(m)
+			var card: Rect2 = ins.card.get_global_rect()
+			t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "the whole card is on the screen (%s)" % card)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+func test_card_words_and_lines(t) -> void:
+	var f := {"name": "Tower", "kind": 0, "back": "12 stone, 9 planks, 4 iron, 3 cloth", "cost": "40 stone, 20 planks, 12 iron, 6 cloth"}
+	var back: String = WallInspector._back_line(f)
+	var cost: String = WallInspector._wrap_list("Upgrade costs:", f.cost, "")
+	t.check(back.replace("\n", " ") == "If taken down: 12 stone, 9 planks, 4 iron, 3 cloth back", "every word is there (%s)" % back)
+	t.check(cost.replace("\n", " ") == "Upgrade costs: " + f.cost, "and of the cost (%s)" % cost)
+	for line in (back + "\n" + cost).split("\n"):
+		t.check(PixelFont.text_width(line) <= WallInspector.LINE_W, "a line is no wider than the card (%s)" % line)
+	t.check(WallInspector._back_line({"back": "2 logs"}) == "If taken down: 2 logs back", "a short list stays on one line")
+	t.check(WallInspector._back_line({"back": ""}) == "If taken down: nothing back", "nothing comes back")
+
+func scene_test_clicks_card_says_upgrade_costs(t) -> void:
+	var m = _main(t, "cardcost")
+	var p := _piece(t, m, "palisade")
+	if p.x >= 0:
+		var ins = _open(t, m, p, "a palisade")
+		t.check(ins.lines.text.contains("Upgrade costs:") and not ins.lines.text.contains("\nCost:"), "it says what the cost is for (%s)" % ins.lines.text)
 	Rig.done(m)
 
 # --- Two players over a real connection (as tests/test_server_net2.gd) ------------------------------------------------

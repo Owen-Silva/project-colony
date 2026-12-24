@@ -138,6 +138,7 @@ func test_siege_outpost_taken(t) -> void:
 	var n: int = col.buildings.size()
 	var stock := 0
 	var from := -1
+	s.players[0].away = {"t0": s.tick, "born": 0, "came": 0, "built": 0, "died": {}, "tech": 0}     # (away-fix 8: the book)
 	while s.tick % 30 != 0 or not b.has("held"):
 		stock = col.stock_total()   # (his people eat while the soldiers stand there: only the last step counts)
 		s.step()
@@ -149,6 +150,7 @@ func test_siege_outpost_taken(t) -> void:
 	t.check(from > 0 and s.tick - from >= 1800 and s.tick - from <= 1830, "after 60 seconds: %d ticks" % (s.tick - from))
 	t.check(TW._news(s, "are taking your outpost") == 1, "the player was told in time")
 	t.check(TW._news(s, "took your outpost and the 30 goods in its store") == 1, "the real number, once")
+	t.check(int(s.players[0].away.get("posts", 0)) == 1 and int(s.players[0].away.get("goods", 0)) == 30, "the book: %s" % [s.players[0].away])
 	t.check(Outp._total(b) == 0 and col.stock_total() == stock and col.buildings.size() == n,
 		"the store is empty, the home untouched: %d left, home %d of %d" % [Outp._total(b), col.stock_total(), stock])
 	t.check(TW._state(s, cid) == St.LEAVE and not s.civ_war.siege.failed.has(cid * 8), "they leave, and it was no failure")
@@ -183,9 +185,17 @@ func test_siege_hold_rules(t) -> void:
 	t.check(not siege.posts.has(key), "a soldier of his stops the clock")
 	s.army.kill(u)
 	t.check(not _passes(s, r, at, 60) and not w[2].has("held"), "from the start again")
+	siege.posts.clear()
 	s.players[0].present = false
-	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "offline: they go")
+	s.raids.set_presence(0, false, s.tick)
+	_passes(s, r, at, 30)
+	t.check(siege.posts.get(key, []) == [cid, 0, 900], "away-fix 10: a dropped line stops nothing: %s" % siege.posts)
+	s.raids.past_grace(0, s.tick)
+	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "offline past the five minutes: they go")
+	s.raids.set_presence(0, true, s.tick)
+	s.raids.cols[Raids.K_BACK_UNTIL] = -1
 	s.players[0].present = true
+	siege.posts.clear()
 	var was: int = s.raids.cols[Raids.K_PROT_FROM]
 	s.raids.cols[Raids.K_PROT_FROM] = s.tick
 	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "a new colony is left alone")

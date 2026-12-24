@@ -40,13 +40,10 @@ const ROLE_JOB := {"trade": "deals, tariffs and exchange rates", "energy": "the 
 	"transport": "roads and hauling", "regulator": "exchange rules and insider trading",
 	"anticorruption": "investigating other officials", "statistics": "helping your other officials read the numbers faster",
 	"defence": "defence", "foreign": "foreign relations"}
-## What no screen sets while the office is vacant (only a hired minister uses it): the short line above the shortlist and
-## the whole sentence for the tooltips.
-const HIRED_ONLY := {
-	"planning": ["Vacant. Zoning needs a minister. Shortlist:",
-		"vacant. You approve projects and paint tower districts yourself. Only a minister you hire zones land for homes, farms and workshops."],
-	"education": ["Vacant. The grants need a minister. Shortlist:",
-		"vacant. You build the schools yourself. Only a minister you hire sets the study grant and the skilled post bonus."]}
+## Where you do a vacant office's work, when it is not on this screen (the tooltip above its shortlist).
+const WHERE := {
+	"planning": "You run this yourself. Paint zones and tower districts in Command mode.",
+	"education": "You run this yourself. The study grant and the skilled post bonus are in Government, Laws."}
 const HONESTY_TIP := "Gossip and past posts: a hint, never proof."
 
 var summary: Label
@@ -175,7 +172,7 @@ func _build_detail(body: HBoxContainer) -> void:
 	cand_box = EUI.vbox(dc, 2)
 	cand_box.name = "Shortlist"
 	cand_note = EUI.cell(cand_box, "", INNER_W)
-	cand_note.mouse_filter = Control.MOUSE_FILTER_PASS   # its tooltip says the whole sentence (HIRED_ONLY)
+	cand_note.mouse_filter = Control.MOUSE_FILTER_PASS   # its tooltip says where the controls are (WHERE)
 	for i in DE.CANDIDATES_PER_ROLE:
 		cand_cards.append(_make_cand(i))
 	# not open yet
@@ -277,18 +274,12 @@ static func levers_text(r: int) -> String:
 
 ## An empty office in the list's tooltip: who does its work now.
 static func vacant_words(r: int) -> String:
-	var rid: String = DE.ROLE_IDS[r]
 	if _stage(r) > 4:
 		return later_words(r).to_lower()
-	if HIRED_ONLY.has(rid):
-		return String(HIRED_ONLY[rid][1])
 	return "vacant" if (DE.ROLES[r].cmds as Array).is_empty() else "vacant, you run it"
 
 ## The line above the shortlist of an empty office.
 static func shortlist_words(r: int) -> String:
-	var rid: String = DE.ROLE_IDS[r]
-	if HIRED_ONLY.has(rid):
-		return String(HIRED_ONLY[rid][0])
 	return "Vacant. Shortlist:" if (DE.ROLES[r].cmds as Array).is_empty() else "Vacant: you run this yourself. Shortlist:"
 
 ## Split at the last space before `n` chars into at most two lines.
@@ -439,7 +430,7 @@ func _show_held(held: Array) -> void:
 func _show_cands() -> void:
 	_cands = _cands_of(sel)
 	cand_note.text = shortlist_words(sel) if not _cands.is_empty() else "Nobody applies for this office yet."
-	cand_note.tooltip_text = vacant_words(sel).left(1).to_upper() + vacant_words(sel).substr(1) if HIRED_ONLY.has(DE.ROLE_IDS[sel]) else ""
+	cand_note.tooltip_text = String(WHERE.get(DE.ROLE_IDS[sel], ""))
 	for i in cand_cards.size():
 		var cc: Dictionary = cand_cards[i]
 		var has := i < _cands.size()

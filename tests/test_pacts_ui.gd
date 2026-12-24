@@ -277,8 +277,8 @@ func scene_test_pacts_ui_hidden_and_offline(t) -> void:
 	var p = PlayersPanel.new()
 	t.root.add_child(p)
 	p.open(f)
-	t.check(_line(p, 1) == "At war" and p.buttons["pact_offer_1_1"].disabled and p.buttons["pact_offer_2_1"].disabled, "offline: the state shows, offers rest")
-	t.check(String(p.buttons["pact_offer_1_1"].tooltip_text).contains("offline"), "and say why: %s" % p.buttons["pact_offer_1_1"].tooltip_text)
+	t.check(_line(p, 1) == "At war" and not p.buttons["pact_offer_1_1"].disabled and not p.buttons["pact_offer_2_1"].disabled, "offline: the state shows, an offer can be sent and waits for them")
+	t.check(String(p.buttons["pact_offer_1_1"].tooltip_text).contains(PlayersPanel.AWAY_WAITS), "and the button says so: %s" % p.buttons["pact_offer_1_1"].tooltip_text)
 	t.check(_line(p, 2) == "" and _btns(p, 2).is_empty(), "nothing for a banned player")
 	s.relations.pvp_setting = false
 	p.refresh_pacts()

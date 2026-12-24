@@ -542,14 +542,14 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_JOBS[kind]
 	elif BUILDINGS_BRIDGE.has(kind):
 		d = BUILDINGS_BRIDGE[kind]
+	elif TOWN_PLANTS.has(kind):
+		d = BUILDINGS_LEVELS[kind]
 	elif BUILDINGS_ARMY.has(kind):
 		d = BUILDINGS_ARMY[kind]
 	elif BUILDINGS_OUTPOST.has(kind):
 		d = BUILDINGS_OUTPOST[kind]
 	elif BUILDINGS_SPACE.has(kind):
 		d = BUILDINGS_SPACE[kind]
-	elif TOWN_PLANTS.has(kind):
-		d = BUILDINGS_LEVELS[kind]
 	else:
 		d = transport_rows()[kind]   # v0.2.3 transport: dock / harbour / airport (sim/transport/defs_transport.gd)
 	_bdef_c[kind] = d
@@ -849,9 +849,9 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
 
 ## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
-## makes steel). Kiln, cement works and glassworks are only what companies run: kept out of bdef / has_kind / every
-## BUILD_ORDER and catalog, so nothing can place one. The two TOWN_PLANTS are live: the town builds them. Cost arrays are
-## RES_COUNT_LV long. sim/levels.gd reads the rows (Levels.def_at). Rows use the stage 3 `craft` format. "nuisance" =
+## makes steel). The five TOWN_PLANTS are live (bdef, has_kind, the build menu) but kept out of every BUILD_ORDER, so
+## nothing builds one by itself. Cost arrays are RES_COUNT_LV long. sim/levels.gd reads the rows (Levels.def_at). Rows
+## use the stage 3 `craft` format. "nuisance" =
 ## industry the land value marks down next door (citizens land.gd); "svc" (well 12, school and clinic 16, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
 	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
@@ -876,14 +876,19 @@ const BUILDINGS_LEVELS := {
 		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
 }
 
-## space-plants: the kinds above the TOWN builds and runs itself, like the steel mill, once it has its charter and their
-## own research (Tech.kind_unlocked). Companies may not found one (Colony.econ_may_found) and computer towns never do.
-const TOWN_PLANTS := ["electronics_plant", "alloy_foundry"]
+## BUILDINGS_LEVELS kinds the town itself may place, once their own research is done (Tech.kind_unlocked).
+const TOWN_PLANTS := ["kiln", "cement_works", "glassworks", "electronics_plant", "alloy_foundry"]
+## Of these (v0.3.1) each makes one of the three goods that levels 3-5 are built from. They are a company's business
+## first; Colony.works_refused says when the town may.
+const TOWN_MAKERS := ["glassworks", "cement_works", "kiln"]
+## And these (space-plants) only the town builds and runs, like the steel mill, once it has its charter. Companies may not
+## found one (Colony.econ_may_found) and computer towns never do.
+const SPACE_PLANTS := ["electronics_plant", "alloy_foundry"]
 
 static func is_town_plant(kind: String) -> bool:
 	return TOWN_PLANTS.has(kind)
 
-## Build menu entries of the town plants, catalog_s3() shape.
+## Build menu entries of the town plants, same shape as catalog_s3().
 static func catalog_town_plants() -> Array:
 	var out: Array = []
 	for kind in TOWN_PLANTS:

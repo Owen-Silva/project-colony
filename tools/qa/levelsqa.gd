@@ -194,7 +194,7 @@ func panel_public(a) -> void:
 	check(String(main.hud_colony._title.text) == Levels.level_name("house", 1) and String(P.badge.text) == "L1"
 		and P.badge.is_visible_in_tree(), w, "title", "L1 badge + level name",
 		"%s / %s" % [P.badge.text, main.hud_colony._title.text])
-	check(String(P.head.text) == "Level 1 of %d" % Levels.max_level("house"), w, "head", "Level 1 of max", String(P.head.text))
+	check(String(P.head.text) == "Level 1 of %d" % LevelsPanel.top_here(c, "house", 1), w, "head", "Level 1 of max", String(P.head.text))
 	check(has_line("Public. Next: L2 " + Levels.level_name("house", 2)), w, "owner + next", "Public. Next: L2 named", String(P.info.text))
 	check(not String(P.info.text).contains("[yes]") and not String(P.info.text).contains("Owner: the town"), w, "plain words",
 		"no [yes] / Owner: the town", String(P.info.text))
@@ -378,7 +378,7 @@ func sandbox_instant(a) -> void:
 	await ff(3)
 	check(pr == "" and Levels.lv(a) == 2 and not a.has("up"), w, "press Upgrade (instant build)", "L2 at once",
 		"press='%s' lv=%d up=%s" % [pr, Levels.lv(a), str(a.has("up"))])
-	check(String(P.head.text) == "Level 2 of %d" % Levels.max_level("house") and String(P.badge.text) == "L2",
+	check(String(P.head.text) == "Level 2 of %d" % LevelsPanel.top_here(c, "house", 2) and String(P.badge.text) == "L2",
 		w, "panel after", "Level 2, badge L2", "%s / %s" % [P.head.text, P.badge.text])
 	await shot("panel_sandbox_l2")
 	c.sandbox = false
@@ -404,7 +404,7 @@ func panel_works_fold() -> void:
 	check(view.encloses(pr0), w, "folded panel", "on screen", "%s in %s" % [pr0, view])
 	var pr := press(P.badge)
 	await settle()
-	check(pr == "" and P.is_visible_in_tree() and String(P.head.text) == "Level %d of %d" % [at, Levels.max_level("machine_shop")],
+	check(pr == "" and P.is_visible_in_tree() and String(P.head.text) == "Level %d of %d" % [at, LevelsPanel.top_here(c, "machine_shop", at)],
 		w, "press the L badge", "details shown", "press='%s' shown=%s head='%s'" % [pr, P.is_visible_in_tree(), P.head.text])
 	await shot("panel_works_open")
 	pr = press(P.badge)

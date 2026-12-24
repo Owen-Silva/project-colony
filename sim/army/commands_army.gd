@@ -193,11 +193,15 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 		return "no such soldier"
 	if int(army.faction[u]) != fac:
 		return "not your soldier"
+	if not (int(army.cls[u]) in AD.CLIMBERS):   # the card never offers a tank, a gun, a horse or a ship; a hand-made order could
+		return "that kind of unit cannot climb in"
 	var st: int = army.state[u]
 	if st == AD.St.DOWNED or st == AD.St.ROUT:
 		return "that soldier cannot climb in now"
 	if int(army.wet[u]) != 0:
 		return "that soldier is swimming"
+	if army.ships.riding.has(u):   # aboard he is off the map (no tile count): he would be in the tower and in the cargo
+		return "that soldier is on a ship"
 	if defences.garrison_tower(u) >= 0:
 		return "already in a tower"
 	var w = defences.walls
@@ -259,7 +263,7 @@ static func put(army, u: int, tx: int, ty: int) -> void:
 	var ok: int = army.tk[u]
 	if ok != nk:
 		if not army._aloft(u) and army.state[u] != AD.St.DOWNED:   # navy-n10: a based plane in the air holds no ground tile (air.gd _take_off / _land), nor does a man who is down
-			army._occ_dec(ok)
+			army._occ_dec(ok, int(army.faction[u]))
 			army._occ_inc(nk, int(army.faction[u]))
 		army.tk[u] = nk
 		army.elev[u] = army.los.elev(tx, ty)

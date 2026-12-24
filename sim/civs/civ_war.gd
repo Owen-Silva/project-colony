@@ -257,9 +257,15 @@ func _reachable(sim, cid: int, pid: int) -> bool:
 	var m: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
 	return l >= 0 and (m == l or Landing.by_sea(c.tech, l, m))
 
-## The player is in the game, on this planet or another, and no shield (new colony, offline, coming back) covers the town.
+## For a new attack: the player is in the game, on this planet or another, and no shield (new colony, offline, coming
+## back) covers the town.
 static func _open(sim, pid: int) -> bool:
 	return _colony(sim, pid) != null and sim.online(pid) and not sim.raids.colony_shielded(pid, sim.tick)
+
+## For a host that marches or is there already (away-fix 10): only the shield itself sends it home. A player who drops out
+## is still in it until his five minutes are over, or pulling the plug would end any siege.
+static func _on(sim, pid: int) -> bool:
+	return _colony(sim, pid) != null and not sim.raids.colony_shielded(pid, sim.tick)
 
 ## Bandits came less than a day ago: one trouble at a time.
 static func _raided(sim, pid: int) -> bool:
@@ -550,7 +556,7 @@ func _step_march(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	elif c.short > 0:
 		why = "The soldiers of %s have turned back: their people are going hungry."
 	elif t >= int(r.arrive_tick):
-		if _open(sim, int(r.pid)):
+		if _on(sim, int(r.pid)):
 			_arrive(sim, r, t)
 			return
 		why = "The soldiers of %s have turned back."
@@ -621,6 +627,18 @@ func _arrive(sim, r: Dictionary, t: int) -> void:
 			sea.where(int(r.cid), Vector2i(int(r.tx), int(r.ty)))])
 		return
 	_tell(sim, r, "Soldiers of %s are at your colony (%d of them)." % [_name(sim, r), here])
+
+## The hosts at a player whose shield is up do him no harm (sim._calm_sync, before every army tick).
+func calm(sim) -> void:
+	for cid in rows:   # (marks in a table: the order does not matter)
+		var r: Dictionary = rows[cid]
+		if (int(r.state) != St.HERE and int(r.state) != St.LEAVE) or not sim.raids.colony_shielded(int(r.pid), sim.tick):
+			continue
+		var fac := AD.Faction.CIV_FIRST + int(cid)
+		var garr: Dictionary = sim.town_fight.squads_of(int(cid))
+		for sq in r.squads + (sea.rows[cid].craft if sea.rows.has(cid) else []):
+			if not garr.has(int(sq)) and sim.army.squads.is_live(sq) and sim.army.squads.faction[sq] == fac:
+				sim._calm_add(int(sq), fac, int(r.pid))
 
 ## (The number of a squad that died out can be a town's garrison by now: that one is not the host's.)
 func _orders(sim, r: Dictionary, op: int, x: int, y: int) -> void:
@@ -695,7 +713,7 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	var lx: int = army.x[lead] / AD.SUB
 	var ly: int = army.y[lead] / AD.SUB
 	if int(r.state) == St.HERE:
-		var shut: bool = not _open(sim, pid)     # (at once when he leaves, as on the march)
+		var shut: bool = not _on(sim, pid)
 		var work := int(r.aim) > Aim.RAID
 		var near := not work and _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
 		var ready: bool = work and not over and not shut and siege.here(sim, self, r, Vector2i(lx, ly), standing)
@@ -740,6 +758,7 @@ func _rob(sim, r: Dictionary, carry: int) -> int:
 	r.loot = []
 	for k in ks:
 		r.loot.append_array([k, int(bag.got[k])])
+	sim.note_away(int(r.pid), "goods", n, "")
 	return n
 
 ## Where the last of them lies (the middle of the town when nothing is left of them).

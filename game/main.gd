@@ -879,6 +879,7 @@ func _process(delta: float) -> void:
 	var badge_spot: Vector2 = hud_colony.status_spot()
 	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
+	hud.status_off("away", away_over_badge())
 
 	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world
 		_autosave_t += delta
@@ -1865,11 +1866,12 @@ func my_defeated() -> bool:
 		return false
 	return sim.game_over if me == 0 else bool(MeView.player(sim, me).defeated)
 
-## v030-clicks 12: my colony is lost and nobody else lives in this world. Only then do the autosave, the save on closing
+## v030-clicks 12: my colony is lost in a single-player world (a hosted one goes on: his people land again, also when he
+## is the only one in it, sim._lost_pass). Only then do the autosave, the save on closing
 ## the window and Save & Quit skip: a lost world never overwrites the last good save, but a lost HOST must keep saving
 ## the world his friends still play in (nobody else can: a guest never saves it).
 func lost_alone() -> bool:
-	return my_defeated() and sim.players.size() < 2
+	return my_defeated() and not sim.mp_world()
 
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)
@@ -2281,6 +2283,12 @@ func _map_click(sp: Vector2) -> void:
 		select_building(id)
 	else:
 		deselect()
+
+## nits-3: "While you were away" reaches the badge's corner in a narrow window, and the badge (layer 10) printed over it:
+## it hides while they meet, as it does over the full screens.
+func away_over_badge() -> bool:
+	var card: Control = hud_survival.away_card
+	return card.is_visible_in_tree() and card.get_global_rect().intersects(hud.status_label.get_global_rect())
 
 ## Top-right badge: game speed and the camera zoom preset, e.g. "Speed 1x   Zoom 0.5x" (or "PAUSED").
 static func status_text(paused: bool, speed: int, z: float) -> String:

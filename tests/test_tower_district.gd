@@ -63,7 +63,7 @@ func test_tower_district_score(t) -> void:
 	t.check(inside.parts == [["short_output", 30], ["centre", 20], ["district", 20], ["subsidy", 15], ["road", 10]], "sorted parts")
 	t.check(LG.lot_desirability(c, 10, 10, "mill", 7) == inside, "the centre alone counts for both")
 	t.check(LevelsPanel.parts_line(inside.parts).contains("tower district +20"), "panel names the points")
-	t.check(LevelsPanel.held_text(c, b, outside) == "only homes can reach level 7 outside a tower district", "panel explains the gate")
+	t.check(LevelsPanel.held_text(c, b, outside) == "it needs a tower district to reach level 7", "panel explains the gate")
 	c.cit.land.place = 20
 	c.econ.gov.subsidy[g] = 0
 	var far := LG.desirability(c, b)
@@ -92,7 +92,7 @@ func test_tower_district_steps(t) -> void:
 			var b := _building(kind, 6)
 			b["own"] = own
 			c.econ.zoning.reset()
-			t.check(Levels.can_upgrade(c, b, 7, own) == "only homes can reach level 7 outside a tower district",
+			t.check(Levels.can_upgrade(c, b, 7, own) == "it needs a tower district to reach level 7",
 				"%s of owner %d outside a district: '%s'" % [kind, own, Levels.can_upgrade(c, b, 7, own)])
 			c.econ.zoning.paint_district(11, 11, 11, 11, true)
 			t.check(Levels.can_upgrade(c, b, 7, own) == "", "%s of owner %d inside one: '%s'" % [kind, own, Levels.can_upgrade(c, b, 7, own)])

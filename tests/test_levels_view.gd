@@ -50,7 +50,7 @@ func test_levels_view_public_upgrade_and_cancel(t) -> void:
 	t.check(LevelsPanel.badge_text(a) == "L1" and LevelsPanel.level_title(a) == Levels.level_name("house", 1),
 		"title badge: '%s' '%s'" % [LevelsPanel.badge_text(a), LevelsPanel.level_title(a)])
 	var st: Dictionary = LevelsPanel.state(c, a)
-	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % Levels.max_level("house"),
+	t.check(String(st.mode) == "public" and String(st.head) == "Level 1 of %d" % LevelsPanel.top_here(c, "house", 1),
 		"public house: %s / %s" % [st.mode, st.head])
 	t.check(_has_line(st.lines, "Public. Next: L2 " + Levels.level_name("house", 2)), "names the next level: %s" % str(st.lines))
 	t.check(_has_line(st.lines, "Beds %d -> %d" % [Levels.beds("house", 1), Levels.beds("house", 2)]),

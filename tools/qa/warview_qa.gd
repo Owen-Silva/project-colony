@@ -366,7 +366,9 @@ func _banner() -> void:
 			continue
 		var h := _host()
 		var txt: String = box.col.get_child(0).get_node("Words").text
-		check(txt == "%s's army is here: %d soldier%s" % [s.players[0].trade.civ_name(s, cid), int(h.soldiers), "" if int(h.soldiers) == 1 else "s"], "it says '%s'" % txt)
+		var away := Defs.tile_dist(box.spot(s, h), s.colony.home)
+		var where: String = "is here" if away <= box.TOWN_TILES else "is %d tiles away" % away
+		check(txt == "%s's army %s: %d soldier%s" % [s.players[0].trade.civ_name(s, cid), where, int(h.soldiers), "" if int(h.soldiers) == 1 else "s"], "it says '%s'" % txt)
 		var r: Rect2 = box.get_global_rect()
 		check(root.get_visible_rect().encloses(r), "the card is on the screen %s" % r)
 		check(not main.hud.toast_box.visible or not main.hud.toast_box.get_global_rect().intersects(r), "the bandits' news stands beside it")

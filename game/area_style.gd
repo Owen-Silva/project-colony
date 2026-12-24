@@ -23,10 +23,29 @@ const DISTRICT := "district"
 const DISTRICT_NAME := "Tower district"
 const DISTRICT_COLOR := P.TEAL[2]
 const DISTRICT_EDGE := P.TEAL[4]
+## Lane own-levers: command mode's zone tool (not area kinds: a drag paints my town's land for one kind of company, or
+## clears it). ZONES is the card's button; the kinds sit in their own row. The four colours are the tint, the box and
+## the button's foot; none is the district's blue or the eraser's red.
+const ZONES := "zones"
+const ZONE_CLEAR := "zone_clear"
+const ZONE_KINDS := ["zone_homes", "zone_shops", "zone_workshops", "zone_farms", ZONE_CLEAR]
+const ZONE_NAMES := {"zone_homes": "Homes", "zone_shops": "Shops", "zone_workshops": "Workshops", "zone_farms": "Farms",
+	ZONE_CLEAR: "Clear"}
+const ZONE_COLOR := {"zone_homes": P.BERRY[3], "zone_shops": P.STALKER[3], "zone_workshops": P.FIRE[2],
+	"zone_farms": P.WHEAT[3], ZONE_CLEAR: P.CANVAS[1]}
+const ZONE_EDGE := {"zone_homes": P.FLOWER[1], "zone_shops": P.WOOL[1], "zone_workshops": P.FIRE[3],
+	"zone_farms": P.FIRE[4], ZONE_CLEAR: P.CANVAS[3]}
+const ZONE_ICON := {"zone_homes": "icon/house", "zone_shops": "icon/bakery", "zone_workshops": "icon/sawmill",
+	"zone_farms": "icon/wheat"}
 
 static var _icons := {}
 
+static func is_zone(kind: String) -> bool:
+	return ZONE_NAMES.has(kind)
+
 static func color(kind: String) -> Color:
+	if is_zone(kind):
+		return ZONE_COLOR[kind]
 	if kind == ERASE:
 		return ERASE_COLOR
 	if kind == DISTRICT:
@@ -34,6 +53,8 @@ static func color(kind: String) -> Color:
 	return COLOR.get(kind, P.BRASS[3])
 
 static func name_of(kind: String) -> String:
+	if is_zone(kind):
+		return ZONE_NAMES[kind]
 	if kind == ERASE:
 		return ERASE_NAME
 	if kind == DISTRICT:
@@ -49,9 +70,14 @@ static func icon(kind: String) -> Texture2D:
 		tex = _cross() if kind == ERASE else _towers()
 		_icons[kind] = tex
 		return tex
+	if kind == ZONES or kind == ZONE_CLEAR:
+		tex = _plots() if kind == ZONES else _cross()
+		_icons[kind] = tex
+		return tex
 	var set = Art.get_set()
-	if ICON.has(kind) and set != null and set.has(ICON[kind]):
-		tex = set.tex(ICON[kind])
+	var pic := String(ICON.get(kind, ZONE_ICON.get(kind, "")))
+	if pic != "" and set != null and set.has(pic):
+		tex = set.tex(pic)
 	if tex == null:
 		tex = _star()
 	_icons[kind] = tex
@@ -81,6 +107,17 @@ static func _towers() -> Texture2D:
 		img.fill_rect(Rect2i(r.position + Vector2i.ONE, Vector2i(1, r.size.y - 2)), P.TEAL[3])
 	for w: Vector2i in [Vector2i(3, 6), Vector2i(3, 8), Vector2i(8, 2), Vector2i(8, 4), Vector2i(8, 6), Vector2i(8, 8)]:
 		img.set_pixelv(w, P.FIRE[4])
+	return ImageTexture.create_from_image(img)
+
+## Lane own-levers: 12 x 12, four painted plots with an ink edge (the Zones button's icon).
+static func _plots() -> Texture2D:
+	var img := Image.create_empty(12, 12, false, Image.FORMAT_RGBA8)
+	img.fill(P.INK)
+	for i in 4:
+		var kind: String = ZONE_KINDS[i]
+		var at := Vector2i(1 + 5 * (i % 2), 1 + 5 * (i / 2))
+		img.fill_rect(Rect2i(at, Vector2i(5, 5)), P.INK)
+		img.fill_rect(Rect2i(at, Vector2i(4, 4) + Vector2i(i % 2, i / 2)), ZONE_COLOR[kind])
 	return ImageTexture.create_from_image(img)
 
 ## 12 x 12 brass four-point star on ink ("everything": the Clear all icon).

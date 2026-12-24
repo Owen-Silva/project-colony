@@ -436,6 +436,11 @@ func _layout() -> void:
 
 const WEATHER_RED := Color(0.66, 0.12, 0.08)
 
+## qa-1223 row 19: who needs a bed at night: the colonists, as the Sleep card counts them (game/sleep.gd). Soldiers stand
+## at their posts and couriers are on the road: no shelter is ever given to them, so they were missing for ever.
+static func night_people(c) -> int:
+	return c.agents.size()
+
 ## simp-a 13: the Sheltered line is red only when fewer are sheltered than need it (the colonists); at full
 ## ("Sheltered 20/20") it takes the clock line's ink. Storm and downed lines stay red.
 static func shelter_short(sheltered: int, pop: int) -> bool:
@@ -552,8 +557,8 @@ func _build_game_over() -> void:
 const LOST_TEXT := "Every colonist died and you are down (Hard)."
 
 ## Alone he loads a save. In a shared world his people land again by themselves (sim._lost_pass): the card says when.
-func _lost_text(sim) -> String:
-	if not Contract.is_mp(sim):
+static func _lost_text(sim) -> String:
+	if not sim.mp_world():
 		return LOST_TEXT
 	var at: int = sim.players[Contract.me(sim)].lost_at
 	var left: int = Defs.DAY_TICKS - (sim.tick - at if at > 0 else 0)
@@ -564,7 +569,7 @@ func _lost_text(sim) -> String:
 ## other world of his own: he gets the line about the host instead.
 func _open_game_over(sim) -> void:
 	var guest: bool = not Contract.is_host()
-	var alone: bool = not Contract.is_mp(sim)
+	var alone: bool = not sim.mp_world()
 	var text := _lost_text(sim)
 	if game_over_load.visible != (alone and not guest) or game_over_guest.visible != (alone and guest) or game_over_text.text != text:
 		game_over_load.visible = alone and not guest
@@ -815,13 +820,14 @@ func refresh(sim) -> void:
 	var sh := ""
 	var forms := PackedStringArray()
 	var call: bool = false if c == null else c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
-	if call and c.population() > 0:
+	var need := 0 if c == null else night_people(c)
+	if call and need > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
-		var out := shelter_out(c.agents, c) if inside < c.population() else {}
-		forms = shelter_forms(inside, c.population(), cap, shelter_why(out))
+		var out := shelter_out(c.agents, c) if inside < need else {}
+		forms = shelter_forms(inside, need, cap, shelter_why(out))
 		sh = forms[0]
-		var red := shelter_short(inside, c.population()) and shelter_bad(out, cap, c.population())
+		var red := shelter_short(inside, need) and shelter_bad(out, cap, need)
 		if red != _shelter_red:   # only on a change (a theme override re-lays the label out)
 			_shelter_red = red
 			if red:

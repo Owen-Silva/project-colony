@@ -17,7 +17,8 @@ cut("sim/citizens/citizens.gd", "func _woodcutter_waits(n: int) -> bool:\n",
     "static var _wmode := OS.get_environment(\"WMODE\")\nfunc _woodcutter_waits(n: int) -> bool:\n"
     "\tif _wmode == \"off\" or (_wmode.begins_with(\"t\") and _tick >= int(_wmode.substr(1)) * 1800):\n\t\treturn false\n")
 p = "tests/test_citizens_jobs_balance.gd"
-cut(p, "const SEED := 12\n", "static var SEED := int(OS.get_environment(\"WSEED\"))\n")
+one = "static var SEEDS := [int(OS.get_environment(\"WSEED\"))]\nconst FLOOR := 1\n"   # one town a run
+cut(p, "const SEEDS := [12, 13, 14, 15, 16, 17, 18, 19]\nconst FLOOR := 2\n", one)
 cut(p, "\tfor i in n:\n", "\tfor i in n:\n\t\tif i == 1800 and OS.get_environment(\"WPLACE\") == \"1\":\n"
     "\t\t\tvar wp: Vector2i = load(\"res://sim/sandbox.gd\")._spot(s, \"woodcutter\", c.home)\n"
     "\t\t\tif wp.x >= 0:\n\t\t\t\ts.enqueue(load(\"res://sim/commands.gd\").place(s.tick, \"woodcutter\", wp.x, wp.y))\n")
@@ -43,7 +44,7 @@ func _day_row(c, day: int) -> void:
 	print("CITDAY %d pub_logs %d woodcutter %s homeless %d food %d%s" % [day, int(cit.pub[Defs.Res.LOGS]), wood, homeless,
 		int(c.stock[Defs.Res.FOOD]), sites])
 ''')
-cut("tests/test_cit_grow.gd", "\ts.new_game(2)\n", "\ts.new_game(int(OS.get_environment(\"WSEED\")))\n")
+cut("tests/test_cit_grow.gd", "const SEEDS := [2, 3, 4, 5, 6, 7]\nconst FLOOR := 3\n", one)
 E
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 jobs_list() {
