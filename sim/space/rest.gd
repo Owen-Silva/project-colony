@@ -448,8 +448,7 @@ static func to_save(u, sp: Dictionary) -> void:
 		for e: Array in sp["naps"]:
 			if not u.naps[e[0]].home.is_empty():
 				e[1]["home"] = u.naps[e[0]].home.duplicate()
-			if not u.naps[e[0]]["new"].is_empty():
-				e[1]["new"] = u.naps[e[0]]["new"].duplicate()
+			e[1]["new"] = u.naps[e[0]]["new"].duplicate()     # also when nobody is: without it from_save can't know
 			if not u.naps[e[0]]["pact"].is_empty():
 				e[1]["pact"] = u.naps[e[0]]["pact"].duplicate()
 	if not u.awake_rows.is_empty():
@@ -478,7 +477,8 @@ static func from_save(u, sp: Dictionary) -> void:
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
 			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
 			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", [])),
-			"new": _ints(e[1].get("new", [])), "pact": _ints(e[1].get("pact", []))}
+			"new": _ints(e[1].get("new", books.towns.map(func(t): return int(t.pid)))),    # an older save does not say: they all may be
+			"pact": _ints(e[1].get("pact", []))}
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)

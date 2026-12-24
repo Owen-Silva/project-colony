@@ -1060,6 +1060,34 @@ func test_orbit_a_new_town_is_not_closed_in(t) -> void:
 				t.check(Orbit.blocked(v, _waits(v, to)) == not fresh, "%s: loaded, the ship is %s" % [what, "free" if fresh else "stopped"])
 			t.check(Orbit.blocked(u, _waits(u, to)) == not fresh, "%s: the ship is %s" % [what, "free" if fresh else "stopped"])
 
+## A save from before a sleeping planet's row said who is new there can't tell: everybody with a town there counts as new
+## until the planet has woken once. A save that says "nobody" is believed.
+func test_orbit_an_older_save_does_not_know_who_is_new(t) -> void:
+	var g := Away._war(false)
+	var u = g[0]
+	var to: int = g[1]
+	Away._sleep(u, to)
+	var a := Away._ship(u, 1, to, FIGHTER)
+	var fire := Commands.orbit_task(0, [int(a.id)], ATTACK, 0)
+	t.check(u.asleep(to) and u.orbit_why(1, fire) == "", "setup: an old town on a planet that sleeps: '%s'" % u.orbit_why(1, fire))
+	for older in [false, true]:
+		var d: Dictionary = JSON.parse_string(Frame.SaveSystem.to_json(u, 1))
+		var row: Dictionary = d.sim.space.naps[0][1]
+		t.check(row.has("new") and (row["new"] as Array).is_empty(), "the save says that nobody is new there")
+		if older:
+			row.erase("new")
+		var v = u.get_script().new()
+		var err: String = Frame.SaveSystem.from_json(JSON.stringify(d), v)
+		t.check(err == "" and v.asleep(to), "%s save loads, and it still sleeps: '%s'" % ["older" if older else "new", err])
+		if err != "":
+			continue
+		var no: String = v.orbit_why(1, fire)
+		t.check(no == (Orbit.E_NEW if older else ""), "%s save: '%s'" % ["older" if older else "new", no])
+		var w = F._copy(v)
+		t.check(w.space_hash() == v.space_hash() and w.orbit_why(1, fire) == no, "and the next save keeps that")
+		t.check(v.open_body(to) != null, "it wakes")
+		t.check(v.orbit_why(1, fire) == "", "awake it knows: '%s'" % v.orbit_why(1, fire))
+
 ## Counts how often somebody looks for one ship through the whole fleet.
 class Asked extends "res://sim/space/ship.gd":
 	var asked := 0
