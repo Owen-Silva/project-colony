@@ -226,7 +226,7 @@ static func _up(u, r: Dictionary) -> Array:
 		if b.has("rk"):
 			return _stuck(_who_stands(u, pid, to, pad))
 	elif u.bodies.has(to) and u.tick - int(r.t1) > 2 * STEP:
-		return _stuck("no free place to land")
+		return _stuck("no free place to land. Stop the route to pick one")
 	return ["Landing", CALM, []]
 
 ## Two ships can wait for each other: the one above names the one on its pad.

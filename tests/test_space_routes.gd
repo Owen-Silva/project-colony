@@ -507,6 +507,28 @@ func test_routes_a_refused_landing(t) -> void:
 		t.check(_said(u, "Stop its route to pick a place.") == (0 if stopped else 1) and _said(u, "Pick another place for your ship.") == (1 if stopped else 0),
 			"stopped %s: %s" % [stopped, u.home.events.slice(-2)])
 
+## Any place will do, and there is none: the line says how he gets to choose.
+func test_routes_no_free_place(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	var s = u.bodies[to]
+	var home: Vector2i = s.player(0).colony.home
+	for y in range(-Manifest.NEAR - 4, Manifest.NEAR + 5, 3):
+		for x in range(-Manifest.NEAR - 4, Manifest.NEAR + 5, 3):
+			s.world.blocked[Defs.tkey(home.x + x, home.y + y)] = true
+	t.check(Manifest.near_town(s, 0, Routes.BARE).x < 0, "nowhere near the town")
+	_land(u, id)
+	_look(u, id, 3)
+	t.check(int(r.ph) == Ships.Ph.WAY and _line(u, id) == "Waiting: no free place to land. Stop the route to pick one", _line(u, id))
+	_look(u, id, Defs.DAY_TICKS / Routes.STEP + 2)
+	t.check(_said(u, "Ship %d has been waiting for a day: no free place to land. Stop the route to pick one." % id) == 1, "and once a day in the news")
+
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
 	var u = g[0]
