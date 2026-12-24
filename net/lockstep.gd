@@ -81,9 +81,12 @@ const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order":
 	"bridge": COST_DRAG, "econ_district_paint": 25, "econ_zone_paint": 10}
 # wall 85: the longest drag took 8.1 ms, each piece looks whether it closes something off. wall_remove 30: 2.8 ms.
 # econ_district_paint 25: the biggest box (64 x 64) took 2.3 ms. econ_zone_paint 10: the same box took 0.9 ms.
+# cit_zone goes by its box (_zone_cost), wide x high: 129 x 129 (the whole colony) took 4.5 ms, 65 x 65 1.3, 21 x 21 0.3,
+# 11 x 11 0.1, 3 x 129 0.8 (each row looks at the whole width), 129 x 3 0.1.
 const COST_ROUTE := 200           # a way over water of up to 3000 tiles, checked tile by tile
 const COST_DRAG := 15             # the longest trap drag took 1.6 ms, a road 0.7 (a bridge was not measured)
 const COST_OTHER := 2
+const ZONE_SIDE := 129            # a land use box is cut to the colony: 2 * Defs.COLONY_RADIUS + 1
 # What waits is gone ten seconds after the player's last order: the rest of a longer pile is dropped, and the player reads
 # why (_hold_back). That is 300 ways the simulation plans, 600 water routes or 1200 orders for people: nobody gives so
 # many by hand. Cheap orders alone never reach it: a whole CMD_BURST of them is out in 20 turns.
@@ -586,7 +589,20 @@ static func cost_of(cmd: Dictionary) -> int:
 			return COST_ROUTE if pts is Array and not pts.is_empty() else COST_PER_TURN
 		"trade":
 			return COST_ROUTE if cmd.get("op") is String and cmd["op"] == "route" else COST_OTHER
+		"cit_zone":
+			return _zone_cost(cmd)
 	return int(COST.get(ty, COST_OTHER))
+
+## A land use box: a little for each row and for each tile, always above what it took. A small box costs 2, the colony 49.
+static func _zone_cost(cmd: Dictionary) -> int:
+	var rows := _side(cmd.get("y0", 0), cmd.get("y1", 0))
+	return COST_OTHER + rows / 16 + rows * _side(cmd.get("x0", 0), cmd.get("x1", 0)) / 420
+
+## Tiles from a to b, at most ZONE_SIDE. What is no number counts as the whole side.
+static func _side(a, b) -> int:
+	if not (a is int or a is float) or not (b is int or b is float):
+		return ZONE_SIDE
+	return int(minf(absf(float(b) - float(a)) + 1.0, ZONE_SIDE))
 
 ## Whether an order must wait for the next turn. The first one of a turn always goes.
 static func _turn_full(spent: int, written: int, cost: int, size: int) -> bool:
