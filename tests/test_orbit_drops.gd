@@ -351,7 +351,7 @@ func test_down_up_home(t) -> void:
 	t.check(Manifest.take_up(up, [_made(6)]) != "" and Manifest.soldiers_in(up) == 7, "six more do not fit")
 	var m0: Dictionary = was[0].men[1]
 	var m1: Dictionary = first[0].men[0]
-	t.check(m1.cls == m0.cls and m1.kit == m0.kit and m1.ago == int(m0.ago) + dt and m1.left == int(m0.left) - dt and m1.who.a.id == m0.who.a.id, "he is who he was after %d ticks: %s" % [dt, str([m1.cls, m1.kit, m1.ago, m1.left])])
+	t.check(m1.cls == m0.cls and m1.kit == m0.kit and m1.ago == int(m0.ago) + dt and m1.left == int(m0.left) - dt and m1.who.a == m0.who.a, "he is who he was after %d ticks: %s" % [dt, str([m1.cls, m1.kit, m1.ago, m1.left])])
 	t.check(first[0].lo == was[0].lo and first[0].form == was[0].form, "and stands as he stood")
 
 	why = Manifest.put(a, 1, up, c.home, {}, Manifest.SURE | Manifest.ROOM)
@@ -478,7 +478,7 @@ func test_pvp_off_and_pact(t) -> void:
 			var foes: Array = _men(s, TF._troops(s, 8, spot.x, spot.y, 0)[0])
 			var us := _row_men(s, 0)
 			_guard(t, s, 0, foes, spot)
-			_guard(t, s, 1, us, spot)
+			t.check(s.army.orders.pvp_intent(int(s.army.squad[us[0]])), "they guard the place without a word from him")
 			var h := _hp(s, us)
 			var hf := _hp(s, foes)
 			TF._steps(s, 120)
@@ -645,10 +645,9 @@ func test_away_20000_ticks(t) -> void:
 		var home: Vector2i = w[1]
 		var at := NC._land(s, home, 12)
 		var guards: Array = _men(s, TF._troops(s, 6, at.x + 1, at.y, 0)[0])
+		_guard(t, s, 0, guards, at)             # (a player who is out of the game gives no orders)
 		_online(s, gone, false)
 		Drops.land(s, 1, 0, [_made(12)], at)
-		_guard(t, s, 1, _row_men(s, 0), at)
-		_guard(t, s, 0, guards, at)
 		var was := [_hp(s, guards), _hp(s, _row_men(s, 0)), c.buildings.size(), c.population()]
 		var t0 := Time.get_ticks_usec()
 		TF._steps(s, 20000)
