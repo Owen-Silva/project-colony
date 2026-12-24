@@ -17,6 +17,8 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Goals = preload("res://sim/goals.gd")
 const Tech = preload("res://sim/tech.gd")
+const EC = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const Res = Defs.Res
 const DE_TAX_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_START_BP
 const DE_CLS_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_INCOME_CLS_START_BP
@@ -46,10 +48,22 @@ static func _fake(t: int) -> FakeColony:
 	var c := FakeColony.new()
 	if t >= 2:
 		c.beds = 4
+		for r in [Res.PLANKS, Res.WHEAT, Res.CLOTH, Res.CUT_STONE]:
+			c.stock[r] = 500          # first-hour: a card waits until the town can get what it needs
 	if t >= 3:
 		c.tech.done["surveying"] = true
-		c.stock[Defs.Res.IRON] = 5   # words-1222: the iron goals wait for the first iron
+		c.stock[Defs.Res.IRON] = 500   # words-1222: the iron goals wait for the first iron
 	return c
+
+## Every card on offer to a town over all rotations.
+static func _all_offers(c) -> Array:
+	var g = Goals.new()
+	var out: Array = []
+	for pid in 12:
+		for id in g.offer(c, pid):
+			if not out.has(id):
+				out.append(id)
+	return out
 
 # ---- real sims ----
 
@@ -223,6 +237,45 @@ func test_goals_offer_rotation(t) -> void:
 	# The lower tiers' fill is not rotated.
 	g.done = ["iron", "power", "safe"]
 	t.check(g.offer(_fake(3), 1) == ["town", "homes", "bread"], "fill from a lower tier is in list order: %s" % [g.offer(_fake(3), 1)])
+
+## first-hour row 1: no card whose goods this town can not get, and the card that leads there is on offer instead.
+func test_goals_offer_only_what_the_town_can_make(t) -> void:
+	var g = Goals.new()
+	var c := FakeColony.new()
+	c.beds = 4
+	c.add("shelter"); c.add("campfire"); c.add("woodcutter")
+	for pid in 6:
+		var o: Array = g.offer(c, pid)
+		t.check(o == ["lumber", "roof", "food"], "a bed, no planks, no sawmill, pid %d: %s" % [pid, o])
+	g.done = ["roof", "food"]
+	t.check(g.offer(c, 0) == ["lumber"], "only the sawmill leads on: %s" % [g.offer(c, 0)])
+	c.stock[Res.PLANKS] = 12          # a few planks in a crate are not a sawmill
+	t.check(g.offer(c, 0) == ["lumber"], "12 planks: no house, ranch or lab yet: %s" % [g.offer(c, 0)])
+	c.stock[Res.PLANKS] = 0
+	c.add("sawmill")
+	var a := _all_offers(c)
+	t.check(a.has("homes") and a.has("cloth") and a.has("stonework") and a.has("lab"), "the sawmill opens the rest: %s" % [a])
+	t.check(not a.has("bread"), "the bakery waits for cut stone: %s" % [a])
+	c.add("mason")
+	t.check(not _all_offers(c).has("bread"), "bread waits for wheat: %s" % [_all_offers(c)])
+	c.add("farm")
+	t.check(_all_offers(c).has("bread"), "farm and mason: bread: %s" % [_all_offers(c)])
+	c.tech.done["surveying"] = true
+	a = _all_offers(c)
+	t.check(a.has("iron") and not a.has("power") and not a.has("safe") and not a.has("town"), "tier 3 without cloth and iron: %s" % [a])
+	c.add("weaver")
+	c.add("smelter")
+	a = _all_offers(c)
+	t.check(a.has("power") and a.has("safe") and a.has("town"), "with cloth and iron: %s" % [a])
+	# Goods that were bought count, and so does a maker that burned down after its first goods.
+	var b := FakeColony.new()
+	b.beds = 4
+	b.stock[Res.PLANKS] = 60
+	t.check(_all_offers(b).has("homes"), "60 bought planks are two houses: %s" % [_all_offers(b)])
+	b.stock[Res.PLANKS] = 0
+	b.produced[Res.PLANKS] = 5
+	g.done = []
+	t.check(g.offer(b, 1)[0] == "lumber" and _all_offers(b).has("homes"), "the sawmill burned: lumber first, homes stay: %s" % [g.offer(b, 1)])
 
 func test_goals_offer_empty_when_active_and_deterministic(t) -> void:
 	var g = Goals.new()
@@ -478,14 +531,18 @@ func test_goals_cards_static(t) -> void:
 					t.check(st.size() == 3 and int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT and int(st[2]) >= 1, "%s: production step %s" % [id, st])
 					if int(st[1]) >= 0 and int(st[1]) < Defs.RES_COUNT:
 						t.check(not _made_by(int(st[1])).is_empty(), "%s: nothing makes %s" % [id, Defs.RES_IDS[int(st[1])]])
-				"beds":
-					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: beds step %s" % [id, st])
+				"beds", "firm":
+					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: %s" % [id, st])
+				"charter":
+					t.check(st.size() == 1, "%s: %s" % [id, st])
 				_:
 					t.check(false, "%s: unknown step kind %s" % [id, st])
 					continue
 			var tx := Goals.step_text(st)
 			t.check(tx != "?" and tx != "", "%s: step text for %s" % [id, st])
-	t.check(Goals.CARDS.size() == 12, "12 cards (%d)" % Goals.CARDS.size())
+			var sh := Goals.step_short(st)
+			t.check(sh != "?" and sh != "" and sh.length() <= 24, "%s: short text '%s'" % [id, sh])
+	t.check(Goals.CARDS.size() == 14, "14 cards (%d)" % Goals.CARDS.size())
 	for tr in [1, 2, 3]:
 		var n := 0
 		for cd in Goals.CARDS:
@@ -517,7 +574,34 @@ static func _do_card(s, id: String) -> String:
 					if _build(s, "shelter") == 0:
 						return "could not place a shelter"
 					guard += 1
+			"charter":
+				s.enqueue(EC.charter(s.tick))
+				s.step()
+			"firm":
+				if c.econ.firms.count() < int(st[1]) and c.econ.firms.create("forager", -1, DE.ACC_HH + DE.Cls.OWN) < 0:
+					return "no company"
 	return ""
+
+## first-hour row 3: the charter card comes up with the finished Town Hall, the company card with the charter.
+func test_goals_charter_and_company_when_ready(t) -> void:
+	var s = _sbx()
+	var c = s.colony
+	var g = s.players[0].goals
+	c.tech.done["civics"] = true
+	t.check(not _all_offers(c).has("charter") and not _all_offers(c).has("company"), "no Town Hall: neither card")
+	t.check(_build(s, "town_hall") > 0, "a Town Hall stands")
+	var o: Array = g.offer(c, 0)
+	t.check(o[0] == "charter" and not o.has("company"), "the hall stands: the charter leads: %s" % [o])
+	t.check(Goals.step_short(g.first_open(c, "charter")) == "sign the charter", "its next step")
+	s.enqueue(EC.charter(s.tick))
+	s.step()
+	t.check(c.econ.chartered(), "signed")
+	for fid in c.econ.firms.n:
+		c.econ.firms.status[fid] = DE.FS_FREE
+	o = g.offer(c, 0)
+	t.check(o[0] == "company" and not o.has("charter"), "chartered, no company: %s" % [o])
+	var fid: int = c.econ.firms.create("forager", -1, DE.ACC_HH + DE.Cls.OWN)
+	t.check(fid >= 0 and not g.offer(c, 0).has("company"), "a company stands: the card is gone: %s" % [g.offer(c, 0)])
 
 func test_goals_every_card_completable(t) -> void:
 	var s = _sbx()

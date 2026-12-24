@@ -16,13 +16,16 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Tech = preload("res://sim/tech.gd")
+const Charter = preload("res://sim/charter.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const Res = Defs.Res
 
 const OFFER_N := 3
 const CHECK_TICKS := 30          # the completion check cadence (1 s at 30 Hz), on the sim's tick % 30 pass
 
 ## Step kinds: ["b", kind, n] = n finished buildings of kind; ["t", id] = tech researched ("" = any tech);
-## ["p", res, n] = n of res produced (lifetime, colony.produced); ["beds", n] = n beds in finished homes.
+## ["p", res, n] = n of res produced (lifetime, colony.produced); ["beds", n] = n beds in finished homes;
+## ["charter"] = the town charter is signed; ["firm", n] = n companies in the chartered town.
 ## Every building kind is in Defs (bdef), every tech in sim/tech.gd (tests/test_goals.gd checks both).
 ## "tier": 1 = the landing, 2 = once anyone has a bed, 3 = once the first tech is done (as the helper's stages).
 const CARDS := [
@@ -50,7 +53,20 @@ const CARDS := [
 		"steps": [["t", "fire_safety"], ["b", "well", 1], ["t", "wind_power"], ["b", "wind_turbine", 1]]},
 	{"id": "town", "tier": 3, "name": "Found a town", "desc": "Civics, a town hall and stone houses.",
 		"steps": [["t", "civics"], ["b", "town_hall", 1], ["b", "stone_house", 2]]},
+	{"id": "charter", "tier": 3, "name": "Town charter", "desc": "Sign it for money, taxes and companies.",
+		"steps": [["charter"]]},
+	{"id": "company", "tier": 3, "name": "First company", "desc": "Sell a town workplace, or wait until someone opens one.",
+		"steps": [["firm", 1]]},
 ]
+
+const LUMBER := "lumber"
+## The building that makes a good the town can not gather by hand (first-hour). All of them are "b" kinds on the cards,
+## so offer()'s one count over the buildings covers them.
+const MAKERS := {Res.PLANKS: "sawmill", Res.WHEAT: "farm", Res.FLOUR: "mill", Res.BREAD: "bakery", Res.WOOL: "ranch",
+	Res.CLOTH: "weaver", Res.CUT_STONE: "mason", Res.COAL: "mine", Res.IRON_ORE: "mine", Res.IRON: "smelter",
+	Res.PARTS: "machine_shop"}
+## What a card's "make n of it" step starts from, where another card leads there.
+const MADE_FROM := {Res.BREAD: Res.WHEAT, Res.PARTS: Res.IRON}
 
 var active := ""          # the chosen card id ("" = no goal)
 var steps := 0            # bit i = the active card's step i met (sticky)
@@ -94,6 +110,27 @@ static func step_text(st: Array, c = null) -> String:
 			return "Make %d %s" % [int(st[2]), Defs.RES_NAMES[int(st[1])].to_lower()]
 		"beds":
 			return "Have %d beds" % int(st[1])
+		"charter":
+			return "Sign the charter at the Town Hall"
+		"firm":
+			return "Have a company in town" if int(st[1]) == 1 else "Have %d companies in town" % int(st[1])
+	return "?"
+
+## The same step in a few words, for the folded Goals button (first-hour): "sawmill", "research Smelting", "16 beds".
+static func step_short(st: Array) -> String:
+	match String(st[0]):
+		"b":
+			return step_text(st).trim_prefix("Build ")
+		"t":
+			return "research" if String(st[1]) == "" else "research " + tech_name(String(st[1]))
+		"p":
+			return step_text(st).trim_prefix("Make ")
+		"beds":
+			return step_text(st).trim_prefix("Have ")
+		"charter":
+			return "sign the charter"
+		"firm":
+			return "first company"
 	return "?"
 
 ## A tech's display name from the tree (the id if it is unknown).
@@ -154,6 +191,22 @@ static func step_met(c, st: Array, cnt = null) -> bool:
 			return int(c.produced[int(st[1])]) >= int(st[2])
 		"beds":
 			return c.housing_capacity() >= int(st[1])
+		"charter":
+			return _chartered(c)
+		"firm":
+			return _chartered(c) and _firms(c.econ.firms, int(st[1]))
+	return false
+
+static func _chartered(c) -> bool:
+	return c.get("econ") != null and Charter.chartered(c)
+
+## At least `need` companies stand (stops at the last one it needs).
+static func _firms(f, need: int) -> bool:
+	for fid: int in f.n:
+		if f.status[fid] != DE.FS_FREE:
+			need -= 1
+			if need <= 0:
+				return true
 	return false
 
 ## Progress of a step for the checklist: [have, need] (need 1 for a yes/no step).
@@ -180,21 +233,54 @@ static func all_met(c, cd: Dictionary, cnt = null) -> bool:
 			return false
 	return true
 
+## The town can get `need` of good r (first-hour): anyone gathers logs, stone and food by hand; every other good needs
+## its maker standing, or made once before, or that much in store (bought or found). `cnt` as fits. A sandbox has all.
+static func can_get(c, r: int, need: int, cnt: Dictionary) -> bool:
+	if need <= 0 or not MAKERS.has(r) or int(cnt.get(MAKERS[r], 0)) > 0:
+		return true
+	return int(c.produced[r]) > 0 or int(c.stock[r]) >= need or c.get("sandbox") == true
+
 ## Card `cd` makes sense to offer now (words-1222; the offer only: can_pick, so the command, is unchanged): no
-## "Proper homes" once its houses stand, and nothing whose unbuilt buildings cost iron before the town has had any.
+## "Proper homes" once its houses stand, and (first-hour) nothing that needs a good this town can not get yet, unless
+## the card builds that good's maker itself. The card that leads to the good is offered instead: planks "lumber",
+## cut stone "stonework", cloth "cloth", iron "iron", wheat "food".
 ## `cnt` = finished buildings per kind (offer()'s count).
 static func fits(c, cd: Dictionary, cnt: Dictionary) -> bool:
 	if String(cd.id) == "homes" and int(cnt.get("house", 0)) + int(cnt.get("stone_house", 0)) >= int(cd.steps[0][2]):
 		return false
-	if int(c.stock[Res.IRON]) > 0 or int(c.produced[Res.IRON]) > 0:
-		return true
+	var own: Array = []        # makers this card has the player build
 	for st in cd.steps:
-		if String(st[0]) != "b" or step_met(c, st, cnt):
-			continue
-		var cost: Array = Defs.bdef(String(st[1])).get("cost", [])
-		if cost.size() > Res.IRON and int(cost[Res.IRON]) > 0:
-			return false
+		if String(st[0]) == "b":
+			own.append(String(st[1]))
+	for st in cd.steps:
+		match String(st[0]):
+			"b":
+				var left := int(st[2]) - int(cnt.get(String(st[1]), 0))
+				if left <= 0:
+					continue
+				var cost: Array = Defs.bdef(String(st[1])).get("cost", [])
+				for r: int in cost.size():
+					if int(cost[r]) > 0 and not own.has(MAKERS.get(r, "")) and not can_get(c, r, int(cost[r]) * left, cnt):
+						return false
+			"charter":
+				if int(cnt.get(Charter.KIND, 0)) == 0:
+					return false         # signed at a finished Town Hall
+			"firm":
+				if not _chartered(c):
+					return false
+			"t":
+				if not step_met(c, st, cnt) and not can_get(c, Res.PLANKS, 1, cnt):
+					return false         # the research hut works planks up into research
+			"p":
+				var from := int(MADE_FROM.get(int(st[1]), -1))
+				if from >= 0 and not step_met(c, st, cnt) and not own.has(MAKERS.get(from, "")) and not can_get(c, from, 1, cnt):
+					return false
 	return true
+
+## No planks and nobody to saw them: the sawmill card leads the offer (first-hour), from the first bed on. (At the
+## landing all three cards are on offer anyway, and players there keep their different first picks.)
+static func lumber_first(c, cnt: Dictionary) -> bool:
+	return int(c.stock[Res.PLANKS]) == 0 and int(cnt.get("sawmill", 0)) == 0 and c.get("sandbox") != true
 
 # ---- this player's state ----
 
@@ -214,7 +300,7 @@ func can_pick(c, id: String) -> String:
 ## Up to OFFER_N card ids for colony c and player pid (deterministic, from state only): the current tier's cards
 ## first, rotated by the player's done count and pid so colonies get different first picks, then the lower
 ## tiers' leftovers in list order. Skips cards done, active, already complete, or that do not fit
-## the town yet (fits). [] with an active goal.
+## the town yet (fits). One card may lead the offer (_lead). [] with an active goal.
 func offer(c, pid := 0) -> Array:
 	var out: Array = []
 	if active != "":
@@ -241,7 +327,32 @@ func offer(c, pid := 0) -> Array:
 					break
 				out.append(row[(r + i) % row.size()])
 		t -= 1
+	var first := _lead(c, top)
+	if first != "":
+		out.erase(first)
+		out.push_front(first)
+		if out.size() > OFFER_N:
+			out.pop_back()
 	return out
+
+## The card that comes first whatever the rotation says ("" = none): the sawmill in a town without planks, then the
+## charter once the Town Hall stands, then the first company. Reads offer()'s building counts.
+func _lead(c, top: int) -> String:
+	if top >= 2 and not done.has(LUMBER) and lumber_first(c, _cnt):
+		return LUMBER
+	if top >= 3:
+		for id: String in ["charter", "company"]:
+			var cd := card(id)
+			if not done.has(id) and fits(c, cd, _cnt) and not all_met(c, cd, _cnt):
+				return id
+	return ""
+
+## The first unmet step of card `id` ([] = none). Right after offer() only: it reads that call's building counts.
+func first_open(c, id: String) -> Array:
+	for st: Array in card(id).get("steps", []):
+		if not step_met(c, st, _cnt):
+			return st
+	return []
 
 ## The "goal" command, as the acting player: "" or the reason it did nothing.
 func run(c, cmd: Dictionary) -> String:

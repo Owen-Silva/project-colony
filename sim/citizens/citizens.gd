@@ -45,6 +45,9 @@ var _short: Array = []                 # last shortage list
 var _log := PackedStringArray()
 var _stats: Dictionary = {}
 var _tick := 0
+var _gift_logs := 0                     # lane first-hour: logs the landing's shelter grants took (one news line; view only, unsaved)
+var _gift_tick := 0
+var _gift_open := false
 var _acc := 0                          # review accumulator
 var _cursor := 0                       # last hid reviewed on the clock
 var _evq := PackedInt32Array()         # households waiting for an event review (FIFO)
@@ -256,6 +259,8 @@ func step(tick: int) -> void:
 	if jobs_on:
 		jobs.step(self, day, heavy)
 		schools.step(self, day, heavy)
+	if _gift_open and tick - _gift_tick >= GIFT_QUIET:
+		_gift_news()
 
 ## Lane charter-handover: a chartered town's step. The works crew is still paid (it staffs the public buildings) and
 ## the land still grows back; families no longer review, plan, build or trade (the economy does).
@@ -364,6 +369,8 @@ func _step_prof(tick: int) -> void:
 		prof[9] += j1 - j0
 		prof[10] += int(prof_clock.call()) - j1
 	_lap(6, t)
+	if _gift_open and tick - _gift_tick >= GIFT_QUIET:
+		_gift_news()
 
 func _lap(k: int, t: int) -> int:
 	var now := int(prof_clock.call())
@@ -567,7 +574,8 @@ func _end_plan(hid: int, why: String) -> void:
 	hh.plan_site[hid] = 0
 
 ## Shelter grant (law on by default): the public pays what a homeless family's shelter still lacks, once, while
-## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing").
+## the public stock lasts (plan 3: "first shelters rise within 2 minutes of landing"). The first woodcutter's logs go
+## before it (_woodcutter_waits).
 func _grant(hid: int) -> void:
 	if not gov.grants_on() or hh.home[hid] != 0 or hh.granted[hid] == 1 or hh.plan_kind[hid] != "shelter":
 		return
@@ -575,7 +583,10 @@ func _grant(hid: int) -> void:
 	if sb.is_empty():
 		return
 	var nr: Array = sb.get("need_res", [])
+	if _woodcutter_waits(int(nr[Defs.Res.LOGS]) - hh.claim(hid, Defs.Res.LOGS) if nr.size() > Defs.Res.LOGS else 0):
+		return
 	var given := 0
+	var logs := 0
 	var what := ""
 	for r in mini(nr.size(), RES):
 		var miss: int = int(nr[r]) - hh.claim(hid, r)
@@ -583,12 +594,78 @@ func _grant(hid: int) -> void:
 			var x := transfer(0, hid, r, miss)
 			if x > 0:
 				given += x
+				if r == Defs.Res.LOGS:
+					logs += x
 				what = "%s%s%d %s" % [what, ", " if what != "" else "", x, Defs.RES_NAMES[r]]
 	if given > 0:
 		hh.granted[hid] = 1
 		count_stat("grants")
 		note(hid, "receives a shelter grant: %s from the public stock" % what)
 		log_line("Shelter grant: %s to Family %d" % [what, hh.crest[hid]])
+		if int(_stats.grants) == 1:
+			_gift_open = true             # the landing's grants: one line of news once they stop (a later migrant's is silent)
+		if _gift_open:
+			_gift_logs += logs
+			_gift_tick = _tick
+
+## Lane first-hour: a shelter grant of n logs would take what the first woodcutter still needs. The landing's grants took
+## every log within 36 seconds, so the woodcutter (what the goal card asks for, and what brings more logs) could not be
+## paid. Such a family gets nothing now, not the odd log that is over (a grant comes once), and asks again at its next review.
+func _woodcutter_waits(n: int) -> bool:
+	if n <= 0 or int(pub[Defs.Res.LOGS]) >= n + int(Defs.bdef("woodcutter").cost[Defs.Res.LOGS]):
+		return false
+	var keep := _woodcutter_keep()
+	return keep > 0 and int(pub[Defs.Res.LOGS]) < n + keep
+
+## The logs the town's first woodcutter still needs: 0 once one is built, or is a site with its logs in.
+func _woodcutter_keep() -> int:
+	var keep: int = int(Defs.bdef("woodcutter").cost[Defs.Res.LOGS])
+	for bid in host.cit_building_ids():
+		var at: Dictionary = host.cit_building_pos(bid)
+		if str(at.get("kind", "")) != "woodcutter":
+			continue
+		if bool(at.get("done", false)):
+			return 0
+		var nr: Array = host.cit_building(bid).get("need_res", [])
+		if nr.size() > Defs.Res.LOGS:
+			keep = mini(keep, int(nr[Defs.Res.LOGS]))
+	return keep
+
+const GIFT_QUIET := 30 * Defs.TICK_RATE    # no grant for this long: the landing's shelters are paid
+
+## Lane first-hour: most of the landing's logs went to the families' own shelters within the first minute and nobody
+## said so. Told once a world, as news (never saved, never hashed).
+func _gift_news() -> void:
+	_gift_open = false
+	if _gift_logs > 0:
+		host.cit_news("Your families took %d logs for their first shelters. A woodcutter brings more." % _gift_logs)
+
+## Lane first-hour: the market's news as the player reads it. The town store never sells to families before the charter,
+## so when the good they lack most lies there the news says what opens it. The town's log keeps the market's own line.
+func _store_news(news: String) -> String:
+	if _short.is_empty():
+		return news
+	var row: Array = _short[0]
+	var r: int = int(row[0])
+	if int(pub[r]) < int(row[1]) - int(row[2]):
+		return news
+	return "Families are short of %s (want %d, offer %d). A town charter opens the town store to them." % [
+		Defs.RES_NAMES[r], int(row[1]), int(row[2])]
+
+## Lane first-hour: what household hid's unfinished building still lacks beyond what the family holds or has on the
+## way ([[good, n]] by good; [] = nothing). View only.
+func site_lacks(bid: int) -> Array:
+	var out: Array = []
+	var b: Dictionary = host.cit_building(bid)
+	if b.is_empty() or bool(b.get("done", false)):
+		return out
+	var nr: Array = b.get("need_res", [])
+	var own: int = int(b.get("own", 0))
+	for r in mini(nr.size(), RES):
+		var miss: int = int(nr[r]) - held(own, r) - int(host.cit_incoming(bid, r))
+		if miss > 0:
+			out.append([r, miss])
+	return out
 
 # --- Market day (plan 1.5) --------------------------------------------------------------------------------------
 
@@ -685,7 +762,7 @@ func _mk_finish() -> void:
 	if news == "":
 		news = "Market day: %d goods changed hands." % moved
 	log_line(news)
-	host.cit_news(news)
+	host.cit_news(_store_news(news))
 
 # --- Weddings and households ------------------------------------------------------------------------------------
 

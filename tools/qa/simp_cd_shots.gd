@@ -106,7 +106,7 @@ func _goals(tag: String, view := "", collapsed := false) -> void:
 	var panel: bool = main.hud_colony.panel.is_visible_in_tree()
 	var card := col.find_child("Card_*", false, false) as Control
 	var strip := col.is_visible_in_tree() and card != null and card.is_visible_in_tree()
-	var button := wait_btn.is_visible_in_tree() and wait_btn.text == "Goals"
+	var button := wait_btn.is_visible_in_tree() and (wait_btn.text == "Goals" or wait_btn.text.begins_with("Next: "))
 	var ok: bool = not main._modal() and build == (view == "build") and command == (view == "command") \
 		and panel == (view == "building") and (not panel or main.selected_id == sawmill)
 	if collapsed:

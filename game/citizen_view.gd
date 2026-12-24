@@ -199,7 +199,7 @@ func _process(delta: float) -> void:
 	if _acc >= 1.0 / SYNC_HZ:
 		_acc = 0.0
 		sync_now()
-		_keep_sig = _tag_keep_outs() if not _tags.is_empty() else null
+		_keep_sig = _keep_now() if not _tags.is_empty() else null
 	elif main.colony_view.owner_rev != _owner_rev:   # v021-ownerflags: a selection / Owners view change shows at once
 		_owner_rev = int(main.colony_view.owner_rev)
 		_sync_buildings(_cit_sim(sim))
@@ -554,7 +554,7 @@ func _anchor_sum() -> Array:
 	if _tags.is_empty():
 		return [main.zoom]
 	if _keep_sig == null:
-		_keep_sig = _tag_keep_outs()
+		_keep_sig = _keep_now()
 	var sx := 0.0
 	var sy := 0.0
 	var bl: Dictionary = main.colony_view._bld
@@ -564,6 +564,11 @@ func _anchor_sum() -> Array:
 			sx += e.s.position.x
 			sy += e.s.position.y
 	return [sx, sy, main.zoom, get_global_transform_with_canvas(), get_viewport_rect().size, _keep_sig]
+
+## The keep-outs and the waypoint markers' boxes as they are now (a copy: the markers change theirs in place).
+func _keep_now() -> Array:
+	var wm = main.get("wp_markers")
+	return [_tag_keep_outs(), wm.mark_rects().duplicate() if wm != null else []]
 
 ## Screen rects tags stay off: the colony HUD (resource bar, bottom cluster, menu bar, building panel, minimap,
 ## Speed/Zoom badge), the clock card and STORAGE FULL banner, and the COMMAND card while it shows.
@@ -588,6 +593,12 @@ func _tag_keep_outs() -> Array:
 		var card = cm.get("card")
 		if ui is CanvasLayer and ui.visible and card is Control and card.visible:
 			out.append(card.get_global_rect())
+	var sl = main.get("sleep")                    # lane first-hour: a site's words lay over the Sleep card
+	if sl != null:
+		for n in ["_offer", "_asleep_card"]:
+			var c = sl.get(n)
+			if c is Control and c.is_visible_in_tree():
+				out.append(c.get_global_rect())
 	return out.filter(func(r: Rect2) -> bool: return r.size.x > 0.0 and r.size.y > 0.0)
 
 func _draw() -> void:
@@ -697,6 +708,9 @@ func _tag_wp_boxes(view: Vector2) -> Array:
 		var w := maxf(float(wm._name_width(int(wp.id), String(wp.name), font, fs)), WaypointMarkers.PIN_W * ps)
 		var top := p.y - WaypointMarkers.PIN_H * ps - 3.0 * sc - fs
 		out.append(Rect2(p.x - w * 0.5 - sc, top, w + 2.0 * sc, p.y + fs + 2.0 * sc - top))
+	# Lane first-hour: a pinned marker (Home) stands where the markers drew it, not at its true place: a site's words
+	# went under it. Their own drawn boxes, pin and name.
+	out.append_array(wm.mark_rects())
 	return out
 
 static func _hit(p: Vector2, rects: Array) -> bool:
@@ -938,7 +952,7 @@ func plan_text(p: Dictionary) -> String:
 	lines.append("Why: " + CitWhy.plain_reason(String(p.why)))
 	if String(p.where) != "":
 		lines.append("Where: " + String(p.where))
-	lines.append("Waiting for goods" if p.state == "supplying" else "Under construction")
+	lines.append(ViewApi.site_wait(_cit_sim(main.sim), int(p.site)))
 	return "\n".join(lines)
 
 func building_text(b: Dictionary, own: int) -> String:
@@ -952,6 +966,8 @@ func building_text(b: Dictionary, own: int) -> String:
 	var lines: Array = ["%s %s%s" % [who, b.kind, "" if b.done else " (site)"]]
 	if cr > 0 and ViewApi.home_of(sim, own) == int(b.id):
 		lines[0] += ", their home"
+	if not b.done:
+		lines.append(ViewApi.site_wait(sim, int(b.id)))
 	var pet := ViewApi.petition_of(sim, own)
 	if pet != "":
 		lines.append("Asks the government for " + pet)

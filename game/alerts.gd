@@ -3,7 +3,7 @@ extends Node
 ## maybe even a sound too"). A toast (the HUD's) plus a short recorded chime (game/audio/chimes.gd, UI bus) when:
 ##   research  a tech is researched
 ##   building  a construction site is finished
-##   milestone a locked menu opens (town charter -> Economy, first civ met -> Trade, stage 5 -> Army) or the
+##   milestone a locked menu opens (town charter -> Economy, first civ met -> Trade) or the
 ##             population passes a mark (10, 25, 50, ...)
 ##   trade     a caravan swap is done
 ## View-only: a Timer polls sim state 4x a second and diffs it against a baseline (no per-frame work, no sim
@@ -23,6 +23,8 @@ const WorldSnapshot = preload("res://ui/helper/world_snapshot.gd")   # _stage():
 const EconDefs = preload("res://sim/econ/defs_econ.gd")
 const Tech = preload("res://sim/tech.gd")
 const Goals = preload("res://sim/goals.gd")   # lane goal-cards
+const Levels = preload("res://sim/levels.gd")
+const Raids = preload("res://sim/army/raids.gd")
 
 const POLL_S := 0.25
 const SOUND_GAP_MS := 1200                    # at most one chime per 1.2 s (later news still toasts)
@@ -31,7 +33,6 @@ const PRIORITY := ["milestone", "research", "trade", "building"]   # which chime
 const MENU_TEXT := {
 	"economy": "Town chartered: the Economy menu is open (6)",
 	"trade": "Trade is open: press 7",
-	"army": "Stage 5 reached: the Army menu is open (8)",
 }
 
 var main                                      # game/main.gd: sim, hud, settings, menus, title, playing
@@ -60,12 +61,14 @@ var _warm_task := -1                          # WorkerThreadPool task loading th
 ## qa-1210 stage-up: the HUD's notice card ("Stage 3 reached" + what it opened), from the game's own unlock data
 ## (menus, stage 3 building kinds, research now open, econ roles of that stage): never a hand-typed list. It is not
 ## a toast: `last_toast` / `fired` stay the done alerts'; the milestone chime only when this poll played none.
-var stage := 0                                # my colony's stage at the last poll (WorldSnapshot._stage)
+var stage := 0                                # the highest stage my colony had since the last prime (WorldSnapshot._stage)
 var stage_ups := 0                            # stage-up notices raised
 var last_stage_text := ""                     # "Stage N reached: <what's new>"
 var last_stage_line := ""                     # the what's-new line alone
 var goal_ui = null                            # lane goal-cards: ui/goal_cards.gd, attached on the first real poll
 var _goals_done := 0                          # my finished goal count at the last poll
+var _burning := {}                            # lane first-hour: building ids on fire at the last poll
+var _robbed := {}                             # raid ids whose robbery of my colony is told
 var _unl := {}                                # unlock snapshot at the last stage: "menu:id" / "kind:id" / "tech:id" -> name
 
 func _exit_tree() -> void:
@@ -117,6 +120,14 @@ func poll() -> void:
 	_deliver(items)
 	if up > 0:
 		_stage_notice(up, sounds == s0)
+	var hot := _new_fires(c)
+	var lost := _new_robberies(s)
+	if main.hud == null or not main.hud.has_method("notice"):
+		return
+	if lost > 0:
+		main.hud.notice("Bandits robbed your stores!", "They took %d goods. Soldiers near home can stop the next raid." % lost)
+	if hot != "":                             # last: the fire is the one to act on now
+		main.hud.notice(hot, "Free people run to put it out. A well helps.")
 
 func _deliver(items: Array) -> void:
 	if items.is_empty():
@@ -152,30 +163,55 @@ func prime() -> void:
 			_menu_open.append(main.menus.is_unlocked(i))
 	_pop_best = c.population()
 	_goals_done = MeView.player(s, me).goals.done.size()
-	stage = _stage_now(c)
+	stage = WorldSnapshot._stage(c)
 	_unl = _unlocks(c)
+	_burning.clear()
+	_robbed.clear()
+	_new_fires(c)                             # what burns or was robbed before is not news
+	_new_robberies(s)
+
+# --- Danger (lane first-hour) ----------------------------------------------------------------------------------------
+# A house on fire and a robbery each get the HUD's card: the toast alone was gone before anybody read it. Read from the
+# state, as the rest here: the sim's news list is emptied before a poll sees it.
+
+## "" or the card's title for buildings of mine that caught fire since the last poll.
+func _new_fires(c) -> String:
+	var now := {}
+	var fresh: Dictionary = {}
+	for b: Dictionary in c.buildings:
+		if int(b.get("fire", 0)) > 0:
+			now[int(b.id)] = true
+			if not _burning.has(int(b.id)):
+				fresh = b
+	_burning = now
+	if fresh.is_empty():
+		return ""
+	return "The %s is on fire!" % Levels.name_of(fresh).to_lower() if now.size() == 1 else "%d buildings are on fire!" % now.size()
+
+## Goods and arms bandits carried off from my colony since the last poll (a party walks home with them for a while).
+func _new_robberies(s) -> int:
+	var rs = s.get("raids")
+	if rs == null:
+		return 0
+	var n := 0
+	for rid: int in rs.party_raids():
+		if _robbed.has(rid) or rs.raid_state(rid) != Raids.RS_LEAVING or int(rs.raid_info(rid).get("pid", -1)) != me:
+			continue
+		_robbed[rid] = true
+		n += rs.raid_loot(rid)
+	return n
 
 # --- Stage-up (qa-1210) ----------------------------------------------------------------------------------------------
 
-func _stage_now(c) -> int:
-	var ctx := {}
-	if "menus" in main and main.menus != null and main.menus.has_method("slot_of"):
-		var i: int = main.menus.slot_of("army")
-		ctx["stage5"] = i >= 0 and bool(main.menus.is_unlocked(i))
-	return WorldSnapshot._stage(c, ctx)
-
-## The new stage (0 = none). Sandbox has no stages to reach; a drop (should not happen) only moves the baseline.
+## The new stage (0 = none). Sandbox has no stages to reach. A drop (the last home burns, the last soldier falls) keeps
+## the highest stage, so getting back to it does not tell it twice.
 func _stage_check(c) -> int:
 	if _sandbox:
 		return 0
-	var n := _stage_now(c)
-	if n == stage:
+	var n: int = WorldSnapshot._stage(c)
+	if n <= stage:
 		return 0
-	var was := stage
 	stage = n
-	if n < was:
-		_unl = _unlocks(c)
-		return 0
 	var now := _unlocks(c)
 	last_stage_text = "Stage %d reached" % n
 	last_stage_line = whats_new(_unl, now, n)

@@ -60,6 +60,7 @@ var _notice_title: Label
 var _notice_line: Label
 var _notice_head: HBoxContainer
 var _notice_until := 0
+var _notice_raw := ""               # the card's line before it was wrapped
 var _you_shown := 0              # the session id the "You are" card was shown for
 var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
 var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
@@ -1154,9 +1155,9 @@ func _clock_card_rect() -> Rect2:
 					break
 	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
-func toast(msg: String, parts: Array = []) -> void:
+func toast(msg: String, parts: Array = [], ms := 2500) -> void:
 	_toast = msg
-	_toast_until = Time.get_ticks_msec() + 2500
+	_toast_until = Time.get_ticks_msec() + ms
 	_toast_label.text = msg
 	_toast_drop = 0.0
 	_set_toast_parts(parts)
@@ -1213,6 +1214,7 @@ func notice(title: String, line: String = "", col: Color = Color(0, 0, 0, 0), ms
 		_notice_head.add_child(sw)
 		_notice_head.move_child(sw, 0)
 	_notice_title.text = title
+	_notice_raw = line
 	_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
 	_notice_line.visible = line != ""
 	_notice_until = Time.get_ticks_msec() + ms
@@ -1300,11 +1302,36 @@ func _place_notice(box: Control = notice_box) -> void:
 			break
 	if pos.y + sz.y > minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - 2 * k:
 		if box == notice_box:
-			box.visible = false
+			_notice_between(keep, bars, view)
 			return
 		pos.y = maxf(bars.x, 0.0) + 4 * k      # an alarm is never dropped for want of room: it lies over the cards
 	box.position = pos
 	box.size = sz
+
+## Lane first-hour: no room under the cards (1024x768 with three goal cards and the map open: the fire and robbery cards
+## never came up). The card stands between them instead, its line wrapped to the gap; hidden only if that fails too.
+func _notice_between(keep: Array, bars: Vector3, view: Vector2) -> void:
+	var g := 2.0 * GameTheme.ui_scale
+	var x0 := g
+	var x1 := view.x - g
+	for r: Rect2 in keep:
+		if r.end.x <= view.x * 0.5:
+			x0 = maxf(x0, r.end.x + g + 1.0)
+		elif r.position.x >= view.x * 0.5:
+			x1 = minf(x1, r.position.x - g - 1.0)
+	var sz := notice_box.get_combined_minimum_size()
+	if sz.x > x1 - x0 and _notice_raw != "":
+		_notice_line.text = SurvivalHud._wrap(_notice_line, _notice_raw, x1 - x0 - (sz.x - _notice_line.get_combined_minimum_size().x))
+		sz = notice_box.get_combined_minimum_size()
+	var pos := Vector2(floorf((x0 + x1 - sz.x) * 0.5), maxf(bars.x, 0.0) + 2.0 * g)
+	for _i in keep.size():
+		for r: Rect2 in keep:
+			if Rect2(pos, sz).intersects(r.grow(g)):
+				pos.y = r.end.y + 2.0 * g
+	notice_box.visible = sz.x <= x1 - x0 and pos.y + sz.y <= minf(bars.y, bars.z if bars.z >= 0.0 else view.y) - g
+	if notice_box.visible:
+		notice_box.position = pos
+		notice_box.size = sz
 
 ## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
 ## menu or F1 is up.

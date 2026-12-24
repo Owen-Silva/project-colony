@@ -24,6 +24,7 @@ const ObjectLayer = preload("res://game/object_layer.gd")
 const CivLayer = preload("res://game/civ_layer.gd")   # lane civs
 const BorderLayer = preload("res://game/border_layer.gd")   # v0.2.3 outposts (lane out-ui): borders + hover
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (road_error, the outpost ghost)
+const RaidWords = preload("res://sim/army/raid_words.gd")   # first-hour: compass words (Home is ... to the west)
 const CaravanLayer = preload("res://game/caravan_layer.gd")   # lane trade
 const ArmyView = preload("res://game/army_view.gd")   # lane army-view
 const CourierLayer = preload("res://game/courier_layer.gd")   # lane letters
@@ -1818,6 +1819,21 @@ func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
 	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
 
+## first-hour job 6: "too far from the colony" (sim words, others compare them) as the whole rule and the way home.
+## Every other refusal is passed on with `pre` before it.
+static func land_rule() -> String:
+	return "You can build within %d tiles of your own landing place." % Defs.COLONY_RADIUS
+
+func refusal_words(err: String, pre := "") -> String:
+	if err != Outposts.E_TOO_FAR:
+		return pre + err
+	var home: Vector2i = my_colony().home
+	var h := my_hero_tile()
+	var d := Defs.tile_dist(h, home)
+	if d <= Defs.COLONY_RADIUS:
+		return land_rule()               # the hero is at home, only the spot is too far out
+	return "%s Home is %d tiles to the %s." % [land_rule(), d, RaidWords.way([home.x, home.y], [h.x, h.y])]
+
 ## v0.2.4 wire: the footprint of the building in hand (its level's lot: 3x3 from L2).
 func hand_size() -> Vector2i:
 	if build_lv >= 0:
@@ -2503,7 +2519,7 @@ func try_place() -> bool:
 		return false
 	var err: String = my_placement_error(build_kind, ghost_tile.x, ghost_tile.y, build_lv)
 	if err != "":
-		hud.toast("Can't build here: " + err)
+		hud.toast(refusal_words(err, "Can't build here: "))
 		ui_sound("ui_deny")
 		return false
 	_enq(Commands.place(sim.tick, build_kind, ghost_tile.x, ghost_tile.y, build_lv))   # lv -1 = no "lv" key (as before)
@@ -2571,6 +2587,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		colony_view.ghost_kind = ""
 		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true)
 		return
+	err = refusal_words(err)
 	if map_view.visible:
 		map_view.ghost = [build_kind, ghost_tile, ghost_ok]
 	colony_view.ghost_kind = build_kind
@@ -2612,7 +2629,7 @@ func _lay_road(t: Vector2i, loud: bool) -> bool:
 	var err := "lay roads in the world view" if map_view.visible else road_error(t)
 	if err != "":
 		if loud:
-			hud.toast("Can't lay road: " + err)
+			hud.toast(refusal_words(err, "Can't lay road: "))
 			ui_sound("ui_deny")
 		return false
 	_enq(Commands.road(sim.tick, t.x, t.y))
@@ -2651,6 +2668,7 @@ func _update_road_ghost(mp: Vector2) -> void:
 		_road_ghost.px = Defs.TILE_PX
 		world_root.add_child(_road_ghost)
 	_road_ghost.show_at(camera.position + (tile_to_screen(ghost_tile) - screen_center()) / float(zoom) - Vector2.ONE * (Defs.TILE_PX * 0.5), ghost_ok)
+	err = refusal_words(err)
 	if err != _road_err:                       # the tip text only changes with the reason
 		_road_err = err
 		_road_tip = "Road: %d stone a tile (cut stone when out)%s" % [Defs.ROAD_COST, "" if ghost_ok else "
@@ -3429,7 +3447,12 @@ func _net_attached(s, first: bool) -> void:
 			Engine.get_frames_drawn(), str(get_children().any(func(c): return c is Prewarm))])
 	if first:
 		_enter_world("", {"planet_name": net.world_title() if net != null and net.has_method("world_title") else ""})   # lane v021-names: the host's name
-		hud.toast("Joined %s" % planet_name)
+		if net != null and net.role == "client" and not settings.join_told:   # first-hour job 6: once, before he walks to a friend to build
+			settings.join_told = true
+			settings.save_cfg()
+			hud.toast("Joined %s. %s" % [planet_name, land_rule()], [], 8000)
+		else:
+			hud.toast("Joined %s" % planet_name)
 
 func _net_ended(why: String) -> void:
 	if playing:

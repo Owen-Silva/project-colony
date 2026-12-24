@@ -26,6 +26,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const Contract = preload("res://ui/contract.gd")     # MP-UI: the mp gate (mp_on) and MY pid (bind_net)
 const MpRecent = preload("res://ui/mp_recent.gd")    # MP-UI: recent worlds for the Rejoin buttons
 const WorldLock = preload("res://game/world_lock.gd")   # PvP: Run as server never rewrites a held world's mp.json
+const WholeRows = preload("res://ui/whole_rows.gd")   # lane first-hour: no half row in More options while it is scrolled
 const WorldMp = preload("res://net/world_mp.gd")     # MP-UI: a world hosted before has user://worlds/<id>/mp.json
 
 const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)
@@ -820,6 +821,7 @@ func _page_create() -> Control:
 	mo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mo.add_theme_constant_override("separation", 6)
 	_more_scroll.add_child(mo)
+	WholeRows.watch(mo)
 	_more_list = mo
 	var trow := _field_row(mo, "World type")          # lane sandbox
 	_type_buttons = _choice_buttons(trow, "Type_", WORLD_TYPE_NAMES, func(i: int): set_world_type(WORLD_TYPES[i]))

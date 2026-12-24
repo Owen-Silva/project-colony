@@ -23,6 +23,7 @@ extends CanvasLayer
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
+const Colony = preload("res://sim/colony.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 3000    # sim ticks a frame at most while asleep (a cheap early tick: ~40 ms of them)
@@ -38,6 +39,11 @@ const FADE_S := 0.5
 ## machine would leave the others behind, so in a shared world sleep is refused with this toast and never offered.
 const MP_BLOCKED := "Sleep is single player only: in a shared world the night can't be skipped."
 const MP_WOKE := "Woke up: the world is shared now."
+## first-hour job 5: why there is no Sleep card tonight, and what to do about it.
+const HINT_BUILD := "Build a shelter first. Then you can sleep until morning."
+const HINT_NEAR := "Stand by a finished shelter to sleep."
+const HINT_OUTSIDE := "You can sleep once everyone is inside."
+const TELL_NIGHTS := 3           # nights per world the hint comes by itself (after that only Z says it)
 
 var main
 var sleeping := false
@@ -53,6 +59,8 @@ var _sleep_btn: Button
 var _fade := 0.0                 # 0..1 dim amount
 var _cover := 0                  # lane v021-ownerflags: frames the dark stays opaque after a wake (main refreshes under it)
 var _owed := 0.0                 # ticks the SLEEP_FLOOR_SPEED floor has earned but sleep hasn't stepped yet
+var _told := 0                   # first-hour: the world (instance id) that got tonight's hint (0 = none yet; day clears it)
+var _told_here := {}             # stands in for main.prefs.sleep_told where there are no prefs
 var _pct := -1                   # the asleep card's "% of the night" shown (relabel only on change)
 var budget_usec := SLEEP_BUDGET_USEC   # bench / tests only (tools/qa/sleep_bench.gd); the game never changes it
 
@@ -160,6 +168,55 @@ static func can_sleep(sim) -> bool:
 			return false
 	return sim.hero_near_shelter()
 
+## first-hour job 5: what keeps the hero from sleeping tonight, as what to do ("" = by day, hurt, or nothing does).
+static func sleep_hint(sim) -> String:
+	if sim == null or MeView.is_mp(sim) or sim.game_over or sim.hero_down > 0 or not sim.is_night():
+		return ""
+	if not sim.hero_near_shelter():
+		for b in sim.colony.buildings:
+			if b.done and Colony.is_housing_kind(b.kind):
+				return HINT_NEAR
+		return HINT_BUILD
+	return "" if can_sleep(sim) else HINT_OUTSIDE
+
+## Once a night, by itself: only what the player has to do. People still walking home at dusk is no news (Z says it).
+func _tell_once(sim) -> void:
+	if not sim.is_night():
+		_told = 0
+		# A new world on an old seed starts over (saved with the next hint): the clock went back to day 1. Day 1 alone is no
+		# sign of it: under the real sun a home can see night and then morning on the same day 1.
+		if int(sim.day) <= 1 and _told_here_before().y > 1:
+			_nights_told().erase(_world_key())
+		return
+	if _told == sim.get_instance_id() or main.hud.toast_text() != "":
+		return
+	var h := sleep_hint(sim)
+	if h == HINT_BUILD or h == HINT_NEAR:
+		_told = sim.get_instance_id()
+		var told := _nights_told()
+		var n: int = _told_here_before().x
+		if n >= TELL_NIGHTS:
+			return
+		told[_world_key()] = Vector2i(n + 1, int(sim.day))
+		if main.get("prefs") != null:
+			main.prefs.save_cfg()
+		main.hud.toast(h)
+
+## This world's entry: x = nights told, y = the day of the last one (0, 0 = none yet).
+func _told_here_before() -> Vector2i:
+	var v: Variant = _nights_told().get(_world_key())
+	return v if v is Vector2i else Vector2i.ZERO
+
+## World key -> (nights told, day of the last one), in the UI prefs (a view thing: no sim field). The key is the goal
+## cards': the world's folder name, or its seed.
+func _nights_told() -> Dictionary:
+	var p = main.get("prefs")
+	return p.sleep_told if p != null else _told_here
+
+func _world_key() -> String:
+	var id := String(main.world_id) if "world_id" in main else ""
+	return id if id != "" else "seed_%d" % int(main.sim.seed)
+
 ## Why sleep stopped / can't go on ("" = it can).
 static func wake_reason(sim, hp0: int) -> String:
 	if sim == null or sim.game_over:
@@ -181,7 +238,12 @@ func request() -> bool:
 		if main.hud != null and main.sim.is_night():
 			main.hud.toast(MP_BLOCKED)   # MP-VIEW: Z at night in a shared world says why instead of doing nothing
 		return false
-	if sleeping or main == null or not can_sleep(main.sim):
+	if sleeping or main == null:
+		return false
+	if not can_sleep(main.sim):
+		var h := sleep_hint(main.sim)   # first-hour: Z at night always answers
+		if h != "" and main.hud != null:
+			main.hud.toast(h)
 		return false
 	sleeping = true
 	woke_reason = ""
@@ -299,9 +361,12 @@ func _process(delta: float) -> void:
 	if _check_t > 0.0:
 		return
 	_check_t = CHECK_S
-	var show: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
-		and not main.hud.menu_open() and not main.sim.paused and can_sleep(main.sim) and main.get("net") == null \
+	var clear: bool = main.playing and not main.title.visible and not main.hud_hidden and not main.map_view.visible \
+		and not main.hud.menu_open() and not main.sim.paused and main.get("net") == null \
 		and not screen_up()   # lane lockstep: no sleep offer in a shared world; look-lk5: never on a full screen's panel
+	var show: bool = clear and can_sleep(main.sim)
+	if clear and not show:
+		_tell_once(main.sim)
 	if show != offer_visible:
 		offer_visible = show
 		_sync()

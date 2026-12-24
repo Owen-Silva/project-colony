@@ -655,6 +655,11 @@ func _fit_bar() -> void:
 		at = Vector2(minf(4.0 * k, maxf(0.0, vw - _res_bar.size.x)), (cr.end.y + 2 * k) if cr.size.y > 0 else 3.0 * k)
 	_res_bar.position = at
 
+## Lane first-hour: the clock card changed its width (ui/survival_hud.gd _bar_follow): keep the bar off it now.
+func follow_card() -> void:
+	if _res_bar != null and _res_bar.is_visible_in_tree() and absf(_res_bar.position.x - _bar_x()) > 0.5:
+		_fit_bar()
+
 func _card_rect() -> Rect2:
 	var p := get_parent()
 	var sv = p.get("hud_survival") if p != null else null

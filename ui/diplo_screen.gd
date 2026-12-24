@@ -55,7 +55,9 @@ var thread_sc: ScrollContainer
 var write_btn: Button
 var offer_btn: Button
 var pact_box: HBoxContainer
-var why: Label
+var why: Label                    # why no letter's gift or deal can go now: over Write / Offer only
+var pact_part: VBoxContainer
+var pact_why: Label               # the same for peace and alliance: over their own buttons
 var nobody: Label
 
 var finder := WayFinder.new()
@@ -145,16 +147,29 @@ func _init() -> void:
 	view.finder = finder
 	view.send = _send
 	view.counter.connect(open_form)
-	why = Words.wrap(thread_part, "", 320)
+	# first-hour (12-23): two halves, each line over the buttons it is about ("your couriers are on the road" stood
+	# over the alliance buttons too and read as if it stopped them)
+	var foot := EUI.hbox(thread_part, 6)
+	var offer_part := EUI.vbox(foot, 3)
+	offer_part.name = "OfferPart"
+	offer_part.alignment = BoxContainer.ALIGNMENT_END
+	offer_part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	why = Words.wrap(offer_part, "", 155)
 	why.name = "DeskWhy"
-	var btns := EUI.hbox(thread_part, 3)
+	var btns := EUI.hbox(offer_part, 3)
 	write_btn = EUI.button(btns, "Write a letter", 17)
 	write_btn.name = "WriteLetter"
 	write_btn.pressed.connect(func(): write.emit(pid))
 	offer_btn = EUI.button(btns, "Offer a deal", 17)
 	offer_btn.name = "OfferDeal"
 	offer_btn.pressed.connect(func(): open_form(0))
-	pact_box = EUI.hbox(btns, 3)
+	pact_part = EUI.vbox(foot, 3)
+	pact_part.name = "PactPart"
+	pact_part.alignment = BoxContainer.ALIGNMENT_END
+	pact_part.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pact_why = Words.wrap(pact_part, "", 155)
+	pact_why.name = "PactWhy"
+	pact_box = EUI.hbox(pact_part, 3)
 	pact_box.name = "PactButtons"
 	form = DealForm.new(right)
 	form.finder = finder
@@ -616,7 +631,10 @@ func _head() -> void:
 	var gone := not pid in LettersView.recipients(sim, me)
 	write_btn.disabled = gone
 	offer_btn.disabled = no != ""
-	var say: Array = [no] if no != "" else []
+	why.text = no
+	why.visible = no != ""
+	var say := ""
+	pact_part.visible = not v.get("buttons", []).is_empty()      # no pact to speak of: the reason has the whole width
 	EUI.clear(pact_box)
 	for row in v.get("buttons", []):
 		var op := String(row[1])
@@ -630,12 +648,12 @@ func _head() -> void:
 			b.text = "%s %s" % [String(row[0]), "alliance" if kind == Rel.PACT_ALLY else "peace"]
 		elif op == "break" and _pact_ask == pid:
 			b.text = "Break it?"
-			say.push_front(PlayersPanel.break_does())
+			say = PlayersPanel.break_does()
 		b.pressed.connect(_pact_pressed.bind(op, kind))
-		if away and not gone and say.size() < 2 and not "offline" in " ".join(say):
-			say.append("%s is offline. You can offer peace or an alliance when they are back." % who)
-	why.text = " ".join(say)
-	why.visible = not say.is_empty()
+		if away and not gone and say == "":
+			say = "%s is offline. Try again when they are back." % who
+	pact_why.text = say
+	pact_why.visible = say != ""
 
 ## Sent as my command; the buttons rest until the sim has run it. Break asks once more first.
 func _pact_pressed(op: String, kind: int) -> void:

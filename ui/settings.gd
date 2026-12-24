@@ -44,6 +44,7 @@ var sfx_volume: int:
 		volumes["ui"] = clampi(v, 0, 100)
 var alerts := {"research": true, "building": true, "milestone": true, "trade": true}   # done alerts per kind
 var death_waypoint := true            # a "Last knocked out" waypoint where the hero went down (main.gd reads it)
+var join_told := false                # first-hour: the building rule was told at the first join of a friend's world
 var window_mode := WINDOW_MODE_DEFAULT   # one of WINDOW_MODES (Options > Display; F11 flips it)
 var last_full := WINDOW_MODE_DEFAULT     # the fullscreen kind F11 returns to ("borderless" / "fullscreen")
 var _win_size := Vector2i.ZERO           # the window's size before it went fullscreen (this run only)
@@ -76,6 +77,7 @@ func load_cfg() -> void:
 	for k in ALERT_KINDS:
 		alerts[k] = bool(cf.get_value("alerts", k, true))
 	death_waypoint = bool(cf.get_value("gameplay", "death_waypoint", true))
+	join_told = bool(cf.get_value("hints", "join_told", false))
 
 func save_cfg() -> void:
 	var cf := ConfigFile.new()
@@ -94,6 +96,7 @@ func save_cfg() -> void:
 	for k in ALERT_KINDS:
 		cf.set_value("alerts", k, bool(alerts.get(k, true)))
 	cf.set_value("gameplay", "death_waypoint", death_waypoint)
+	cf.set_value("hints", "join_told", join_told)
 	cf.save(path)
 
 func apply() -> void:

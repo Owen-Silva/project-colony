@@ -56,6 +56,7 @@ var main                                     # game/main.gd (sim, me, hud_surviv
 var root: Control
 var col: VBoxContainer                       # what is shown now (rebuilt when the signature changes)
 var shown := ""                              # "strip", "check", "reopen", "wait", "panel" or "" (tests, shots)
+var _next := "Goals"                         # the folded cards' button text: the next step (first-hour)
 var wait_btn: Button                         # stands in for a held-back strip (lane goal-cards-2)
 var backdrop: Control                        # the panel's click-outside catcher (lane goal-cards-4)
 var compact_ok := true                       # shots set false to exercise the panel
@@ -209,6 +210,14 @@ func refresh() -> void:
 	elif form == "panel":
 		mode = "panel"
 	_folded = _folds() and mode == "strip"
+	# first-hour: the folded button names the next step ("Next: sawmill"), so nobody has to open it to know.
+	_next = "Goals"
+	if _folded:
+		var st: Array = g.first_open(c, String(offered[0]))
+		if not st.is_empty():
+			_next = "Next: " + Goals.step_short(st)
+	if wait_btn.text != _next:
+		wait_btn.text = _next
 	var sig := "%s|%s|%d|%s|%s" % [mode, form, GameTheme.ui_scale, g.active, ",".join(PackedStringArray(offered))]
 	if mode == "check":
 		for row: Array in g.checklist(c):      # one pass over the buildings (sim/goals.gd count_kinds)
@@ -220,7 +229,7 @@ func refresh() -> void:
 		if mode == "" or _first_only or _folded:
 			mode = "first"                       # (with too little room for both, the goals wait under them)
 			offered = []
-		sig += "|first|goals" if _folded else "|first"
+		sig += "|first|" + _next if _folded else "|first"
 		for r: Array in first_rows:
 			sig += "1" if bool(r[1]) else "0"
 	if _hold > 0.0 and sig == _hold_sig:
@@ -323,7 +332,7 @@ func _build(mode: String, g, c) -> void:
 	if not first_rows.is_empty():
 		_build_first(first_rows)
 		if _folded:                              # the folded cards' button stands under the first steps
-			var g_btn := _button("Goals", "A goal is waiting: show the goal cards", _on_wait)
+			var g_btn := _button(_next, "A goal is waiting: show the goal cards", _on_wait)
 			g_btn.name = "GoalsUnder"
 			g_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			col.add_child(g_btn)

@@ -156,6 +156,61 @@ func test_qol_sleep_query(t) -> void:
 	s.day_time = 5
 	t.check(SleepNode.wake_reason(s, s.hero_hp) == "Good morning.", "dawn does not wake")
 
+## first-hour job 5: with no Sleep card the game says why and what to do, once a night; Z says it again.
+## By itself only on the first 3 nights of a world (the count is in the UI prefs), Z always.
+## Red without game/sleep.gd `_process` calling `_tell_once` (nothing is said), its `_told` line (said twice) and its
+## `n >= TELL_NIGHTS` line (night 4 speaks).
+func scene_test_qol_sleep_says_why_not(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	m.prefs.path = t.tmp_dir + "sleep_prefs.cfg"
+	DirAccess.remove_absolute(m.prefs.path)
+	m.prefs.sleep_told = {}
+	var look := func():
+		m.hud._toast_until = 0
+		m.sleep._check_t = 0.0
+		m.sleep._process(0.0)
+		return m.hud.toast_text()
+	s.day_time = Defs.NIGHT_START / 2
+	t.check(look.call() == "", "a hint by day: " + m.hud.toast_text())
+	s.day_time = Defs.NIGHT_START + 30
+	t.check(look.call() == SleepNode.HINT_BUILD, "first night, no home: '%s'" % m.hud.toast_text())
+	t.check(look.call() == "", "said twice in one night: " + m.hud.toast_text())
+	_tap(m, KEY_Z)
+	t.check(m.hud.toast_text() == SleepNode.HINT_BUILD and not m.sleep.sleeping, "Z says why: '%s'" % m.hud.toast_text())
+	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
+	for a in s.colony.agents:
+		a.inside = false
+	t.check(look.call() == "", "people walking home is no news: " + m.hud.toast_text())
+	_tap(m, KEY_Z)
+	t.check(m.hud.toast_text() == SleepNode.HINT_OUTSIDE, "Z with people outside: '%s'" % m.hud.toast_text())
+	var by: Vector2i = s.hero_tile()
+	s.hero_x = Defs.wrap_x(by.x + Defs.SHELTER_WARM_RADIUS * 3) * Defs.SUB
+	t.check(not s.hero_near_shelter(), "test setup: the hero is still by the shelter")
+	s.day_time = 5
+	look.call()
+	s.day_time = Defs.NIGHT_START + 30
+	t.check(look.call() == SleepNode.HINT_NEAR, "the next night, away from home: '%s'" % m.hud.toast_text())
+	var night := func(day: int):
+		s.day = day
+		s.day_time = 5
+		look.call()
+		s.day_time = Defs.NIGHT_START + 30
+		return look.call()
+	t.check(night.call(3) == SleepNode.HINT_NEAR, "night 3 still tells: '%s'" % m.hud.toast_text())
+	t.check(night.call(4) == "", "night 4 speaks by itself: " + m.hud.toast_text())
+	_tap(m, KEY_Z)
+	t.check(m.hud.toast_text() == SleepNode.HINT_NEAR, "Z on night 4 says why: '%s'" % m.hud.toast_text())
+	var again = load("res://ui/ui_prefs.gd").new()      # the game started again: still told enough
+	again.path = m.prefs.path
+	again.load_cfg()
+	t.check(again.sleep_told == m.prefs.sleep_told and again.sleep_told.size() == 1, "the count is kept: %s" % [again.sleep_told])
+	m.world_id = "another"
+	t.check(night.call(5) == SleepNode.HINT_NEAR, "another world starts at 0: '%s'" % m.hud.toast_text())
+	m.world_id = ""
+	t.check(night.call(1) == SleepNode.HINT_NEAR, "a new world on an old seed starts over: '%s'" % m.hud.toast_text())
+	m.queue_free()
+
 ## Lane sleepfix: the seed whose hero had no shelter spot (cloud run 2026-12-09, the "0 ticks" failure) now sets up.
 func test_qol_sleep_setup_any_seed(t) -> void:
 	for sd in [1651574148, 5150]:
