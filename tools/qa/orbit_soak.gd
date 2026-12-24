@@ -34,6 +34,7 @@ var places: Array = []             # the four planets
 var wrong: Array = []
 var did := {}                      # order -> how often it was allowed
 var nos := {}                      # "order: why not" -> how often
+var chances := {}                  # what -> how often it could have been done (see _every)
 const EACH := 3                    # so many new fights in every quarter of the war: it must not die down
 var quarters := [0, 0, 0, 0]       # new fights in each
 var given := 0                     # ships given
@@ -191,7 +192,7 @@ func _orders(gone: int) -> void:
 		if pid == gone or not u.online(pid) or rng.randi() % 3 == 0:
 			continue
 		var caught: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and Orbit.blocked(u, r))
-		if not caught.is_empty() and rng.randi() % 3 == 0:       # a ship that waits before a blockade is still on its way
+		if not caught.is_empty() and _every("run", 2):           # a ship that waits before a blockade is still on its way
 			var out := Commands.orbit_task(0, [int(caught[rng.randi() % caught.size()].id)], Orbit.Task.RUN)
 			if u.orbit_why(pid, out.duplicate(true)) == "":
 				did["run"] = int(did.get("run", 0)) + 1
@@ -210,20 +211,17 @@ func _orders(gone: int) -> void:
 		if _held(u, pid, int(r.to)) and dice < 66 and rng.randi() % 400 > 0:
 			dice = 66 + rng.randi() % 34                         # his attack is announced, or his blockade stands: he sees it through
 		# His soldiers are down there: help them from above. (Not only while _held: soldiers are down only once the warning is over.)
-		if rng.randi() % 3 == 0 and mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)):
+		if mine.any(func(q): return int(q.kind) == Ships.Kind.FIGHTER and _fights_now(u, q) and _down(u, int(q.to), pid)) and _every("fire", 3):
 			dice = 78
+		var against := _to_a_blockade(u, pid, mine)
+		if not against.is_empty() and _every("against", 2):      # somebody keeps him from a planet: there he wants to go
+			dice = 0
 		if dice < 22:
 			what = "go"
 			# mostly to where all his ships are going just now: a fleet of fighters and transports, not one ship on each planet
 			cmd = Commands.orbit_go(0, int(r.id), places[(pid + u.tick / 7000) % 4 if rng.randi() % 4 > 0 else rng.randi() % 4])
-			var shut: Array = u.orbit.rows.filter(func(q): return int(q.foe) == pid and int(q.end) == 0 and Orbit._live(q))
-			if not shut.is_empty() and rng.randi() % 4 > 0:      # somebody keeps him from a planet: there he wants to go
-				var there := int(shut[rng.randi() % shut.size()].body)
-				for q: Dictionary in mine:
-					var try := Commands.orbit_go(0, int(q.id), there)
-					if not _held(u, pid, int(q.to)) and u.orbit_why(pid, try.duplicate(true)) == "":
-						cmd = try
-						break
+			if not against.is_empty():
+				cmd = against
 		elif dice < 52:
 			what = "attack"
 			if rng.randi() % 5 > 0:                              # with a fighter, for without one it is refused
@@ -262,6 +260,21 @@ func _orders(gone: int) -> void:
 		elif rng.randi() % 4 > 0:
 			continue                                             # and some that are refused, for they too go everywhere
 		(n.host if pid == 0 else n.cls[pid]).uni.send(body, cmd)
+
+## True the first time and then every `n`th time that `what` could be done: a fixed share of the chances, not luck.
+func _every(what: String, n_: int) -> bool:
+	chances[what] = int(chances.get(what, 0)) + 1
+	return (chances[what] - 1) % n_ == 0
+
+## The order that sends a free ship of his to a planet he is kept from ({} = no such planet, or no ship that may go).
+func _to_a_blockade(u, pid: int, mine: Array) -> Dictionary:
+	for q: Dictionary in u.orbit.rows:
+		if int(q.foe) == pid and int(q.end) == 0 and Orbit._live(q):
+			for r: Dictionary in mine:
+				var cmd := Commands.orbit_go(0, int(r.id), int(q.body))
+				if not _held(u, pid, int(r.to)) and u.orbit_why(pid, cmd.duplicate(true)) == "":
+					return cmd
+	return {}
 
 ## Has he told somebody over planet `id` that he will attack, or does his blockade stand there?
 func _held(u, pid: int, id: int) -> bool:
