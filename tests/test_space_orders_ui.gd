@@ -278,7 +278,8 @@ func _on_phone(t, ls, vp: Vector2i) -> void:
 					bars += 1
 					var bar := (p as ScrollContainer).get_v_scroll_bar()
 					if bar.is_visible_in_tree() and bar.get_global_rect().intersects(c.get_global_rect()):
-						bad.append("%s under the scroll bar" % c.name)
+						bad.append("%s %s under the scroll bar %s (its page %s, scrolled %d, %d, holds %s)" % [c.name, c.get_global_rect(), bar.get_global_rect(),
+								(p as Control).get_global_rect(), p.scroll_horizontal, p.scroll_vertical, (p.get_child(0) as Control).get_global_rect()])
 			p = p.get_parent()
 		var r := c.get_global_rect()
 		if not on.grow(0.5).encloses(r):
