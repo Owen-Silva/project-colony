@@ -1318,7 +1318,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
-			var soon: bool = relations != null and relations.shield_state(pid_on, tick) == 1   # (before a sleeping world wakes)
+			var soon: bool = relations != null and relations.just_left(pid_on, tick)
 			if ty == "player_online" and (player(pid_on) != null or arriving(pid_on)): _wake_idle(pid_on)
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
@@ -1333,6 +1333,8 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
 				deals.presence(pid_on, ty == "player_online", tick)
+		"world_opened":   # v0.3.1 away: a saved world is open again, and was shut for nobody knows how long
+			_rest_away(int(cmd.get("pid", -1)))
 		"player_banned":   # v0.3.1 away: nobody is coming back to answer them
 			var pid_b := int(cmd.get("pid", -1))
 			if player(pid_b) != null:
@@ -1359,6 +1361,12 @@ func _wake_idle(pid: int) -> void:
 	for j: Dictionary in joining:   # (on the way in and not dropped: he is here)
 		if not bool(j.get("off", false)):
 			return
+	_rest_away(pid)
+
+## Everybody who is away but pid has his shield now.
+func _rest_away(pid: int) -> void:
+	if relations == null or raids == null:
+		return
 	for p in players:
 		if p.pid != pid:
 			relations.past_grace(p.pid, tick)

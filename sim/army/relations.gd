@@ -272,15 +272,28 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		if cols[o + K_ONLINE] == 0:
 			if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
 				cols[o + K_BACK_UNTIL] = t + RETURN_WINDOW_TICKS
+			elif cols[o + K_BACK_UNTIL] >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS:
+				cols[o + K_BACK_UNTIL] -= OFFLINE_GRACE_TICKS   # past_grace: that shield was no five minutes away
 			cols[o + K_ONLINE] = 1
 	elif cols[o + K_ONLINE] == 1:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
-## Nobody was on and somebody comes in now: pid, still away, is past the grace (raids.gd past_grace, Sim._wake_idle).
+## The world stood still while pid was away: his shield is up now (raids.gd past_grace, Sim._rest_away). K_OFF_SINCE
+## stays: back within the five minutes he gets no return window, only what was left of an older one. The mark is a
+## K_BACK_UNTIL the five minutes on; a real window never ends that late after he left.
 func past_grace(pid: int, t: int) -> void:
-	if _ok(pid) and cols[pid * K_N + K_ONLINE] == 0:
-		cols[pid * K_N + K_OFF_SINCE] = mini(cols[pid * K_N + K_OFF_SINCE], t - OFFLINE_GRACE_TICKS)
+	if just_left(pid, t) and not _rests(pid, t):
+		var o := pid * K_N
+		cols[o + K_BACK_UNTIL] = maxi(cols[o + K_BACK_UNTIL], cols[o + K_OFF_SINCE]) + OFFLINE_GRACE_TICKS
+
+## Offline for less than the five minutes, by the world's own clock.
+func just_left(pid: int, t: int) -> bool:
+	return _ok(pid) and cols[pid * K_N + K_ONLINE] == 0 and t < cols[pid * K_N + K_OFF_SINCE] + OFFLINE_GRACE_TICKS
+
+## pid is offline: is his shield up (after the five minutes, or by past_grace)?
+func _rests(pid: int, t: int) -> bool:
+	return maxi(t, cols[pid * K_N + K_BACK_UNTIL]) >= cols[pid * K_N + K_OFF_SINCE] + OFFLINE_GRACE_TICKS
 
 # --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
 
@@ -318,12 +331,13 @@ func shield_state(pid: int, t: int) -> int:
 		return 0
 	var o := pid * K_N
 	if cols[o + K_ONLINE] == 0:
-		return 2 if t >= cols[o + K_OFF_SINCE] + OFFLINE_GRACE_TICKS else 1
+		return 2 if _rests(pid, t) else 1
 	return 3 if t < cols[o + K_BACK_UNTIL] else 0
 
-## The tick the shield of an offline pid went (or goes) up.
+## The tick the shield of an offline pid went (or goes) up; by past_grace: the tick he left.
 func away_from(pid: int) -> int:
-	return int(cols[pid * K_N + K_OFF_SINCE]) + OFFLINE_GRACE_TICKS
+	var off: int = cols[pid * K_N + K_OFF_SINCE]
+	return off if cols[pid * K_N + K_BACK_UNTIL] >= off + OFFLINE_GRACE_TICKS else off + OFFLINE_GRACE_TICKS
 
 ## walls.gd `shield_mask` at tick t (H6): bit p set = pid p's walls take no PvP damage (no war at t: every slot;
 ## else protected or shielded). Pure, O(PLAYERS), no allocation; changes only when matrix_key(t) does.

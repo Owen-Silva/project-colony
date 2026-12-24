@@ -15,6 +15,7 @@ const TD = preload("res://tests/test_deals.gd")
 const Deals = preload("res://sim/deals.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const Rig = preload("res://tests/net_rig.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _host(s, cmds: Array) -> void:
@@ -57,12 +58,67 @@ func test_away_last_to_leave_is_safe(t) -> void:
 	_same_after_load(t, s, 40, "one is back")
 	t.check(_safe(s, 1) == [true, true], "the shield of pid 1 went away by itself")
 	_host(s, [Commands.player_online(0, 1)])
-	t.check(s.relations.shield_state(1, s.tick) == 3, "pid 1 is back from behind a shield: the return window")
+	# (he was gone for three ticks of this world: the shield was for his absence, and buys him no return window)
+	t.check(_safe(s, 1) == [false, false], "pid 1 was hardly away and came back with a shield, got %s" % [_safe(s, 1)])
 	_steps(s, 5)
 	_host(s, [Commands.player_offline(0, 1)])
 	_steps(s, Rel.RETURN_WINDOW_TICKS / 100)
 	t.check(not s.raids.cols.is_empty() and s.relations.shield_state(1, s.tick) == 1,
 		"pid 1 dropped while pid 0 plays: five minutes of grace as ever, got state %d" % s.relations.shield_state(1, s.tick))
+
+## The world was shut with his friend on, and is opened again: he may have left hours ago, so no five minutes to rob him in.
+## Asked of a real host and a real server (net/session.gd start_host).
+func test_away_reopened_world(t) -> void:
+	for server in [false, true]:
+		var how := "server" if server else "host"
+		var r: Array = WB._duo(t, 7311)
+		if r.is_empty():
+			return
+		var s = r[0]
+		_steps(s, 20)
+		s._enter_player(s.players[1])             # pid 1 stands somewhere that is not his way home
+		var h: Vector2i = s.players[1].colony.home
+		for dx in range(5, 60):
+			var x := posmod(h.x + dx, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+			if s.hero_swim_free(x, s.hero_y):
+				s.hero_x = x
+				s.prev_x = x
+				break
+		s._enter_player(s.players[0])
+		var stood: Vector2i = s.hero_tile_for(1)
+		t.check(s.players[1].present and _safe(s, 1) == [false, false], how + ": he plays")
+		var q = _reopen(t, s, server, how + "_1")
+		if q == null:
+			return
+		t.check(not q.players[1].present and _safe(q, 1) == [true, true] and q.away(1), "%s: opened without him, no shield: %s" % [how, _safe(q, 1)])
+		t.check(_safe(q, 0) == [server, server], "%s: pid 0 has %s" % [how, _safe(q, 0)])
+		_same_after_load(t, q, 40, how + ": opened")
+		q = _reopen(t, q, server, how + "_2")      # once more: the same for both
+		if q == null:
+			return
+		t.check(_safe(q, 0) == [server, server] and _safe(q, 1) == [true, true], "%s, opened twice: %s %s" % [how, _safe(q, 0), _safe(q, 1)])
+		var late = WB._roundtrip(t, q, how + ": for later")
+		_steps(q, 600)
+		_host(q, [Commands.player_online(0, 1)])   # he joins again at once: nothing lost, nothing won
+		t.check(_safe(q, 1) == [false, false], "%s: back within the five minutes with a shield: %s" % [how, _safe(q, 1)])
+		t.check(q.hero_tile_for(1) == stood, "%s: he stands at %s, left at %s" % [how, q.hero_tile_for(1), stood])
+		_same_after_load(t, q, 40, how + ": he is back")
+		late.tick += Rel.OFFLINE_GRACE_TICKS       # another friend, after a real absence: the return window as ever
+		t.check(_safe(late, 1) == [true, true], how + ": the shield stays after the five minutes")
+		_host(late, [Commands.player_online(0, 1)])
+		t.check(late.relations.shield_state(1, late.tick) == 3 and _safe(late, 1) == [true, true], how + ": no return window after a real absence")
+
+## s saved, loaded and opened by a host or a server on this machine for a few turns; null = it did not start.
+static func _reopen(t, s, server: bool, name: String):
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", name + ": it loads")
+	var rig = Rig.new(t, "away_open_" + name, server, q)
+	if rig.h == null:
+		return null
+	t.check(rig.turns(4), name + ": the turns run")
+	q = rig.h.ls.sim
+	rig.stop()
+	return q
 
 func test_away_drop_and_return_alone(t) -> void:
 	var r: Array = WB._duo(t, 7311)
