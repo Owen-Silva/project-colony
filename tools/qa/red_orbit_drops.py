@@ -101,6 +101,9 @@ RULES = [
     ("no town anywhere, no true sentence", [(ORBIT, "\tif not _settled(u, pid):\n\t\treturn E_NO_TOWN\n\tif not _settled(u, foe):\n\t\treturn E_HOMELESS\n", "", 1)], O, ["orbit_a_town_on_any_planet_will_do"]),
     ("war without any town", [(ORBIT, " and _settled(u, a) and _settled(u, b)", "", 1)], O, ["orbit_a_town_on_any_planet_will_do"]),
     ("a clock that nobody keeps shelters", [(ORBIT, " and (rel.is_on(pid) or rel.keeps_clock(pid))", "", 1)], O, ["orbit_no_home_town_same_rules"]),
+    ("a fighter is told to bring colonists", [(FLIGHTS, "return E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER and why == Manifest.E_FOUND else why", "return why", 1)], C, ["craft_a_fighter_starts_no_town"]),
+    ("every ship is told what only fits a fighter", [(FLIGHTS, "return E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER and why", "return E_FIGHTER_TOWN if why", 1)], C, ["craft_a_fighter_starts_no_town"]),
+    ("the map tells a fighter to bring colonists", [(UNI, "return Flights.for_kind(int(r.kind), Flights.place_on(s, int(r.pid), r.load, x, y))", "return Flights.place_on(s, int(r.pid), r.load, x, y)", 1)], C, ["craft_a_fighter_starts_no_town"]),
     ("shoots first and stays safe", [(ORBIT, "elif not back and rel.protected(a, u.tick):", "elif false:", 1)], O, ["orbit_who_shoots_first_is_safe_no_more"]),
 ]
 

@@ -630,6 +630,37 @@ func test_craft_an_empty_one_finds_its_own_place(t) -> void:
 	F._arrive(u, id)
 	t.check(u.fleet.rows.is_empty(), "it is down: %s" % [u.fleet.rows])
 
+## With nobody aboard and no town of his down there, an empty ship finds no ground. A fighter is not told to bring colonists.
+func test_craft_a_fighter_starts_no_town(t) -> void:
+	for kind in [Ships.Kind.FIGHTER, Ships.Kind.TRANSPORT]:
+		var want: String = Flights.E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER else Manifest.E_FOUND
+		var g := _game()
+		var u = g[0]
+		var to: int = g[2]
+		var n: String = Pad.NAMES[kind]
+		u.open_body(to)
+		var at: Vector2i = u.good_spots(to, 0)[0]
+		var r := _over(u, kind, to)
+		var id := int(r.id)
+		t.check(u.landing(to, at.x, at.y, id) == want, "%s: on the map '%s'" % [n, u.landing(to, at.x, at.y, id)])
+		var no := Flights._land(u, 0, id, at.x, at.y)
+		t.check(no == want and int(r.ph) == Ships.Ph.ORBIT, "%s: told to land '%s'" % [n, no])
+		r.to = u.HOME
+		no = Flights._launch(u, 0, 0, -id, to, at.x, at.y)
+		t.check(no == want and int(r.ph) == Ships.Ph.ORBIT, "%s: sent there '%s'" % [n, no])
+		r["load"] = {"goods": []}
+		no = Flights.launch_error(u, 0, 0, -id, to)
+		t.check(no == want, "%s: with an empty list of goods '%s'" % [n, no])
+		r["load"] = {}
+		r.to = to
+		r.ph = Ships.Ph.WAY
+		r.t0 = u.tick
+		r.t1 = u.tick
+		r.at = [at.x, at.y]
+		Flights.fly(u)
+		t.check(int(r.ph) == Ships.Ph.WAY and Rig._said(u.home, want), "%s: when it gets there" % n)
+		t.check(kind == Ships.Kind.TRANSPORT or not Rig._said(u.home, Manifest.E_FOUND), "%s: and no word of colonists" % n)
+
 func test_craft_a_trip_out_of_orbit(t) -> void:
 	var g := _game()
 	var u = g[0]

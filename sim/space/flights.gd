@@ -46,6 +46,7 @@ const E_LEFT := "You left before your ship could do that. Give the order again."
 const BARE := {"goods": []}            # where an empty ship may land: where one with goods may
 const E_FIGHTER := "A space fighter carries only its pilot."
 const E_NO_CARGO := "A platform carries nothing."
+const E_FIGHTER_TOWN := "A fighter can't start a town."
 const E_PLATFORM := "A platform stays over one planet for good."
 const E_FALLING := "Its soldiers are on their way down."
 const E_RISING := "That ship is still on its way into orbit."
@@ -296,7 +297,7 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 		var pop: int = u.population(pid, to)
 		if pop < 0:
 			if not people.any(func(e): return Manifest.Families.can_work(e.a)):
-				return Manifest.E_FOUND
+				return for_kind(int(r.kind), Manifest.E_FOUND)
 		elif (not people.is_empty() or l.has("squads")) and pop + _on_the_way(u, pid, to) > Defs.POP_MAX:
 			if not (up and l.has("hero")):   # a full town never keeps a hero in the air: he gets out alone there
 				return Manifest.E_POP
@@ -359,6 +360,10 @@ static func place_on(s, pid: int, load_: Dictionary, x: int, y: int) -> String:
 		load_ = BARE
 	return Manifest.put_error(s, pid, load_, Vector2i(x, y), Manifest.ROOM)
 
+## The same reason in words that fit this ship: a fighter never takes the colonist who would start a town.
+static func for_kind(kind: int, why: String) -> String:
+	return E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER and why == Manifest.E_FOUND else why
+
 static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -> String:
 	if to == NOT or x == NOT or y == NOT:
 		return E_BAD
@@ -371,7 +376,7 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 	else:
 		body = int(r.to)
 	if x != -1 or y != -1:
-		why = place_error(u, pid, to, r.load, x, y)
+		why = for_kind(int(r.kind), place_error(u, pid, to, r.load, x, y))
 		if why != "":
 			return why
 	var fire := _under_fire(u, r, body)
@@ -408,7 +413,7 @@ static func _land(u, pid: int, id: int, x: int, y: int) -> String:
 	elif r.has("stay"):
 		return E_RISING
 	if x != -1 or y != -1:
-		why = place_error(u, pid, int(r.to), r.load, x, y)
+		why = for_kind(int(r.kind), place_error(u, pid, int(r.to), r.load, x, y))
 		if why != "":
 			return why
 		if int(r.ph) == Ships.Ph.ORBIT:
@@ -518,7 +523,7 @@ static func _arrive(u, r: Dictionary) -> void:
 		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
 	elif out.is_empty():
 		r.at = [at.x, at.y]
-		why = Manifest.put_error(s, pid, BARE, at, sure | Manifest.ROOM)
+		why = for_kind(int(r.kind), Manifest.put_error(s, pid, BARE, at, sure | Manifest.ROOM))
 		if why == "":
 			r.ph = Ships.Ph.LANDED
 	else:

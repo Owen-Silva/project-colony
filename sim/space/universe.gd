@@ -830,7 +830,7 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 		return Flights.E_TOO_FAR
 	var r: Dictionary = fleet.ship(ship)
 	if not r.is_empty() and (bodies.has(to) or naps.has(to)):
-		return Flights.place_on(s, int(r.pid), r.load, x, y)
+		return Flights.for_kind(int(r.kind), Flights.place_on(s, int(r.pid), r.load, x, y))
 	var rep: Dictionary = Landing.report(s, x, y, null)
 	return "" if rep.ok else String(rep.why)
 
