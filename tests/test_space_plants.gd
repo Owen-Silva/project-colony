@@ -215,11 +215,7 @@ func test_space_plants_town_asks(t) -> void:
 	var w: PackedInt64Array = c.econ_works_want()
 	t.check(not w.is_empty() and w[R.GLASS] == 5 and w[R.CONCRETE] >= 10, "a site asks for its own goods: %s" % [w])
 	c.debug_complete(int(b.id))
-	for r in Defs.RES_COUNT:                         # the sandbox town starts with a store over full of everything: no room to buy
-		if not c.is_food(r):
-			c.withdraw(r, 1000000)
-	t.check(c.econ_room(R.GLASS) >= c.PLANT_CRAFTS, "setup: room in the store: %d" % c.econ_room(R.GLASS))
-	c.stock[R.ELECTRONICS] = 0
+	c.stock[R.ELECTRONICS] = 0                       # the sandbox town starts with 9999 of everything
 	c.cit.pub[R.ELECTRONICS] = 0
 	w = c.econ_works_want()
 	t.check(w[R.GLASS] == c.PLANT_CRAFTS and w[R.PARTS] >= c.PLANT_CRAFTS, "a standing plant for a small stock: %s" % [w])
@@ -227,6 +223,8 @@ func test_space_plants_town_asks(t) -> void:
 	# A company has glass to sell: it comes into storage, paid by the treasury.
 	c.stock[R.GLASS] = 0
 	c.cit.pub[R.GLASS] = 0
+	for own: int in [g, DE.good_of_res(R.ELECTRONICS)]:      # what the state itself has on sale it would only take back
+		e.market.withdraw(DE.ACC_GOV, own, 1000000)
 	e.market.supply_add(DE.ACC_FOREIGN, g, 200)
 	var paid0: int = e.ledger.flow(DE.Tag.SALE_GOV, DE.PER_DAY) + e.ledger.flow(DE.Tag.SALE_GOV, DE.PER_PREV_DAY)
 	e.sim = s
