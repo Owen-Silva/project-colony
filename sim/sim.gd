@@ -1394,7 +1394,7 @@ func _foes_in(c) -> bool:
 			return true
 	return false
 
-## A colony lost in a shared world (Hard, everybody dead and the hero down): one day later its people land again at a new
+## A colony lost in a shared world (mp_world; Hard, everybody dead and the hero down): one day later its people land again at a new
 ## place, by themselves. Pid order, every 30 ticks. Who is away waits until he is back. People who still found their way
 ## to the lost town (a ship already at sea) keep it.
 func _lost_pass() -> void:
@@ -1727,6 +1727,8 @@ func _step() -> void:
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
+	if game_over and tick % 30 == 0 and mp_world():
+		_lost_pass()   # a hosted world with one colony in it (a server with its first player): it lands again too
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -1759,7 +1761,11 @@ func _step() -> void:
 		prof[6] = Time.get_ticks_usec() - pt
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
-		event("The colony is lost: every colonist is dead.", _acting)
+		if mp_world():   # as in _step_multi: a world that is or was hosted goes on, whoever else lives in it
+			players[0].lost_at = maxi(1, tick)
+			event("The colony is lost: every colonist is dead. Your people will land again in one day.", 0)
+		else:
+			event("The colony is lost: every colonist is dead.", _acting)
 	if tick % 30 == 0 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
 	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
@@ -4100,7 +4106,11 @@ func _rel_restart(p, loot := true) -> void:
 	var pid: int = p.pid
 	var old = p.colony
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
-		_enter_player(players[1 if pid == 0 else 0])
+		if players.size() > 1:
+			_enter_player(players[1 if pid == 0 else 0])
+		else:            # nobody else to act meanwhile (a hosted world with one colony): nobody does
+			_act = null
+			_ah = null
 	_rel_clear_army(pid, old)
 	if diplo != null: diplo.on_restart(self, pid)   # civs-c1: its agreements end
 	civ_war.on_restart(self, pid)   # war-l1: a host on its way goes home

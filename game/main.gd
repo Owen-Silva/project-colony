@@ -1806,11 +1806,12 @@ func my_defeated() -> bool:
 		return false
 	return sim.game_over if me == 0 else bool(MeView.player(sim, me).defeated)
 
-## v030-clicks 12: my colony is lost and nobody else lives in this world. Only then do the autosave, the save on closing
+## v030-clicks 12: my colony is lost in a single-player world (a hosted one goes on: his people land again, also when he
+## is the only one in it, sim._lost_pass). Only then do the autosave, the save on closing
 ## the window and Save & Quit skip: a lost world never overwrites the last good save, but a lost HOST must keep saving
 ## the world his friends still play in (nobody else can: a guest never saves it).
 func lost_alone() -> bool:
-	return my_defeated() and sim.players.size() < 2
+	return my_defeated() and not sim.mp_world()
 
 func my_hero_tile() -> Vector2i:
 	return sim.hero_tile() if me == 0 else sim.hero_tile_for(me)

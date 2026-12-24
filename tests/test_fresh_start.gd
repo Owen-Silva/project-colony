@@ -2,6 +2,8 @@ extends RefCounted
 ## v0.3.1 away 4a: a colony lost on Hard in a shared world (everybody dead and the hero down) lands again one day later at
 ## a new place, by itself. The old town goes; whoever wiped it out gets nothing; who is away waits; alone nothing changes.
 
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -235,6 +237,35 @@ func test_fresh_alone_stays_lost(t) -> void:
 	t.check(s.game_over and s.players[0].lost_at == 0 and not s._player_id(s.players[0]).has("lost_at"), "alone nothing waits")
 	t.check(Away._said(s, LOST, 0) == 1 and Away._said(s, "land again", 0) == 0, "alone the words are as they were")
 	t.check(String(s.events[s.events.size() - 1]).length() > 0 and s.events.has(LOST), "exactly as they were")
+
+## away-fix 9: a hosted world with one colony (the first player on a server): the promised day comes true, on a loaded
+## copy too. A colony whose player is away waits for him.
+func test_fresh_one_colony_on_a_server(t) -> void:
+	var s = Away._world(Defs.Difficulty.HARD, true)
+	Away._host(s, [Commands.player_names(0, 0, "Owen", "Oak", 0)])
+	var p = s.players[0]
+	var old = p.colony
+	_lose(s, 0)
+	t.check(s.game_over and p.lost_at > 0, "lost, at %d" % p.lost_at)
+	t.check(Away._said(s, LOST + " Your people will land again in one day.", 0) == 1, "he was not told that they land again")
+	t.check(SurvivalHud._lost_text(s).contains("land again in about"), "the card: " + SurvivalHud._lost_text(s))
+	s.tick += DAY                                # (the wait cut short: no world is younger than its own start)
+	p.lost_at = s.tick - DAY + 40
+	Away._host(s, [Commands.player_offline(0, 0)])
+	Away._steps(s, 90)
+	t.check(p.defeated and p.colony == old, "he landed while he was away")
+	Away._host(s, [Commands.player_online(0, 0)])
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "" and q.state_hash() == s.state_hash(), "it loads as it was")
+	Away._steps(s, 31)
+	Away._steps(q, 31)
+	t.check(not p.defeated and p.lost_at == 0 and not s.game_over, "still lost after the promised day")
+	t.check(p.colony != old and s.colony == p.colony and p.colony.population() == Defs.START_COLONISTS, "%d people" % p.colony.population())
+	t.check(s.hero == p.hero and p.hero.down == 0 and s.hero_down == 0 and s.hero_hp > 0, "his hero: down %d, hp %d" % [s.hero_down, s.hero_hp])
+	t.check(q.state_hash() == s.state_hash(), "a loaded copy went another way")
+	Away._steps(s, 120)
+	Away._steps(q, 120)
+	t.check(q.state_hash() == s.state_hash() and p.colony.population() > 0, "and it goes on the same")
 
 func scene_test_fresh_card(t) -> void:
 	var s = _hard(t)
