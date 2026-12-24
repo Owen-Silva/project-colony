@@ -182,6 +182,26 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
+## The town's log at the foot of the People page: a line too long for a phone ends in "...", it is not sliced.
+func scene_test_gp_a_long_town_log_line_ends_in_dots(t) -> void:
+	var was := GameTheme.ui_scale
+	var m = Rig.main_at(t, "glog", PHONES[0], _world(false))
+	for vp: Vector2i in PHONES:
+		_size(m, vp)
+		m.cit_ui.sync()
+		var ps = m.cit_ui.people
+		if not ps.is_open():
+			ps.open()
+		ps.refresh()
+		Rig.settle(m)
+		var l: Label = ps.log_label
+		l.text = "Day 100 14:20 Market: a line of the town's log with many more words than a phone is wide, and then some more"
+		Look.lay(ps.root)
+		t.check(l.is_visible_in_tree() and l.size.x > 0.0 and l.size.x <= vp.x and Look.is_cut(l), "%s: the line is longer than its place, %s (test setup)" % [vp, l.size])
+		t.check(l.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS, "%s: it ends in dots (%d)" % [vp, l.text_overrun_behavior])
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
 ## The page starts right under the tabs the moment it opens: no empty strip until it is scrolled.
 func scene_test_gp_the_page_starts_under_the_tabs(t) -> void:
 	var was := GameTheme.ui_scale

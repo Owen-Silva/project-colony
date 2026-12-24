@@ -161,6 +161,7 @@ func _init() -> void:
 	log_label = EUI.note(col, "")
 	log_label.name = "TownLog"
 	log_label.clip_text = true
+	log_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	log_label.add_theme_color_override(&"font_color", DIM_TEXT)
 	GameTheme.set_min(log_label, Vector2(PANEL_ART.x - 16, 18))
 	log_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
