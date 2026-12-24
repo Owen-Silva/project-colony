@@ -15,6 +15,7 @@ const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const N3 = preload("res://tests/test_nits_3.gd")
 const CV = preload("res://tests/test_courier_view.gd")
 const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const WINDOWS := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(640, 360), Vector2i(393, 852), Vector2i(360, 740)]
 
 func _none(t, bad: Array, what: String) -> void:
@@ -133,8 +134,13 @@ const NAMES := {
 	"news": []}
 
 ## An open economy window showing page `id`, laid out.
-func _econ(t, vp: Vector2i, id: String, scenario := "big") -> Array:
-	var pair: Array = EU.new()._phone_screen(t, Vector2(vp), scenario)
+## `market`: figures laid over the made-up market's.
+func _econ(t, vp: Vector2i, id: String, market := {}) -> Array:
+	var pair: Array = EU.new()._phone_screen(t, Vector2(vp), "big")
+	if not market.is_empty():
+		var f: Dictionary = EU.Fake.make("big")
+		(f.market as Dictionary).merge(market, true)
+		pair[1].use_fake(f)
 	pair[1].open(null)
 	pair[1].show_page(id)
 	_lay_econ(pair[1])
@@ -225,13 +231,21 @@ func scene_test_pt_economy_last_row_and_close_can_be_pressed(t) -> void:
 			pair[0].free()
 	GameTheme.ui_scale = was
 
+## Scrolls to `b` in every list it stands in (the phone's page, or a list of the desktop page: 640 px is wide enough for
+## that one), then clicks what those lists and the window show of it.
 func _press_in(t, sv: SubViewport, e, b: Control, what: String) -> void:
-	if e.page_scroll.is_ancestor_of(b):
-		e.page_scroll.ensure_control_visible(b)
+	var lists: Array = []
+	var p := b.get_parent()
+	while p is Control:
+		if p is ScrollContainer:
+			lists.append(p)
+		p = p.get_parent()
+	for list: ScrollContainer in lists:
+		list.ensure_control_visible(b)
 		Look.lay(e.root)
 	var sees := Rect2(Vector2.ZERO, Vector2(sv.size))
-	if e.page_scroll.is_ancestor_of(b):
-		sees = sees.intersection(e.page_scroll.get_global_rect())
+	for list: ScrollContainer in lists:
+		sees = sees.intersection(list.get_global_rect())
 	var r := b.get_global_rect().intersection(sees)
 	t.check(r.size.y >= minf(b.size.y, sees.size.y) - 1.0 and r.size.x >= b.size.x - 1.0, "%s: whole on the screen: %s of %s" % [what, r, b.get_global_rect()])
 	Rig.click_at(sv, r.get_center())
@@ -265,7 +279,7 @@ func scene_test_pt_economy_wide_again_is_the_desktop_page(t) -> void:
 			e.root.theme = GameTheme.get_theme(2)
 			GameTheme.rescale_tree(e.root)
 			pair[0].size = Vector2i(1280, 720)
-			e._relayout()
+			e._rescale()      # the game's scale watcher calls it a frame after the window opens
 			e.show_page(id)
 			Look.lay(e.root)
 			t.check(not e.phone and not EconPhone.touched(e.pages[id]), "%s from %s: no phone change left" % [id, first])
@@ -280,12 +294,19 @@ func scene_test_pt_economy_wide_again_is_the_desktop_page(t) -> void:
 
 # --- The economy window's charts ----------------------------------------------------------------------------------
 
+## A daily close for every good on every kept day.
+static func _closes() -> Dictionary:
+	var ph: Array = []
+	for i in DE.PH_DAYS * DE.G:
+		ph.append(900 + (i / DE.G * 7) % 11 * 60)
+	return {"ph": ph, "ph_head": 0, "ph_n": DE.PH_DAYS}
+
 ## The two numbers of a chart lie neither over each other nor over its line.
 func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
 	var was := GameTheme.ui_scale
 	for vp: Vector2i in UPRIGHT:
 		for id: String in ["overview", "prices", "freight", "exchange"]:
-			var pair: Array = _econ(t, vp, id)
+			var pair: Array = _econ(t, vp, id, _closes())
 			var seen := 0
 			for lo: Label in pair[1].pages[id].find_children("AxisLo", "Label", true, false):
 				var ch = lo.get_parent()
@@ -295,6 +316,10 @@ func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
 				seen += 1
 				var what := "%s economy %s, %s" % [vp, id, ch.get_parent().get_path_to(ch)]
 				t.check(not hi.get_global_rect().intersects(lo.get_global_rect()), "%s: the numbers stand apart: %s and %s" % [what, hi.get_global_rect(), lo.get_global_rect()])
+				if ch.has_method("_numbers_w"):
+					t.check(ch._left > 0 and ch._left == ch._numbers_w(), "%s: drawn with room for the numbers as they are now (%d, wanted %d)" % [what, ch._left, ch._numbers_w()])
+				ch._tex = null      # without a screen a picture's update is not kept: get_image() would give the first one
+				ch._redraw()
 				var img: Image = ch._tex.get_image()
 				var line: Array = ch.colors.map(func(c): return (c as Color).to_html(false))
 				var k: Vector2 = Vector2(img.get_size()) / ch.size
