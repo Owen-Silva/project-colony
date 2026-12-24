@@ -111,6 +111,8 @@ static func cards(table: Dictionary, w: float) -> void:
 			var tx := _said(k)
 			var name_l: Label = part[1]
 			name_l.text = cap.trim_prefix("=")
+			name_l.tooltip_text = _explained(head, name_l.text)     # phone-hud: what the column's head explains
+			name_l.mouse_filter = Control.MOUSE_FILTER_PASS if name_l.tooltip_text != "" else Control.MOUSE_FILTER_IGNORE
 			name_l.visible = name_l.text != ""
 			(part[2] as Control).visible = tx != "" and not (own and tx == "-")
 			if not own:
@@ -128,6 +130,13 @@ static func cards(table: Dictionary, w: float) -> void:
 			(card.box as MarginContainer).add_theme_constant_override("margin_" + side, GameTheme.px(6 if side in ["left", "right"] else 3))
 		if card.line != null:
 			(card.line as Control).custom_minimum_size.y = GameTheme.px(1)
+
+static func _explained(head: Control, column: String) -> String:
+	if head != null and column != "":
+		for c in head.get_children():
+			if c is Label and (c as Label).text == column:
+				return (c as Label).tooltip_text
+	return ""
 
 ## The card of one row, built on its first time: the row's parts move into it, restore() moves them back.
 static func _card(row: HBoxContainer, caps: Array, line: bool) -> Dictionary:
