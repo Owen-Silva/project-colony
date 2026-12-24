@@ -19,13 +19,13 @@ const Lines = preload("res://sim/transport/lines.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 
 const STEP_US := 3000             # a step stops at the first piece of work past this (under 4 ms a frame)
-const CHECK_US := 2000            # the same for following a known way: one piece of it can take over 1 ms
+const CHECK_US := 2000            # the same for following a known way: its last piece goes past this
 const FINDING := 0
 const OK := 1
 const BAD := 2
 const TRIES := 4                 # shores tried when the way from the nearest one is too narrow or on other water
 const UNKNOWN := -2              # `check` / `mode_now`: a way is being followed, ask again later
-const PIECE := 64                # tiles followed in one go, about
+const PIECE := 24                # tiles followed in one go, about: a longer piece alone took 2.9 ms on a slow machine
 const KNOWN_MAX := 512           # answers remembered
 const TRY_GAP := 12              # ... each at least this many tiles from the ones that failed
 
