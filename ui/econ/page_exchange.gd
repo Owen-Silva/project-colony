@@ -896,6 +896,8 @@ class Tape extends Control:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE or what == NOTIFICATION_EXIT_TREE:
 			_update_proc()
+		elif what == NOTIFICATION_RESIZED and strip != null:      # a new UI scale: the words keep their place in the tape
+			strip.position.y = 2 * GT.ui_scale
 
 	func _update_proc() -> void:
 		set_process(is_inside_tree() and is_visible_in_tree() and not copies.is_empty() and (copies[0] as Node).get_child_count() > 0)
