@@ -39,14 +39,15 @@ static func _apart(a: Image, b: Image) -> float:
 
 func test_orbit_art_table(t) -> void:
 	var got := {}
-	for m: Dictionary in OA.get_script_method_list():
+	var scr: Script = load("res://ui/orbit_art.gd")   # asked as an object: the preloaded name is a class to the compiler
+	for m: Dictionary in scr.get_script_method_list():
 		var words := []
 		for a: Dictionary in m.args:
 			words.append(String(a.name).trim_prefix("_"))
 		got[m.name] = words
 	for what: String in TABLE:
 		t.check(got.get(what, []) == TABLE[what], "%s takes %s, the screen calls it with %s" % [what, got.get(what, "nothing"), TABLE[what]])
-	var src: String = OA.source_code
+	var src: String = scr.source_code
 	t.check(not src.contains("draw_set_transform"), "a picture must not reset the scale the screen set")
 	t.check(not src.contains("res://sim/"), "pictures only, no simulation")
 
