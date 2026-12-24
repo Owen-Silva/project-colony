@@ -8,6 +8,7 @@ extends SceneTree
 ## Lines, each over the last --every days (default 5):
 ##   TOT  people and work of the town                WP   one workplace: places, workers (mean, min, max), first reason
 ##   RS   empty places per kind, owner and reason    JL   people without work per reason       GD  goods made and held
+##   DY   every day: the works crew and its places, the empty places split by who should fill them
 ##   JX   some people without work, one by one       EC   the economy's people and posts (after the charter)
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
@@ -49,6 +50,8 @@ class Probe extends RefCounted:
 	var made0: Array = []
 	var jx: Array = []
 	var chart_at := -1
+	var split := [0, 0, 0, 0]    # empty places: public, crew short of its places | public, else | family | company
+	var day0 := [0, 0, 0, 0, 0, 0]   # split, people without work and snapshots at the last DY line
 
 	func _add(d: Dictionary, k: String, n: int) -> void:
 		d[k] = int(d.get(k, 0)) + n
@@ -69,8 +72,23 @@ class Probe extends RefCounted:
 			_sample(c)
 		if SNAPS.has(t % DAY):
 			_snap(c)
+		if t > 0 and t % DAY == 0:
+			_day(c, t / DAY)
 		if t > 0 and t % (every * DAY) == 0:
 			report()
+
+	## One day: the works crew and its places, and the empty places split by who should fill them.
+	func _day(c, day: int) -> void:
+		var now := [split[0], split[1], split[2], split[3], rest_n, snaps]
+		var n: int = now[5] - day0[5]
+		if n > 0:
+			var o: Array = []
+			for k in 5:
+				o.append(float(now[k] - day0[k]) / n)
+			print("DY seed=%d day=%d era=%s people=%d nowork=%.1f crew=%d/%d public_empty_crew_short=%.1f public_empty_other=%.1f family_empty=%.1f company_empty=%.1f" % [
+				sd, day, "charter" if c.cit.chartered else "before", c.population(), o[4], c.cit.crew_ids().size(),
+				c.cit.crew_places(), o[0], o[1], o[2], o[3]])
+		day0 = now
 
 	func _sample(c) -> void:
 		for b in c.buildings:
@@ -112,6 +130,8 @@ class Probe extends RefCounted:
 			empty_n += free
 			var own := int(b.get("own", 0))
 			var bid := int(b.id)
+			if own != 0 or b.has("eo"):
+				split[3 if firm_of.has(bid) or b.has("eo") else 2] += free
 			if own > 0 and not b.has("eo") and not cit.chartered:
 				if not fam.has(own):
 					fam[own] = []
@@ -122,6 +142,9 @@ class Probe extends RefCounted:
 				r = _firm_reason(c, b, int(firm_of.get(bid, int(b.get("eo", 0)) - DE.ACC_FIRM)))
 			elif own == 0:
 				r = _pub_reason(c, b, cap)
+				# short: nobody free on the crew (or only the builders kept back) and the crew is below its places
+				var hands: bool = r.begins_with("All_crew") or r.begins_with("Free_crew") or r.contains("crew_has_it") or r.contains("out_of_work_has_it")
+				split[0 if hands and cit.crew_ids().size() < cit.crew_places() else 1] += free
 			else:
 				r = "NO_COMPANY_FOR_IT"
 			_tell(b, r, free)
@@ -362,9 +385,10 @@ class Probe extends RefCounted:
 			return
 		var head := "seed=%d day=%d era=%s" % [sd, int(s.tick) / DAY, "charter" if cit.chartered else "before"]
 		var sn := float(snaps)
-		print("TOT %s people=%d adults=%.1f nowork=%.1f nowork_with_own_empty_place=%.1f lift_sells=%.1f lift_input=%.1f lift_both=%.1f places=%.1f empty=%.1f crew=%d/%d jobs_on=%s" % [
+		print("TOT %s people=%d adults=%.1f nowork=%.1f nowork_with_own_empty_place=%.1f lift_sells=%.1f lift_input=%.1f lift_both=%.1f places=%.1f empty=%.1f crew=%d/%d jobs_on=%s public_empty_crew_short=%.1f public_empty_other=%.1f family_empty=%.1f company_empty=%.1f" % [
 			head, c.population(), adults_n / sn, rest_n / sn, rest_place / sn, lift[0] / sn, lift[1] / sn, lift[2] / sn,
-			places_n / sn, empty_n / sn, cit.crew_ids().size(), cit.crew_places(), cit.jobs_on])
+			places_n / sn, empty_n / sn, cit.crew_ids().size(), cit.crew_places(), cit.jobs_on,
+			split[0] / sn, split[1] / sn, split[2] / sn, split[3] / sn])
 		for b in c.buildings:
 			var cap := Levels.crew_max(b)
 			var row: Array = at.get(int(b.id), [])
@@ -401,6 +425,8 @@ class Probe extends RefCounted:
 		lift = [0, 0, 0]
 		empty_n = 0
 		places_n = 0
+		split = [0, 0, 0, 0]
+		day0 = [0, 0, 0, 0, 0, 0]
 
 	func _wp(c, b: Dictionary, cap: int, row: Array, head: String) -> void:
 		var d := Defs.bdef(b.kind)
