@@ -507,6 +507,8 @@ func _tell_all(cmd: Dictionary) -> void:
 		away[pid][1] = 1 if ty == "player_online" else 0
 		if ty == "player_online" and naps.has(where(pid)):
 			Rest.wake(self, where(pid))
+	if ty == "player_offline":
+		Orbit.left_game(self, pid)
 	if ty == "towns_home":
 		Rest.towns_home(self, pid)
 	for id: int in ids:

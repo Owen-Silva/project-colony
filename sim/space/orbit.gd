@@ -234,6 +234,13 @@ static func _pause(u, r: Dictionary, gone: int) -> void:
 		if pid != gone and u.online(pid):
 			Flights.tell(u, pid, int(r.body), "%s left the game. You two don't shoot over %s now." % [_name(u, gone), u.body_name(int(r.body))])
 
+## The host says a player left (universe.gd _tell_all). Noted here and not only once a second, or somebody who is back before
+## the next round would get no quiet time.
+static func left_game(u, pid: int) -> void:
+	for r: Dictionary in u.orbit.rows:
+		if pid in [int(r.by), int(r.foe)] and int(r.off) == 0 and int(r.rest) == 0:
+			_pause(u, r, pid)
+
 ## "10 minutes", "8:20 minutes" or "30 seconds".
 static func _span(ticks: int) -> String:
 	var s := ticks / 30
