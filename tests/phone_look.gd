@@ -50,9 +50,19 @@ static func say(c: Control) -> String:
 	var tx: String = String(c.get("text")) if "text" in c else ""
 	return "%s '%s' %s" % [c.name, tx.replace("\n", " / ").left(46), c.get_global_rect()]
 
+## `c`'s box, or what of it its strip shows: a free-placed strip that cuts its own edges (the Exchange ticker) moves its
+## words along by itself, so the words past its edge are not lost. The strip's own edges still count.
+static func in_strip(c: Control) -> Rect2:
+	var p := c.get_parent()
+	while p is Control:
+		if (p as Control).clip_contents and not p is Container:
+			return c.get_global_rect().intersection((p as Control).get_global_rect())
+		p = p.get_parent()
+	return c.get_global_rect()
+
 static func past(root: Node, w: float) -> Array:
 	return leaves(root).filter(func(c: Control):
-		var r := c.get_global_rect()
+		var r := in_strip(c)
 		return r.size.x > 0.0 and (r.position.x < -0.5 or r.end.x > w + 0.5)).map(say)
 
 static func small(root: Node, art: float) -> Array:
@@ -88,9 +98,12 @@ static func broken(root: Node) -> Array:
 				return true
 		return false).map(say)
 
-## The part of `c` its scroll lists show.
+## The part of `c` its scroll lists show. Of a label only the lines it draws, not the empty rest of a taller box.
 static func seen(c: Control) -> Rect2:
 	var r := c.get_global_rect()
+	if c is Label and (c as Label).vertical_alignment == VERTICAL_ALIGNMENT_TOP:
+		var l := c as Label
+		r.size.y = minf(r.size.y, float(l.get_line_count() * (l.get_line_height() + l.get_theme_constant(&"line_spacing"))))
 	var p := c.get_parent()
 	while p is Control:
 		if p is ScrollContainer or (p as Control).clip_contents:

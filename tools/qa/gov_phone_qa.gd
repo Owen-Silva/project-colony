@@ -19,6 +19,7 @@ const GovScreen = preload("res://ui/gov_screen.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Look = preload("res://tests/phone_look.gd")
 const WholeRows = preload("res://ui/whole_rows.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
 const GP = preload("res://tests/test_gov_phone.gd")
 
 var main
@@ -171,6 +172,25 @@ func econ(who: String) -> void:
 			await one("econ_%s_%s" % [who, id], e.panel, e.page_scroll if e.phone else null)
 	e.close()
 
+## The Exchange tab opens only in a town with traded companies: the page on a made-up big economy. Its ticker moves all
+## the time, so no pixels are compared; the corner figures of its charts are measured on real frames.
+func exchange() -> void:
+	main.open_econ()
+	var e = main.econ_screen
+	e.use_fake(Fake.make("big"))
+	e.show_page("exchange")
+	await qa.wait(0.8)
+	if not e.tab_shown("exchange") or e.current != "exchange":
+		say("exchange", ["the tab did not open"])
+	elif small:
+		await one("econ_fake_exchange", e.panel, e.page_scroll)
+	else:
+		await qa.shot("%s_econ_fake_exchange_%s" % [tag, pre])
+	for l in e.panel.find_children("Axis*", "Label", true, false):
+		if l.is_visible_in_tree():
+			print("GPHONE note: %s %s axis %s in chart %s" % [tag, pre, Look.say(l), l.get_parent().get_global_rect()])
+	e.close()
+
 func players() -> void:
 	for kind in ["host", "guest"]:
 		var p = PlayersPanel.new()
@@ -196,6 +216,7 @@ func _run() -> void:
 		await qa.wait(1.5)
 		await gov(who)
 		await econ(who)
+	await exchange()
 	await players()
 	print("GPHONE SUMMARY res=%s pre=%s vp=%s pages=%d said=%d errors=%d shots=%d" % [tag, pre, vp(), pages, said, errs.count, nshot])
 	quit(0)
