@@ -191,7 +191,7 @@ func test_a_mine_nobody_has_built(t) -> void:
 		T._leave(c, d, 0)
 	t.check(_card(w, b)[0] == NO, "nothing left at home: %s" % [_card(w, b)])
 
-## The hint says what the build menu says: with water round every place, it is not told.
+## The hint says what the build menu says, and with something on every tile it is not told.
 func test_a_mine_nobody_can_build_is_not_told(t) -> void:
 	for seed_n in [1, 2]:
 		var s = Sim.new()
@@ -206,3 +206,32 @@ func test_a_mine_nobody_can_build_is_not_told(t) -> void:
 				for q: Vector2i in d.tiles:
 					s.world.blocked[Defs.tkey(q.x, q.y)] = 1
 			t.check(not c._way_undug(r), "seed %d %s: every tile is taken" % [seed_n, c.WAYS[r].what])
+
+## Open ground with ore in it, but a mountain wall round the crate: the build menu refuses a mine there ("colonists can't
+## reach it"), so it is not told. Only placement_error knows that; the cheap look at the tiles finds nothing wrong.
+func test_a_mine_behind_a_wall_is_not_told(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	var c = s.colony
+	c.tech.done["mining"] = true
+	var o := Vector2i(int(c.buildings[0].x), int(c.buildings[0].y))
+	for r in [R.COAL, R.IRON_ORE]:
+		for d in T._coal(c, Defs.COLONY_RADIUS + 16, int(c.WAYS[r].dep)):
+			if d.tiles.any(func(q): return Defs.tile_dist(q, o) <= 9):
+				T._leave(c, d, 0)                    # inside the wall or under it: used up
+		t.check(c._way_undug(r), "%s: told while the way is open" % c.WAYS[r].what)
+	for y in range(-7, 8):
+		for x in range(-7, 8):
+			if maxi(absi(x), absi(y)) >= 6:
+				s.world.set_tile(posmod(o.x + x, Defs.WORLD_W), o.y + y, Defs.Terrain.MOUNTAIN)
+	c._reach_memo.clear()           # asked before the wall stood; in play the ground never changes like this
+	for r in [R.COAL, R.IRON_ORE]:
+		var open := 0
+		var shut := 0
+		for d in T._coal(c, Defs.COLONY_RADIUS, int(c.WAYS[r].dep)):
+			for q: Vector2i in d.tiles:
+				if c._way_clear(q, Vector2i(2, 2)):
+					open += 1
+					shut += int(c.placement_error("mine", q.x, q.y) == "colonists can't reach it")
+		t.check(open > 0 and shut > 0, "%s: %d open places, %d of them out of reach" % [c.WAYS[r].what, open, shut])
+		t.check(not c._way_undug(r), "%s: nobody gets there, so it is not told" % c.WAYS[r].what)

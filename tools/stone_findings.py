@@ -80,7 +80,7 @@ OLD = [
     ("O8", "the mine nobody has built", C, "if _way_undug(r) else \"\"", "if false else \"\"", "test_ore_way", "test_a_mine_nobody_has_built"),
     ("O9", "the research a mine needs", C, "\tif not tech.kind_unlocked(k):\n\t\treturn \"Research %s first.\"", "\tif false:\n\t\treturn \"Research %s first.\"", "test_ore_way", "test_a_mine_nobody_has_built"),
     ("O10", "a mine that still digs", C, "\t\tif id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:\n", "\t\tif false:\n", "test_ore_way", "test_a_mine_nobody_has_built"),
-    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\treturn true", "\t\t\treturn true", "test_ore_way", "test_a_mine_nobody_can_build_is_not_told"),
+    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\treturn true", "\t\t\treturn true", "test_ore_way", "test_a_mine_behind_a_wall_is_not_told"),
     ("O12", "the empty mine's line comes first", "ui/colony_hud.gd", "\"Status: \" + status_words(c, b, st) if st == \"deposit used up\" else no_ore_line(c, b, d, st)", "no_ore_line(c, b, d, st)", "test_ore_way", "test_the_card_of_an_empty_mine"),
     ("O13", "worn is still said", "ui/colony_hud.gd", "\t\tif st == \"worn\":", "\t\tif false:", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
 ]
