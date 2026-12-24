@@ -273,24 +273,38 @@ static func _kept_apart(s) -> Array:
 				out.append_array([a, b])
 	return out
 
-## The pact of such a pair is over: their war here goes on, and wakes the planet like any other.
+## The pact of such a pair is over: their war here goes on, and wakes the planet like any other. The pair stays written
+## down: whoever had a pact while the planet slept has no attack left from before it (_calm).
 static func _pacts_over(u, n: Dictionary) -> void:
 	if not n.has("pact"):
 		return
-	var keep: Array = []
 	for i in range(0, n.pact.size(), 2):
 		var pair: Array = [n.pact[i], n.pact[i + 1]]
 		if u.home.relations.pact_of(pair[0], pair[1]) != 0:
-			keep.append_array(pair)
 			continue
 		for pid: int in pair:
 			if not n.war.has(pid):
 				n.war.append(pid)
 		n.war.sort()
-	if keep.is_empty():
-		n.erase("pact")
-	else:
-		n.pact = keep
+
+## A pact between a and b, at war here, while this planet sleeps: the pair is written down.
+static func pact_made(u, n: Dictionary, a: int, b: int) -> void:
+	if n.has("bad") or not _nap_town(n, a) or not _nap_town(n, b) or not n.war.has(a) or not n.war.has(b):
+		return
+	var pairs: Array = []
+	var l: Array = n.get("pact", [])
+	for i in range(0, l.size(), 2):
+		pairs.append([l[i], l[i + 1]])
+	var pair: Array = [mini(a, b), maxi(a, b)]
+	if not pairs.has(pair):
+		pairs.append(pair)
+		pairs.sort()
+	n["pact"] = []
+	for p: Array in pairs:
+		n.pact.append_array(p)
+
+static func _nap_town(n: Dictionary, pid: int) -> bool:
+	return n.books.towns.any(func(t): return int(t.pid) == pid)
 
 ## The pacts in the text of a planet that fell asleep with a table of its own: {rows, tick}, {} = none.
 static func old_pacts(n: Dictionary) -> Dictionary:
@@ -336,7 +350,7 @@ static func wake(u, id: int) -> String:
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
 	u.join_in(id, int(n.since))
-	_calm(got.sim)
+	_calm(got.sim, n.get("pact", []))
 	for pid: int in n.home:
 		got.sim.held_towns.on_restart(got.sim, pid)
 		if got.sim.relations != null:
@@ -352,9 +366,15 @@ static func wake(u, id: int) -> String:
 			u.enqueue_net(cmd)
 	return ""
 
-## A pact made while the planet slept: the squads here that were at each other stop before the first tick.
-static func _calm(s) -> void:
-	if s.relations == null or s.army == null or not s.relations.has_pacts():
+## A pact made while the planet slept, over again or not (`had`: the pairs written down): the squads here that were at each
+## other stop before the first tick.
+static func _calm(s, had: Array = []) -> void:
+	if s.relations == null or s.army == null:
+		return
+	for i in range(0, had.size(), 2):
+		s.relations._stand_down(s, int(had[i]), int(had[i + 1]))
+		s.relations._stand_down(s, int(had[i + 1]), int(had[i]))
+	if not s.relations.has_pacts():
 		return
 	for a in s.players.size():
 		for b in s.players.size():

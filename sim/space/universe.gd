@@ -484,6 +484,8 @@ func _stand_down() -> void:
 			if id != HOME and s.relations != null and s.army != null:
 				s.relations._stand_down(s, e[0], e[1])
 				s.relations._stand_down(s, e[1], e[0])
+		for id: int in Rest.nap_ids(self):
+			Rest.pact_made(self, naps[id], e[0], e[1])
 	r.made.clear()
 
 # --- The step ----------------------------------------------------------------------------
