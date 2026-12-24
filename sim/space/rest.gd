@@ -293,6 +293,10 @@ static func wake(u, id: int) -> String:
 	u.join_in(id, int(n.since))
 	for pid: int in n.home:
 		got.sim.held_towns.on_restart(got.sim, pid)
+		if got.sim.relations != null:
+			got.sim.relations.banned(got.sim, pid)
+		if got.sim.deals != null:
+			got.sim.deals.banned(got.sim, pid)
 	var w := _row(u, id)
 	w.last = n.books
 	w.stay = u.tick + (STAY if not (n.held as Array).is_empty() else 0 if for_war(u, id, n) else SOON)   # a war gives way at once
@@ -302,7 +306,8 @@ static func wake(u, id: int) -> String:
 			u.enqueue_net(cmd)
 	return ""
 
-## The host banned `pid`: his held towns on the planets that sleep go home when those wake. Nobody wakes for it.
+## The host banned `pid`: his held towns on the planets that sleep go home when those wake, and the offers to and from him
+## there end. Nobody wakes for it.
 static func towns_home(u, pid: int) -> void:
 	if pid <= 0 or pid >= u.home.players.size():
 		return

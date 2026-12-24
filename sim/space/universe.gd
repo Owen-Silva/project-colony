@@ -251,7 +251,8 @@ func _catch_up_rules(s, since := -1) -> void:
 		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
 
 ## How long he has really been away: this planet's clock stood still while it slept, home's never does. Without this his
-## grace of OFFLINE_GRACE_TICKS would start again at every waking.
+## grace of OFFLINE_GRACE_TICKS would start again at every waking. Home may have let him off the grace (relations.gd
+## past_grace: the world was shut, or nobody else was on when he left): then so does this planet.
 func _true_absence(s, pid: int) -> void:
 	var o: int = pid * Relations.K_N
 	if home.relations.cols[o + Relations.K_ONLINE] != 0:
@@ -259,6 +260,9 @@ func _true_absence(s, pid: int) -> void:
 	var gone: int = home.tick - int(home.relations.cols[o + Relations.K_OFF_SINCE])
 	s.relations.shelter(pid, maxi(0, s.tick - gone + Relations.OFFLINE_GRACE_TICKS))
 	s.raids.restore_presence(pid, false, s.relations.cols[o + Relations.K_OFF_SINCE], s.relations.cols[o + Relations.K_BACK_UNTIL], s.tick)
+	if home.away(pid):
+		s.relations.past_grace(pid, s.tick)
+		s.raids.past_grace(pid, s.tick)
 
 ## Each planet knows which players are in the game but not on it: their towns there take orders (Sim.afar).
 func _sync_afar() -> void:

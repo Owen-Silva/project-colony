@@ -547,3 +547,39 @@ func test_second_an_opened_world_shelters_everywhere(t) -> void:
 	for w in [u, v]:
 		Z._steps(w, 5)
 	t.check(F._hash(v) == F._hash(u), "the same on both")
+
+## The same with a planet that slept through it: it wakes with the shelter home has.
+func test_second_an_opened_world_shelters_a_sleeping_planet(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	Rest.put_to_sleep(u, to)
+	Empty._offline(u)
+	F._do(u, Commands.world_opened(0, 1), -1)
+	t.check(u.asleep(to) and u.home.away(0), "setup: asleep, home shelters him")
+	Rest.wake(u, to)
+	var s = u.bodies[to]
+	t.check(_shelter(s) == [true, true], "so does the planet, at once: %s" % [_shelter(s)])
+	var v = Apart._again(t, u, "woken after the opening")
+	for w in [u, v]:
+		Z._steps(w, 5)
+	t.check(F._hash(v) == F._hash(u), "the same on both")
+
+## On a planet that sleeps they end when it wakes.
+func test_second_a_ban_reaches_a_sleeping_planet(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	Apart._sam_lands(t, u, to)
+	var there := _offers(u.bodies[to], 0, 1)
+	t.check(_stand(u.bodies[to], there, 0, 1) == [true, true], "setup: offers there")
+	Rest.put_to_sleep(u, to)
+	F._do(u, Commands.player_banned(0, 1), -1)
+	F._do(u, Commands.towns_home(0, 1), -1)      # (the session sends both)
+	t.check(u.asleep(to), "nobody wakes for it")
+	var v = Apart._again(t, u, "banned while it slept")
+	for w in [u, v]:
+		Rest.wake(w, to)
+		t.check(_stand(w.bodies[to], there, 0, 1) == [false, false], "when it wakes %s" % [_stand(w.bodies[to], there, 0, 1)])
+		Z._steps(w, 5)
+	t.check(F._hash(v) == F._hash(u), "the same on both")
