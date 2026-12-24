@@ -30,6 +30,7 @@ CUTS = {
 	"hintgone": ("scene_test_space_hints_once", "game/space_ui.gd", "main.hud.drop_notice(HINTS[_hint_up][0])", "pass"),
 	"packbar": ("scene_test_space_pad_panel_off_the_pack_bar", "ui/colony_hud.gd", "elif pad_row != null and pad_row.visible and", "elif false and"),
 	"hintline": ("scene_test_space_hint_off_the_red_line", "game/main.gd", "hud.notice_off_banner()", "pass"),
+	"tip": ("scene_test_space_rename_ship", "game/space_ui.gd", 'card.title.tooltip_text = ""', "pass"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),
 }
 what = sys.argv[1]

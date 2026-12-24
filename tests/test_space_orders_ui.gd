@@ -775,8 +775,10 @@ func _rename(t, m, _s, pad: int) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_LEFT
 	e.pressed = true
+	t.check(card.title.tooltip_text == card.RENAME_TIP, "setup: the title says what a click does: '%s'" % card.title.tooltip_text)
 	card.title.gui_input.emit(e)
 	var w = m.wp_dialog
+	t.check(card.title.tooltip_text == "", "no tip comes up over the open window: '%s'" % card.title.tooltip_text)
 	t.check(w.is_open() and w.edit.text == was and w.edit.max_length == Flights.NAME_MAX, "the window has its name: '%s'" % w.edit.text)
 	t.check(not w.info.is_visible_in_tree() and not w.swatches[0].is_visible_in_tree() and not w.xy_row.is_visible_in_tree() and not w.delete_btn.is_visible_in_tree(), "and nothing of a waypoint")
 	var marks: int = m.sim.explore.waypoints.size()
@@ -785,6 +787,7 @@ func _rename(t, m, _s, pad: int) -> void:
 	u.step()
 	t.check(not w.is_open() and u.ship(id).name == "Star Hopper" and m.sim.explore.waypoints.size() == marks, "named: '%s'" % u.ship(id).name)
 	m.space_ui.refresh()
+	t.check(card.title.tooltip_text == card.RENAME_TIP, "the window is closed, the title has its tip again: '%s'" % card.title.tooltip_text)
 	t.check(card.title.text == "Star Hopper", "the card says so: '%s'" % card.title.text)
 	w.open_new(m.sim, 5, 5)
 	t.check(w.swatches[0].is_visible_in_tree() and w.info.is_visible_in_tree() and w.edit.max_length == w.Explore.WP_NAME_MAX, "a waypoint still has its colours")

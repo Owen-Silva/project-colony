@@ -390,6 +390,9 @@ func _rename() -> void:
 	main._release_hands()
 	main.wp_dialog.open_name(main.sim, "Name of the ship", String(r.name), Flights.NAME_MAX,
 		func(nm: String): send_home(Commands.space_name(main.uni.tick, id, nm)))
+	# The mouse still rests on the title: its tip would come up over the window half a second later.
+	card.title.tooltip_text = ""
+	main.wp_dialog.closed.connect(func(): card.title.tooltip_text = card.RENAME_TIP, CONNECT_ONE_SHOT)
 
 ## The travel map's button behind a ship.
 func _ship_do(id: int) -> void:

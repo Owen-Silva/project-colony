@@ -9,6 +9,7 @@ const Fly = preload("res://tests/test_space_flights.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
+const StorageScreen = preload("res://ui/storage_screen.gd")
 
 ## A hint card with these words comes by itself.
 func _hint(what: String, words: String) -> void:
@@ -166,6 +167,9 @@ func _card(to: int, first: int) -> void:
 	var w = main.wp_dialog
 	if not check("a click on its title opens the name window", w.is_open() and w.edit.text == String(uni.ship(first).name), w.edit.text):
 		return
+	await qa.wait(1.0)                    # longer than the mouse has to rest before a tip comes up
+	var tip := StorageScreen.tooltip_in(root)
+	check("no tip lies over the name window", tip == null, "" if tip == null else str(Rect2(tip.position, tip.size)))
 	await qa.shot("card-2-name-window")
 	await qa.fill(w.edit, "")
 	await qa.click(w.save_btn)

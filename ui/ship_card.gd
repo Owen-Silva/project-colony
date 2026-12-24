@@ -7,6 +7,7 @@ const GT = preload("res://ui/game_theme.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const NO_FUEL := "It has no fuel left. Take a rocket on a launch pad to fly."
 const FUEL := "It has fuel for one flight."
+const RENAME_TIP := "Click to give the ship another name"
 
 signal rename_pressed
 
@@ -37,7 +38,7 @@ func setup(hud) -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
 	title.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	title.tooltip_text = "Click to give the ship another name"
+	title.tooltip_text = RENAME_TIP
 	title.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 			title.accept_event()
