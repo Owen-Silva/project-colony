@@ -14,10 +14,12 @@ const Inventory = preload("res://ui/inventory.gd")
 const Contract = preload("res://ui/contract.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const Levels = preload("res://sim/levels.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
 const R = Defs.Res
 
 const SEED := 515
 const GOOD := {"glassworks": R.GLASS, "cement_works": R.CONCRETE, "kiln": R.BRICKS}
+const WORKS := 2          # the Works minister (sim/econ/officials.gd)
 const TECHS := ["brickmaking", "cement", "glassmaking"]
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
@@ -265,6 +267,50 @@ func test_bricks_feeds_the_kiln(t) -> void:
 	w = c.econ_works_want()
 	for row in Defs.bdef("kiln").craft.ins:
 		t.check(w[int(row[0])] == 0, "enough made, no more %s: %d" % [Defs.RES_NAMES[row[0]], w[int(row[0])]])
+
+## The Works minister orders what the town may build and waits for, one of each, and says so; without one it is the
+## player's to do.
+func test_bricks_works_minister(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var e = c.econ
+	_later(c, 0)
+	var day := func() -> void:
+		e.sim = s
+		if e.officials.filled(WORKS):
+			e.officials._works_own(e)
+		e.sim = null
+	var cands: Array = e.officials.candidates(WORKS)
+	t.check(not cands.is_empty(), "setup: somebody wants the post")
+	if cands.is_empty():
+		return
+	_cmd(s, CE.hire_official(s.tick, "works", int(cands[0].cand)))
+	t.check(e.officials.filled(WORKS), "setup: a Works minister")
+	day.call()
+	t.check(_count(c, "kiln") == 0, "companies come first for him too")
+	_later(c, Defs.DAY_TICKS)
+	t.check(_count(c, "kiln") == 0 and c.works_refused("kiln") == "", "setup: the town may, nothing stands: '%s'" % c.works_refused("kiln"))
+	var gov: int = e.ledger.bal(DE.ACC_GOV)
+	day.call()
+	t.check(_count(c, "kiln") == 1, "he orders a kiln")
+	t.check(_count(c, "cement_works") + _count(c, "glassworks") == 0, "and nothing that nobody waits for")
+	t.check(e.ledger.bal(DE.ACC_GOV) == gov, "it costs its goods, like the player's")
+	t.check(str(s.events).contains("The Works minister ordered a kiln"), "the player hears it: %s" % [s.events.slice(-3)])
+	t.check(e.officials._why_line(e.officials.record[WORKS][-1]).contains("ordered a kiln: nobody sold the town any bricks"), "and it is in his record: %s" % e.officials._why_line(e.officials.record[WORKS][-1]))
+	day.call()
+	t.check(_count(c, "kiln") == 1, "one stays one")
+
+## The minister's own day comes by itself.
+func test_bricks_works_minister_day(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var cands: Array = c.econ.officials.candidates(WORKS)
+	if cands.is_empty():
+		t.check(false, "setup: somebody wants the post")
+		return
+	_cmd(s, CE.hire_official(s.tick, "works", int(cands[0].cand)))
+	var n := _run(s, Defs.DAY_TICKS * 5 / 2, func() -> bool: return _count(c, "kiln") > 0 or c.works_state("kiln") == c.WORKS_FIRM)
+	t.check(n >= Defs.DAY_TICKS - 1000, "within two days and a half, not before the day of asking: %d, %s" % [n, c.works_ask])
 
 # --- Saves -----------------------------------------------------------------------------------------------------------
 

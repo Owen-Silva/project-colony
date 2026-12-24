@@ -127,6 +127,7 @@ const EDU_BONUS_MAX := [3, 5, 8]   # post_bonus ceiling per style (meals a day; 
 const EDU_GRANT := [1, 2, 3]       # study_grant while seats are free and no child waits
 const EDU_BUILD := -2              # record type index of "ordered a school" (CE.TYPES indices are >= 0)
 const EDU_BUILD_UNI := -3
+const WORKS_OWN := -4              # "ordered a kiln, cement works or glassworks" (x[2] = its place in Defs.TOWN_PLANTS)
 const EDU_COST_MIN_DAYS := 20      # a school's price is at least this many labourer start wages (no market price yet)
 const FEMALE := ["Ada", "Cora", "Edda", "Greta", "Ines", "Kira", "Mara", "Olga", "Rosa", "Tilde", "Vera", "Yara"]
 
@@ -514,6 +515,7 @@ func day(d: int) -> void:
 		_review(e, rr)
 	if filled(R_WORKS):
 		_works_day(e, d)
+		_works_own(e)
 	if filled(R_PLAN):
 		_planning_day(e, d)
 	if filled(R_EDU):
@@ -811,6 +813,32 @@ func _works_day(e, d: int) -> void:
 				[POST_AWARD, int(win.fid), int(best.fid), kb, int(win.price)]) == "":
 			keep.resize(keep.size() - 2)
 	seen = keep
+
+## Works (daily, v0.3.1): the town's own kiln, cement works or glassworks, where the player may place one and something
+## waits for its good. The kiln first: the other two are built of bricks. The crew builds it from the town's goods, as if
+## the player had placed it. At most one a day.
+func _works_own(e) -> void:
+	var col = e.host()
+	if col == null or not ("works_ask" in col) or col.works_ask.is_empty() or col.cit == null:
+		return
+	for i in Defs.TOWN_PLANTS.size():
+		var kind: String = Defs.TOWN_PLANTS[i]
+		if not col.works_ask.has(kind) or not col.tech.kind_unlocked(kind) or col.works_refused(kind) != "":
+			continue
+		var cit = col.cit
+		var spot: Vector2i = cit.gov._free_spot(cit, kind, cit.host.cit_center())
+		if spot.y <= -(1 << 29):        # gov.NO_SPOT
+			continue
+		var bid: int = int(cit.host.cit_place(kind, spot.x, spot.y, 0))
+		if bid <= 0:
+			continue
+		var row: Dictionary = Defs.bdef(kind)
+		col._event("The Works minister ordered a %s: nobody sells the town any %s." % [String(row.name).to_lower(), Defs.RES_NAMES[int(row.craft.out)]])
+		var rec: Array = record[R_WORKS]
+		rec.append([_day(), WORKS_OWN, i, 0, DE.Cause.SHORTAGE, 0, bid, 1])
+		if rec.size() > REC_CAP:
+			rec.remove_at(0)
+		return
 
 ## Works (each review): counter-cyclical public works when unemployment is high and the treasury can carry them: a build
 ## tender (CONSTR and materials demand, builders' wages; model 5.3) sized to the style's slice of the treasury.
@@ -1439,6 +1467,9 @@ func _why_line(x: Array) -> String:
 		return "Day %d: ordered a new %s: %d children had no school seat, %d seats free (paid %s)" % [int(x[0]),
 			"university" if int(x[1]) == EDU_BUILD_UNI else "school", int(x[2]), int(x[3]),
 			e.currency.format(int(x[5])) if e != null else str(int(x[5]))]
+	if int(x[1]) == WORKS_OWN:
+		var row: Dictionary = Defs.bdef(Defs.TOWN_PLANTS[clampi(int(x[2]), 0, Defs.TOWN_PLANTS.size() - 1)])
+		return "Day %d: ordered a %s: nobody sold the town any %s" % [int(x[0]), String(row.name).to_lower(), Defs.RES_NAMES[int(row.craft.out)]]
 	var ty: String = CE.TYPES[int(x[1])] if int(x[1]) >= 0 and int(x[1]) < CE.TYPES.size() else ""
 	var what: String = LEVER.get(ty, ty)
 	var cause: String = String(DE.CAUSE_IDS[int(x[4])]).replace("_", " ") if int(x[4]) >= 0 and int(x[4]) < DE.CAUSE_COUNT else ""
