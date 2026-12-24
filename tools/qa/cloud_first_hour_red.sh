@@ -20,7 +20,8 @@ def off(head, give=""):
 cut("sim/goals.gd", off("static func can_get(c, r: int, need: int, cnt: Dictionary) -> bool:", "true"),
     ('for id: String in ["charter", "company"]:', "for id: String in []:"))
 cut("sim/citizens/citizens.gd", off("func _gift_news() -> void:"), ("return keep > 0 and int(pub", "return false and int(pub"))
-cut("sim/citizens/view_api.gd", ("\tif lacks.is_empty():", "\tif false:"), ("if not c.hh.is_alive(own):", "if false:"))
+cut("sim/citizens/view_api.gd", ("\tif lacks.is_empty():", "\tif false:"), ("if not c.hh.is_alive(own):", "if false:"),
+    ("\tif in_store:", "\tif false:"))
 cut("game/main.gd", off('func refusal_words(err: String, pre := "") -> String:', "pre + err"),
     ("and not settings.join_told:", "and false:"))
 cut("game/sleep.gd", ("if n >= TELL_NIGHTS:", "if n >= 99:"))
