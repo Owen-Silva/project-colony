@@ -167,11 +167,11 @@ func _thousand(away: int):
 	Sandbox.setup_new(s, Sandbox.START_TOWN)
 	s.step()
 	var c = s.colony
-	var sizes := [3, 4, 2, 4, 1]
+	var sizes := [3, 4, 2, 4, 1, 1]              # (15 people: every other one away takes half of those who live alone)
 	var n := 0
 	while c.agents.size() < 1000:
 		var first := 0
-		for k in mini(sizes[n % 5], 1000 - c.agents.size()):
+		for k in mini(sizes[n % 6], 1000 - c.agents.size()):
 			var a: Dictionary = c._new_agent(c.home)
 			c.agents.append(a)
 			if k >= 3:
@@ -226,12 +226,15 @@ func test_walk_cost_with_500_away(t) -> void:
 			HomeGrowth.day(cit, fams)
 			us.append(Time.get_ticks_usec() - t0)
 		var homes := 0
+		var lone := 0
 		for h in cit.hh.ids():
 			homes += int(cit.hh.home[h] > 0)
-		print("AWAYCOST %d here, %d away, %d families, %d with a home, us a day: %s" % [s.colony.agents.size(), away, cit.hh.ids().size(), homes, us])
+			lone += int(cit.hh.size_of(h) == 1 and s.colony.agent(int(cit.hh.members[h][0])) == null)
+		print("AWAYCOST %d here, %d away, %d families, %d with a home, %d alone and away, us a day: %s" % [s.colony.agents.size(), away, cit.hh.ids().size(), homes, lone, us])
 		var last: Array = us.slice(10)
 		last.sort()
 		t.check(s.colony.agents.size() == 1000 - away and homes >= 100, "%d here, %d homes" % [s.colony.agents.size(), homes])
+		t.check(away == 0 or lone >= 20, "%d of the people away live alone" % lone)
 		t.check(away == 0 or int(last[2]) <= 300, "%d away: a day with nothing left to do costs %d us" % [away, last[2]])
 
 func test_walk_index_answers_as_before(t) -> void:
