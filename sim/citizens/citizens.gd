@@ -275,12 +275,12 @@ func _step_chartered(tick: int) -> void:
 	gov.pay_crew(self, int(host.cit_day()))
 	if jobs_on and int(gov.pay_day) != day0:
 		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
-	elif int(gov.pay_day) != day0:
-		_crew_refill()        # lane space-crew: wage jobs off, the crew is paid in meals
 	if int(gov.pay_day) != day0:
-		host.hungry_hands()   # lane econ-food: people out of work gather food while the store is low
 		var fams: Array = Weddings.day(self)   # lane births: no family reviews any more: the town's weddings, once a day
 		HomeGrowth.day(self, fams)             # and a full family home can grow, paid by the family
+		if not jobs_on:
+			_crew_refill()    # lane space-crew: wage jobs off, the crew is paid in meals; after the day's weddings and moves
+		host.hungry_hands()   # lane econ-food: people still out of work gather food while the store is low
 	land.step(tick)
 	if jobs_on and schools.charter_on:   # v021-edminister: the Education minister's schools keep teaching children
 		schools.step(self, int(host.cit_day()), false)
