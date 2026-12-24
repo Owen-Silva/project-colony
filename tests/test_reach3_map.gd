@@ -110,6 +110,17 @@ func scene_test_narrow_hint_has_one_place(t) -> void:
 			t.check(not r.has_area() or not r.grow(-0.5).intersects(hr), "%s: the hint %s is clear of %s" % [vp, hr, r])
 		mc._done(rig)
 
+## A16: a phone on its side: the ARMY list's frame lay under the end of the goods bar.
+func scene_test_a16_flat_phone_list_is_clear_of_the_bar(t) -> void:
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(852, 393)]:
+		var mc = MC.new()
+		var rig := _open(t, mc, vp)
+		var list: Rect2 = _cards(rig[0]).get("ArmyPanel", Rect2())
+		var bar: Rect2 = rig[0].hud_colony.top_rect()
+		t.check(list.has_area() and not list.grow(-0.5).intersects(bar), "%s: the ARMY list %s is clear of the goods bar %s" % [vp, list, bar])
+		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(list), "%s: the ARMY list %s is on the screen" % [vp, list])
+		mc._done(rig)
+
 func scene_test_wide_only_the_hint_moves(t) -> void:
 	for vp: Vector2i in WIDE:
 		var mc = MC.new()
@@ -118,7 +129,12 @@ func scene_test_wide_only_the_hint_moves(t) -> void:
 		var k := float(GameTheme.ui_scale)
 		var cards := _cards(m)
 		t.check(not cards.has("MapKeysBtn") and cards.has("MapKeys"), "%s: the whole key card, no Keys button: %s" % [vp, cards.keys()])
-		t.check(cards.has("ArmyPanel") and cards.ArmyPanel.position.y == 26.0 * k, "%s: the ARMY list stands where it stood: %s" % [vp, cards.get("ArmyPanel")])
+		# A16: at 1024 the goods bar reaches the ARMY list's column and hid its title, so there it stands under the bar
+		var bar: Rect2 = m.hud_colony.top_rect()
+		var list: Rect2 = cards.get("ArmyPanel", Rect2())
+		var want_y := bar.end.y + 4.0 * k if vp.x == 1024 else 26.0 * k
+		t.check(list.position.y == want_y, "%s: the ARMY list's top is %s, wanted %s" % [vp, list, want_y])
+		t.check(list.has_area() and not list.grow(-0.5).intersects(bar), "%s: the ARMY list %s is clear of the goods bar %s" % [vp, list, bar])
 		var card: Rect2 = cards.get("MapKeys", Rect2())
 		var ov = m.army_overlay
 		t.check(not ov.hint_fixed(), "%s: the hint follows the pointer" % vp)
