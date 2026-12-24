@@ -132,6 +132,26 @@ func scene_test_mp_view_ui_attached_binds_close_unbinds(t) -> void:
 	m.queue_free()
 	_reset()
 
+## first-hour job 6: the first join of a friend's world says how far from his own landing place he can build, later
+## joins don't. Red without the `join_told` branch in main.gd `_net_attached`.
+func scene_test_mp_view_ui_first_join_tells_the_land_rule(t) -> void:
+	_reset()
+	var m = _new_main(t)
+	m.settings.path = _tmp(t) + "join_settings.cfg"
+	m.settings.join_told = false
+	m.net = _fake_net("client", 1)
+	m._net_attached(_mp_sim(2), true)
+	t.check(m.hud._toast == "Joined %s. You can build within %d tiles of your own landing place." % [m.planet_name, load("res://sim/defs.gd").COLONY_RADIUS], "the first join: '%s'" % m.hud._toast)
+	var again = load("res://ui/settings.gd").new()
+	again.path = m.settings.path
+	again.load_cfg()
+	t.check(again.join_told, "remembered in the settings")
+	m._net_attached(_mp_sim(2), true)
+	t.check(m.hud._toast == "Joined %s" % m.planet_name, "the second join: '%s'" % m.hud._toast)
+	m._net_close()
+	m.queue_free()
+	_reset()
+
 # --- items 4, 5, 8 (real join): role is "client" at once; the watcher keeps it on Multiplayer, ends it off it ---------
 
 func scene_test_mp_view_ui_join_starts_as_client_and_survives_watch(t) -> void:

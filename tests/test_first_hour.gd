@@ -178,3 +178,19 @@ static func _set_public(c, r: int, n: int) -> void:
 	elif d < 0:
 		c.cit.take(0, r, -d)
 		c.stock[r] += d
+
+## Row 5: a building or road refused far from home says the rule with its number and the way home.
+## Red without main.gd `refusal_words` ("Can't build here: too far from the colony").
+func scene_test_too_far_says_the_rule_and_the_way_home(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	var home: Vector2i = s.colony.home
+	var rule := "You can build within %d tiles of your own landing place." % Defs.COLONY_RADIUS
+	m.begin_build("shelter")
+	m.ghost_tile = Vector2i(Defs.wrap_x(home.x + Defs.COLONY_RADIUS + 20), home.y)
+	t.check(not m.try_place() and m.hud._toast == rule, "from home: '%s'" % m.hud._toast)
+	s.hero_x = Defs.wrap_x(home.x + 200) * Defs.SUB
+	s.hero_y = home.y * Defs.SUB
+	t.check(not m.try_place() and m.hud._toast == rule + " Home is 200 tiles to the west.", "200 tiles east: '%s'" % m.hud._toast)
+	t.check(m.refusal_words("blocked", "Can't lay road: ") == "Can't lay road: blocked", "other refusals as they were")
+	m.queue_free()
