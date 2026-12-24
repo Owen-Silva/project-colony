@@ -4,7 +4,7 @@ extends RefCounted
 ##     (ui/survival_hud.gd refresh only set game_over_panel.visible; the button was always there);
 ##   - "L" was on no controls list (_HELP_TOP, STARTER_TEXT);
 ##   - the Officials page said "vacant, you run it" for zoning and for the study grant and the skilled post bonus, which
-##     no screen lets a player set (ui/econ/page_officials.gd update, _show_cands);
+##     no screen let a player set. Lane own-levers gave the player both, so the page must say "you run it" again;
 ##   - no text said how a town is taken (ui/diplo/civ_words.gd war_text).
 
 const Defs = preload("res://sim/defs.gd")
@@ -105,10 +105,10 @@ func test_clicks_vacant_offices_say_what_is_true(t) -> void:
 	t.check(plan >= 0 and edu >= 0, "both offices exist")
 	for r in [plan, edu]:
 		var w: String = PageOfficials.vacant_words(r)
-		t.check(not w.contains("you run it") and w.contains("Only a minister you hire"), "%s: %s" % [DE.ROLE_IDS[r], w])
-		t.check(PageOfficials.shortlist_words(r).contains("minister"), "%s: %s" % [DE.ROLE_IDS[r], PageOfficials.shortlist_words(r)])
-	t.check(PageOfficials.vacant_words(plan).contains("zones") and PageOfficials.vacant_words(edu).contains("study grant")
-		and PageOfficials.vacant_words(edu).contains("skilled post bonus"), "each names its own work")
+		t.check(w == "vacant, you run it", "%s: %s" % [DE.ROLE_IDS[r], w])
+		t.check(PageOfficials.shortlist_words(r).contains("you run this yourself"), "%s: %s" % [DE.ROLE_IDS[r], PageOfficials.shortlist_words(r)])
+	t.check(String(PageOfficials.WHERE.planning).contains("Paint zones") and String(PageOfficials.WHERE.education).contains("study grant")
+		and String(PageOfficials.WHERE.education).contains("skilled post bonus"), "each says where its work is done")
 	for r in DE.ROLE_COUNT:
 		if (DE.ROLES[r].cmds as Array).is_empty():
 			t.check(not PageOfficials.vacant_words(r).contains("you run it") and not PageOfficials.shortlist_words(r).contains("you run"),
