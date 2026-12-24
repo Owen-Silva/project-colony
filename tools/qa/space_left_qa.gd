@@ -9,7 +9,6 @@ const Fly = preload("res://tests/test_space_flights.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
-const Manifest = preload("res://sim/space/manifest.gd")
 const NEWS := "Population 50: the colony is growing"
 
 ## `a` is not up, or lies beside `b`.
