@@ -304,7 +304,9 @@ func sim_says(cmd: Dictionary) -> String:
 	info("sim_says %s tick %d->%d queue %d->%d->%d steps %d main.sim==s %s by=%s me=%d players %d event_to %d '%s'" % [
 		String(cmd.get("type", "")), t0, int(s.tick), q0, q1, int(s.pending_count()), steps, str(main.sim == s),
 		str(cmd.get("by", "-")), int(main.me), s.players.size(), to, said])
+	main.hud.clear_news()
 	main.hud._toast = ""
+	main.hud._toast_until = 0                         # (nothing up: the next message shows at once)
 	await settle()                                    # >= one 4 Hz HUD beat: main toasts the newest event
 	said_toast = String(main.hud._toast)
 	return said

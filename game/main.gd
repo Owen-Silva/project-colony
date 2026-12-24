@@ -2006,16 +2006,25 @@ func _enq(cmd: Dictionary) -> void:
 		cmd["by"] = me
 	sim.enqueue(cmd)
 
+## lane news-said: a war card's Show button: the map with this tile in the middle.
+func show_on_map(tx: float, ty: float) -> void:
+	if sim == null or not playing:
+		return
+	if not map_view.visible:
+		press_menu(menus.slot_of("map"))
+	_army_ui_look(tx, ty)
+
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
-func open_diplomacy(cid := -1) -> void:
+func open_diplomacy(cid := -1, pid := -1) -> void:
 	if sim == null or not playing:
 		return
 	if trade_screen.is_open():
 		trade_screen.close()
 	if net != null:
 		if letters_ui != null and letters_ui.is_on():
-			letters_ui.open_deals(-1)
-			letters_ui.desk.show_civ(cid)
+			letters_ui.open_deals(pid)
+			if pid < 0:
+				letters_ui.desk.show_civ(cid)
 		return
 	if civ_desk == null:
 		civ_desk = DiploScreen.new()
@@ -2143,17 +2152,44 @@ func badge_zoom() -> float:
 		return map_view.zoom_readout()
 	return zoom
 
+## How the sim's answers to my own order begin (a refusal): said at once, in front of waiting news.
+const ANSWERS := ["Can't ", "You can't ", "No free job at", "No free ground", "No way out", "No charter: "]
+var _said_world := 0             # the sim whose news the HUD is telling (instance id)
+
+## lane news-said: every message of this batch that is mine (to me, or to everyone), in order: the HUD shows them one
+## after the other. It used to show the newest only, so "declared war on you" was lost behind "the offer ran out".
+func _say_events() -> void:
+	var mp := MeView.is_mp(sim)
+	var answered := false
+	for i in sim.events.size():
+		if mp and not MeView.event_is_mine(sim, i, me):
+			continue
+		var raw := String(sim.events[i])
+		var text: String = Contract.hide_unmet(sim, raw)     # ui-left: never a civ I have not met
+		if not answered and ANSWERS.any(func(a): return raw.begins_with(a)):
+			answered = true
+			hud.toast(text)
+		else:
+			hud.news(text, [], 2500, _civ_said(raw))
+
+## Did a civ say it to me (its words are in my trade news too)? Those are not dropped when many messages wait.
+func _civ_said(text: String) -> bool:
+	var tr = MeView.trade(sim, me)
+	if tr == null:
+		return false
+	for i in range(tr.news.size() - 1, maxi(-1, tr.news.size() - 13), -1):
+		if String(tr.news[i].text) == text:
+			return true
+	return false
+
 func _update_hud() -> void:
+	if _said_world != sim.get_instance_id():
+		_said_world = sim.get_instance_id()
+		hud.clear_news()
 	if not sim.events.is_empty():
 		if helper != null:
 			helper.events.feed(sim, me)   # the "?" helper's history of my messages (client-side, never saved)
-		if MeView.is_mp(sim):   # MP-VIEW: the newest of MY messages (to me, or to everyone)
-			for i in range(sim.events.size() - 1, -1, -1):
-				if MeView.event_is_mine(sim, i, me):
-					hud.toast(Contract.hide_unmet(sim, String(sim.events[i])))   # ui-left: never a civ I have not met
-					break
-		else:
-			hud.toast(Contract.hide_unmet(sim, String(sim.events[sim.events.size() - 1])))     # newest message (view-only list)
+		_say_events()
 		sim.events.clear()
 		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
 	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))

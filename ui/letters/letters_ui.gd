@@ -311,7 +311,9 @@ func _say(parts: Array) -> void:
 		parts = []               # the gap beside the open desk is narrow, and the HUD wraps only a plain toast
 	toasts += 1
 	var hud = host.get("hud") if host != null else null
-	if hud != null and hud.has_method(&"toast"):
+	if hud != null and hud.has_method(&"news"):
+		hud.news(last_toast, parts, TOAST_MS, true)
+	elif hud != null and hud.has_method(&"toast"):
 		hud.toast(last_toast, parts)
 		if "_toast_until" in hud:
 			hud._toast_until = Time.get_ticks_msec() + TOAST_MS

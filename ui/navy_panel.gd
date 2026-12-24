@@ -78,6 +78,8 @@ static func drop_stale(main, cur: String) -> void:
 	var tt: String = h.toast_text()
 	if tt.begins_with(EVT) and tt != cur:
 		h.drop_toast(tt)
+	if h.has_method("drop_waiting"):
+		h.drop_waiting(EVT, cur)
 
 ## The status line: [text, colour].
 func status() -> Array:

@@ -48,6 +48,16 @@ var toast_over := false           # lane v021-govfix G11: the toast sits on an o
 var toast_box: PanelContainer    # the toast ("Saved", "Loaded"...): a parchment bubble under the resource bar
 var _toast_label: Label
 var _toast_row: HBoxContainer    # _toast_label, then (roster news only) the coloured word labels
+## lane news-said: messages wait their turn (news()); an answer to a press never does (toast()). Each has SAY_MS on
+## screen; with more waiting than fit, less (never under SAY_LOW_MS), so the newest is up within SAY_LATE_MS.
+const SAY_MS := 1200
+const SAY_LOW_MS := 800
+const SAY_LATE_MS := 4000
+const SAY_MAX := 5               # more than this waiting: the oldest that is not important goes
+const SAY_CAP := 8               # all of them important: the oldest goes at last (the message list still has it)
+var _say: Array = []             # waiting, oldest first: [msg, parts, ms, important, ticks_msec it came]
+var _toast_news: Array = []      # the entry on screen when it came through news() ([] = an answer, or nothing)
+var _toast_from := 0             # since when the one on screen can be read
 ## qa-1210: a short card under the toast ("Stage 3 reached" + what it unlocked; "You are Ana, blue" on joining a
 ## shared world). Its own box so it never replaces a toast; hidden while a screen / F1 hides the badge.
 const NOTICE_MS := 7000
@@ -61,6 +71,12 @@ var _notice_line: Label
 var _notice_head: HBoxContainer
 var _notice_until := 0
 var _notice_raw := ""               # the card's line before it was wrapped
+## lane news-said: cards that wait for the one on screen (card()): war news. {title, line, button, act, ms}
+const CARD_MIN_MS := 4000
+var _cards: Array = []
+var _card := {}                     # the one on screen when it came through card() ({} = a plain notice)
+var _notice_from := 0               # since when the one on screen can be read
+var _notice_btn: Button
 var _you_shown := 0              # the session id the "You are" card was shown for
 var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
 var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
@@ -856,7 +872,7 @@ func _place_toast() -> void:
 			var gap := _toast_in_window(view, k)
 			if gap.z < 0.0:
 				toast_box.visible = false       # the window's own message is up: this one waits for it
-				_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+				_hold_toast()
 				return
 			sz = toast_box.get_combined_minimum_size()
 			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
@@ -864,7 +880,7 @@ func _place_toast() -> void:
 	_lift_toast(desk != null and toast_over)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
-		_toast_until = maxi(_toast_until, Time.get_ticks_msec() + TOAST_WAIT_MS)
+		_hold_toast()
 		return
 	toast_box.position = pos
 	toast_box.size = sz
@@ -1155,9 +1171,84 @@ func _clock_card_rect() -> Rect2:
 					break
 	return _clock_hud.card_rect() if _clock_hud != null else Rect2()
 
+## A message that must be read now: the answer to a press, "Saved". It takes the place of the one on screen; a news()
+## message it cuts short comes back after it.
 func toast(msg: String, parts: Array = [], ms := 2500) -> void:
+	var now := Time.get_ticks_msec()
+	if not _toast_news.is_empty() and _toast_news[0] == _toast and _toast != msg and now < _toast_until \
+			and now - _toast_from < _say_slot():
+		_say.push_front(_toast_news)
+	_toast_news = []
+	_unsay(msg)
+	_show_toast(msg, parts, ms)
+
+## lane news-said: a message nobody asked for (the world's news, done alerts, letters): shown at once when nothing is
+## up, else it waits its turn. The same words twice are one message. `important` ones are not dropped in a crowd.
+func news(msg: String, parts: Array = [], ms := 2500, important := false) -> void:
+	var now := Time.get_ticks_msec()
+	if msg == "":
+		return
+	if _toast == msg and now < _toast_until:
+		_toast_until = maxi(_toast_until, now + ms)
+		return
+	for w: Array in _say:
+		if w[0] == msg:
+			w[3] = w[3] or important
+			return
+	_say.append([msg, parts, ms, important, now])
+	if now >= _toast_until and _say.size() == 1:
+		_next_news()
+		return
+	while _say.size() > SAY_MAX:
+		var i := 0
+		while i < _say.size() and _say[i][3]:
+			i += 1
+		if i == _say.size():
+			if i <= SAY_CAP:
+				break
+			i = 0
+		_say.remove_at(i)
+
+## Messages still waiting (tests, tools).
+func news_waiting() -> Array:
+	return _say.map(func(w): return w[0])
+
+## Another world is on screen: what the last one still had to say is over.
+func clear_news() -> void:
+	_say.clear()
+	_toast_news = []
+	_cards.clear()
+	if not _card.is_empty():
+		_end_card()
+
+## Take back waiting messages that begin with `head`, but not `cur` (navy_panel.drop_stale: a refusal that is out of date).
+func drop_waiting(head: String, cur := "") -> void:
+	_say = _say.filter(func(w): return w[0] == cur or not String(w[0]).begins_with(head))
+
+func _unsay(msg: String) -> void:
+	if not _say.is_empty():
+		_say = _say.filter(func(w): return w[0] != msg)
+
+## How long the message on screen stays while others wait: the newest of them is up SAY_LATE_MS after it came.
+func _say_slot() -> int:
+	if _say.is_empty():
+		return SAY_MS
+	return clampi((int(_say[-1][4]) + SAY_LATE_MS - _toast_from) / _say.size(), SAY_LOW_MS, SAY_MS)
+
+func _next_news() -> void:
+	_toast_news = _say.pop_front()
+	# Beside an open window the gap is narrow, and only a plain toast wraps to it.
+	_show_toast(_toast_news[0], _toast_news[1] if open_screen_rects().is_empty() else [], _toast_news[2])
+
+## A window hides the toast: its time starts when it can be read.
+func _hold_toast() -> void:
+	_toast_from = Time.get_ticks_msec()
+	_toast_until = maxi(_toast_until, _toast_from + TOAST_WAIT_MS)
+
+func _show_toast(msg: String, parts: Array, ms: int) -> void:
 	_toast = msg
-	_toast_until = Time.get_ticks_msec() + ms
+	_toast_from = Time.get_ticks_msec()
+	_toast_until = _toast_from + ms
 	_toast_label.text = msg
 	_toast_drop = 0.0
 	_set_toast_parts(parts)
@@ -1182,6 +1273,7 @@ func map_panel_rects() -> Array:
 
 ## v0.2.3 polish: hide the toast now if it still says msg (a refusal the world has since moved past).
 func drop_toast(msg: String) -> void:
+	_unsay(msg)
 	if _toast == msg and Time.get_ticks_msec() < _toast_until:
 		_toast_until = 0
 		toast_box.visible = false
@@ -1189,18 +1281,78 @@ func drop_toast(msg: String) -> void:
 func set_status(speed_text: String) -> void:
 	_watch_session()
 	status_label.text = speed_text
+	if not _say.is_empty() and (Time.get_ticks_msec() >= _toast_until or Time.get_ticks_msec() - _toast_from >= _say_slot()):
+		_next_news()
 	var on := Time.get_ticks_msec() < _toast_until and not _status_off.has("f1")
 	if toast_box.visible != on:
 		toast_box.visible = on
 	if on:
 		_place_toast()                  # follows the resource bar (it grows a row as goods appear)
-	if _notice_until > 0:
+	if _notice_until > 0 or not _cards.is_empty():
 		_tick_notice()
 
 # --- Notice card (qa-1210) -------------------------------------------------------------------------------------------
 
 ## Show a short card: `title` (amber), an optional wrapped `line`, an optional colour swatch (a.a > 0) before the title.
 func notice(title: String, line: String = "", col: Color = Color(0, 0, 0, 0), ms: int = NOTICE_MS) -> void:
+	if not _card.is_empty() and _notice_until > 0 and Time.get_ticks_msec() - _notice_from < CARD_MIN_MS:
+		_cards.push_front(_card)            # it comes back after this one
+	_card = {}
+	_show_notice(title, line, col, ms)
+
+## lane news-said: a card that must be seen. It waits until the one on screen could be read (CARD_MIN_MS), then has its
+## own time. `line` is the text, or a Callable that gives it as it is now ("" = no longer true: the card goes).
+## `button` (with `act`) opens the place it is about and closes the card.
+func card(title: String, line, button := "", act := Callable(), ms: int = NOTICE_MS) -> void:
+	for c: Dictionary in _cards + [_card]:
+		if c.get("title", "") == title:
+			return
+	_cards.append({"title": title, "line": line, "button": button, "act": act, "ms": ms})
+	_next_card()
+
+## Titles of the cards still waiting (tests, tools).
+func cards_waiting() -> Array:
+	return _cards.map(func(c): return c.title)
+
+func _next_card() -> void:
+	var now := Time.get_ticks_msec()
+	if _notice_until > 0 and now < _notice_until and now - _notice_from < CARD_MIN_MS:
+		return
+	while not _cards.is_empty():
+		var c: Dictionary = _cards.pop_front()
+		var line := _card_line(c)
+		if line != "" or not c.line is Callable:      # a plain card without a line (a stage) is its title
+			_card = c
+			_show_notice(c.title, line, Color(0, 0, 0, 0), c.ms)
+			return
+
+static func _card_line(c: Dictionary) -> String:
+	return String(c.line.call()) if c.line is Callable else String(c.line)
+
+## The card on screen says what is true now (game/alerts.gd poll, and when it comes back from under a window).
+func refresh_card() -> void:
+	if _card.is_empty() or _notice_until == 0:
+		return
+	var line := _card_line(_card)
+	if line == "" and _card.line is Callable:
+		_end_card()
+	elif line != _notice_raw:
+		_notice_raw = line
+		notice_text = "%s: %s" % [_card.title, line]
+		_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
+
+func _end_card() -> void:
+	_card = {}
+	_notice_until = 0
+	notice_box.visible = false
+
+func _press_card() -> void:
+	var act: Callable = _card.get("act", Callable())
+	_end_card()
+	if act.is_valid():
+		act.call()
+
+func _show_notice(title: String, line: String, col: Color, ms: int) -> void:
 	you_card = false
 	if notice_box == null:
 		_build_notice()
@@ -1217,7 +1369,10 @@ func notice(title: String, line: String = "", col: Color = Color(0, 0, 0, 0), ms
 	_notice_raw = line
 	_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
 	_notice_line.visible = line != ""
-	_notice_until = Time.get_ticks_msec() + ms
+	_notice_btn.text = String(_card.get("button", ""))
+	_notice_btn.visible = _notice_btn.text != ""
+	_notice_from = Time.get_ticks_msec()
+	_notice_until = _notice_from + ms
 	notice_box.visible = false
 	_tick_notice()
 
@@ -1247,6 +1402,15 @@ func _build_notice() -> void:
 	_notice_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_notice_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(_notice_line)
+	_notice_btn = Button.new()                # the army card's Show button (ui/army_banner.gd), same look
+	_notice_btn.name = "Go"
+	_notice_btn.theme_type_variation = &"GameButton"
+	_notice_btn.focus_mode = Control.FOCUS_NONE
+	_notice_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	GameTheme.set_font(_notice_btn, 1)
+	GameTheme.set_min(_notice_btn, Vector2(36, 16))
+	_notice_btn.pressed.connect(_press_card)
+	col.add_child(_notice_btn)
 
 ## Per frame while a notice is live (from set_status): hidden (and its time held) while F1 / a screen hides the badge,
 ## a full-screen window is open or the held players list (hold Tab; backtick too) is up, else placed. Off once its time is up.
@@ -1254,17 +1418,35 @@ func _tick_notice() -> void:
 	var now := Time.get_ticks_msec()
 	if now >= _notice_until:
 		_notice_until = 0
-		notice_box.visible = false
+		_card = {}
+		if notice_box != null:
+			notice_box.visible = false
+	if not _cards.is_empty():
+		_next_card()
+	if _notice_until == 0:
 		return
 	# v021-fixup: the pause menu (and its Options) too: the "You are ..." card drew over it; it waits under it now.
 	var hold: bool = not _status_off.is_empty() or not open_screen_rects().is_empty() \
 		or (tab_list != null and tab_list.shown) or menu_open()
+	# lane news-said: a card that waits its turn also waits for the open Diplomacy desk, which open_screen_rects does not
+	# count (clicks pass beside it). A fire or a robber alarm (notice) still finds a free spot beside the desk.
+	hold = hold or (not _card.is_empty() and _desk_panel() != null)
 	if hold:
-		_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
+		_hold_notice(now)
+	elif not _card.is_empty() and not notice_box.visible:
+		refresh_card()                        # it waited: say what is true now
+		if _notice_until == 0:
+			return
 	if notice_box.visible == hold:
 		notice_box.visible = not hold
 	if not hold:
 		_place_notice()
+		if not _card.is_empty() and not notice_box.visible:
+			_hold_notice(now)                 # no room for it yet
+
+func _hold_notice(now: int) -> void:
+	_notice_from = now
+	_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 
 ## Centred under the resource bar, then pushed down past anything it would cover: the toast, the clock card, the
 ## Controls card, the STORAGE FULL banner, a right-docked panel. A few rect tests, only while the card is up.

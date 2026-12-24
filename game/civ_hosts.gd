@@ -83,6 +83,23 @@ static func along(state: int, launch: int, since: int, arrive: int, walk: int, t
 		return start * (1.0 - clampf((tick - float(since)) / float(span), 0.0, 1.0))
 	return 0.0 if state == St.MUSTER else 1.0
 
+## The tile the head of the column is on at `tick` (`h` = host_info): town -> edge of the colony; by sea first to their
+## coast, then over the water. The same road the map draws (army_view._host_cache).
+static func column_at(h: Dictionary, tick: float) -> Vector2:
+	var p := along(int(h.state), int(h.launch), int(h.since), int(h.arrive), full_walk(h), tick)
+	var a: Array = h.from
+	var b: Array = h.edge
+	if h.has("sea"):
+		var cut := float(int(h.sea.walk)) / float(full_walk(h))
+		b = h.sea.coast
+		if p > cut:
+			a = b
+			b = h.sea.start
+			p = (p - cut) / maxf(0.0001, 1.0 - cut)
+		else:
+			p = p / maxf(0.0001, cut)
+	return Vector2(fposmod(float(a[0]) + p * Defs.wrap_dx(int(b[0]), int(a[0])), Defs.WORLD_W), lerpf(float(a[1]), float(b[1]), p))
+
 # --- Words -------------------------------------------------------------------------------------------------------
 
 ## Rough head count: to the nearest 5 under 50, 10 under 200, 50 above. Never "about 0".
