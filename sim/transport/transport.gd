@@ -21,6 +21,7 @@ const Air = preload("res://sim/army/air.gd")   # navy-n11: an airport's berths h
 const FAR := Vessel.FAR
 const VIEW_CAP := 256
 const LAND_R := 12               # a lost vessel's hero lands on the nearest land tile within this many tiles
+const WAY_KEEP := 64              # routes of lines long gone that may stay remembered (_way_ok)
 const WATER_ROUTE_PATH := "res://sim/transport/water_route.gd"
 
 var next_id := 1
@@ -41,7 +42,11 @@ var burned := 0                  # fuel planes burned, cargo planes and plane le
 var water = null                 # the water validator seam (validate + length_of); tests replace it
 var feed_at: int = FAR           # v0.2.3 outposts: next outpost-port feed tick (a DT.OUTPOST_FEED_T multiple); derived, never saved or hashed
 var _open := {}                  # vessel id -> its t0: what is left of its way is open (_way_clear); derived, never saved or hashed
-var _open_ver := Vector2i(-1, -1)   # the World.water_ver and load_ver _open belongs to
+var _open_ver: Array = []        # the water _open belongs to (Lines.water_of)
+var _way_ok := {}                # a ship line's points -> its check (line_check, Lines.check_kept); derived, never saved or hashed
+var _way_seen: Array = []        # ... and the water it was made for
+var _ahead: Array = []           # look_ahead: line ids, then -vessel ids still to follow, last first; derived, never saved or hashed
+var _ahead_at := -1              # ... and the recheck they are for
 var _sim_ev: Array = []
 var _view_ev: Array = []
 
@@ -401,7 +406,7 @@ func line_check(sim, line_id: int) -> int:
 	var pk: Array = DT.vdef(int(l.v)).get("ports", [])
 	if not pk.has(int(ports[int(l.a)].kind)) or not pk.has(int(ports[int(l.b)].kind)):
 		return Lines.R_KIND
-	return Lines.check_route(sim.world, water, int(l.v), l.pts)
+	return Lines.check_kept(sim.world, water, int(l.v), l.pts, _way_seen, _way_ok, WAY_KEEP + lines.size())
 
 func apply_line(sim, p: int, cmd: Dictionary) -> int:
 	last_reason = _apply_line(sim, p, cmd)
@@ -1394,14 +1399,8 @@ func _recheck(sim, now: int) -> void:
 func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
 	if bool(DT.vdef(int(l.v)).get("air", false)):
 		return true
-	var wv = sim.world.get("water_ver")
-	if wv != null:
-		var ver := Vector2i(int(wv), int(sim.world.load_ver))
-		if ver != _open_ver:
-			_open_ver = ver
-			_open.clear()
-		if _open.get(int(v.id), -1) == int(v.t0):
-			return true
+	if _way_known(sim, v):
+		return true
 	if v.pts.size() < 2:
 		return true
 	var k := maxi(1, Vessel.next_wp(v, now))
@@ -1417,9 +1416,60 @@ func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
 	for i in range(absi(Defs.wrap_dx(at.x, a.x)) + absi(at.y - a.y), leg.size() - 1, 32):
 		if Lines.check_route(sim.world, water, int(l.v), leg.slice(i, i + 33)) != Lines.R_OK:
 			return false
-	if wv != null:
-		_open[int(v.id)] = int(v.t0)
+	_open[int(v.id)] = int(v.t0)
 	return true
+
+func _way_known(sim, v: Dictionary) -> bool:
+	var ver := Lines.water_of(sim.world)
+	if ver != _open_ver:
+		_open_ver = ver
+		_open.clear()
+	return not ver.is_empty() and _open.get(int(v.id), -1) == int(v.t0)
+
+## Every tick: in the last ticks before a recheck follow the ship routes it will ask for, one a tick, so that it finds
+## them remembered after a water change. Only _way_ok and _open are written: the recheck asks the same questions on the
+## same tick and gets the same answers with or without this (a peer that joined late has other things remembered).
+func look_ahead(sim) -> void:
+	var left := chk_at - _now(sim)
+	if left <= 0 or left > lines.size() + vessels.size() or water != WaterRoute:
+		return
+	if _ahead_at != chk_at:
+		_ahead_at = chk_at
+		_ahead = _ahead_list()
+	if left > _ahead.size():
+		return
+	while not _ahead.is_empty():
+		var id: int = _ahead.pop_back()
+		var v: Dictionary = vessels.get(-id, {})
+		var lid: int = id if id > 0 else int(v.get("line", 0))
+		if not lines.has(lid):
+			continue
+		var l: Dictionary = lines[lid]
+		if _way_seen != Lines.water_of(sim.world) or not _way_ok.has(l.pts):
+			line_check(sim, lid)
+			return
+		if id < 0 and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_known(sim, v) \
+				and line_check(sim, lid) != Lines.R_OK:
+			_way_clear(sim, v, l, _now(sim))
+			return
+
+## What _recheck will follow: ship lines with a ship at sea or a block, then the ships at sea on a blocked line.
+func _ahead_list() -> Array:
+	var busy := {}
+	var ships: Array = []
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if int(v.kind) == DT.V_SHIP and lines.has(int(v.line)) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+			busy[int(v.line)] = true
+			if int(lines[int(v.line)].state) != Lines.ST_OK:
+				ships.append(-int(vid))
+	var out: Array = []
+	for lid in _sorted(lines):
+		if int(lines[lid].v) == DT.V_SHIP and (busy.has(int(lid)) or int(lines[lid].state) != Lines.ST_OK):
+			out.append(int(lid))
+	out.append_array(ships)
+	out.reverse()
+	return out
 
 func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
 	var k := Vessel.next_wp(v, now)

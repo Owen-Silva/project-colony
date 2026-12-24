@@ -515,19 +515,9 @@ func route_check(sim, cid: int, r: Dictionary) -> int:
 		return R_NOT_COASTAL
 	return _check_water(sim.world, tr.water, int(DT.MODE_VESSEL[mode]), pts)
 
-## Lines.check_route, remembered for a ship (following a long voyage tile by tile takes some 25 ms, and mode_for, eta_of
-## and the Trade screen ask again and again). The answer hangs on the points and on which tiles are water only:
-## World.water_ver counts every edit of those, load_ver every load. So a remembered answer is always the fresh one.
+## Lines.check_route, remembered for a ship: mode_for, eta_of and the Trade screen ask again and again (Lines.check_kept).
 func _check_water(world, water, vkind: int, pts: Array) -> int:
-	if vkind != DT.V_SHIP or water != WaterRoute:         # a plane costs nothing; a test's own water is always asked
-		return Lines.check_route(world, water, vkind, pts)
-	var ver := [world.get_instance_id(), int(world.water_ver), int(world.load_ver)]
-	if ver != _water_seen or _water_ok.size() >= WATER_KEEP:
-		_water_seen = ver
-		_water_ok = {}
-	if not _water_ok.has(pts):
-		_water_ok[pts.duplicate()] = Lines.check_route(world, water, vkind, pts)
-	return int(_water_ok[pts])
+	return Lines.check_kept(world, water, vkind, pts, _water_seen, _water_ok, WATER_KEEP)
 
 ## Player-facing text of a route reason (mode = DT.M_SHIP / M_PLANE).
 static func route_reason_text(code: int, mode: int) -> String:
