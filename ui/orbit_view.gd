@@ -48,14 +48,8 @@ const BUTTONS := [["OrbitStand", "Stand by"], ["OrbitAttack", "Attack"], ["Orbit
 	["OrbitDrop", "Drop soldiers"], ["OrbitFire", "Fire at ground"], ["OrbitLift", "Pick up"], ["OrbitLand", "Land"],
 	["OrbitSend", "Send to another planet"]]
 const POINT := "Point at a button to see what it does."
-const HELP := ["Tick the ships that shall do something. Then press a button below.",
-	"Attack: the other player gets a 3-minute warning. Then the ships shoot at each other, for 10 minutes at most.",
-	"Drop soldiers: once the shooting has started, a transport can send its soldiers down. You can order them on the ground like at home.",
-	"Fire at ground: a fighter shoots at one place near your soldiers. It has 6 shots.",
-	"Pick up: call your soldiers back to the place where they landed, then take them aboard again.",
-	"Block: his ships can't land here while yours are in the way.",
-	"If a ship is lost, everybody and everything aboard is lost too.",
-	"When a player leaves the game, nobody can hurt his ships or his town."]
+## The cost of a lost ship: a hero aboard always gets home (Orbit), everything else is gone.
+const LOSS := "If you lose a ship, its soldiers and goods are gone. Your hero always comes home."
 
 var root: Control
 var sky: Control
@@ -129,6 +123,21 @@ static func num(n: int) -> String:
 		out = "," + t.right(3) + out
 		t = t.left(t.length() - 3)
 	return ("-" if n < 0 else "") + t + out
+
+## "3-minute warning": the sim's own time from the order to the first shot.
+static func warning() -> String:
+	return "%d-minute warning" % (Orbit.WARN / (60 * TICKS_S))
+
+static func help() -> Array[String]:
+	return ["Tick the ships that shall do something. Then press a button below.",
+		"Attack: the other player gets a %s. Then the ships shoot at each other, for %d minutes at most." % [warning(), Orbit.ATTACK_MAX / (60 * TICKS_S)],
+		"Block: his ships can't land here while yours are in the way. He gets the same warning first.",
+		"Attack or Block: You need at least one fighter for that. Other ships can only help.",
+		"Drop soldiers: once the shooting has started, a transport can send its soldiers down. You can order them on the ground like at home.",
+		"Fire at ground: a fighter shoots at one place near your soldiers. It has %d shots." % Ships.SHOTS[Ships.Kind.FIGHTER],
+		"Pick up: call your soldiers back to the place where they landed, then take them aboard again.",
+		LOSS,
+		"Nobody can attack a player who is not in the game. If he leaves during a fight, all shooting stops."]
 
 static func count(n: int, one: String) -> String:
 	return "%d %s%s" % [n, one, "" if n == 1 else "s"]
@@ -368,8 +377,9 @@ func _make_help() -> void:
 	_help.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_help.visible = false
 	var v := _scroll(_help)
-	for i in HELP.size():
-		_label(v, "HelpLine%d" % (i + 1), HELP[i], true)
+	var lines := help()
+	for i in lines.size():
+		_label(v, "HelpLine%d" % (i + 1), lines[i], true)
 
 func _make_foot() -> void:
 	var p := _panel(_col, "OrbitFoot")
@@ -843,7 +853,7 @@ func _plan(n: String) -> Dictionary:
 		"OrbitStand":
 			return _task(Orbit.Task.STAND, "Your ships wait here. They only shoot back at ships that attack you.")
 		"OrbitAttack":
-			return _task(Orbit.Task.ATTACK, "Fight %s's ships here. The shooting starts after a 3-minute warning." % who)
+			return _task(Orbit.Task.ATTACK, "Fight %s's ships here. The shooting starts after a %s." % [who, warning()])
 		"OrbitBlock":
 			return _task(Orbit.Task.BLOCK, "Stand in the way of %s's ships, so that they can't land here." % who)
 		"OrbitDrop":
@@ -970,13 +980,13 @@ func _ask(attack: bool, cmd: Dictionary) -> void:
 	for r: Dictionary in _v.rows:
 		if int(r.by) == me and int(r.foe) == int(cmd.foe) and phase_of(r, uni.tick) in ["warn", "fight", "block"] and (int(r.end) > 0) == attack:
 			on = true
-	var text := "%s gets a 3-minute warning. " % who
+	var text := "%s gets a %s. " % [who, warning()]
 	if on:
 		text = "Your ships do that already: these ships join them. "
 	elif not attack:
-		text = "%s's ships can't land here while yours are in the way. %s gets a 3-minute warning. " % [who, who]
+		text = "%s's ships can't land here while yours are in the way. %s gets a %s. " % [who, who, warning()]
 	var word := "Attack" if attack else "Block"
-	ask_wanted.emit("%s %s over %s?" % [word, who, uni.body_name(body)], text + "If you lose a ship, everything aboard is lost.", word,
+	ask_wanted.emit("%s %s over %s?" % [word, who, uni.body_name(body)], text + LOSS, word,
 		func(): order(cmd))
 
 # ---------------------------------------------------------------- the sky
