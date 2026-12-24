@@ -9,6 +9,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Tech = preload("res://sim/tech.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Commands = preload("res://sim/commands.gd")
+const Census = preload("res://sim/space/census.gd")
 const R = Defs.Res
 
 const SEED := 515
@@ -356,6 +357,40 @@ func test_pad_lost_worker(t) -> void:
 	s.colony.set_workers(int(b.id), 0)
 	for w in WHOLE:
 		t.check(_held(s, w[0]) + _inside(b, w[0]) == int(w[1]) + int(w[2]), "%s: a bundle put down is not lost" % Defs.RES_NAMES[w[0]])
+
+## The count of all goods (sim/space/census.gd) sees the bundle a pad worker has in his hands. Only what is built into the
+## rocket is not in it: that is counted here by hand.
+func test_pad_census_sees_a_bundle_in_work(t) -> void:
+	var s = _town(2)
+	_give(s)
+	var b := _pad(s)
+	var working := func() -> bool:
+		for a in s.colony.agents:
+			if a.task.get("k", "") == "craft" and a.task.get("w", false):
+				return true
+		return false
+	var all := func(built: Callable, when: String) -> void:
+		var d: Dictionary = Census.of_sim(s)
+		for w in WHOLE:
+			var n := int(d.get("good " + Defs.RES_IDS[w[0]], 0)) + int(built.call(w[0]))
+			t.check(n == int(w[1]) + int(w[2]), "%s, %s: %d of %d" % [when, Defs.RES_NAMES[w[0]], n, int(w[1]) + int(w[2])])
+	var now := func(r: int) -> int: return _inside(b, r)
+	all.call(now, "before the order")
+	_cmd(s, Commands.space_rocket(s.tick, int(b.id), true))
+	all.call(now, "ordered")
+	t.check(_run(s, 6000, working) >= 0, "setup: somebody is at work")
+	t.check(WHOLE.all(func(w): return _inside(b, w[0]) == 0), "setup: nothing is built in yet")
+	all.call(now, "at work")
+	t.check(_run(s, 6000, func() -> bool: return int(b.rk.n) + int(b.rk.s) > 0) >= 0, "setup: a bundle is built in")
+	all.call(now, "one built in")
+	t.check(_run(s, 6000, working) >= 0, "setup: at work again")
+	all.call(now, "at work again")
+	var built := {}
+	for w in WHOLE:
+		built[w[0]] = _inside(b, w[0])
+	_cmd(s, Commands.space_rocket(s.tick, int(b.id), false))
+	t.check(not b.has("rk"), "setup: the rocket is stopped")
+	all.call(func(r: int) -> int: return int(built[r]), "stopped")
 
 # --- Leaving and coming down ---------------------------------------------------------------------------------------------------
 

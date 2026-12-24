@@ -14,6 +14,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const ColonyArmy = preload("res://sim/colony_army.gd")
 const Arms = preload("res://sim/army/arms.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Pad = preload("res://sim/space/pad.gd")
 
 static func _n(d: Dictionary, k: String, n: int) -> void:
 	if n != 0:
@@ -158,6 +159,11 @@ static func _in_task(d: Dictionary, c, a: Dictionary) -> void:
 		"craft":
 			var b = c.building(int(t.b))
 			if not t.get("w", false) or b == null:
+				return
+			if b.kind == Pad.KIND:                # a pad has no recipe of its own: the bundle of the step its rocket is in
+				if Pad.state(b) != Pad.EMPTY and Pad.state(b) != Pad.READY:
+					for e in Pad.STEPS[int(b.rk.s)]["in"]:
+						_good(d, int(e[0]), int(e[1]))
 				return
 			if t.has("rc"):
 				for e in Defs.bdef(b.kind).crafts[int(t.rc)]["in"]:
