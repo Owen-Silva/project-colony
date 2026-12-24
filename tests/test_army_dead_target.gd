@@ -5,46 +5,91 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
-const D = preload("res://tests/test_orbit_drops.gd")
-const NC = preload("res://tests/test_no_colony_player.gd")
 const TF = preload("res://tests/test_town_fight.gd")
-const SS = preload("res://tests/test_space_ship.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const SEED := 424242
+
+## A world with a guest's colony 60 tiles from home, so both sides can stand there: [sim, home].
+static func _guest() -> Array:
+	var s = Sim.new()
+	s.new_game(SEED)
+	var home: Vector2i = s.colony.home
+	s.add_visitor("Sam", "Free Folk", 1, _land(s, home, 60))
+	return [s, home]
+
+static func _land(s, at: Vector2i, dx: int) -> Vector2i:
+	return s.find_landing(posmod(at.x + dx, Defs.WORLD_W), at.y)
+
+static func _men(s, sq: int) -> Array:
+	return Array(s.army.squads.members[sq]) if s.army.squads.is_live(sq) else []
+
+static func _bandits(s, n: int, at: Vector2i) -> int:
+	var sq: int = s.army.squads.create(AD.Faction.BANDIT)
+	var left := n
+	for r in 12:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var x := posmod(at.x + dx, Defs.WORLD_W)
+				if left > 0 and maxi(absi(dx), absi(dy)) == r and s.world.passable(x, at.y + dy):
+					s.army.spawn("bandit_thug", AD.Faction.BANDIT, x * AD.SUB + AD.SUB / 2, (at.y + dy) * AD.SUB + AD.SUB / 2, sq)
+					left -= 1
+	s.army.set_order(sq, AD.Op.ENGAGE, posmod(at.x, Defs.WORLD_W), at.y)
+	return sq
+
+## What differs between two armies, "" = nothing.
+static func _apart(s, q) -> String:
+	var out: Array = []
+	for f in s.army.FIELDS:
+		var x = s.army.get(f)
+		var y = q.army.get(f)
+		for u in mini(s.army.n, q.army.n):
+			if (s.army.state[u] != AD.St.FREE or q.army.state[u] != AD.St.FREE) and x[u] != y[u] and out.size() < 12:
+				out.append("%s[%d of %d] %d/%d" % [f, u, s.army.faction[u], x[u], y[u]])
+	for f in s.army.squads.FIELDS:
+		var x = s.army.squads.get(f)
+		var y = q.army.squads.get(f)
+		for i in mini(s.army.squads.n, q.army.squads.n):
+			if (s.army.squads.alive[i] != 0 or q.army.squads.alive[i] != 0) and x[i] != y[i] and out.size() < 12:
+				out.append("squad.%s[%d] %d/%d" % [f, i, x[i], y[i]])
+	if out.is_empty() and s.army.canonical() != q.army.canonical():
+		out.append("something beside the rows and the squads")
+	return ", ".join(out)
 
 func test_front_after_the_target_fell(t) -> void:
-	var w := D._guest()
+	var w := _guest()
 	var s = w[0]
-	var spot := NC._land(s, w[1], 60)
-	var men: Array = D._men(s, TF._troops(s, 4, spot.x, spot.y, 1)[0])
-	var sq := D._bandits(s, 12, spot)
+	var spot := _land(s, w[1], 60)
+	var men: Array = _men(s, TF._troops(s, 4, spot.x, spot.y, 1)[0])
+	var sq := _bandits(s, 12, spot)
 	TF._steps(s, 40)
 	var a = s.army
 	var dead: int = men[0]
 	a.kill(dead)
 	t.check(not a.is_live(dead), "he is dead")
 	var on := 0
-	for u: int in D._men(s, sq):
+	for u: int in _men(s, sq):
 		if a.state[u] == AD.St.FIGHT:
 			a.release_target(u)
 			a.target[u] = dead
 			on += 1
 	t.check(on > 0, "nobody was fighting")
 	var q = Sim.new()
-	t.check(String(SS.SaveSystem.from_json(SS.SaveSystem.to_json(s, 1), q)) == "", "it loads")
-	t.check(D._apart(s, q) == "", "the same after the load: %s" % D._apart(s, q))
+	t.check(String(SaveSystem.from_json(SaveSystem.to_json(s, 1), q)) == "", "it loads")
+	t.check(_apart(s, q) == "", "the same after the load: %s" % _apart(s, q))
 	a._squad_front(sq)
 	q.army._squad_front(sq)
 	print("  %d men after a dead one: front %d and %d, span %d and %d" % [on, a.squads.front[sq], q.army.squads.front[sq], a.squads.span[sq], q.army.squads.span[sq]])
-	t.check(D._apart(s, q) == "", "a second later: %s" % D._apart(s, q))
+	t.check(_apart(s, q) == "", "a second later: %s" % _apart(s, q))
 	t.check(a.squads.span[sq] == -1 and a.squads.flank[sq] == 0, "a squad that fights nobody has a line")
 
 ## A landing sets a man down on the tile where a foe stands. Whose tile it is must follow from who stands there: it used
 ## to stay with whoever came first, also after he fell, so his foes stood stuck round an empty tile until a load.
 func test_two_sides_on_one_tile(t) -> void:
-	var w := D._guest()
+	var w := _guest()
 	var s = w[0]
-	var spot := NC._land(s, w[1], 60)
-	var man: int = D._men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
-	var them: Array = D._men(s, D._bandits(s, 3, spot))
+	var spot := _land(s, w[1], 60)
+	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
+	var them: Array = _men(s, _bandits(s, 3, spot))
 	var a = s.army
 	var k := Defs.tkey(spot.x, spot.y)
 	var bandit := AD.Faction.BANDIT + 1
@@ -73,11 +118,11 @@ func test_two_sides_on_one_tile(t) -> void:
 
 ## The first one there falls: his foes may step onto the tile at once.
 func test_the_first_one_there_falls(t) -> void:
-	var w := D._guest()
+	var w := _guest()
 	var s = w[0]
-	var spot := NC._land(s, w[1], 60)
-	var man: int = D._men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
-	var them: Array = D._men(s, D._bandits(s, 3, spot))
+	var spot := _land(s, w[1], 60)
+	var man: int = _men(s, TF._troops(s, 1, spot.x, spot.y, 1)[0])[0]
+	var them: Array = _men(s, _bandits(s, 3, spot))
 	s.army.kill(man)
 	t.check(TF._copy(s).army.occ == s.army.occ, "the same tiles taken after a load")
 	t.check(s.army._enter(them[1], spot.x * AD.SUB + AD.SUB / 2, spot.y * AD.SUB + AD.SUB / 2), "his foe steps onto the tile")
