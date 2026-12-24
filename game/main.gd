@@ -837,6 +837,7 @@ func _process(delta: float) -> void:
 	var badge_spot: Vector2 = hud_colony.status_spot()
 	hud.set_status_right(hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else badge_below)
+	hud.status_off("away", away_over_badge())
 
 	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world
 		_autosave_t += delta
@@ -2141,6 +2142,12 @@ func _map_click(sp: Vector2) -> void:
 		select_building(id)
 	else:
 		deselect()
+
+## nits-3: "While you were away" reaches the badge's corner in a narrow window, and the badge (layer 10) printed over it:
+## it hides while they meet, as it does over the full screens.
+func away_over_badge() -> bool:
+	var card: Control = hud_survival.away_card
+	return card.is_visible_in_tree() and card.get_global_rect().intersects(hud.status_label.get_global_rect())
 
 ## Top-right badge: game speed and the camera zoom preset, e.g. "Speed 1x   Zoom 0.5x" (or "PAUSED").
 static func status_text(paused: bool, speed: int, z: float) -> String:
