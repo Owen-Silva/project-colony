@@ -503,6 +503,8 @@ class ChainPlayer extends S3.S3Player:
 		var kind := _real(name)
 		if not c.tech.kind_unlocked(kind):
 			return "locked"
+		if not Defs.has_kind(kind):          # its research is done and the build menu has no such building
+			return "not in the build menu"
 		if int(s.tick) < int(wait_till.get("spot " + name, 0)):
 			return "no place"
 		var cost: Array = Defs.bdef(kind).cost
