@@ -303,6 +303,7 @@ func handover() -> void:
 				pub[r] += c
 			hh.claims[k] = 0
 			hh.carry[k] = 0
+	_let_debts_off()
 	var open: Array = []
 	for b in gov.bounties:
 		open.append(int(b.id))
@@ -674,10 +675,16 @@ func site_lacks(bid: int) -> Array:
 ## still lacks from the town store, down to the store's floor (_store_spare), and pays with goods it offered this
 ## morning that no family took (d = the clearing's deltas). Base values both ways: the store has plenty, so the market's
 ## scarcity prices do not apply; a family pays what it gets, rounded up by less than one unit of the last good. No food
-## is sold. Nothing is kept: the sale lives inside this one step. Returns the words for the news ("" = no sale).
+## is sold. Then the store lends: what a workshop's family could not pay goes to it on credit (_store_loan), out of what
+## the buyers left. Returns the words for the news ("" = neither).
 func _store_sale(d: PackedInt64Array) -> String:
+	if chartered:                  # the economy runs the store then
+		return ""
 	var sold := PackedInt64Array()
 	sold.resize(RES)
+	var lent := PackedInt64Array()
+	lent.resize(RES)
+	var asks := PackedInt32Array()
 	var spare := PackedInt64Array()
 	var units := 0
 	for i in _mk_ids.size():
@@ -706,14 +713,100 @@ func _store_sale(d: PackedInt64Array) -> String:
 			spare[r] -= n
 			sold[r] += n
 			units += n
-	if units == 0:
+		if hh.debt[hid] == 0 and DC.is_business(hh.plan_kind[hid]):
+			asks.append(hid)
+	var loaned := 0
+	for hid in asks:
+		loaned += _store_loan(hid, spare, lent)
+	if units == 0 and loaned == 0:
 		return ""
+	if loaned > 0:
+		_stats["store_lent"] = int(_stats.get("store_lent", 0)) + loaned
 	_stats["store_sold"] = int(_stats.get("store_sold", 0)) + units
+	if loaned == 0:
+		return "The town store sold families %s for their building sites." % _goods_words(sold)
+	if units == 0:
+		return "The town store lent families %s for their building sites." % _goods_words(lent)
+	return "The town store sold families %s and lent families %s for their sites." % [_goods_words(sold), _goods_words(lent)]
+
+static func _goods_words(n: PackedInt64Array) -> String:
 	var what := PackedStringArray()
 	for r in RES:
-		if sold[r] > 0:
-			what.append(Defs.amount(sold[r], r))
-	return "The town store sold families %s for their building sites." % ", ".join(what)
+		if n[r] > 0:
+			what.append(Defs.amount(n[r], r))
+	return ", ".join(what)
+
+## Lane store-sells, the credit: household hid owes the store nothing and its workshop site still lacks goods it could
+## not pay for. The store lends them, as far as its spare goes, and the family owes their base value (hh.debt). One open
+## debt a family. Returns the value lent.
+func _store_loan(hid: int, spare: PackedInt64Array, lent: PackedInt64Array) -> int:
+	var v := 0
+	for e in site_lacks(hh.plan_site[hid]):
+		var r: int = int(e[0])
+		var n: int = mini(int(e[1]), int(spare[r]))
+		if n <= 0:
+			continue
+		transfer(0, hid, r, n)
+		spare[r] -= n
+		lent[r] += n
+		v += n * int(DC.BASE_VP[r])
+	if v > 0:
+		hh.debt[hid] += v
+		note(hid, "the town store lent it %s for its %s" % [DC.worth_words(v), hh.plan_kind[hid]])
+	return v
+
+## A load of n units of r household hid brought home (after the levy) pays its debt first, but never the family's food for
+## the day and never what its own site still lacks. Whole units, rounded up by less than one. Returns the units that went
+## to the store; the caller books the rest to the family.
+func _debt_paid(hid: int, r: int, n: int) -> int:
+	var free := n
+	var meal: int = int(Defs.MEAL_VALUE[r])
+	if meal > 0:
+		var over: int = _meals_held(hid) + n * meal - _eat_half(hid) * DC.MEALS_PER_DAY / 2
+		free = clampi(over, 0, n * meal) / meal
+	if hh.plan_site[hid] > 0:
+		for e in site_lacks(hh.plan_site[hid]):
+			if int(e[0]) == r:
+				free = mini(free, n - int(e[1]))
+	var vp: int = int(DC.BASE_VP[r])
+	var x: int = mini(free, (hh.debt[hid] + vp - 1) / vp)
+	if x <= 0:
+		return 0
+	pub[r] += x
+	if meal > 0:
+		gov.food_in[0] += x
+	_debt_less(hid, x * vp)
+	return x
+
+func _debt_less(hid: int, v: int) -> void:
+	var paid: int = mini(v, hh.debt[hid])
+	hh.debt[hid] -= paid
+	_stats["store_repaid"] = int(_stats.get("store_repaid", 0)) + paid
+	if hh.debt[hid] == 0:
+		note(hid, "paid the town store back")
+
+## A household that owes the store ends with nobody to take the debt over: its goods pay as far as they go, the rest is
+## written off.
+func _debt_closed(hid: int) -> void:
+	var purse := PackedInt64Array()
+	for r in RES:
+		purse.append(maxi(0, hh.claim(hid, r)))
+	_debt_less(hid, _store_paid(hid, purse, hh.debt[hid]))
+	var rest: int = hh.debt[hid]
+	hh.debt[hid] = 0
+	if rest > 0:
+		_stats["store_written_off"] = int(_stats.get("store_written_off", 0)) + rest
+		log_line("The town store wrote off what Family %d still owed: %s" % [hh.crest[hid], DC.worth_words(rest)])
+
+## The charter: what families still owe is let off, and the news says so when there was anything.
+func _let_debts_off() -> void:
+	var v := 0
+	for h in hh.ids():
+		v += hh.debt[h]
+		hh.debt[h] = 0
+	if v > 0:
+		_stats["store_let_off"] = v
+		host.cit_news("The town store let the families off what they still owed it: %s." % DC.worth_words(v))
 
 ## Household hid pays `due` value out of its purse to the store, the cheapest goods first (ties: the lower good), so the
 ## rounding is small. Returns the value paid (at least `due`: the caller never asks for more than the purse holds).
@@ -898,6 +991,12 @@ func _single_adult(hid: int) -> bool:
 ## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
 ## to the public.
 func _dissolve(hid: int, heir: int) -> void:
+	if hh.debt[hid] > 0:           # lane store-sells: a wedding takes the debt along; else the goods pay it
+		if heir > 0:
+			hh.debt[heir] += hh.debt[hid]
+			hh.debt[hid] = 0
+		else:
+			_debt_closed(hid)
 	if heir < 0:
 		heir = 0
 		var home: int = hh.home[hid]
@@ -1323,7 +1422,10 @@ func deposit(owner: int, r: int, n: int) -> void:
 	pub[r] += p
 	if p > 0 and int(Defs.MEAL_VALUE[r]) > 0:
 		gov.food_in[0] += p
-	hh.claims[k] += n - p
+	n -= p
+	if hh.debt[owner] > 0 and n > 0:      # lane store-sells: a load brought home pays the town store first
+		n -= _debt_paid(owner, r, n)
+	hh.claims[k] += n
 
 ## Goods that left storage out of `owner`'s own claim (take) and come back unused: credited in full, no levy (lane
 ## cit1b: the levy is paid once, when the goods first came in; deposit() here charged it again, a leak to public).
@@ -1785,7 +1887,7 @@ func card(hid: int) -> Dictionary:
 		if hh.claim(hid, r) != 0:
 			cl[Defs.RES_IDS[r]] = hh.claim(hid, r)
 	return {"hid": hid, "crest": hh.crest[hid], "adults": a, "children": c, "elders": e, "home": hh.home[hid],
-		"sat": s, "claims": cl, "job_counts": jobs, "plan": {"kind": hh.plan_kind[hid],
+		"sat": s, "claims": cl, "debt": hh.debt[hid], "job_counts": jobs, "plan": {"kind": hh.plan_kind[hid],
 		"state": DC.PLAN_NAMES[hh.plan_state[hid]], "site": hh.plan_site[hid], "reason": hh.plan_reason[hid]},
 		"approval": hh.approval[hid], "petition": hh.petition[hid], "reasons": Array(hh.reasons[hid])}
 
@@ -1984,6 +2086,8 @@ func canonical() -> Array:
 		out.append(["crew_day", Array(_crew_day)])
 	if chartered:
 		out.append(["chartered"])
+	if hh.has_debt():                          # lane store-sells: only when a family owes the store
+		out.append(["debt", hh.debt_canonical()])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
 		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
 		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).

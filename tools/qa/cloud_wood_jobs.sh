@@ -6,7 +6,8 @@
 # and "WOOD JOBS runs=N of N script errors: 0".
 # Lane store-sells: mode "old" = the town store sells families nothing (Citizens._store_sale taken out), any other name
 # = as built ("on on2" = the same town twice: "SAME" at the end compares every day's hash). WHATS=play: a player places
-# a building every day (CITPLAY = when each stood). GODOT_BIN = the engine (Windows: the console exe).
+# a building every day (CITPLAY = when each stood). WDAYS = game days a town runs (10). CITDEBT = every loan, payment,
+# write-off and wedding of a family that owes the town store (tick, family, value; tools/qa/store_debts.py reads them). GODOT_BIN = the engine (Windows: the console exe).
 set -u
 G=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 OUT=$PWD/woodjobs_out
@@ -25,8 +26,13 @@ cut("sim/citizens/citizens.gd", "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0
     "\t\tprint(\"CITSALE day %d f%d lacks %s worth %d spare logs %d store logs %d\" % [_tick / 18000, hid, str(lacks), worth, int(spare[0]), int(pub[0])])\n"
     "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0])\n\t\t\tvar n: int = mini(int(e[1]), mini(int(spare[r])")
 p = "tests/test_citizens_jobs_balance.gd"
+cut("sim/citizens/citizens.gd", "\t\thh.debt[hid] += v\n", "\t\thh.debt[hid] += v\n\t\tprint(\"CITDEBT %d f%d lent %d %s\" % [_tick, hid, v, hh.plan_kind[hid]])\n")
+cut("sim/citizens/citizens.gd", "\thh.debt[hid] -= paid\n", "\thh.debt[hid] -= paid\n\tprint(\"CITDEBT %d f%d paid %d\" % [_tick, hid, paid])\n")
+cut("sim/citizens/citizens.gd", "\t\t\thh.debt[heir] += hh.debt[hid]\n", "\t\t\thh.debt[heir] += hh.debt[hid]\n\t\t\tprint(\"CITDEBT %d f%d wed %d f%d\" % [_tick, hid, hh.debt[hid], heir])\n")
+cut("sim/citizens/citizens.gd", "\tif rest > 0:\n", "\tif rest > 0:\n\t\tprint(\"CITDEBT %d f%d off %d\" % [_tick, hid, rest])\n")
 one = "static var SEEDS := [int(OS.get_environment(\"WSEED\"))]\nconst FLOOR := 1\n"   # one town a run
 cut(p, "const SEEDS := [12, 13, 14, 15, 16, 17, 18, 19]\nconst FLOOR := 2\n", one)
+cut(p, "const DAYS := 10\n", "static var DAYS := maxi(10, int(OS.get_environment(\"WDAYS\")))\n")
 cut(p, "\tfor i in n:\n", "\tfor i in n:\n\t\tif i == 1800 and OS.get_environment(\"WPLACE\") == \"1\":\n"
     "\t\t\tvar wp: Vector2i = load(\"res://sim/sandbox.gd\")._spot(s, \"woodcutter\", c.home)\n"
     "\t\t\tif wp.x >= 0:\n\t\t\t\ts.enqueue(load(\"res://sim/commands.gd\").place(s.tick, \"woodcutter\", wp.x, wp.y))\n"
@@ -52,10 +58,11 @@ func _day_row(s, c, day: int) -> void:
 			sites += " f%d:%s/%d lacks %s holds %d logs granted %d;" % [hid, hh.plan_kind[hid], hh.plan_state[hid],
 				str(cit.site_lacks(hh.plan_site[hid])), hh.claim(hid, Defs.Res.LOGS), hh.granted[hid]]
 	var st: Dictionary = cit.stats()
-	print("CITDAY %d pub_logs %d woodcutter %s homeless %d food %d%s | people %d families %d deaths %d houses %d hires %d sold %d hash %d store %s" % [
+	print("CITDAY %d pub_logs %d woodcutter %s homeless %d food %d%s | people %d families %d deaths %d houses %d hires %d sold %d hash %d store %s lent %d paid %d off %d" % [
 		day, int(cit.pub[Defs.Res.LOGS]), wood, homeless, int(c.stock[Defs.Res.FOOD]), sites, cit.host.cit_agent_ids().size(),
 		hh.count(), int(st.get("deaths", 0)), int(hh.housing.n_spec) if hh.housing != null else 0, int(st.get("hires", 0)),
-		int(st.get("store_sold", 0)), s.state_hash(), str(Array(cit.pub))])
+		int(st.get("store_sold", 0)), s.state_hash(), str(Array(cit.pub)),
+		int(st.get("store_lent", 0)), int(st.get("store_repaid", 0)), int(st.get("store_written_off", 0))])
 
 ## A player's first days: [tick, kind]. Prints when each stands (the first public one of its kind more than before).
 const PLAY := [[1800, "woodcutter"], [9000, "storage"], [18000, "farm"], [36000, "quarry"], [54000, "sawmill"], [72000, "house"],
@@ -95,13 +102,13 @@ one() {
 	[ "$3" = grow ] && only=test_cit_grow
 	WSEED="$1" WMODE="$2" WPLACE="$(case "$3" in hire1) echo 1 ;; play) echo 2 ;; *) echo 0 ;; esac)" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$only XDG_DATA_HOME="$OUT/home_$1_$2_$3" \
 		timeout 2400 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 1000000 >"$OUT/$3_$1_$2.log"
-	sed -nE "s/^(CITJOBSBAL seed|CITGROW|CITDAY|CITSALE|CITPLAY)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
+	sed -nE "s/^(CITJOBSBAL seed|CITGROW|CITDAY|CITSALE|CITPLAY|CITDEBT)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
 }
 export -f one
 N=$(jobs_list | wc -l)
 jobs_list | xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _ >"$OUT/rows_raw.txt"
 sort "$OUT/rows_raw.txt" >"$OUT/rows.txt"
-grep -vE 'CITDAY|CITSALE|CITPLAY' "$OUT/rows.txt" | cut -c1-300
+grep -vE 'CITDAY|CITSALE|CITPLAY|CITDEBT' "$OUT/rows.txt" | cut -c1-300
 grep -h -A3 -E "SCRIPT ERROR|Parse Error|Error calling" "$OUT"/*_*_*.log | head -20
 rm -rf "$OUT"/home_*
 for f in "$OUT"/*_on2.log; do

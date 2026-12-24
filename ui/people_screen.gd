@@ -412,12 +412,7 @@ func _fill_detail(c: Dictionary) -> void:
 		pt = "%s: %s" % [state_word(c), CitWhy.plain_reason(String(plan.reason))] if String(plan.reason) != "" else state_word(c)
 	_put(d["plan"], pt)
 	_put(d["petition"], ("asks for " + String(c.petition)) if String(c.petition) != "" else "none")
-	var goods: Array = []
-	var cl: Dictionary = c.claims
-	for rid in cl:
-		var r := Defs.RES_IDS.find(String(rid))
-		goods.append("%s %d" % [Defs.RES_NAMES[r] if r >= 0 else String(rid), int(cl[rid])])
-	_put(d["goods"], ", ".join(goods) if not goods.is_empty() else "nothing in the depots")
+	_put(d["goods"], stock_text(c))
 	var ow: Array = []
 	var od: Dictionary = c.get("owned", {})
 	for k in od:
@@ -527,6 +522,18 @@ static func plural_name(nm: String) -> String:
 
 static func _kind_name(kind: String) -> String:
 	return String(Defs.bdef(kind).get("name", kind))
+
+## The card's Stock row: what the family holds. A debt to the town store (lane store-sells) stands first, so a narrow row
+## never cuts it off.
+static func stock_text(c: Dictionary) -> String:
+	var goods: Array = []
+	var cl: Dictionary = c.claims
+	for rid in cl:
+		var r := Defs.RES_IDS.find(String(rid))
+		goods.append("%s %d" % [Defs.RES_NAMES[r] if r >= 0 else String(rid), int(cl[rid])])
+	var t := ", ".join(goods) if not goods.is_empty() else "nothing in the depots"
+	var owed: int = int(c.get("debt", 0))
+	return t if owed <= 0 else "owes the town store %s; %s" % [DC.worth_words(owed), t]
 
 static func _put(l: Label, t: String) -> void:
 	if l.text != t:

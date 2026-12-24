@@ -405,7 +405,7 @@ func test_debts_are_saved_and_hashed_only_when_there_are_any(t) -> void:
 	var two = Citizens.new()
 	two.setup(host, 3, 1, d)
 	t.check(int(two.hh.debt[h]) == 260 and JSON.stringify(two.canonical()) == owing, "it comes back from a save (%d)" % int(two.hh.debt[h]))
-	d["households"].erase("debt")                        # a save from before the credit
+	d["hh"].erase("debt")                        # a save from before the credit
 	var old = Citizens.new()
 	old.setup(host, 3, 1, d)
 	t.check(int(old.hh.debt[h]) == 0 and JSON.stringify(old.canonical()) == clean, "an old save loads with no debt")
