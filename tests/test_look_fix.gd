@@ -286,6 +286,8 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 			seen += 1
 			if view.encloses(r):
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
+			elif r.position.y >= view.position.y:       # the bottom edge cuts it: it shows as far as it goes (lane edge-032)
+				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s shows partly at the bottom" % [y, b.name])
 			elif _drawn_alpha(b) > 0.0:
 				cut += 1
 				print("SAY g5 cut: scrolled %d: %s %s in %s" % [y, b.name, r, s.page_scroll.get_global_rect()])
@@ -497,28 +499,32 @@ func scene_test_g5_no_half_rows(t) -> void:
 		row.custom_minimum_size = Vector2(50, 30)
 		v.add_child(row)
 	_layout(one, WR)
-	t.check((v.get_child(2) as Control).modulate.a == 1.0 and (v.get_child(3) as Control).modulate.a == 0.0, "3 whole rows, the 4th waits")
-	var fourth: Control = v.get_child(3)
-	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
+	# Lane edge-032: the row the bottom edge cuts shows as far as it goes (the list goes on); the one the top edge cuts waits.
+	t.check(_shown(v.get_child(2)) and _shown(v.get_child(3)), "3 whole rows, and the 4th shows partly at the bottom")
+	var second: Control = v.get_child(1)
+	one.scroll_vertical = 45
+	_drawn(WR)
+	t.check(one.scroll_vertical == 45 and not _shown(second) and _shown(v.get_child(2)), "scrolled to 45 (%d): the cut 2nd row waits, the 3rd shows" % one.scroll_vertical)
+	t.check(second.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
 	one.scroll_vertical = 30
 	_drawn(WR)
 	t.check(one.scroll_vertical == 30, "the list scrolled to 30 (%d, bar %.0f of %.0f)" % [one.scroll_vertical, one.get_v_scroll_bar().page, one.get_v_scroll_bar().max_value])
-	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
-	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
+	t.check(second.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
+	t.check(_shown(second) and _shown(v.get_child(4)), "scrolled: the 2nd shows whole, the 5th partly")
 	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
-	one.scroll_vertical = 0
+	one.scroll_vertical = 45
 	for i in 5:
 		v.sort_children.emit()
-	t.check(_shown(v.get_child(4)) == false, "not measured before the frame is drawn")
+	t.check(_shown(second), "not measured before the frame is drawn")
 	t.check(wr_waiting(WR) == 1, "one list waits, once (%d)" % wr_waiting(WR))
 	_drawn(WR)
-	t.check(wr_waiting(WR) == 0 and _shown(v.get_child(4)) and not _shown(fourth), "then it is")
+	t.check(wr_waiting(WR) == 0 and _shown(v.get_child(4)) and not _shown(second), "then it is")
 	t.root.remove_child(one)
 	one.free()
 	GameTheme.ui_scale = keep
 
 ## Lane nits-2: a framed row whose words are all inside the list stays when only its frame's empty edge is cut ("Run by" on
-## the levers page left a gap); once the words are cut it waits.
+## the levers page left a gap); once the top edge cuts the words it waits. The sixth, at the bottom, always shows (edge-032).
 func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
 	const WR = preload("res://ui/whole_rows.gd")
 	for deep in [false, true]:
@@ -542,7 +548,7 @@ func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
 		else:
 			WR.watch(v)
 		_layout(sc, WR)
-		for c: Array in [[0, true, true], [6, true, false], [9, false, false], [34, false, true]]:   # scrolled, first row shown, sixth shown
+		for c: Array in [[0, true, true], [6, true, true], [9, false, true], [34, false, true]]:   # scrolled, first row shown, sixth shown
 			sc.scroll_vertical = c[0]
 			t.check(sc.scroll_vertical == c[0], "deep %s: the list scrolled to %d (%d)" % [deep, c[0], sc.scroll_vertical])
 			_drawn(WR)

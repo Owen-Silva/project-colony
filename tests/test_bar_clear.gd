@@ -124,7 +124,47 @@ func scene_test_bar_clear_laws_can_all_be_reached(t) -> void:
 	Rig.done(m)
 	GameTheme.ui_scale = was
 
-## Scrolled to, `c` stands whole in the list and is drawn (a row the list's edge cuts is not: ui/whole_rows.gd).
+## Lane edge-032: the list as it opens says that it goes on. At 1280x720 the row that did not fit was hidden: a blank strip
+## under Study grant's place, and only a thin scroll bar told of three more laws. The row the bottom edge cuts shows now.
+func scene_test_bar_clear_laws_show_that_there_is_more(t) -> void:
+	var was: int = GameTheme.ui_scale
+	var m = Rig.main_at(t, "barclear_more", SIZES[0], _full_town(t))
+	m.cit_ui.sync()
+	var g = m.cit_ui.gov
+	var cut := 0
+	for vp: Vector2i in SIZES:
+		m.get_parent().size = vp
+		Rig.settle(m)
+		m.menus.close_all()
+		_open(t, m, "economy", str(vp))
+		g.show_tab("laws")
+		_still(m, g)
+		var rows: Control = g.pages.laws.find_child("LawRows", true, false)
+		var list: ScrollContainer = g.page_scroll if g.phone else rows.get_parent()
+		list.scroll_vertical = 0
+		Rig.settle(m)
+		WholeRows.flush()
+		var foot := list.get_global_rect().end.y
+		var end := 0.0
+		var after := 0
+		for row: Control in rows.get_children():
+			var r := row.get_global_rect()
+			if not row.visible:
+				continue
+			if r.position.y >= foot - 0.5:
+				after += 1
+				continue
+			t.check(row.modulate.a > 0.0, "%s: %s at the foot of the list is drawn" % [vp, r])
+			if row.modulate.a > 0.0:
+				end = maxf(end, r.end.y)
+			cut += int(r.end.y > foot + 0.5)
+		if after > 0:
+			t.check(foot - end <= GameTheme.px(4), "%s: %d rows are below, and the list ends in a blank strip of %.0f px" % [vp, after, foot - end])
+	t.check(cut > 0, "some window cuts a row at the foot (%d)" % cut)
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
+## Scrolled to, `c` stands whole in the list and is drawn (a row the list's top edge cuts is not: ui/whole_rows.gd).
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	list.ensure_control_visible(c)
 	Rig.settle(m)
