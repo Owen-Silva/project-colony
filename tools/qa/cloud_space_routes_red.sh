@@ -21,6 +21,8 @@ CUTS = {
 	"near_town": ("out if not out.is_empty() else Routes.BARE", "out"),
 	"land_empty": ("\telif out.is_empty():", "\telif false:"),
 	"news_land": ("sure | (Manifest.QUIET if Routes.on(r) else 0)", "sure"),
+	"land_hand": ("\tif Routes.on(r):\n\t\treturn Routes.E_BUSY", "\tpass"),
+	"refused": ('(" Stop its route to pick a place." if Routes.on(r) else ', '(" Pick another place for your ship." if Routes.on(r) else '),
 	"news_pad": ("\t\tif Routes.on(r):", "\t\tif false:"),
 }
 what, path = sys.argv[1:]
@@ -54,5 +56,5 @@ export G ROOT
 python3 red_cut.py names x | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}' | tee shots/red/result.txt
 bad=0
 grep -q "^== none: GREEN" shots/red/result.txt || bad=1
-[ "$(grep -c ': RED' shots/red/result.txt)" = 13 ] || bad=1
+[ "$(grep -c ': RED' shots/red/result.txt)" = 15 ] || bad=1
 echo "RED GATE $([ $bad = 0 ] && echo OK || echo BAD)"
