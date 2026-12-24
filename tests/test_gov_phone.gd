@@ -60,11 +60,14 @@ func _size(m, vp: Vector2i) -> void:
 	Rig.settle(m)
 
 ## Scrolled to as a player finds it: `c` stands whole in the list, and its row is drawn (one the list's edge cuts is not and
-## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again.
+## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again. After a layout the
+## engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and does not, so it is sent here: else
+## a row stays hidden for where it stood before the window grew.
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	for i in 2:
 		list.ensure_control_visible(c)
 		Rig.settle(m)
+		(list.get_child(0) as Container).sort_children.emit()
 		WholeRows.flush()
 	var box := list.get_global_rect()
 	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
