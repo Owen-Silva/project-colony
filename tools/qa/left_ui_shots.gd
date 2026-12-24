@@ -108,6 +108,7 @@ func _run() -> void:
 	await step_trade()
 	await step_zones()
 	await step_stone()
+	await step_card()
 	await step_econ()
 	print("LU DONE %dx%d shots=%d bad=%d errors=%d" % [size.x, size.y, nshot, bad, errs.count])
 	quit(0)
@@ -143,8 +144,9 @@ func step_desk() -> void:
 	await shot("a14_desk_storm")
 	var banner: Rect2 = main.hud_survival.banner_rect()
 	info("storm warning", "%s clock card %s" % [banner, main.hud_survival.card_rect()])
-	apart("storm warning and desk", desk.panel.get_global_rect(), banner)
-	apart("clock card and desk", desk.panel.get_global_rect(), main.hud_survival.card_rect())
+	var words: Rect2 = rect(main.hud_survival.weather_label)     # the warning stands in the clock card, the red strip is the storage's
+	row("storm warning is up", words.has_area(), main.hud_survival.weather_label.text)
+	apart("storm warning and desk", desk.panel.get_global_rect(), words)
 	main.hud.toast(NEWS)
 	await settle()
 	await shot("a14_desk_storm_news")
@@ -305,6 +307,8 @@ func step_zones() -> void:
 
 ## Item 7: the stone lines: the early warning, no place near home, the outpost's price in logs.
 func step_stone() -> void:
+	qa.point(Vector2(size) * Vector2(0.5, 0.45))      # off the squad buttons: their tip lay in the picture
+	main.mouse_override = Vector2(size) * Vector2(0.5, 0.45)
 	c.stock[Defs.Res.STONE] = 0
 	c.rock = {"low": 1, "none": 1, "out": 1, "ox": posmod(c.home.x + 40, Defs.WORLD_W), "oy": c.home.y - 30}
 	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c._rock_seen(),
@@ -330,13 +334,33 @@ func step_stone() -> void:
 	dock.refresh(s)
 	var r = dock.rows.get("outpost")
 	if r != null:
-		await qa.scroll_into_view(r, 200)
+		var sc: Node = r.get_parent()
+		while not sc is ScrollContainer:
+			sc = sc.get_parent()
+		sc.scroll_vertical += int(r.get_global_rect().position.y - sc.get_global_rect().position.y)
 		await settle()
 		info("outpost row", "%s cost '%s' tip '%s'" % [rect(r), dock._cost_text.get("outpost"), r.tooltip_text])
 	else:
 		row("the dock lists the outpost", false, dock.rows.keys())
 	await shot("a7_dock_outpost")
 	await qa.tap(KEY_ESCAPE)
+	await settle()
+
+## An open building card and the hero's bars: a coal generator without coal (many lines), as a player clicks it.
+func step_card() -> void:
+	c.stock[Defs.Res.COAL] = 0
+	var b: Dictionary = c._new_building("coal_generator", posmod(c.home.x + 6, Defs.WORLD_W), c.home.y)
+	c._add_building(b)
+	c.debug_complete(int(b.id))
+	main.selected_id = int(b.id)
+	main.hud_colony.refresh(s, main.selected_id)
+	await settle()
+	var hp: Rect2 = rect(main.hud_survival.hp_bar)
+	var card: Rect2 = rect(main.hud_colony.panel)
+	row("the card is open", card.has_area(), card)
+	info("card and bars", "card %s health %s pack %s: they %s" % [card, hp, rect(main.hud_colony.pack_box), "meet" if card.intersects(hp) else "do not meet"])
+	await shot("card_over_bars")
+	main.deselect()
 	await settle()
 
 ## Item 8: the exchange page's width and the arrows of the overview.
