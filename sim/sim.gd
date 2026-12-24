@@ -1006,6 +1006,7 @@ func apply_due() -> void:
 		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
 		if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()): _rel_sync()   # as his load does
 		if not world.fell.is_empty(): Bridges.rescue(self)   # a bridge pulled down in the pause: `fell` is not saved
+		if transport != null and not transport._sim_ev.is_empty(): _transport_events()   # his boat is gone: ashore now, the list is not saved
 	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.
