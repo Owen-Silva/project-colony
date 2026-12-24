@@ -169,6 +169,19 @@ func test_brick_first_words(t) -> void:
 	lines = "\n".join(ColonyHud.building_lines(w[0], w[2]))
 	t.check(Contract.left_for(c, w[2]) == "" and lines.contains("the town saves its stone"), "the town keeps that stone anyway: the old words: %s" % lines)
 
+## The layout as the next drawn frame has it.
+static func _settle(m) -> void:
+	for i in 4:
+		ToastT._sort(m.hud_colony.root)
+		for l: Label in m.hud_colony.panel.find_children("*", "Label", true, false):
+			l.get_minimum_size()
+		m.hud_colony._place_panel()
+	ToastT._sort(m.hud_colony.root)
+
+## The whole of `n` is in the window and not cut off by the card's scrolling part.
+static func _in_sight(hc, view: Rect2, n: Control) -> bool:
+	return view.intersection(hc._mid_box.get_global_rect().grow(0.5)).encloses(n.get_global_rect())
+
 func scene_test_brick_first_card(t) -> void:
 	for vp: Vector2i in [Vector2i(393, 852), Vector2i(1280, 720), Vector2i(320, 568), Vector2i(568, 320), Vector2i(1024, 768)]:
 		var w := _waiting(BrickT._asking())
@@ -179,8 +192,20 @@ func scene_test_brick_first_card(t) -> void:
 		m.select_building(int(w[2].id))
 		var cr = m.hud_colony.crew
 		cr.show_building(m.sim, w[2])
-		for i in 4:
-			ToastT._sort(m.hud_colony.root)
+		_settle(m)
+		var hc = m.hud_colony
+		var view: Rect2 = m.get_viewport().get_visible_rect().grow(0.5)
+		var turns := 0                               # of the mouse wheel over the card's middle part, until the sentence shows whole
+		while turns < 60 and not _in_sight(hc, view, cr.add_why):
+			turns += 1
+			var e := InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			e.pressed = true
+			e.factor = 1.0
+			e.position = hc._mid_box.get_global_rect().get_center()
+			e.global_position = e.position
+			m.get_viewport().push_input(e, true)
+			_settle(m)
 		var why: String = load("res://ui/bldg_crew.gd").add_refusal(m.sim, int(w[2].id))
 		var box: Rect2 = cr.add_why.get_global_rect()
 		var font: Font = cr.add_why.get_theme_font("font")
@@ -188,9 +213,11 @@ func scene_test_brick_first_card(t) -> void:
 		var word := 0.0
 		for p in SAYS.split(" "):
 			word = maxf(word, font.get_string_size(p, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x)
-		print("BRICKFIRST card %d: '%s' refusal '%s' box %s longest word %d" % [vp.x, cr.add_why.text, why, box, int(word)])
+		print("BRICKFIRST card %d: '%s' refusal '%s' box %s longest word %d, wheel turns %d, panel %s middle %s of %d scrolls %s" % [vp.x, cr.add_why.text, why, box, int(word), turns,
+			hc.panel.get_global_rect(), hc._mid_box.get_global_rect(), int(hc._mid.get_combined_minimum_size().y), hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED])
 		t.check(why == "", "%d: setup: someone could be sent there: '%s'" % [vp.x, why])
 		t.check(cr.add_why.text == SAYS and cr.add_why.visible, "%d: the card says '%s'" % [vp.x, cr.add_why.text])
-		t.check(m.get_viewport().get_visible_rect().grow(0.5).encloses(box), "%d: inside the window: %s" % [vp.x, box])
+		t.check(view.encloses(hc.panel.get_global_rect()), "%d: the card is inside the window: %s" % [vp.x, hc.panel.get_global_rect()])
+		t.check(_in_sight(hc, view, cr.add_why), "%d: the sentence shows whole, at once or scrolled to: %s in %s" % [vp.x, box, hc._mid_box.get_global_rect()])
 		t.check(cr.add_why.autowrap_mode != TextServer.AUTOWRAP_OFF and word <= box.size.x and cr.add_why.get_visible_line_count() == cr.add_why.get_line_count(), "%d: every line shows: %d of %d" % [vp.x, cr.add_why.get_visible_line_count(), cr.add_why.get_line_count()])
 		m.get_viewport().queue_free()
