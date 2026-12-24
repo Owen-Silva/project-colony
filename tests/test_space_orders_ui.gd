@@ -351,11 +351,16 @@ func _press_squad(t, ls, id: int) -> bool:
 	t.check(false, "the button of squad %d can be pressed: %s" % [id, _squad_rows(ls)])
 	return false
 
+## The town's own soldiers who stand in a squad of his. (Det._town also spawns 5 militia who are nobody's settlers.)
 func _men(s, pid: int) -> int:
+	var c = s.player(pid).colony
+	if c == null or c.mil == null:
+		return 0
 	var n := 0
 	for q in s.army.squads.n:
 		if s.army.squads.is_live(q) and int(s.army.squads.faction[q]) == AD.player_faction(pid):
-			n += int(s.army.squads.size(q))
+			for unit in s.army.squads.members[q]:
+				n += int(c.mil.sol.has(unit))
 	return n
 
 func _squads(t, m, s, pad: int) -> void:
@@ -384,7 +389,7 @@ func _squads(t, m, s, pad: int) -> void:
 		return
 	u.step()
 	var id: int = u.fleet.next_id - 1
-	t.check(int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 2 and _men(s, 0) == 9, "4 soldiers and 2 settlers aboard, 9 in town: %s" % [u.ship(id)])
+	t.check(int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 2 and _men(s, 0) == 9, "4 soldiers and 2 settlers aboard, 9 in town: %d in town, %s" % [_men(s, 0), u.ship(id)])
 	# One settler less: the ship is emptied and filled again, and the soldiers who stay aboard are still going.
 	ls.open(u, s, m.me, pad, to)
 	t.check(_squad_rows(ls) == [-1, nine] and ls.men_lbl.text == "4 of 12", "they are listed as on the ship: %s" % [_squad_rows(ls)])
