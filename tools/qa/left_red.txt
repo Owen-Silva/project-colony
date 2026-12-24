@@ -1,0 +1,4 @@
+sim/army/orders_army.gd 04be0acac test_army_orders test_orders_save_after_the_last_one
+game/world_store.gd,game/world_lock.gd 04be0acac test_savefix test_savefix_crash_before_the_rename
+net/world_mp.gd 04be0acac test_server_backup test_server_mp_json_whole_or_old
+sim/sim.gd 04be0acac test_pacts test_pacts_join_on_the_tick_it_changes
