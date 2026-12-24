@@ -70,7 +70,7 @@ static func to_text(d: Dictionary) -> String:
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
 static func save_version_for(w) -> int:
-	if w.has_method("add_body") and w.has_away():   # SPACE
+	if w.has_method("add_body") and w.saves_space():   # SPACE
 		return SPACE_SAVE_VERSION
 	var sim = _home(w)
 	if sim.weather_on or sim.wx_pending:   # lane sun-l3

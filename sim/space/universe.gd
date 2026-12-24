@@ -87,6 +87,10 @@ func has_state() -> bool:
 func has_space() -> bool:
 	return ids.size() > 1 or has_state()
 
+## Whether to_dict() writes "space": the save then needs a game that knows it (sim/save_system.gd's number).
+func saves_space() -> bool:
+	return has_space() or not _orders.is_empty()
+
 ## The body this Sim is, -1 = none of them.
 func id_of(sim) -> int:
 	for id: int in ids:
@@ -566,7 +570,7 @@ func _from_away(cmd: Dictionary, id: int) -> void:
 ##   left    [[pid, 0 or a tick], ...] by pid: who is told, back in the game, that his order came to nothing, optional
 func to_dict(lend := false) -> Dictionary:
 	var d: Dictionary = home.to_dict(lend)
-	if not has_space() and _orders.is_empty():
+	if not saves_space():
 		return d
 	var others: Array = []
 	for id: int in ids:
