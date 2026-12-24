@@ -37,6 +37,7 @@ static func _edge() -> Array:
 	var wc: int = c.place_checked("woodcutter", Defs.wrap_x(h.x + EDGE), h.y - 1)
 	if wc > 0:
 		c.debug_complete(wc)
+	Work.paint(s.world, h.x + EDGE - 16, h.y - 16, h.x + EDGE + 18, h.y + 16, T.GRASS)      # nothing to fell: a trunk goes where it lies
 	Work.paint(s.world, h.x + EDGE + 2, h.y - 1, h.x + EDGE + 2, h.y - 1, T.WATER)
 	c._op_reset()
 	return [s, c, op, wc]
@@ -47,13 +48,15 @@ static func _loaded(s) -> Array:
 	return [s2, s2.players[0].colony]
 
 ## Three computers, one game: the first asked before the lot moved, the second did not, the third loads it now. They
-## agree on the claim, and stay the same game while a worker brings wood in.
+## agree on the claim, and stay the same game while its worker carries the finished wood out of the building. (Trunks on
+## the ground go to the outpost whose land they lie on, whatever the building's claim: none are felled here.)
 func _same(t, asked: Array, silent: Array, want: int, what: String) -> void:
 	var wc := int(asked[3])
 	var op := int(asked[2])
 	for g in [asked, silent]:
 		var c = g[1]
 		c.set_workers(wc, 1)
+		c.building(wc).out[LOGS] = Levels.out_cap(c.building(wc))
 		for a in c.agents:
 			if int(a.b) == wc:
 				Bed.put(a, int(c.building(wc).x) - 1, int(c.building(wc).y))
@@ -72,8 +75,9 @@ func _same(t, asked: Array, silent: Array, want: int, what: String) -> void:
 			t.check(false, "%s: the three games differ %d ticks later: %s" % [what, (i + 1) * 50, hs])
 			break
 	var there := int(Outp.store_of(silent[1], op).get(LOGS, 0))
-	print("CLAIM %s: wood at the outpost %d, at home %d -> %d" % [what, there, home0, int(silent[1].stock[LOGS])])
-	t.check((there > 0) == (want == op), "%s: wood at the outpost %d" % [what, there])
+	var home1 := int(silent[1].stock[LOGS])
+	t.check(there > 0 if want == op else there == 0 and home1 > home0,
+		"%s: wood at the outpost %d, at home %d -> %d, left in the building %d" % [what, there, home0, home1, int(silent[1].building(wc).out[LOGS])])
 
 func _start(t) -> Array:
 	var a := _edge()
