@@ -128,7 +128,7 @@ static func _shot_at(sim, pid: int, foe: int, at: Vector2i) -> int:
 	if foe == pid or sim.defences == null or not sim.defences.has_method("fall_guns") or not sim.online(pid) or not sim.online(foe):
 		return 0
 	var rel = sim.relations
-	if not rel.war(sim.tick) or rel.pact_of(pid, foe) != 0 or rel.shielded(pid, sim.tick) or rel.shielded(foe, sim.tick) \
+	if not rel.pvp_on() or rel.notice_left(sim.tick) > 0 or rel.pact_of(pid, foe) != 0 or rel.shielded(pid, sim.tick) or rel.shielded(foe, sim.tick) \
 			or (sim.player(pid).colony != null and rel.protected(pid, sim.tick)):
 		return 0
 	return GUN_PCT * clampi(int(sim.defences.fall_guns(foe, at.x, at.y, sim.tick)), 0, GUNS)
