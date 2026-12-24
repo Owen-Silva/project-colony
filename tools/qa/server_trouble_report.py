@@ -42,15 +42,41 @@ for i, (a, name) in enumerate(sc):
             print("      ... %d more lines" % (shown - 14))
 ids = {n: sorted({re.search(r"pid=(\d+)", x[2])[1] for x in ev if x[1] == "in"}) for n, ev in L.items()}
 print("TROUBLE colonies: %s" % ", ".join("%s=%s" % (k, "/".join(v) or "never in") for k, v in sorted(ids.items())))
-if ids.get("Eve") != ids.get("Eve-good") or len(ids.get("Eve", [])) != 1:
+full = any(n == "slow" for _, n in sc)   # (JUST=load plays no Eve)
+if full and (ids.get("Eve") != ids.get("Eve-good") or len(ids.get("Eve", [])) != 1):
     bad.append("Eve did not keep her colony")
-if len(ids.get("Ben", [])) != 1:
+if full and len(ids.get("Ben", [])) != 1:
     bad.append("Ben did not keep his colony")
+for who, load in (("Dot", 1), ("Gus", 2)):   # their game stands still right after "loaded": still in, nothing lost
+    ev = L.get(who, [])
+    fr = [(t, dict(re.findall(r"(\w+)=(-?\d+)", x))) for t, k, x in ev if k == "froze"]
+    end = [x for _, k, x in ev if k == "end"]
+    why = ""
+    if len(fr) != 1 or int(fr[0][1]["load"]) != load or int(fr[0][1]["ms"]) < 13000 or int(fr[0][1]["after_ms"]) > 2000:
+        why = "was not frozen as planned: %s" % fr
+    elif end:
+        why = "was thrown out: %s" % end[0]
+    else:
+        pid = fr[0][1]["pid"]
+        after = [int(re.search(r"tick=(\d+)", x)[1]) for t, k, x in ev if k == "beat" and t > fr[0][0]]
+        if len(ids[who]) != 1 or [x for _, k, x in ev if k == "bye"] != ["pid=" + pid] or ids[who] != [pid]:
+            why = "did not keep the colony"
+        elif len(after) < 2 or after[-1] <= after[0]:
+            why = "did not play on"
+        elif any("out of step" in x for _, k, x in ev if k == "say"):
+            why = "needed a new copy of the world"
+    print("TROUBLE %s after a 13 s freeze at load %d: %s" % (who, load, why or "still in, same colony, plays on"))
+    if why:
+        bad.append("%s %s" % (who, why))
 if up != "yes":
     bad.append("the server was gone before the end")
 if rc != "0":
     bad.append("server exit %s" % rc)
-s = open(os.path.join(out, "server.log"), errors="replace").read().replace("\r", "")
-print("--- the server's own words"); print("\n".join([l[:200] for l in s.split("\n") if re.search(r"waited for|timed out|refus|left|joined|slow frame|ERROR|kick", l)][-45:]))
+for name in ("server-load", "server"):
+    p = os.path.join(out, name + ".log")
+    if not os.path.exists(p):
+        continue
+    s = open(p, errors="replace").read().replace("\r", "")
+    print("--- the server's own words (%s)" % name); print("\n".join([l[:200] for l in s.split("\n") if re.search(r"waited for|timed out|refus|left|joined|slow frame|ERROR|kick", l)][-45:]))
 print("SERVER TROUBLE %s scenes=%d save_kb=%d" % ("BAD " + "; ".join(bad) if bad else "OK", len(sc) - 1, int(save) // 1024))
 sys.exit(1 if bad else 0)
