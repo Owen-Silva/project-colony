@@ -158,12 +158,11 @@ func _deal(d: Dictionary, under: bool) -> void:
 	var id := int(d.id)
 	var holder: Control = list
 	if under:
-		var ih := EUI.hbox(list, 0)
-		var gap := Control.new()
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		GameTheme.set_min(gap, Vector2(UNDER_ART, 0))
-		ih.add_child(gap)
-		holder = ih
+		holder = MarginContainer.new()           # not a row: a phone's page would put the gap on a line of its own
+		holder.mouse_filter = Control.MOUSE_FILTER_PASS
+		holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		GameTheme.set_indent(holder, int(UNDER_ART))
+		list.add_child(holder)
 	var card := EUI.card(holder)
 	var pc := card.get_parent() as Control
 	pc.name = "Deal_%d" % id

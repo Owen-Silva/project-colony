@@ -419,6 +419,16 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 		_fits(t, c, "%s, the deal form" % size)
 		TDS._press(t, c, "SendOffer")
 		_fits(t, c, "%s, a deal on the page" % size)
+		TD._walk_all(s)
+		TD._do(s, 1, TD.Commands.deal_counter(s.tick, 1, 0, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
+		TD._walk_all(s)
+		_fits(t, c, "%s, their answer under it" % size)
+		var first = c.card(1)
+		var under = c.card(2)
+		t.check(first != null and under != null, "%s: both offers are on the page" % size)
+		if first != null and under != null:
+			t.check(under.global_position.x - first.global_position.x == 12.0 and absf(under.get_global_rect().end.x - first.get_global_rect().end.x) < 1.0,
+				"%s: the answer stands in from the left (%s under %s)" % [size, under.get_global_rect(), first.get_global_rect()])
 		for tab in ["letters", "civs"]:
 			c.desk.show_tab(tab)
 			_fits(t, c, "%s, %s" % [size, tab])

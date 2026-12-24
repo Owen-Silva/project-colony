@@ -396,7 +396,7 @@ func _card(d: Dictionary, under: bool) -> void:
 		holder = MarginContainer.new()       # (a box to WholeRows: its card's lines are rows like the others')
 		holder.mouse_filter = Control.MOUSE_FILTER_PASS
 		holder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		holder.add_theme_constant_override(&"margin_left", int(GameTheme.px(UNDER_ART)))
+		GameTheme.set_indent(holder, int(UNDER_ART))
 		list.add_child(holder)
 	var card := EUI.card(holder)
 	var pc := card.get_parent() as Control

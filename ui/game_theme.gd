@@ -108,6 +108,10 @@ static func set_min(c: Control, art: Vector2) -> void:
 	c.custom_minimum_size = art * ui_scale
 
 ## Box separation in ART px (GridContainer: both h_ and v_separation).
+static func set_indent(c: MarginContainer, art: int) -> void:
+	c.set_meta(&"gt_indent", art)
+	c.add_theme_constant_override(&"margin_left", art * ui_scale)
+
 static func set_sep(c: Control, art: int) -> void:
 	c.set_meta(&"gt_sep", art)
 	_sep(c, art * ui_scale)
@@ -204,6 +208,8 @@ static func rescale_tree(n: Node) -> void:
 			c.add_theme_font_size_override(&"font_size", PixelFont.size_for(ui_scale, int(c.get_meta(&"gt_fs"))))
 		if c.has_meta(&"gt_min"):
 			c.custom_minimum_size = Vector2(c.get_meta(&"gt_min")) * ui_scale
+		if c.has_meta(&"gt_indent"):
+			c.add_theme_constant_override(&"margin_left", int(c.get_meta(&"gt_indent")) * ui_scale)
 		if c.has_meta(&"gt_sep"):
 			_sep(c, int(c.get_meta(&"gt_sep")) * ui_scale)
 	for ch in n.get_children():
