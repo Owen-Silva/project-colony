@@ -702,6 +702,7 @@ func _thread() -> void:
 	var low := fresh or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
 	_scroll_to = 1 << 24 if low else thread_sc.scroll_vertical
 	_scroll_n = 3
+	phone.follow(view.list, fresh)       # on a phone the whole page scrolls, not the thread in it
 	view.build(sim, me, pid, roster_fn.call(), log_.list if log_ != null else [], stop_text(pid))
 	var ids: Array = []
 	for id in ThreadView.unread_from(sim, me, pid):

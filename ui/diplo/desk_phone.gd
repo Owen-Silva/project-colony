@@ -23,6 +23,9 @@ var _w := 0.0
 var _shown: Array = []        # the forms open at the last step
 var _jump: Control = null
 var _jump_n := 0
+var _end: Control = null      # the list whose newest entry the page goes to (follow); null = the page stays where it is
+var _from := 0
+var _end_n := 0
 
 func _init(panel: PanelContainer, header: Control, bodies: Array, lists: Array, forms: Array) -> void:
 	_panel = panel
@@ -75,6 +78,9 @@ func step() -> bool:
 	if _jump_n > 0:
 		_jump_n -= 1
 		scroll.scroll_vertical = int(_jump.global_position.y - _col.global_position.y)
+	elif _end_n > 0:
+		_end_n -= 1
+		scroll.scroll_vertical = _from if _end == null else maxi(_from, ceili(_end.get_global_rect().end.y - _col.global_position.y - scroll.size.y))
 	if not due:
 		return false
 	due = false
@@ -100,6 +106,18 @@ func _fit(c: Control, w: float) -> int:
 		if n == 0:
 			break
 	return all
+
+## List `c` is about to be made again. fresh = another player's: show its newest entry, the last one. Otherwise a new entry
+## is followed only by a page that shows the end of the list, and never upwards (the player may be at the buttons below).
+func follow(c: Control, fresh: bool) -> void:
+	if not on:
+		return
+	var page := scroll.get_global_rect()
+	var end := c.get_global_rect().end.y
+	_from = 0 if fresh else scroll.scroll_vertical
+	_end = c if fresh or end <= page.end.y + GameTheme.px(6) else null
+	_end_n = JUMP_FRAMES
+	_jump_n = 0
 
 ## Another page: from its top.
 func top() -> void:
