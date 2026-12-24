@@ -223,7 +223,8 @@ func test_zone_leaves_out_the_sea(t) -> void:
 	t.check(Sandbox.charter(s) == "", "chartered")
 	var c = s.colony
 	var r := shore(s)
-	if not t.check(not r.is_empty(), "a shore was found"):
+	t.check(not r.is_empty(), "a shore was found")
+	if r.is_empty():
 		return
 	var sea := {}
 	for i in 160:
