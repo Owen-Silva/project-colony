@@ -808,7 +808,7 @@ func _final(end: String) -> void:
 					break
 	say("DID seed=%d side=%s %s" % [seed_v, side, _d(did)])
 	say("REFUSED seed=%d side=%s %s" % [seed_v, side, _d(refuse).left(3000)])
-	say("END seed=%d side=%s days=%d (%s) people=%d steps4=%d steps5=%d steps6=%d steps7=%d first5=%s first6=%s first7=%s after_step_short=%d/%d brown_h=%d l7_inside=%d l7_outside=%d ever_outside=%s inv_fail=%s secs=%d" % [
+	say("END seed=%d side=%s days=%d (%s) people=%d steps4=%d steps5=%d steps6=%d steps7=%d first5=%s first6=%s first7=%s after_step_short=%d/%d brown_h=%d l7_inside=%d l7_outside=%d ever_outside=%s inv_fail=%s hash=%d secs=%d" % [
 		seed_v, side, int(s.tick) / Defs.DAY_TICKS, end, e.households.pop_total(), steps[4], steps[5], steps[6], steps[7],
 		first[5] if first[5] != "" else "never", first[6] if first[6] != "" else "never", first[7] if first[7] != "" else "never",
-		after_brown, after_n, brown_all, inside, outside, str(out_l7), str(e.inv_fail).left(120), (Time.get_ticks_msec() - t0) / 1000])
+		after_brown, after_n, brown_all, inside, outside, str(out_l7), str(e.inv_fail).left(120), s.state_hash(), (Time.get_ticks_msec() - t0) / 1000])
