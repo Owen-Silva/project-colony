@@ -40,6 +40,12 @@ static func _guest() -> Array:
 	s.add_visitor("Sam", "Free Folk", 1, NC._land(s, home, 60))
 	return [s, home]
 
+## Saved and loaded: the same world. Says its hash, so that Linux and Windows can be laid side by side
+## (tools/qa/cloud_orbit_drops_xplat.sh).
+static func _trip(t, s, what: String) -> void:
+	NC._round_trip(t, s, what)
+	print("  HASH drops %s, tick %d: %d %d" % [what, int(s.tick), int(s.state_hash()), int(NC.Lockstep.state_hash(s))])
+
 static func _men(s, sq: int) -> Array:
 	return Array(s.army.squads.members[sq]) if s.army.squads.is_live(sq) else []
 
@@ -88,7 +94,7 @@ func test_twelve_men_without_a_town(t) -> void:
 	var went := Defs.tile_dist(from, _at(s, s.army.squads.leader[sq]))
 	print("  no town: marched %d tiles of %d, out of food %s" % [went, Defs.tile_dist(from, goal), s.army.supply.is_away(sq)])
 	t.check(went >= 8, "marched %d tiles" % went)
-	NC._round_trip(t, s, "on the march")
+	_trip(t, s, "on the march")
 
 	# Someone else's order does nothing to them, and he can't order the town's men.
 	var guards: int = TF._troops(s, 4, home.x + 6, home.y, 0)[0]
@@ -105,7 +111,7 @@ func test_twelve_men_without_a_town(t) -> void:
 		s.step()
 		fought = maxi(fought, _in_state(s, fac, AD.St.FIGHT))
 		if i == 60:
-			NC._round_trip(t, s, "in the fight")
+			_trip(t, s, "in the fight")
 		if not s.army.squads.is_live(bandits):
 			break
 	print("  no town: %d fought at once, %d of 12 left, %d bandits left" % [fought, _men(s, sq).size(), _men(s, bandits).size()])
@@ -127,7 +133,7 @@ func test_twelve_men_without_a_town(t) -> void:
 	if s.army.squads.is_live(sq):
 		_order(s, 1, sq, "retreat", spot)
 	TF._steps(s, 300)
-	NC._round_trip(t, s, "after the rout")
+	_trip(t, s, "after the rout")
 
 	# And they die, to the last man.
 	var last := spot
@@ -146,7 +152,7 @@ func test_twelve_men_without_a_town(t) -> void:
 	t.check(_alive(s, fac) == 0 and not s.army.squads.is_live(sq), "the squad is still there")
 	TF._steps(s, 120)
 	t.check(p.colony == null, "a town came from nowhere")
-	NC._round_trip(t, s, "after the last man")
+	_trip(t, s, "after the last man")
 
 ## n bandits round `at`, all told to attack there. The squad.
 static func _bandits(s, n: int, at: Vector2i) -> int:
@@ -252,7 +258,7 @@ func test_knocked_out_and_dead(t) -> void:
 		t.check(left == _alive(s, fac), "hard %s: the row has %d men, the map %d" % [hard, left, _alive(s, fac)])
 		if hard:
 			t.check(_alive(s, fac) == 0 and s.drops.is_empty() and s.relations.came == 0, "the last man takes the row and the war with him")
-		NC._round_trip(t, s, "hard %s, after the fight" % hard)
+		_trip(t, s, "hard %s, after the fight" % hard)
 
 # --- 2. Down, up, home -----------------------------------------------------------------------------------------------
 
@@ -319,7 +325,7 @@ func test_down_up_home(t) -> void:
 	var us := _row_men(s, 0)
 	t.check(us.size() == 8 and s.relations.came_pair(0, 1), "8 men and a war: %d" % us.size())
 	t.check(us.all(func(u): return Defs.tile_dist(_at(s, u), spot) <= Drops.RINGS * 2), "near the place")
-	NC._round_trip(t, s, "just landed")
+	_trip(t, s, "just landed")
 	TF._steps(s, 60)
 
 	# Not in a fight, not somebody else's, not too many.
@@ -342,7 +348,7 @@ func test_down_up_home(t) -> void:
 	var stay := _food([Manifest.squad_out(s, int(s.army.squad[_row_men(s, 0)[0]]), [])])
 	for id in full:
 		t.check(int(rest.get(id, 0)) + int(stay.get(id, 0)) == full[id], "%s: %d aboard, %d with those who stay, %d before" % [id, int(rest.get(id, 0)), int(stay.get(id, 0)), full[id]])
-	NC._round_trip(t, s, "two left behind")
+	_trip(t, s, "two left behind")
 	var second := Drops.lift(s, 1, 0)
 	t.check(Manifest.soldiers_in({"squads": second}) == 2 and s.drops.is_empty() and s.relations.came == 0, "the last two take the row and the war with them")
 	t.check(_alive(s, AD.player_faction(1)) == 0, "nobody is on the map and aboard at once")
@@ -405,7 +411,7 @@ func test_own_town_there(t) -> void:
 	t.check(s.player(1).colony.mil != null and s.player(1).colony.mil.sol.size() == 3, "they are the town's soldiers")
 	for u in s.player(1).colony.mil.sol:
 		t.check(s.army.orders.pvp_intent(int(s.army.squad[u])) and s.army.supply.is_away(int(s.army.squad[u])), "man %d guards the place, out of town" % u)
-	NC._round_trip(t, s, "joined the town's army")
+	_trip(t, s, "joined the town's army")
 
 ## The colonists behind made-up soldiers, as a town writes them.
 static func _whole_people(squads: Array) -> Array:
@@ -470,7 +476,7 @@ func test_only_the_two(t) -> void:
 	print("  the two: health %d -> %d and %d -> %d in 90 ticks" % [h0, _hp(s, us), f0, _hp(s, foes)])
 	t.check(_hp(s, us) < h0 and _hp(s, foes) < f0, "nobody was hurt")
 	t.check(_hp(s, third) == h1, "the third was hurt")
-	NC._round_trip(t, s, "three armies in one place")
+	_trip(t, s, "three armies in one place")
 
 	# In the very tick either leaves nobody of the two is hurt; back within five minutes it goes on.
 	for pid in [2, 0]:
@@ -482,7 +488,7 @@ func test_only_the_two(t) -> void:
 		t.check(_hp(s, us) == x and _hp(s, foes) == y, "player %d left: hurt in the first tick" % pid)
 		TF._steps(s, 60)
 		t.check(_hp(s, us) >= x and _hp(s, foes) >= y, "player %d left: hurt while he was away" % pid)
-		NC._round_trip(t, s, "player %d is out of the game" % pid)
+		_trip(t, s, "player %d is out of the game" % pid)
 		_online(s, pid, true)
 		t.check(rel.pair_war(2, 0, s.tick), "player %d is back: it goes on" % pid)
 	var z := _hp(s, us) + _hp(s, foes)
@@ -530,16 +536,16 @@ func test_pvp_off_and_pact(t) -> void:
 			t.check(not r.has("err"), "the pact: %s" % str(r))
 		t.check(rel.came == 0 and not rel.pair_war(0, 1, s.tick) and not rel.pair_war(1, 0, s.tick), "%s: the war is over" % way)
 		t.check(_row_men(s, 0).size() == 4 and Drops.up_error(s, 1, 0) == "", "%s: they wait for the ship" % way)
-		NC._round_trip(t, s, way)
+		_trip(t, s, way)
 		if way == "peace":                          # it outlasts the soldiers, and either may end it
 			Drops.lift(s, 1, 0)
 			t.check(s.drops.is_empty() and rel.pact_of(0, 1) == Rel.PACT_PEACE, "the peace stands when they have gone")
-			NC._round_trip(t, s, "peace, nobody down")
+			_trip(t, s, "peace, nobody down")
 			var b: Dictionary = rel.pact(1, 0, "break", Rel.PACT_PEACE, s.tick)
 			t.check(not b.has("err") and rel.pact_left(0, 1, s.tick) > 0, "he breaks it: %s" % str(b))
 			rel.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + 30      # (its day of notice, cut short)
 			rel._pact_derive()
-			NC._round_trip(t, s, "peace, on notice")
+			_trip(t, s, "peace, on notice")
 			t.check(rel.pacts.is_empty() and not rel.pair_war(0, 1, s.tick), "the notice ran out, and nobody is here to fight")
 			t.check(rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick).has("err"), "with nobody down there is nothing to offer")
 
@@ -570,7 +576,7 @@ func test_saved_in_the_fight(t) -> void:
 	t.check(s.state_hash() == sum, "put back, the hash is the old one")
 	for i in 6:
 		TF._steps(s, 20)
-		NC._round_trip(t, s, "fight, %d ticks in" % ((i + 1) * 20 + i * 60))
+		_trip(t, s, "fight, %d ticks in" % ((i + 1) * 20 + i * 60))
 	print("  saved in the fight: health %s -> %s" % [h, [_hp(s, us), _hp(s, foes)]])
 	t.check(_hp(s, us) < h[0] and _hp(s, foes) < h[1], "there was no fight to save")
 	t.check(not good.is_empty() and Drops.problem(good) == "" and Drops.problem(JSON.parse_string(JSON.stringify(good))) == "", "its own save is fine")
@@ -610,7 +616,7 @@ func test_robbed_goods(t) -> void:
 	var got := Manifest.goods_in(s.drops.rows[0])
 	print("  robbed %d of 8000" % got)
 	t.check(got == Manifest.MAX_GOODS and c.stock_total() == 8000 - got, "%d with the men, %d left in the town" % [got, c.stock_total()])
-	NC._round_trip(t, s, "with robbed goods")
+	_trip(t, s, "with robbed goods")
 	var load_ := {"goods": [[0, 390]]}
 	var up := Drops.lift(s, 1, 0)
 	t.check(Manifest.take_up(load_, up) == "" and Manifest.goods_in(load_) == 400 and Manifest.soldiers_in(load_) == 12, "aboard: %d goods, %d men" % [Manifest.goods_in(load_), Manifest.soldiers_in(load_)])
@@ -741,12 +747,12 @@ func test_they_live_on_what_they_carry(t) -> void:
 	t.check(P.is_away(sq), "in the field from the first tick")
 	TF._steps(s, 900)
 	var half: int = P.amount(sq, "food", s.tick)
-	NC._round_trip(t, s, "eating")
+	_trip(t, s, "eating")
 	TF._steps(s, 1000)
 	print("  packs: 100, %d after 900 ticks, %d after 1960; hungry %d" % [half, P.amount(sq, "food", s.tick), int(s.army.squads.hungry[sq])])
 	t.check(P.is_away(sq) and half >= 49 and half <= 51, "a day's food lasts a day: %d of 100 after 900 ticks" % half)
 	t.check(P.amount(sq, "food", s.tick) == 0 and int(s.army.squads.hungry[sq]) == 1, "the packs are empty and they are hungry")
-	NC._round_trip(t, s, "hungry")
+	_trip(t, s, "hungry")
 
 	# What they rob and can eat fills the packs, never over the top; what nobody eats stays for the ship.
 	var r: Dictionary = s.drops.rows[0]
@@ -757,7 +763,7 @@ func test_they_live_on_what_they_carry(t) -> void:
 	t.check(r.goods == [[0, 7]] and got == 5 * int(Defs.MEAL_VALUE[Defs.Res.BREAD]) * Drops.PACK_DAY / day, "five loaves: %d, goods %s" % [got, str(r.goods)])
 	TF._steps(s, 90)
 	t.check(int(s.army.squads.hungry[sq]) == 0, "fed")
-	NC._round_trip(t, s, "fed")
+	_trip(t, s, "fed")
 	r["goods"] = [[Defs.Res.BREAD, 390]]
 	Drops.eat(s, r)
 	var full: int = P.amount(sq, "food", s.tick)
@@ -789,7 +795,7 @@ func test_unit_number_0(t) -> void:
 	Drops.land(s, 1, 0, [_made(2)], NC._land(s, w[1], 60))
 	t.check(_row_men(s, 0).has(0), "numbers %s" % str(_row_men(s, 0)))
 	t.check(Drops.problem(JSON.parse_string(JSON.stringify(s.drops.to_dict()))) == "", "his save is fine")
-	NC._round_trip(t, s, "man number 0")
+	_trip(t, s, "man number 0")
 	s.army.kill(0)
 	t.check(not _row_men(s, 0).has(0) and _row_men(s, 0).size() == 1, "he falls like any other")
 
