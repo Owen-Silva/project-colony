@@ -22,7 +22,7 @@ const A = preload("res://tests/test_away.gd")
 
 const DAY := Defs.DAY_TICKS
 const GRACE := Relations.OFFLINE_GRACE_TICKS
-const WOOD := Defs.Res.WOOD
+const PLANKS := Defs.Res.PLANKS
 
 # --- 1: a long absence is not a new one when a planet wakes ----------------------------------------------------------------
 
@@ -72,7 +72,7 @@ static func _sam_falls(t) -> Array:
 	Trips._build(s, 1, "campfire")
 	var c = s.players[1].colony
 	c.stock.fill(0)
-	c.stock[WOOD] = 200
+	c.stock[PLANKS] = 200
 	for b in c.buildings.duplicate():
 		if b.kind != "crate":
 			s._rel_siege_fall(0, s.players[1], b)
@@ -138,20 +138,20 @@ func test_second_carried_goods_are_not_daily_use(t) -> void:
 	var u = g[0]
 	var s = u.bodies[g[1]]
 	var c = s.players[0].colony
-	c.stock[WOOD] += 60
+	c.stock[PLANKS] += 60
 	if c.cit != null:
-		c.cit.deposit(0, WOOD, 60)
+		c.cit.deposit(0, PLANKS, 60)
 	var said := {}
-	for e in [["a ship", func(): Manifest.lift(s, 0, {"goods": [[WOOD, 10]]}, {})], ["thieves", func(): c.stock_take(WOOD, 10)],
-			["a sale", func(): c.hand_out(WOOD, 10) if c.has_method("hand_out") else c.withdraw(WOOD, 10)]]:
-		var had: int = c.stock[WOOD]
+	for e in [["a ship", func(): Manifest.lift(s, 0, {"goods": [[PLANKS, 10]]}, {})], ["thieves", func(): c.stock_take(PLANKS, 10)],
+			["a sale", func(): c.hand_out(PLANKS, 10) if c.has_method("hand_out") else c.withdraw(PLANKS, 10)]]:
+		var had: int = c.stock[PLANKS]
 		var town := _a_day(u, s, e[1])
-		said[e[0]] = town.use[WOOD]
-		t.check(c.stock[WOOD] == had - 10 and int(town.use[WOOD]) == 0, "%s took 10 (%d left): %d a day" % [e[0], c.stock[WOOD], int(town.use[WOOD]) / Books.K])
-	var used := _a_day(u, s, func(): c.stock[WOOD] -= 10)
-	t.check(int(used.use[WOOD]) == 10 * Books.K, "ten burnt at home are used: %d" % (int(used.use[WOOD]) / Books.K))
-	var both := _a_day(u, s, func(): c.stock[WOOD] -= 10; c.deposit_goods(WOOD, 10))
-	t.check(int(both.use[WOOD]) == 10 * Books.K, "and ten brought in do not hide them: %d" % (int(both.use[WOOD]) / Books.K))
+		said[e[0]] = town.use[PLANKS]
+		t.check(c.stock[PLANKS] == had - 10 and int(town.use[PLANKS]) == 0, "%s took 10 (%d left): %d a day" % [e[0], c.stock[PLANKS], int(town.use[PLANKS]) / Books.K])
+	var used := _a_day(u, s, func(): c.stock[PLANKS] -= 10)
+	t.check(int(used.use[PLANKS]) == 10 * Books.K, "ten burnt at home are used: %d" % (int(used.use[PLANKS]) / Books.K))
+	var both := _a_day(u, s, func(): c.stock[PLANKS] -= 10; c.deposit_goods(PLANKS, 10))
+	t.check(int(both.use[PLANKS]) == 10 * Books.K, "and ten brought in do not hide them: %d" % (int(both.use[PLANKS]) / Books.K))
 
 func test_second_people_by_ship_are_not_daily_growth(t) -> void:
 	var g := Z._away(true)
@@ -172,10 +172,10 @@ func test_second_carried_goods_are_saved(t) -> void:
 	var to: int = g[1]
 	var s = u.bodies[to]
 	Z._steps(u, 3)
-	s.players[0].colony.deposit_goods(WOOD, 7)
+	s.players[0].colony.deposit_goods(PLANKS, 7)
 	var v = Apart._again(t, u, "goods came in since sunrise")
 	for w in [u, v]:
-		w.bodies[to].players[0].colony.stock_take(WOOD, 5)
+		w.bodies[to].players[0].colony.stock_take(PLANKS, 5)
 		Z._steps(w, 3)
 	t.check(F._hash(v) == F._hash(u), "the same game after the load")
 	var d = Books.Diary.new()
@@ -190,7 +190,7 @@ func test_second_the_diary_forgets_a_town_that_is_gone(t) -> void:
 	var d = Books.Diary.new()
 	s.day_time = 0
 	d.note(s)
-	c.deposit_goods(WOOD, 5)
+	c.deposit_goods(PLANKS, 5)
 	d.note(s)
 	s.day += 1
 	d.note(s)
