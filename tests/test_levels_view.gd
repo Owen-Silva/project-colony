@@ -265,7 +265,7 @@ func test_levels_view_tech_stage_pages(t) -> void:
 	t.check(TechScreen.stage_line(tech, 3) == "", "stage 3: no note")
 	t.check(not tech.stage_open(4) and TechScreen.stage_line(tech, 4).begins_with("Town cards open when you sign the town charter"),
 		"stage 4 closed: %s" % TechScreen.stage_line(tech, 4))
-	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "Open when you sign the town charter (Town Hall): Electronics. Not in the game yet: Skyscrapers.",
+	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "After the town charter: Electronics. Not in the game yet: Skyscrapers.",
 		"stage 6 closed: %s" % TechScreen.stage_line(tech, 6))
 	var ts = TechScreen.new()
 	ts.refresh(s)

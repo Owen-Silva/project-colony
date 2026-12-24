@@ -508,7 +508,7 @@ static func stage_line(tech, stage: int) -> String:
 			(late if Tech.LATE_OPEN.has(String(n.id)) else shut).append(String(n.name))
 	if late.is_empty():
 		return "%s cards aren't open yet. Read them now, research them later." % nm
-	var s := "Open now: " if tech != null and tech.stage_open(4) else "Open when you sign the town charter (Town Hall): "
+	var s := "Open now: " if tech != null and tech.stage_open(4) else "After the town charter: "
 	s += ", ".join(late) + "."
 	return s if shut.is_empty() else s + " Not in the game yet: " + ", ".join(shut) + "."
 
