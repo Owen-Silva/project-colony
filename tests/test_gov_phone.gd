@@ -419,7 +419,13 @@ func scene_test_gp_players_panel_wide_again_is_the_old_one(t) -> void:
 		_lay(p)
 		p.rebuild()
 		_lay(p)
-		t.check(not p.phone and p.page_scroll == null and not EconPhone.touched(p.panel), "%s then 1280x720: no phone part is left" % first)
+		t.check(not p.phone and not EconPhone.touched(p.panel), "%s then 1280x720: no phone part is left" % first)
+		# lane phone-tables: a scroll only when the panel is higher than the window without one
+		var h: float = p.panel.get_combined_minimum_size().y
+		if p.page_scroll != null:
+			h += p._page.get_combined_minimum_size().y - p.page_scroll.get_combined_minimum_size().y
+		t.check((p.page_scroll != null) == (h > 720.0 - 2.0 * GameTheme.px(1)), "%s then 1280x720: a scroll only when it is needed (%s high)" % [first, h])
+		t.check(Rect2(0, 0, 1280, 720).encloses(p.panel.get_global_rect()), "%s then 1280x720: inside the window: %s" % [first, p.panel.get_global_rect()])
 		var rects: Array = []
 		for c: Control in Look.leaves(p.panel):
 			rects.append([String(c.get("text")), c.get_global_rect()])

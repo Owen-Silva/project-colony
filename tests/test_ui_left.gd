@@ -403,24 +403,27 @@ func scene_test_nits2_crowded_names_stay_out_of_the_bar(t) -> void:
 		var ppt: float = Defs.TILE_PX * m.zoom
 		var bar: float = m.hud_colony.top_rect().end.y
 		var up0 := int((vp.y * 0.5 - bar) / ppt)
-		ex.waypoints.clear()
-		for i in 5:
-			ex.waypoints.append({"id": 900 + i, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up0, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
-		ex.version += 1
-		mk._process(0.016)
-		mk.dry = true
-		var cam: Vector2 = mk._k_cam
 		var crowded := 0
-		for step in range(int(-3.0 * ppt), int(ppt), 3):
-			mk._k_cam = cam + Vector2(0.0, step / float(m.zoom))
-			mk._draw_markers()
-			var rects: Array = mk.mark_rects()
-			for r: Rect2 in rects:
-				t.check(r.position.y >= bar, "%s, camera %d px on: %s is under the bar, which ends at %.0f" % [vp, step, r, bar])
-			if rects.size() == 15:         # five pins on their tile, each with its name and its distance
-				var pin: Rect2 = rects[0]
-				if pin.position.y - 3.0 * GameTheme.ui_scale - (rects[1] as Rect2).size.y < bar:
-					crowded += 1
+		# In a narrow window the first column lies under the minimap, where names are left out: a second one, clear of it.
+		for dx: int in ([1, -2] if vp.x < 1024 else [1]):
+			ex.waypoints.clear()
+			for i in 5:
+				ex.waypoints.append({"id": 900 + i, "x": posmod(h.x + dx, Defs.WORLD_W), "y": h.y - up0, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
+			ex.version += 1
+			mk._process(0.016)
+			mk.dry = true
+			var cam: Vector2 = mk._k_cam
+			for step in range(int(-3.0 * ppt), int(ppt), 3):
+				mk._k_cam = cam + Vector2(0.0, step / float(m.zoom))
+				mk._draw_markers()
+				var rects: Array = mk.mark_rects()
+				for r: Rect2 in rects:
+					t.check(r.position.y >= bar, "%s, column %d, camera %d px on: %s is under the bar, which ends at %.0f" % [vp, dx, step, r, bar])
+				if rects.size() == 15:         # five pins on their tile, each with its name and its distance
+					var pin: Rect2 = rects[0]
+					if pin.position.y - 3.0 * GameTheme.ui_scale - (rects[1] as Rect2).size.y < bar:
+						crowded += 1
+			mk._k_cam = cam
 		t.check(crowded > 0, "%s: the names had no room above their pins at %d places" % [vp, crowded])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep

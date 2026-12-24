@@ -257,6 +257,8 @@ func _fit() -> void:
 	var whole := w > 0.0 and w < THIN_ART and root.get_viewport().get_visible_rect().size.y >= TALL_ART * k
 	d.work.max_lines_visible = -1 if whole else WORK_LINES
 	d.plan.max_lines_visible = -1 if whole else PLAN_LINES
+	if not whole and EconPhone.touched(log_label):
+		EconPhone.restore(log_label)
 	if w <= 0.0:
 		return
 	var sb := panel.get_theme_stylebox(&"panel")
@@ -264,6 +266,8 @@ func _fit() -> void:
 	var bar := (Inventory.SCROLLBAR_W + 1) * k
 	EconPhone.settle(_top, room)
 	EconPhone.settle(jobs_label, room)
+	if whole:                                # phone-tables: a phone's page cut the town log's lines at its right edge
+		EconPhone.settle(log_label, room)
 	for box: Control in [list_box, notables.list_box]:
 		EconPhone.settle(box, lw * k - bar)
 	var side_w := room - (lw + 6.0) * k

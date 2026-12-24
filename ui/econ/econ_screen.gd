@@ -88,6 +88,7 @@ var toast: PanelContainer
 ## page scroll (the pages move here and reflow to the width: econ_phone.gd).
 var phone := false
 var phone_fits := 0                # econ_phone fit passes run (tests)
+var _top_page := ""               # the page the phone scroll last went to the top for
 var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _sub: VBoxContainer
 var close_btn: Button
@@ -267,6 +268,7 @@ func close() -> void:
 	if not _open:
 		return
 	_open = false
+	_top_page = ""
 	root.visible = false
 	set_process(false)
 	_place_toast()
@@ -387,7 +389,9 @@ func show_page(id: String) -> void:
 			pages[pid].refresh(_snap)
 	if phone:
 		fit_phone()
-		page_scroll.scroll_vertical = 0
+		if current != _top_page:       # new figures come every hour: they leave the page where the player scrolled it
+			page_scroll.scroll_vertical = 0
+		_top_page = current
 
 ## Force a rewrite of the open page (after a command, so the "sent" state shows at once).
 func refresh_current() -> void:
@@ -687,6 +691,8 @@ func _set_phone(on: bool) -> void:
 		if on:
 			page_col.add_child(c)
 		else:
+			for l in c.find_children("AxisLo", "Label", true, false):
+				l.get_parent().gutter = false
 			EconPhone.restore(c)
 			stack.add_child(c)
 			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -729,6 +735,10 @@ func fit_phone() -> void:
 	for i in 4:
 		if EconPhone.fit(tabs_grid, inner) == 0:
 			break
+	if _tight:                                # no tab alone on the last line
+		var n: int = tabs_grid.get_children().filter(func(b): return b.visible).size()
+		while tabs_grid.columns > 2 and n % tabs_grid.columns == 1:
+			tabs_grid.columns -= 1
 	EconPhone.fit(close_btn, inner)
 	EconPhone.fit(status_label, inner)     # the status line wraps instead of clipping on a phone
 	var w := phone_page_w()
@@ -737,6 +747,9 @@ func fit_phone() -> void:
 			continue
 		if _tight:
 			EconPhone.thumbs(c)
+			if c.has_method("phone_tables"):
+				for table: Dictionary in c.phone_tables():
+					EconPhone.cards(table, w)
 		for i in 4:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:
@@ -744,6 +757,8 @@ func fit_phone() -> void:
 		if _tight:                     # a chart as wide as its least width is never resized: its corner numbers keep the
 			for l in c.find_children("AxisLo", "Label", true, false):     # height of the font they had before the page stood
 				l.get_parent()._place_labels()
+				l.get_parent().gutter = true
+				l.get_parent()._fit_gutter()       # also when it was on: a page put back and fitted again lost its height
 	WholeRows.note(page_col)
 
 func _unhandled_key_input(e: InputEvent) -> void:
