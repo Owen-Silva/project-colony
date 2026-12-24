@@ -75,6 +75,7 @@ var _gal = null          # the galaxy, made from home's seed when first asked fo
 func _init(p_home = null) -> void:
 	home = p_home if p_home != null else Sim.new()
 	bodies[HOME] = home
+	_hook(HOME)
 
 ## The Universe of w: w itself, or a new one round a lone Sim (tests and tools hand over a Sim).
 static func around(w):
@@ -610,7 +611,10 @@ func set_net_out(out) -> void:
 	for id: int in ids:
 		_hook(id)
 
+## What a planet holds of this object: the ships' fights over it, and its way out.
 func _hook(id: int) -> void:
+	bodies[id].set("sky", orbit)                    # (set: a test's stand-in has no such field)
+	bodies[id].set("sky_id", id)
 	if id != HOME:
 		bodies[id].net_out = _from_away.bind(id) if home.net_out != null else null
 

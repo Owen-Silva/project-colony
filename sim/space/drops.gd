@@ -289,7 +289,7 @@ static func _leave(sim, us: Array) -> void:
 	for u: int in us:
 		sim.drops.on_dead(u)                        # before army.kill: he did not die
 		A.kill(u)
-	sim.drops.tidy(sim.relations)
+	sim.drops.tidy(sim)
 	sim._rel_sync()
 
 # --- Who falls, what they rob ------------------------------------------------------------------------------------------
@@ -301,15 +301,16 @@ func on_dead(u: int) -> bool:
 			return true
 	return false
 
-## Rows with nobody left go, and with the last row of a pair its war (relations.came).
-func tidy(relations) -> void:
+## Rows with nobody left go, and with the last row of a pair its war (relations.came), unless his ships still attack from orbit.
+func tidy(sim) -> void:
 	for i in range(rows.size() - 1, -1, -1):
 		var r: Dictionary = rows[i]
 		if not r.men.is_empty():
 			continue
 		rows.remove_at(i)
-		if relations != null and not rows.any(func(q: Dictionary) -> bool: return q.pid == r.pid and q.foe == r.foe):
-			relations.came_gone(int(r.pid), int(r.foe))
+		if sim.relations != null and not rows.any(func(q: Dictionary) -> bool: return q.pid == r.pid and q.foe == r.foe) \
+				and (sim.sky == null or not sim.sky.strikes(int(sim.sky_id), int(r.pid), int(r.foe))):
+			sim.relations.came_gone(int(r.pid), int(r.foe))
 
 ## Where these soldiers (a squad's) put what they rob, null = they did not come from orbit.
 func bag(us) -> Bag:

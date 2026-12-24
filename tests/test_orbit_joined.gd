@@ -21,6 +21,7 @@ const Rig = preload("res://tests/test_space_pad.gd")
 const Craft = preload("res://tests/test_orbit_craft.gd")
 const NC = preload("res://tests/test_no_colony_player.gd")
 const Fights = preload("res://tests/test_orbit_drops.gd")
+const TF = preload("res://tests/test_town_fight.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
@@ -188,3 +189,109 @@ func test_joined_a_town_that_refuses_them(t) -> void:
 	c.home = home
 	no = Drops.send_home(u.gal(), u.bodies, to, 0)
 	t.check(no == "" and s.drops.is_empty() and c.population() == had + 3 and not s.relations.came_pair(0, 1), "a town that can: home, all three: '%s'" % no)
+
+# --- Shots from orbit --------------------------------------------------------------------------------------------------
+
+## Sam attacks player 0's town from orbit, past the warning, and has nobody on the ground yet: [u, planet, its Sim, his fighter].
+## Without `stay` player 0's hero is at home, so the planet may fall asleep.
+static func _over(stay := true) -> Array:
+	var g := Away._war(stay)
+	var u = g[0]
+	var to: int = g[1]
+	for s in u.bodies.values():                     # (as in test_orbit_frame.gd: or a load would find a Peaceful world)
+		s.difficulty = s.relations.difficulty
+		s.colony.difficulty = s.difficulty
+	var r := Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	Away._attack(u, to, 1, 0)
+	R._steps(u, Orbit.ROUND)
+	return [u, to, u.bodies[to], r]
+
+static func _men(s, pid: int) -> Array:
+	var f := AD.player_faction(pid)
+	return range(s.army.n).filter(func(i): return s.army.faction[i] == f and s.army.state[i] != AD.St.FREE)
+
+static func _health(s, pid: int) -> int:
+	return _men(s, pid).reduce(func(sum, i): return sum + int(s.army.hp[i]), 0)
+
+## The soldier who saw for the shot dies while it falls: it hurts those it was meant for all the same, by a real order in a real
+## war. The same when the game is saved and loaded in between.
+func test_joined_a_shell_lands_without_him(t) -> void:
+	var g := _over()
+	var u = g[0]
+	var to: int = g[1]
+	var s = g[2]
+	var spot := _open_ground(s, 0)
+	TF._troops(s, 6, spot.x + 6, spot.y, 0)
+	var no := Drops.land(s, 1, 0, [Away._squad(1)], spot)
+	t.check(no == "" and _men(s, 0).size() == 6 and _men(s, 1).size() == 1, "six against one: '%s'" % no)
+	var fire := Commands.orbit_fire(0, int(g[3].id), posmod(spot.x + 6, Defs.WORLD_W), spot.y)
+	t.check(u.orbit_why(1, fire) == "", "he may fire: '%s'" % u.orbit_why(1, fire))
+	F._do(u, fire, 1)
+	t.check(u.orbit.marks.size() == 1, "a shot is on its way: %s" % [u.orbit.marks])
+	s.army.kill(_men(s, 1)[0])
+	t.check(_men(s, 1).is_empty() and s.drops.is_empty() and s.relations.came_on(1, 0), "his only man is dead, his ship still attacks: they are at war")
+	var two := R._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved and loaded: the same game (%s)" % two[0])
+	var was := _health(s, 0)
+	R._steps(u, Orbit.MARK + 5)
+	R._steps(two[1], Orbit.MARK + 5)
+	t.check(u.orbit.marks.is_empty() and _health(s, 0) < was, "it hurt them: %d of %d left" % [_health(s, 0), was])
+	t.check(F._hash(two[1]) == F._hash(u) and _health(two[1].bodies[to], 0) == _health(s, 0), "and in the loaded game just as much")
+
+## The war on the ground has two reasons, the attack and the men, and ends with the later one.
+func test_joined_the_war_ends_with_the_later(t) -> void:
+	for first in ["the men", "the attack"]:
+		var g := _over()
+		var u = g[0]
+		var s = g[2]
+		var rel = s.relations
+		t.check(rel.came_on(1, 0) and not rel.came_on(0, 1) and rel.at_odds(1, 0, s.tick), "%s: an attack that runs is a war" % first)
+		var no := Drops.land(s, 1, 0, [Away._squad(1)], _open_ground(s, 0))
+		t.check(no == "" and _men(s, 1).size() == 1, "%s: one is down: '%s'" % [first, no])
+		if first == "the men":
+			s.army.kill(_men(s, 1)[0])
+			t.check(rel.came_on(1, 0), "he is dead, the ship still attacks")
+			Orbit._close(u, u.orbit.rows[0])
+		else:
+			Orbit._close(u, u.orbit.rows[0])
+			t.check(int(u.orbit.rows[0].rest) > 0 and rel.came_on(1, 0), "the attack is over, he is still there")
+			R._steps(u, 2 * Orbit.ROUND)
+			t.check(rel.came_on(1, 0), "and a while later too")
+			s.army.kill(_men(s, 1)[0])
+		t.check(not rel.came_on(1, 0) and not rel.at_odds(1, 0, s.tick), "%s first: both are gone, no war" % first)
+		var two := R._reload(u)
+		R._steps(u, Orbit.ROUND)
+		R._steps(two[1], Orbit.ROUND)
+		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "%s first: a loaded game plays on alike (%s)" % [first, two[0]])
+
+## A warning is no war yet, and neither is an attack on somebody who has no town there.
+func test_joined_a_warning_is_no_war(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var rel = u.bodies[g[1]].relations
+	while u.tick % Orbit.ROUND != 0:
+		u.step()
+	Away._ship(u, 1, g[1], FIGHTER, ATTACK, 0)
+	u.orbit.rows.append(Away.Frame._row(g[1], 1, 0, u.tick + 2 * Orbit.ROUND, u.tick + 2 * Orbit.ROUND + Orbit.ATTACK_MAX))
+	R._steps(u, Orbit.ROUND)
+	t.check(int(u.orbit.rows[0].warn) > 0 and rel.came == 0, "warned: no war on the ground")
+	R._steps(u, Orbit.ROUND)
+	t.check(int(u.orbit.rows[0].warn) == 0 and rel.came_on(1, 0), "it begins: now there is")
+	Away._ship(u, 0, g[1], FIGHTER, ATTACK, 1)
+	Away._attack(u, g[1], 0, 1)
+	R._steps(u, Orbit.ROUND)
+	t.check(not rel.came_on(0, 1), "Sam has no town there: nothing to shell")
+
+## The planet sleeps when the attack over it ends: once it is awake again, no war is left on the ground.
+func test_joined_over_while_it_sleeps(t) -> void:
+	var g := _over(false)
+	var u = g[0]
+	var to: int = g[1]
+	t.check(g[2].relations.came_on(1, 0), "at war")
+	Away._leave(u, 1)
+	R.Rest.put_to_sleep(u, to)
+	u.orbit.rows[0].off = u.tick - Orbit.BACK_WITHIN - 1
+	R._steps(u, Orbit.ROUND)
+	t.check(u.asleep(to) and int(u.orbit.rows[0].rest) > 0, "he is gone for good, the attack is over: %s" % [u.orbit.rows])
+	t.check(R.Rest.wake(u, to) == "", "it wakes")
+	t.check(u.bodies[to].relations.came == 0, "no war is left")

@@ -317,8 +317,9 @@ func shelter(pid: int, t: int) -> void:
 # A player's soldiers can stand on a planet where he has no town. `came` says who came down against whom, and only that
 # pair fights: a third town is never drawn in. When either of the two is out of the game they are at peace from that
 # very tick, without the five minutes a neighbour gets.
-# `came` follows the men and nothing else: it ends with the last of them (drops.gd tidy). A pact, the PvP switch or the
-# end of the town they came for only stop the fighting (at_odds), and it goes on when that is over.
+# An attack from orbit that runs counts as soldiers down, or its shells would hurt nobody. So `came` has two users and ends
+# with the last of the men (drops.gd tidy) or with that attack (space/orbit.gd _ground), whichever is later. A pact, the PvP
+# switch or the end of the town they came for only stop the fighting (at_odds), and it goes on when that is over.
 
 static func _came_bit(a: int, b: int) -> int:
 	return 1 << (a * PLAYERS + b)
@@ -337,11 +338,15 @@ func came_down(a: int, b: int, here: bool, t: int) -> void:
 	came |= _came_bit(a, b)
 	_note_war()
 
-## The last soldier of a who came down against b is dead or gone.
+## The last soldier of a who came down against b is dead or gone, and no ship of his attacks b from orbit.
 func came_gone(a: int, b: int) -> void:
 	if came != 0 and _ok(a) and _ok(b):
 		came &= ~_came_bit(a, b)
 		_came_tidy()
+
+## Only this way round: is a down against b?
+func came_on(a: int, b: int) -> bool:
+	return came != 0 and _ok(a) and _ok(b) and (came & _came_bit(a, b)) != 0
 
 func came_pair(a: int, b: int) -> bool:
 	return came != 0 and _ok(a) and _ok(b) and (came & (_came_bit(a, b) | _came_bit(b, a))) != 0

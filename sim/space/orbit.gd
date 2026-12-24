@@ -107,6 +107,8 @@ static func tick(u) -> void:
 				if not fights.has(int(r.body)):
 					fights[int(r.body)] = []
 				fights[int(r.body)].append(r)
+			if int(r.end) > 0:
+				_ground(u, int(r.body), int(r.by), int(r.foe))
 		for id: int in fights:                      # the rows are in planet order
 			_shoot(u, id, fights[id], ix)
 
@@ -227,13 +229,41 @@ static func _marks_due(u) -> void:
 			continue
 		u.orbit.marks.erase(m)
 		var s = u.bodies.get(int(m.body))
-		if s != null and _hits_ground(s.army) and may_hurt(u, int(m.body), by, foe):
-			s.army.call("shell_from_above", AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
+		if s != null and s.army != null and may_hurt(u, int(m.body), by, foe):
+			s.army.shell_from_above(AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
 				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000)
 
-## Can this army take a shot from orbit yet (lane O4)?
-static func _hits_ground(A) -> bool:
-	return A != null and A.has_method("shell_from_above")
+## Does player `by` attack `foe` over planet `id`, the first warning over? A pause doesn't end it.
+func strikes(id: int, by: int, foe: int) -> bool:
+	for r: Dictionary in rows:
+		if int(r.body) == id and int(r.by) == by and int(r.foe) == foe:
+			return int(r.rest) == 0 and _ran(r)
+	return false
+
+## On the ground those two are at war for as long as the attack runs or men of his are down (relations.came), or a shell from
+## orbit would hurt nobody once the soldier who saw for it is dead. A player with a town there fights by the ordinary rules.
+static func _ground(u, id: int, by: int, foe: int) -> void:
+	var s = u.bodies.get(id)
+	if s == null or s.relations == null:
+		return                                      # asleep: grounds() as it wakes
+	var on: bool = s.relations.came_on(by, foe)
+	if u.orbit.strikes(id, by, foe):
+		var p = s.player(by)
+		if on or p == null or p.colony != null or not s.relations.live(foe):
+			return
+		s.relations.came_down(by, foe, u.online(by), s.tick)
+	elif on and not (s.drops != null and s.drops.rows.any(func(q): return int(q.pid) == by and int(q.foe) == foe)):
+		s.relations.came_gone(by, foe)
+	else:
+		return
+	s._rel_sync()                                   # now, as a load does: who joins in between has the same tables
+
+## Planet `id` is awake again: an attack over it may have ended meanwhile.
+static func grounds(u, id: int) -> void:
+	for by in MAX_PID:
+		for foe in MAX_PID:
+			if by != foe:
+				_ground(u, id, by, foe)
 
 # --- Rows: warning, fight, rest ----------------------------------------------------------------------------------------
 
@@ -395,6 +425,8 @@ static func _close(u, r: Dictionary, ix := {}, rest := true) -> void:
 		r.rest = u.tick + REST
 	else:
 		u.orbit.rows.erase(r)
+	if attack:
+		_ground(u, int(r.body), int(r.by), int(r.foe))
 
 ## Before ship `s` gets an order that takes it out of an attack that runs: those it attacked may shoot at it for LEAVE more, on
 ## the ground too, and the attack is not over before that. It shoots at them no more. The mark stays on the ship on its way down
@@ -807,8 +839,6 @@ static func _why_fire(u, pid: int, cmd: Dictionary) -> String:
 	if row.is_empty():
 		return E_NO_ATTACK
 	var s = u.bodies[int(r.to)]
-	if not _hits_ground(s.army):
-		return E_LATER                              # a shot that can't land is not taken from him
 	var x := posmod(int(cmd.x), Defs.WORLD_W)
 	if not _seen(s.army, pid, x, int(cmd.y)):
 		return E_TOO_FAR

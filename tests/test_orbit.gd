@@ -38,8 +38,10 @@ class Guns extends RefCounted:
 	func sky_shots(_pid: int, now: int) -> int:
 		return n if now % 300 == 0 else 0
 
-## Stands in for the army of a planet: one soldier of player 1, who can see. It can't take a shot from orbit yet.
+## Stands in for the army of a planet: one soldier of player 1, who can see. It notes the shots from orbit.
 class Ground extends RefCounted:
+	var shells := []
+	var ally_mask := PackedInt32Array()
 	var n := 1
 	var faction := [AD.player_faction(1)]
 	var state := [AD.St.IDLE]
@@ -47,10 +49,8 @@ class Ground extends RefCounted:
 	var y := [20 * Defs.SUB]
 	func _era_ok(_faction: int, _foe: int, _flags: int) -> bool:
 		return true
-
-## And this one can (lane O4).
-class Shelled extends Ground:
-	var shells := []
+	func set_hostility(_hos, _hosm) -> void:
+		pass
 	func shell_from_above(fac: int, px: int, py: int, _land: int, _dm: int) -> void:
 		shells.append([fac, px / Defs.SUB, py / Defs.SUB])
 
@@ -452,7 +452,7 @@ func test_orbit_shots_at_the_ground(t) -> void:
 	var fire := Commands.orbit_fire(0, int(r.id), 41, 20)
 	t.check(u.orbit_why(1, fire) == Orbit.E_NO_ATTACK, "not without an attack")
 	Away._attack(u, to, 1, 0)
-	var ground := Shelled.new()
+	var ground := Ground.new()
 	ground.x = [90 * Defs.SUB]
 	u.bodies[to].army = ground
 	t.check(u.orbit_why(1, fire) == Orbit.E_TOO_FAR, "nor without a soldier of his near it")
@@ -463,18 +463,6 @@ func test_orbit_shots_at_the_ground(t) -> void:
 	t.check(u.orbit.marks.size() == 1, "3 seconds to run")
 	_ticks(u, 1)
 	t.check(u.orbit.marks.is_empty(), "then it is down")
-
-## While nothing on the ground can take a shot from orbit, it is refused and costs nothing.
-func test_orbit_no_shot_is_wasted(t) -> void:
-	var g := Away._war(true)
-	var u = g[0]
-	var to: int = g[1]
-	_even(u)
-	var r := Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
-	Away._attack(u, to, 1, 0)
-	u.bodies[to].army = Ground.new()
-	t.check(_direct(u, 1, Commands.orbit_fire(0, int(r.id), 41, 20)) == Orbit.E_LATER, "it says so")
-	t.check(int(r.get("sh", 0)) == 0 and u.orbit.marks.is_empty(), "no shot is gone, no mark is there: %s" % [r])
 
 ## A shot belongs to the fight it was fired in: it lands only while that very fight goes on.
 func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
@@ -490,7 +478,7 @@ func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
 		Away._ship(u, 1, to, FIGHTER, ATTACK, 2)
 		Away._attack(u, to, 1, 0)
 		Away._attack(u, to, 1, 2)
-		var ground := Shelled.new()
+		var ground := Ground.new()
 		u.bodies[to].army = ground
 		t.check(_direct(u, 1, Commands.orbit_fire(0, int(r.id), 41, 20)) == "" and int(r.get("sh", 0)) == 1, "he shoots")
 		t.check(u.orbit.marks.size() == 1 and int(u.orbit.marks[0].get("foe", -1)) == 0, "the mark knows at whom: %s" % [u.orbit.marks])

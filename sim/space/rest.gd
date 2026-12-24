@@ -305,6 +305,7 @@ static func wake(u, id: int) -> String:
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
 	u.join_in(id, int(n.since))
+	Orbit.grounds(u, id)
 	for pid: int in n.home:
 		got.sim.held_towns.on_restart(got.sim, pid)
 		if got.sim.relations != null:

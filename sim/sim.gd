@@ -101,6 +101,10 @@ var land_rules: Dictionary = {}
 ## SPACE: the players who are in the game but whose hero is on another planet or aboard a ship: {pid: true}. The Universe
 ## sets it before every step from its own saved state; never saved or hashed here. Empty in a game without space.
 var afar := {}
+## SPACE: what goes on over the planets (space/orbit.gd) and which of them this one is. Set by the Universe, never saved or
+## hashed here; null in a game without one.
+var sky = null
+var sky_id := -1
 ## SPACE, Hard only, set beside `afar`: who is not defeated here: {pid: true} = a town of his lives on another planet,
 ## {pid: false} = none does, but home (a shared world) gets people again by itself (_relief): he stays down until then.
 ## `homeward`: those of them whose knock-out ends this tick (universe.gd takes them to the living town).
@@ -4319,7 +4323,7 @@ func _on_army_dead(u: int, fac: int, cause: String) -> void:
 	if town_fight != null and not town_fight.bags.is_empty():
 		town_fight.on_dead(u)   # war-l4: the same for who carries loot
 	if drops != null and not drops.is_empty() and drops.on_dead(u):   # orbit-3: his player may have no town here
-		drops.tidy(relations)
+		drops.tidy(self)
 	if fac == AD.Faction.BANDIT:
 		var sq: int = army.squad[u]
 		if not raids.garr.is_empty() and sq >= 0:
