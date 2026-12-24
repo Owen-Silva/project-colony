@@ -226,9 +226,16 @@ func test_space_plants_town_asks(t) -> void:
 	for own: int in [g, DE.good_of_res(R.ELECTRONICS)]:      # what the state itself has on sale it would only take back
 		e.market.withdraw(DE.ACC_GOV, own, 1000000)
 	e.market.supply_add(DE.ACC_FOREIGN, g, 200)
+	var state := ("sandbox %s, room %d, arrears %d (owed %d), tenders open %d, reserve %d, treasury %d" % [c.sandbox, c.econ_room(R.GLASS),
+		e.gov.arrears_on, e.gov.arrears_owed(), e.contracts.state_pending(g), e.gov.reserve[R.GLASS], e.ledger.bal(DE.ACC_GOV)])
+	e.gov.arrears_on = 0                             # a state that pays its bills: one in arrears buys nothing, on purpose
+	t.check(c.econ_room(R.GLASS) >= c.PLANT_CRAFTS, "setup: room in the store: %d" % c.econ_room(R.GLASS))
+	t.check(e.contracts.state_pending(g) == 0, "setup: no tender for glass is open: %d" % e.contracts.state_pending(g))
 	var paid0: int = e.ledger.flow(DE.Tag.SALE_GOV, DE.PER_DAY) + e.ledger.flow(DE.Tag.SALE_GOV, DE.PER_PREV_DAY)
 	e.sim = s
+	var bids0: int = e.market.bq.size()
 	e.gov._state_office(e, c, R.GLASS)
+	t.check(e.market.bq.size() > bids0, "the state office bids for the glass on offer (%s)" % state)
 	for h in 3:
 		e.market.clear_b2b_hour(h)
 		e.gov._deliver_hour(e, c)
