@@ -52,6 +52,60 @@ func test_net_join_load_join_then_resync(t) -> void:
 	t.check(r.ended(c) == "" and c.ls.stopped == "", "nothing stopped: '%s'" % c.ls.stopped)
 	r.stop()
 
+## r.pump by the clock, as in the game (r.pump gives no time to pass: a paced host would run no turn). seen: session ->
+## its frames with the world being loaded again.
+func _paced(r, done: Callable, seen: Dictionary, ms := 20000) -> bool:
+	var t0 := Time.get_ticks_msec()
+	var last := Time.get_ticks_usec()
+	while Time.get_ticks_msec() - t0 < ms:
+		if done.call():
+			return true
+		var now := Time.get_ticks_usec()
+		var dt := (now - last) / 1000000.0
+		last = now
+		for e in [r.h] + r.clients:
+			e.tick(dt)
+			if e.ls.loading():
+				seen[e] = int(seen.get(e, 0)) + 1
+		OS.delay_usec(500)
+	return done.call()
+
+## The rig switches the pace off, and without it a join is one long frame. Here host and clients run by the clock, so
+## the ones already in load their world again over frames, through real sessions: a first join, a second, a healing.
+func test_net_join_load_paced_host_spreads_it(t) -> void:
+	var r := Rig.new(t, "join_load_paced")
+	if r.h == null:
+		return
+	r.h.ls.pace = true
+	var seen := {}
+	var a = r.client("jl-e", "Ann")
+	a.ls.pace = true
+	t.check(_paced(r, func(): return r.inside(a), seen), "Ann is in: '%s'" % r.ended(a))
+	t.check(int(seen.get(r.h, 0)) > 2, "the host loaded over frames: %d" % int(seen.get(r.h, 0)))
+	var goal: int = r.h.ls.turn + 15
+	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on")
+	seen.clear()
+	var b = r.client("jl-f", "Bob")
+	b.ls.pace = true
+	t.check(_paced(r, func(): return r.inside(b), seen), "Bob is in: '%s'" % r.ended(b))
+	goal = r.h.ls.turn + 15
+	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on with both")
+	t.check(int(seen.get(r.h, 0)) > 2 and int(seen.get(a, 0)) > 2, "host and Ann loaded over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
+	seen.clear()
+	t.check(r.h.ls.host_resync(b.ls.me), "the host heals Bob")
+	t.check(_paced(r, func(): return b.ls.resyncs == 1, seen), "healed: '%s'" % r.ended(b))
+	goal = r.h.ls.turn + 15
+	t.check(_paced(r, func(): return r.h.ls.turn >= goal, seen), "the game goes on after it")
+	t.check(int(seen.get(r.h, 0)) > 2 and int(seen.get(a, 0)) > 2, "again over frames: %d, %d" % [int(seen.get(r.h, 0)), int(seen.get(a, 0))])
+	for c in [a, b]:
+		c.ls.pace = false          # (_same gives no time to pass)
+	_same(t, r, a, "Ann")
+	_same(t, r, b, "Bob")
+	t.check(a.ls.resyncs == 0 and b.ls.resyncs == 1, "nobody else fell out of step (%d, %d)" % [a.ls.resyncs, b.ls.resyncs])
+	for e in [r.h, a, b]:
+		t.check(e.ls.stopped == "", "nothing stopped: '%s'" % e.ls.stopped)
+	r.stop()
+
 func test_net_join_load_left_and_freed_in_the_middle(t) -> void:
 	var r := Rig.new(t, "join_load_left")
 	if r.h == null:
