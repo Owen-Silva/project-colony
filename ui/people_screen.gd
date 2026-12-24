@@ -89,7 +89,7 @@ func _init() -> void:
 	layer = 8
 	root = Control.new()
 	root.name = "PeopleRoot"
-	GameTheme.apply(root)
+	GameTheme.apply(root).rescaled.connect(func(_s): _fit())    # nits-3: the scaler can answer a resize after _fit
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)
