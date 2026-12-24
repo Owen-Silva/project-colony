@@ -228,7 +228,11 @@ func _run() -> void:
 	main._set_zoom(1.0)
 	s.add_player("Kai", "", 1)
 	to = uni.target()
+	var gal = uni.gal()
+	gal.system_name(0)                      # the names are there now; the longest kind, so no size passes by luck
+	gal._names[int(gal.body(to).system)] = "Brash Drikhor"
 	planet = uni.body_name(to)
+	check("a long planet name", planet.begins_with("Brash Drikhor "), planet)
 	print("ORBQA note window %s, scale %d, planet %s" % [root.size, OrbitView.GT.ui_scale, planet])
 	var there = uni.open_body(to)
 	if check("the planet is awake", there != null):
