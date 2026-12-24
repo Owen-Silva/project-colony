@@ -40,7 +40,7 @@ const NEAR := Defs.COLONY_RADIUS       # tiles from the crate a later landing ma
 
 const E_PLAYER := "There is nobody to send."
 const E_NOTHING := "Nothing was picked."
-const E_HERO := "You are not on this planet."
+const E_HERO := "You are not on this planet. Fly there first, or leave your hero off."
 const E_HERO_ABOARD := "You are already aboard."
 const E_DOWN := "You are knocked out: wait until you are back on your feet."
 const E_NO_TOWN := "You have no town here."
@@ -61,12 +61,12 @@ const E_BAD := "That can't be loaded."
 const E_NOT_YOURS := "That ship is not yours."
 const E_ELSEWHERE := "That ship is not on this planet."
 
-const E_EMPTY := "The ship is empty."
+const E_EMPTY := "The ship is empty. Add people or goods."
 const E_PICK := "Pick a place to land."
 const E_FULL := "There is no room for another player on that planet."
 const E_THERE := "You are already on that planet."
 const E_FOUND := "Bring at least one grown colonist to start a town there."
-const E_POP := "The town there is full: no more people fit."
+const E_POP := "The town there is full: no more people fit. Take people off the ship."
 const E_FAR := "Land closer to your town: within %d tiles of the crate."
 const E_CUT := "Nobody could walk from there to your town."
 

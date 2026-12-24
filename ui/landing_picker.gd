@@ -26,7 +26,7 @@ signal closed
 
 const VIEW := Vector2i(330, 214)      # the ground's size, art px
 const TILE := 3                       # art px per tile
-const LIST_W := 178
+const LIST_W := 144
 const SEEN_R := 26                    # tiles shown round a suggested place
 const N := Defs.CHUNK_SIZE
 const BUDGET_USEC := 3000             # a frame's share for drawing ground

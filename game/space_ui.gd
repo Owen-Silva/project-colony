@@ -17,6 +17,7 @@ const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Flights = preload("res://sim/space/flights.gd")
 const World = preload("res://sim/world.gd")
 const MeView = preload("res://game/me_view.gd")
 const PlanetView = preload("res://game/planet_view.gd")
@@ -31,12 +32,23 @@ const HOME := 0
 const ROUTE_FROM_HOME := "Start a route from your launch pad at home."
 const PICK_FIRST := "Pick a place to land first. Press Where to."
 const NO_PLANET := "No planet near here has ground to land on."
+const OWN_FUEL := "This ship still has fuel for one flight."
+const UNLOAD_TIP := "Everyone and everything gets off the ship here. Goods storage has no room for stay on the ship."
+const APART_TIP := " The empty ship has no fuel, so it is then taken apart and its parts go to storage."
 const STAY := "You stay on %s."        # the question before a ship flies home without my hero
 const STAY_WHY := "Another rocket has to come and get you."
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
 const SAY_MS := 7000
 const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
 const NEW_FULL_ALL := "Your new town on %s is full. Build Storage first, then gather more."
+const HINT_MS := 14000
+# Said once ever, like the tall tower hint in game/levels_view.gd: key in the [hints] part of the UI preferences -> title, line.
+const HINTS := {
+	"space_pad": ["Rocketry is learned", "Next, build a launch pad."],
+	"space_load": ["Your ship is here", "Right-click your ship to load it."],
+	"space_unload": ["Your ship is here", "Right-click your ship to unload it."],
+}
+const NEED_FLIGHT := " The rocket on it needs Space flight too, so research that as well."
 const WAITING_GOODS := "%d goods wait on the ship: your town on %s has no room for them."
 
 var main
@@ -58,6 +70,7 @@ var _copy_of := -1
 var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
+var _hinted := {}                    # hints that were said (or were found in the preferences): not looked up again
 var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 static func attach(p_main) -> Node:
@@ -103,6 +116,7 @@ func _ready() -> void:
 	card.setup(main.hud_colony)
 	card.row.flight_view = flight_view
 	card.row.flight_pressed.connect(_flight)
+	card.rename_pressed.connect(_rename)
 	away = NapCard.new()
 	main.hud_colony.root.add_child(away)
 	away.setup(main.hud_colony)
@@ -184,6 +198,7 @@ func refresh() -> void:
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
 		return
+	_hints()
 	if main.uni.fleet.rows.is_empty():
 		_watched = 0                      # the ship that brought me is used up: its landing is over too
 		if not flight.ship.is_empty():
@@ -248,7 +263,7 @@ func _landings() -> void:
 	_trips = up
 	# Until my eyes are on the ground there: said over the dark before it, the line was gone at once, because the town's own
 	# "Your ship has landed." came after it.
-	var busy: bool = view.riding() or _watched == 2 or view.turning() or (view.flies() and uni.where(main.me) >= 0)
+	var busy := _busy()
 	if _say != "" and not busy:
 		main.hud.toast(_say, [], SAY_MS)
 		_say = ""
@@ -273,6 +288,39 @@ func _is_down(body: int, old: bool, left: int) -> void:
 	if left > 0 or SurvivalHud.goods_room(p.colony) <= 0:
 		_say = NEW_FULL % [nm, left] if left > 0 else NEW_FULL_ALL % nm
 		_quiet[body] = Time.get_ticks_msec() + FULL_QUIET_MS
+
+## A landing or a flight is on my screen: other words wait.
+func _busy() -> bool:
+	return view.riding() or _watched == 2 or view.turning() or (view.flies() and main.uni.where(main.me) >= 0)
+
+## The next step, each said once: a launch pad after Rocketry, and the right click on my ship when I first stand beside one.
+func _hints() -> void:
+	if _hinted.size() == HINTS.size() or main._modal() or main.map_view.visible or _busy():
+		return
+	var at := here()
+	if at == HOME:
+		var c = main.my_colony() if not _hinted.has("space_pad") else null
+		# `done`, not has(): a sandbox knows everything from the start and has nothing to be told.
+		if c != null and c.tech.done.has("rocketry") and not c.buildings.any(func(b): return b.kind == Pad.KIND):
+			_hint("space_pad", "" if c.tech.done.has("space_flight") else NEED_FLIGHT)
+		return
+	if main.uni.where(main.me) != at:
+		return
+	for r: Dictionary in main.uni.ships(main.me):
+		if int(r.phase) == 0 and int(r.get("pad", 0)) < 0 and int(r["from"]) == at:
+			_hint("space_load" if r.fuel else "space_unload")
+
+func _hint(key: String, more := "") -> void:
+	if _hinted.has(key):
+		return
+	_hinted[key] = true
+	var cf := ConfigFile.new()
+	cf.load(main.prefs.path)
+	if bool(cf.get_value("hints", key, false)):
+		return
+	cf.set_value("hints", key, true)
+	cf.save(main.prefs.path)
+	main.hud.notice(HINTS[key][0], HINTS[key][1] + more, Color(0, 0, 0, 0), HINT_MS)
 
 ## A ship takes off: the panels about it have nothing left to say, and they would stand before it.
 func _pad_away() -> void:
@@ -307,6 +355,16 @@ func open_ship(id: int) -> void:
 	main.deselect()
 	card.show_ship(main.sim, r, main.uni.body_name(int(r["from"])))
 
+## The ship card's title: the name window, and the sim says no when it was left empty.
+func _rename() -> void:
+	var id: int = card.ship
+	var r: Dictionary = main.uni.ship(id)
+	if r.is_empty():
+		return
+	main._release_hands()
+	main.wp_dialog.open_name(main.sim, "Name of the ship", String(r.name), Flights.NAME_MAX,
+		func(nm: String): send_home(Commands.space_name(main.uni.tick, id, nm)))
+
 ## The travel map's button behind a ship.
 func _ship_do(id: int) -> void:
 	var r: Dictionary = main.uni.ship(id)
@@ -322,6 +380,9 @@ func _ship_do(id: int) -> void:
 			pick_place(int(r.to), id)
 		elif _can_go_back(r):
 			_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
+		return
+	if int(r.phase) == 1:
+		pick_place(int(r.to), id)
 		return
 	space_map.close()
 	main.map_view.visible = false
@@ -386,38 +447,79 @@ func _ship(pad: int) -> Dictionary:
 	return LoadScreen.ship_on(main.uni, main.sim, main.me, pad)
 
 static func _cargo(ship: Dictionary) -> Dictionary:
-	var p := {"hero": false, "people": 0, "goods": {}}
+	var p := LoadScreen.nobody()
 	if not ship.is_empty():
 		p.hero = bool(ship.hero)
 		p.people = int(ship.people)
+		p.soldiers = int(ship.soldiers)
+		p.men = p.soldiers
 		for g in ship.goods:
 			p.goods[int(g[0])] = int(p.goods.get(int(g[0]), 0)) + int(g[1])
 	return p
 
-## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
-func flight_view(_sim, pad: int) -> Dictionary:
+## Is anybody or anything on this ship.
+static func _carries(ship: Dictionary) -> bool:
+	return not LoadScreen.empty(_cargo(ship))
+
+## "" = the ship on this pad can be loaded and can fly (a full rocket, or one that landed here with fuel), else the sim's
+## own reason.
+func _can_fly(pad: int) -> String:
+	return Flights.pad_error(main.uni, main.me, here(), pad)
+
+## What the pad's panel says over and under its buttons, asked 4 times a second while the panel is open. While the ship
+## flies its route by itself, nothing on it can be pressed by hand.
+func flight_view(sim, pad: int) -> Dictionary:
+	var f := _flight_row(sim, pad)
 	var ship := _ship(pad)
+	var st: Array = Routes.state(main.uni, main.uni.fleet.ship(int(ship.id))) if not ship.is_empty() else ["", Routes.CALM]
+	f["route"] = "Route: %s" % st[0] if st[0] != "" else ""
+	f["stuck"] = st[1] == Routes.STUCK
+	f["route_why"] = ROUTE_FROM_HOME if ship.is_empty() and here() != HOME else ""
+	if not ship.is_empty() and int(ship.route.get("on", 0)) == 1:
+		f.merge({"on": true, "info": "", "load_why": Routes.E_BUSY, "why": Routes.E_BUSY, "unload": ""}, true)
+	return f
+
+## "on" = there is a ship to load, to launch or to unload.
+func _flight_row(_sim, pad: int) -> Dictionary:
+	var ship := _ship(pad)
+	var shut := _can_fly(pad)
+	if shut != "" and not _carries(ship):
+		return {"on": false, "info": LoadScreen.load_line(_cargo(ship)), "load_why": shut, "why": shut, "unload": ""}
 	var pick := _pick(pad)
 	var cargo := _cargo(ship)
 	var words := LoadScreen.load_line(cargo)
+	if pad > 0 and shut == "" and _filling(pad):
+		words = OWN_FUEL + "\n" + words
 	if goal() >= 0 and not main.uni.planets_of(main.me).has(goal()):
 		var over := LoadScreen.over_line(cargo)
 		if over != "":
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	var st: Array = Routes.state(main.uni, main.uni.fleet.ship(int(ship.id))) if not ship.is_empty() else ["", Routes.CALM]
-	var busy: String = Routes.E_BUSY if not ship.is_empty() and int(ship.route.get("on", 0)) == 1 else ""
-	return {"info": words if busy == "" else "", "why": why_not(pad, ship, pick) if busy == "" else busy, "busy": busy,
-		"route": "Route: %s" % st[0] if st[0] != "" else "", "stuck": st[1] == Routes.STUCK,
-		"route_why": ROUTE_FROM_HOME if ship.is_empty() and here() != HOME else ""}
+	return {"on": true, "info": words, "load_why": shut, "why": why_not(pad, ship, pick), "unload": _unload_tip(pad, ship)}
+
+## "" = nothing to take off, else what Unload all does.
+func _unload_tip(pad: int, ship: Dictionary) -> String:
+	if not _carries(ship):
+		return ""
+	var r: Dictionary = main.uni.fleet.ship(int(ship.id))
+	return UNLOAD_TIP + (APART_TIP if pad < 0 and int(r.get("fuel", 0)) == 0 and int(r.get("apart", 0)) == 0 else "")
+
+## A ship stands on my pad while the next rocket's fuel goes in.
+func _filling(pad: int) -> bool:
+	var p = main.sim.player(main.me)
+	var b = p.colony.building(pad) if p != null and p.colony != null else null
+	return b != null and Pad.state(b) != Pad.READY
 
 ## "" = the ship can take off now, else the one thing to do first.
 func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
 	var to := goal()
 	if to < 0:
 		return NO_PLANET
-	if ship.is_empty() or LoadScreen.empty(_cargo(ship)):
+	var shut := _can_fly(pad)
+	if shut != "":
+		return shut
+	if not _carries(ship):
 		return Manifest.E_EMPTY
 	if pick.is_empty() or int(pick.to) != to:
 		return PICK_FIRST
@@ -439,6 +541,8 @@ func _flight(what: String, pad: int) -> void:
 		"where":
 			map_pad = pad
 			_open_map()
+		"unload":
+			main._enqueue_ui_command(Commands.space_unload(main.sim.tick, pad))
 		"launch":
 			if why_not(pad, _ship(pad), _pick(pad)) == "":
 				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))
@@ -515,7 +619,7 @@ func _travel() -> Dictionary:
 func _pick_place(to: int) -> void:
 	pick_place(to, 0)
 
-## `ship` > 0: a ship that waits above the planet and still needs a place.
+## `ship` > 0: a ship on its way there (its place is shown first), or one that waits above the planet for a place.
 func pick_place(to: int, ship: int) -> void:
 	var uni = main.uni
 	if not _finds.has(to):
@@ -529,6 +633,8 @@ func pick_place(to: int, ship: int) -> void:
 			towns.append(c.center(c.buildings[0]))
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if ship == 0 else {}
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
+	if ship > 0:
+		at = uni.ship(ship).get("at", at)
 	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
 		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
 

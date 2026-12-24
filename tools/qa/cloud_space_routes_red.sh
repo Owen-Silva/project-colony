@@ -36,7 +36,7 @@ CUTS = {
 	"land_empty": ("an_empty_ship_without_a_pad", [(FL, "\telif out.is_empty():", "\telif false:")]),
 	"news_land": ("there_and_back", [(FL, "sure | (Manifest.QUIET if Routes.on(r) else 0)", "sure")]),
 	"land_hand": ("no_landing_by_hand", [(FL, "\tif Routes.on(r):\n\t\treturn Routes.E_BUSY", "\tpass")]),
-	"refused": ("a_refused_landing", [(FL, '(" Stop its route to pick a place." if Routes.on(r) else ', '(" Pick another place for your ship." if Routes.on(r) else ')]),
+	"refused": ("a_refused_landing", [(FL, '(" Stop its route to pick a place." if Routes.on(r) else ', '(" Pick another place for your ship: open the map, then Space map." if Routes.on(r) else ')]),
 	"news_pad": ("the_rocket_is_news_again", [(FL, "\t\tif Routes.on(r):", "\t\tif false:")]),
 },
 "routes": {

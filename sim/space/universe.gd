@@ -883,13 +883,13 @@ func news(pid: int) -> Array:
 func can_order(pid: int, body: int, type: String) -> String:
 	var kind := OrderTable.of(type)
 	if kind == "":
-		return "That is not an order you can give from another planet." if where(pid) != body else ""
+		return "That is not an order you can give from another planet. Go there to do it." if where(pid) != body else ""
 	var s = bodies.get(body)
 	if s == null and not asleep(body):
 		return "You have not been to %s yet." % body_name(body)
 	if kind == OrderTable.HERO:
 		if where(pid) < 0:
-			return "Your hero is on a ship."
+			return "Your hero is on a ship. You can do that again once it has landed."
 		return "" if where(pid) == body else "Your hero has to be on %s for that." % body_name(body)
 	if where(pid) != body and not planets_of(pid).has(body):
 		return "You have no town on %s." % body_name(body)

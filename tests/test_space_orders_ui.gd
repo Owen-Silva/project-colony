@@ -12,6 +12,12 @@ const Commands = preload("res://sim/commands.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Census = preload("res://sim/space/census.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Flights = preload("res://sim/space/flights.gd")
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -47,6 +53,83 @@ func _with_town(t, dir: String, run: Callable) -> void:
 		run.call(t, m, s, int(town.pad.id))
 	sv.queue_free()
 	GameTheme.ui_scale = keep
+
+## Two towns, and I am the second player: the window shows MY goods and MY people, packs them, and the ship takes them out
+## of my town. (It once read player 0's town, so a guest saw the host's goods and every settler was refused.) And with no
+## colony on this world it says so, and only my hero can go.
+func scene_test_space_load_as_guest(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.me_flag = "1"
+	var at: String = TCV._tmp(t) + "space_orders_guest/"
+	m.save_dir = at + "saves/"
+	m.worlds_dir = at + "worlds/"
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	var w = Det._town(4242)
+	w.add_player("Sam", "", 1)
+	m._attach(w)
+	m._process(0.016)
+	var s = m.sim
+	t.check(m.me == 1 and s.players.size() == 2, "setup: I am player 1 of 2")
+	var town: Dictionary = Rig.town(s, 1, 6)
+	t.check(not town.is_empty(), "setup: room for my launch pad")
+	if m.me == 1 and not town.is_empty():
+		_guest(t, m, s, int(town.pad.id))
+	sv.queue_free()
+	GameTheme.ui_scale = keep
+
+func _guest(t, m, s, pad: int) -> void:
+	var ls = m.space_ui.load_screen
+	var mine = s.player(1).colony
+	var his = s.player(0).colony
+	his.stock[Defs.Res.LOGS] = 3
+	mine.stock[Defs.Res.LOGS] = 90
+	ls.open(m.uni, s, 1, pad, -1)
+	t.check(ls._have(Defs.Res.LOGS, ls.aboard()) == ls.Manifest.free_goods(mine, Defs.Res.LOGS) and ls._have(Defs.Res.LOGS, ls.aboard()) > 3,
+		"my logs, not the host's 3: %d" % ls._have(Defs.Res.LOGS, ls.aboard()))
+	var ids: Array = mine.agents.map(func(a): return int(a.id))
+	t.check(not ls._can.is_empty() and ls._can.all(func(id): return id in ids), "my people can go, not the host's: %s of %s" % [ls._can, ids])
+	var theirs: int = his.agents.size()
+	if _press(t, m, "PackBase") and _press(t, m, "LoadShip"):
+		var want: Dictionary = ls.plan.duplicate(true)
+		m.uni.step()
+		var ships: Array = m.uni.ships(1)
+		t.check(ships.size() == 1 and m.uni.ships(0).is_empty(), "one ship, and it is mine")
+		if ships.size() == 1:
+			t.check(int(want.people) == 4 and int(ships[0].people) == 4, "my 4 settlers are aboard: %d of %d" % [int(ships[0].people), int(want.people)])
+			var logs := 0
+			for g in ships[0].goods:
+				logs += int(g[1]) if int(g[0]) == Defs.Res.LOGS else 0
+			t.check(logs == int(want.goods.get(Defs.Res.LOGS, 0)) and logs > 3, "and my logs: %d" % logs)
+		t.check(mine.agents.size() == ids.size() - 4 and his.agents.size() == theirs, "they left my town, nobody left the host's")
+	# soldiers: only my own squad is on the list
+	ShipTest._grow(s, 0, 10)
+	ShipTest._grow(s, 1, 10)
+	var host_sq: int = ShipTest._squad(s, 0, 1, 2, 700, [0, 1])
+	var my_sq: int = ShipTest._squad(s, 1, 1, 3, 700, [0, 1])
+	t.check(host_sq >= 0 and my_sq >= 0, "setup: a squad for each of us")
+	ls.open(m.uni, s, 1, pad, -1)
+	t.check(ls._my_squads() == [my_sq] and _squad_rows(ls) == [my_sq], "my squad %d and not the host's %d: %s" % [my_sq, host_sq, _squad_rows(ls)])
+	ls.close()
+	# "Pack for a new base" took my hero aboard, so he can't step on a second ship; let off, he can
+	t.check(m.uni.ships(1).size() == 1 and bool(m.uni.ships(1)[0].hero), "my hero is on my ship: %s" % [m.uni.ships(1)])
+	Fly._do(m.uni, Commands.space_unload(0, pad), 1)
+	t.check(m.uni.where(1) == m.uni.id_of(s) and s.player(1).present, "and off again: on planet %d" % m.uni.where(1))
+	# no colony of mine in this world: plain words, no goods, nobody to pick, my hero may still go
+	var p = s.player(1)
+	p.colony = null
+	ls.open(m.uni, s, 1, -7, -1)
+	t.check(ls.is_open() and ls._can.is_empty() and ls._have(Defs.Res.LOGS, ls.aboard()) == 0, "no colony: nothing of the host's to pick")
+	t.check(ls.none_lbl.visible and ls.none_lbl.text == ls.NO_TOWN and ls.crew_note.text == ls.NO_TOWN, "it says why: %s / %s" % [ls.none_lbl.text, ls.crew_note.text])
+	t.check(ls.crew_plus.disabled and ls.crew_plus.tooltip_text == ls.NO_TOWN, "nobody to add: '%s'" % ls.crew_plus.tooltip_text)
+	t.check(not ls.hero_btn.disabled, "but my hero can go: '%s' on planet %d, here %s, down %s" % [ls.hero_btn.tooltip_text, m.uni.where(1), p.present, p.hero.down])
+	ls.close()
+	p.colony = mine
 
 func _round(t, m, s, pad: int) -> void:
 	var ls = m.space_ui.load_screen
@@ -206,3 +289,329 @@ func _news(t, m, s, _pad: int) -> void:
 	got = _shown(m)
 	t.check(got == ["over it"], "then the next one: %s" % [got])
 	t.check(s.events.is_empty() and m.sim.events.is_empty(), "nothing is left over")
+
+## A ship that lands on a launch pad away still has fuel for the way back. The pad's own rocket is not full, and still
+## the panel must offer Load and Launch, or nobody gets home from there.
+func scene_test_space_home_from_a_pad(t) -> void:
+	_with_town(t, "space_pad_home/", _pad_home)
+
+## Two settlers live on the other planet and have a launch pad, and my hero came down on it with one more. I look at it.
+## -> [the pad there, the ship's id]
+func _on_a_pad(t, m, pad: int, more := {}) -> Array:
+	var u = m.uni
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, u.fleet.next_id - 1)
+	var s = u.bodies[to]
+	var at := PadTest._spot(s, 9, 9)
+	var there := int(PadTest._add(s, "launch_pad", at.x, at.y).id)
+	var want := {"hero": true, "people": Fly._people(u, 1)}
+	want.merge(more)
+	Fly._do(u, Commands.space_load(0, Fly._rocket(u), want))
+	Fly._do(u, Commands.space_launch(0, pad, to))
+	var id: int = u.fleet.next_id - 1
+	Fly._arrive(u, id)
+	t.check(int(u.fleet.ship(id).get("pad", 0)) == there and u.where(0) == to, "setup: he landed on the pad there: %s" % [u.fleet.ship(id)])
+	m.show_body(to)
+	m._process(0.016)
+	m.select_building(there)
+	return [there, id]
+
+func _pad_home(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var g := _on_a_pad(t, m, pad)
+	var id: int = g[1]
+	var row = m.hud_colony.pad_row
+	t.check(Pad.state(m.sim.player(0).colony.building(g[0])) != Pad.READY, "setup: the pad's own rocket is not ready")
+	t.check(row.load_btn.is_visible_in_tree() and not row.load_btn.disabled, "Load can be pressed: '%s'" % row.flight_why.text)
+	t.check(row.launch_btn.disabled and row.launch_btn.tooltip_text == row.flight_why.text and row.flight_why.text != "", "Launch waits and says why: '%s'" % row.flight_why.text)
+	t.check(row.flight_info.text.begins_with(m.space_ui.OWN_FUEL), "it says there is fuel: '%s'" % row.flight_info.text)
+	row.load_btn.pressed.emit()
+	t.check(m.space_ui.load_screen.is_open(), "the loading screen opens")
+	if not _press(t, m, "HeroGoes") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	t.check(bool(u.ship(id).hero), "my hero is aboard: %s" % [u.ship(id)])
+	m.hud_colony.show_building(m.sim, g[0])
+	t.check(row.launch_btn.is_visible_in_tree() and not row.launch_btn.disabled, "Launch can be pressed: '%s'" % row.flight_why.text)
+	row.launch_btn.pressed.emit()
+	u.step()
+	t.check(int(u.ship(id).phase) == 1 and int(u.ship(id).to) == 0, "it flies home: %s" % [u.ship(id)])
+	if int(u.ship(id).phase) == 1:
+		Fly._arrive(u, id)
+		t.check(u.where(0) == 0, "my hero is home: %d" % u.where(0))
+
+## Home storage is full when my ship lands on its pad: the goods stay aboard. The pad is filling the next rocket, and
+## still the panel has the button that takes them off, once there is room.
+func scene_test_space_unload_on_the_pad(t) -> void:
+	_with_town(t, "space_unload/", _unload)
+
+func _unload(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var bread: int = Defs.Res.BREAD
+	var g := _on_a_pad(t, m, pad, {"goods": [[bread, 20]]})
+	var id: int = g[1]
+	var row = m.hud_colony.pad_row
+	t.check(not row.unload_btn.visible, "an empty ship has nothing to unload")
+	Fly._do(u, Commands.space_load(0, g[0], {"hero": true, "goods": [[bread, 20]]}), 0, int(u.target()))
+	t.check(u.ship(id).goods == [[bread, 20]], "setup: 20 bread aboard: %s" % [u.ship(id)])
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.STONE] += c.storage_free()
+	Fly._do(u, Commands.space_launch(0, g[0], 0), 0, int(u.target()))
+	Fly._arrive(u, id)
+	t.check(int(u.fleet.ship(id).get("pad", 0)) == pad and u.ship(id).goods == [[bread, 20]] and u.where(0) == 0, "setup: home, and the bread has no room: %s" % [u.ship(id)])
+	m.show_body(0)
+	m._process(0.016)
+	m.select_building(pad)
+	t.check(Pad.state(c.building(pad)) == Pad.FILLING and row.load_btn.disabled and row.launch_btn.disabled, "the next rocket is not full: '%s'" % row.flight_why.text)
+	t.check(row.unload_btn.is_visible_in_tree() and not row.unload_btn.disabled and row.unload_btn.tooltip_text == m.space_ui.UNLOAD_TIP, "Unload all can be pressed: '%s'" % row.unload_btn.tooltip_text)
+	c.stock[Defs.Res.STONE] += c.storage_free()
+	row.unload_btn.pressed.emit()
+	u.step()
+	t.check(u.ship(id).get("goods", []) == [[bread, 20]], "no room: they stay aboard: %s" % [u.ship(id)])
+	c.stock[Defs.Res.STONE] = 0
+	var had: int = c.stock[bread]
+	row.unload_btn.pressed.emit()
+	u.step()
+	t.check((u.ship(id).get("goods", []) as Array).is_empty() and c.stock[bread] > had, "room: the bread is in town, %d and %d: %s" % [had, c.stock[bread], u.ship(id)])
+	m.hud_colony.show_building(m.sim, pad)
+	t.check(not row.unload_btn.visible, "and the button is gone")
+	# In the open, where only the ship's own card shows it: my hero steps off too, as the button says.
+	Fly._do(u, Commands.space_load(0, Fly._rocket(u), {"hero": true, "people": Fly._people(u, 1)}))
+	id = u.fleet.next_id - 1
+	var to: int = u.target()
+	# (the first good place is his own free pad there, and on it the ship would stand on the pad, not in the open)
+	var open: Array = Array(u.good_spots(to, 0)).filter(func(at): return Manifest.pad_under(u.bodies[to], 0, at) == 0)
+	t.check(not open.is_empty(), "setup: a place in the open")
+	if open.is_empty():
+		return
+	var spot: Vector2i = open[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	Fly._do(u, Commands.space_load(0, -id, {"hero": true}), 0, to)
+	t.check(bool(u.ship(id).hero) and int(u.ship(id).pad) < 0, "setup: aboard, in the open: %s" % [u.ship(id)])
+	m.show_body(to)
+	m._process(0.016)
+	m.space_ui.open_ship(id)
+	var b: Button = m.space_ui.card.row.unload_btn
+	t.check(b.is_visible_in_tree() and not b.disabled, "the ship's card has the button")
+	b.pressed.emit()
+	u.step()
+	t.check(not bool(u.ship(id).hero) and u.where(0) == to, "my hero is off the ship: %s" % [u.ship(id)])
+
+## Soldiers go from town to the ship with the loading screen's own buttons, a squad at a time, fly, and stand on the other
+## planet. Nobody is lost or doubled on the way.
+func scene_test_space_squad_goes_along(t) -> void:
+	_with_town(t, "space_squad/", _squads)
+
+func _squad_rows(ls) -> Array:
+	return ls.men_rows.filter(func(w): return w.box.is_visible_in_tree()).map(func(w): return int(w.id))
+
+## Presses the button of this squad's row (-1 = the soldiers on the ship).
+func _press_squad(t, ls, id: int) -> bool:
+	for w in ls.men_rows:
+		if int(w.id) == id and w.btn.is_visible_in_tree() and not w.btn.disabled:
+			w.btn.pressed.emit()
+			return true
+	t.check(false, "the button of squad %d can be pressed: %s" % [id, _squad_rows(ls)])
+	return false
+
+## The town's own soldiers who stand in a squad of his. (Det._town also spawns 5 militia who are nobody's settlers.)
+func _men(s, pid: int) -> int:
+	var c = s.player(pid).colony
+	if c == null or c.mil == null:
+		return 0
+	var n := 0
+	for q in s.army.squads.n:
+		if s.army.squads.is_live(q) and int(s.army.squads.faction[q]) == AD.player_faction(pid):
+			for unit in s.army.squads.members[q]:
+				n += int(c.mil.sol.has(unit))
+	return n
+
+func _squads(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var ls = m.space_ui.load_screen
+	var to: int = u.target()
+	ls.open(u, s, m.me, pad, to)
+	t.check(ls.men_none.is_visible_in_tree() and ls.men_none.text == ls.NO_SOLDIERS and _squad_rows(ls).is_empty(), "no soldiers: it says how to get some")
+	ls.close()
+	ShipTest._grow(s, 0, 30)
+	var four: int = ShipTest._squad(s, 0, 1, 4, 700, [0, 1])
+	var nine: int = ShipTest._squad(s, 0, 1, 9, 700, [0, 1])
+	t.check(four >= 0 and nine >= 0, "setup: squads of 4 and 9")
+	if four < 0 or nine < 0:
+		return
+	var was: Dictionary = Fly._count(u)
+	ls.open(u, s, m.me, pad, to)
+	t.check(not ls.men_none.visible and _squad_rows(ls) == [four, nine], "both squads are listed: %s" % [_squad_rows(ls)])
+	if not _press_squad(t, ls, four):
+		return
+	var w: Dictionary = ls.men_rows[1]
+	t.check(w.lbl.text == "Squad %d: 9 soldiers" % (nine + 1) and ls.men_lbl.text == "4 of 12", "seats: '%s' / '%s'" % [w.lbl.text, ls.men_lbl.text])
+	t.check(w.btn.disabled and w.why.is_visible_in_tree() and w.why.text == ls.Manifest.E_SOLDIERS % 12, "13 are too many, said at the row: '%s'" % w.why.text)
+	t.check(Census.diff(was, Fly._count(u)).is_empty(), "nothing moved yet")
+	if not _press(t, m, "HeroGoes") or not _press(t, m, "CrewPlus") or not _press(t, m, "CrewPlus") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	var id: int = u.fleet.next_id - 1
+	t.check(int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 2 and _men(s, 0) == 9, "4 soldiers and 2 settlers aboard, 9 in town: %d in town, %s" % [_men(s, 0), u.ship(id)])
+	# One settler less: the ship is emptied and filled again, and the soldiers who stay aboard are still going.
+	ls.open(u, s, m.me, pad, to)
+	t.check(_squad_rows(ls) == [-1, nine] and ls.men_lbl.text == "4 of 12", "they are listed as on the ship: %s" % [_squad_rows(ls)])
+	if not _press(t, m, "CrewMinus") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	ls.refresh(u, s)
+	u.step()
+	id = int(u.ships(0)[0].id) if not u.ships(0).is_empty() else 0
+	t.check(not ls.is_open() and int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 1 and bool(u.ship(id).hero), "one settler less, the same soldiers: %s" % [u.ship(id)])
+	was = Fly._count(u)
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	t.check(u.bodies.has(to) and u.bodies[to].army != null and _men(u.bodies[to], 0) == 4, "4 soldiers stand on the other planet")
+	var now: Dictionary = Fly._count(u)
+	t.check(now.get("people", 0) == was.get("people", -1) and now.get("units", 0) == was.get("units", -1), "nobody lost or doubled: %s, then %s" % [was, now])
+
+## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
+func scene_test_space_hints_once(t) -> void:
+	_with_town(t, "space_hints/", _hints)
+
+func _hints(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var ui = m.space_ui
+	var c = s.player(0).colony
+	var file: String = ProjectSettings.globalize_path(m.prefs.path)
+	DirAccess.remove_absolute(file)
+	ui._hinted.clear()
+	m.hud.notice_text = ""
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "a launch pad stands: nothing to say: '%s'" % m.hud.notice_text)
+	var b: Dictionary = c.building(pad)
+	b.kind = "house"
+	c.tech.done.erase("space_flight")
+	c.tech.done.erase("rocketry")
+	t.check(c.tech.has("rocketry"), "setup: a sandbox")
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "a sandbox never learned it: '%s'" % m.hud.notice_text)
+	c.tech.done["rocketry"] = true
+	ui.refresh()
+	var said: String = m.hud.notice_text
+	t.check(said.contains("build a launch pad") and said.contains("needs Space flight"), "after Rocketry: '%s'" % said)
+	m.hud.notice_text = ""
+	ui.refresh()
+	ui._hinted.clear()                    # the next start of the game
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
+	b.kind = Pad.KIND
+	c.tech.done["space_flight"] = true
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	for i in 100:
+		m._process(0.1)
+		if m.hud.notice_text != "":
+			break
+	t.check(m.hud.notice_text.ends_with(SpaceUi.HINTS["space_load"][1]), "beside my ship: '%s'" % m.hud.notice_text)
+	m.hud.notice_text = ""
+	ui._hinted.clear()
+	ui.refresh()
+	t.check(m.hud.notice_text == "", "it came again: '%s'" % m.hud.notice_text)
+	DirAccess.remove_absolute(file)
+
+## A refusal says what is wrong and then what to do about it.
+func test_space_refusals_say_what_to_do(t) -> void:
+	for why: String in [Flights.E_STORE, Manifest.E_EMPTY, Manifest.E_POP, Manifest.E_HERO]:
+		t.check(why.count(". ") >= 1 and why.ends_with("."), "it says what to do: '%s'" % why)
+	var g := Fly._game()
+	var u = g[0]
+	t.check(u.can_order(0, g[2], "set_difficulty").ends_with("Go there to do it."), "an order nobody gives from afar: '%s'" % u.can_order(0, g[2], "set_difficulty"))
+	Fly._do(u, Commands.space_load(0, g[1], {"hero": true, "people": Fly._people(u, 2)}))
+	Fly._do(u, Commands.space_launch(0, g[1], g[2]))
+	t.check(u.where(0) < 0 and u.can_order(0, 0, "move").contains("on a ship. You can do that again"), "he flies: '%s'" % u.can_order(0, 0, "move"))
+
+## A ship on its way can still be given another place, with the travel map's own button.
+func scene_test_space_change_place(t) -> void:
+	_with_town(t, "space_place/", _change)
+
+func _change(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var ui = m.space_ui
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	t.check(int(u.ship(id).phase) == 1 and u.ship(id).at == spot, "setup: on its way: %s" % [u.ship(id)])
+	ui.open_map()
+	ui.refresh()
+	var b := ui.space_map.root.find_child("ShipDo1", true, false) as Button
+	t.check(b != null and b.is_visible_in_tree() and b.text == "Change place", "the button: '%s'" % ("none" if b == null else b.text))
+	if b == null:
+		return
+	b.pressed.emit()
+	var pk = ui.picker
+	t.check(pk.is_open(), "the places are shown")
+	for i in 3000:
+		if not pk.looking():
+			break
+		pk._process(0.016)
+	t.check(pk.spot == spot, "the place he has now is picked: %s and %s" % [pk.spot, spot])
+	var other := -1
+	for i in pk.spots.size():
+		if pk.spots[i] != spot:
+			other = i
+			break
+	t.check(other >= 0, "setup: a second place: %s" % [pk.spots])
+	if other < 0:
+		return
+	var want: Vector2i = pk.spots[other]
+	pk._rows[other].pressed.emit()
+	t.check(not pk.ok_btn.disabled, "it can be chosen: '%s'" % pk.line_lbl.text)
+	pk.ok_btn.pressed.emit()
+	u.step()
+	t.check(u.ship(id).at == want and int(u.ship(id).phase) == 1, "the ship lands there now: %s, not %s" % [want, u.ship(id)])
+	Fly._arrive(u, id)
+	t.check(u.bodies.has(to) and not u.bodies[to].player(0).colony.buildings.is_empty(), "and it landed")
+
+## A click on the title of the ship's card opens the name window, and Save gives the ship its name.
+func scene_test_space_rename_ship(t) -> void:
+	_with_town(t, "space_name/", _rename)
+
+func _rename(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 2)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	m._process(0.016)
+	m.space_ui.open_ship(id)
+	var card = m.space_ui.card
+	var was: String = u.ship(id).name
+	t.check(card.title.is_visible_in_tree() and card.title.text == was and card.title.mouse_filter == Control.MOUSE_FILTER_STOP, "the title: '%s'" % card.title.text)
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = true
+	card.title.gui_input.emit(e)
+	var w = m.wp_dialog
+	t.check(w.is_open() and w.edit.text == was and w.edit.max_length == Flights.NAME_MAX, "the window has its name: '%s'" % w.edit.text)
+	t.check(not w.info.is_visible_in_tree() and not w.swatches[0].is_visible_in_tree() and not w.xy_row.is_visible_in_tree() and not w.delete_btn.is_visible_in_tree(), "and nothing of a waypoint")
+	var marks: int = m.sim.explore.waypoints.size()
+	w.edit.text = "Star Hopper"
+	w.save_btn.pressed.emit()
+	u.step()
+	t.check(not w.is_open() and u.ship(id).name == "Star Hopper" and m.sim.explore.waypoints.size() == marks, "named: '%s'" % u.ship(id).name)
+	m.space_ui.refresh()
+	t.check(card.title.text == "Star Hopper", "the card says so: '%s'" % card.title.text)
+	w.open_new(m.sim, 5, 5)
+	t.check(w.swatches[0].is_visible_in_tree() and w.info.is_visible_in_tree() and w.edit.max_length == w.Explore.WP_NAME_MAX, "a waypoint still has its colours")
+	w.close()

@@ -4,7 +4,7 @@ extends VBoxContainer
 ## show_building(sim, id) four times a second while the panel is open; a text is written only when it changes.
 
 signal command(cmd: Dictionary)
-signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch" | "route": game/space_ui.gd answers
+signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch" | "unload" | "route": game/space_ui.gd answers
 
 const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
@@ -24,15 +24,17 @@ var stop_btn: Button
 var sure: Label
 var yes_btn: Button
 var no_btn: Button
-var flight: HBoxContainer        # Load, Where to, Launch: only for a rocket that is ready
+var flight: HBoxContainer        # Load, Where to, Launch: a rocket that is ready, or a ship of mine that stands on this pad
 var flight_info: Label           # who and what is aboard, and where it goes
 var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
+var unload_btn: Button           # only while somebody or something is aboard
 var route_info: Label            # what its route does now (sim/space/routes.gd)
 var route_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"info", "why", "busy", "route", "stuck", "route_why"}: set by game/space_ui.gd, asked while there is a rocket
+# (sim, pad id) -> {"on", "info", "load_why", "why", "unload", "route", "stuck", "route_why"}: set by game/space_ui.gd
+var flight_view := Callable()
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -80,6 +82,8 @@ func _init() -> void:
 	load_btn = _flight("Load", "FlightLoad", "load")
 	where_btn = _flight("Where to", "FlightWhere", "where")
 	launch_btn = _flight("Launch", "FlightLaunch", "launch")
+	unload_btn = _button(self, "Unload all", "FlightUnload")
+	unload_btn.pressed.connect(func(): flight_pressed.emit("unload", building_id))
 	flight_why = _label("FlightWhy")
 	route_info = _label("RouteInfo")
 	route_btn = _button(self, "Cargo route", "FlightRoute")
@@ -162,30 +166,34 @@ func show_ship(sim, pad: int) -> void:
 	_show_flight(sim, pad, true, true)
 	_show(self, true)
 
-## `on`: it can be loaded and flown; `rocket`: there is one, so it can have a route.
-func _show_flight(sim, id: int, on: bool, rocket: bool) -> void:
-	on = on and flight_view.is_valid()
-	rocket = rocket and flight_view.is_valid()
-	var f: Dictionary = flight_view.call(sim, id) if rocket else {}
-	_text(route_info, String(f.get("route", "")))
+## `always`: with a ready rocket and for a ship in the open. Else only when a ship that landed here can fly or holds
+## something: the pad may still be filling the rocket. `rocket`: there is one, so it can have a route.
+func _show_flight(sim, id: int, always: bool, rocket: bool) -> void:
+	var f: Dictionary = flight_view.call(sim, id) if flight_view.is_valid() else {}
+	rocket = rocket and not f.is_empty()
+	_text(route_info, String(f.get("route", "")) if rocket else "")
 	route_info.add_theme_color_override("font_color", WHY_RED if f.get("stuck", false) else Inventory.HEADING)
 	_show(route_btn, rocket)
 	_off(route_btn, String(f.get("route_why", "")))
-	if not on:
+	if not f.is_empty() and not always and not bool(f.on):
 		f = {}
 	_text(flight_info, String(f.get("info", "")))
 	_text(flight_why, String(f.get("why", "")))
-	_show(flight, on)
-	if on:
+	_show(flight, not f.is_empty())
+	var off := String(f.get("unload", ""))
+	_show(unload_btn, off != "")
+	if unload_btn.tooltip_text != off:
+		unload_btn.tooltip_text = off
+	if not f.is_empty():
+		_off(load_btn, f.load_why)
+		_off(where_btn, f.load_why)
 		_off(launch_btn, f.why)
-		_off(load_btn, f.get("busy", ""))
-		_off(where_btn, f.get("busy", ""))
 
-static func _off(b: Button, why: String) -> void:
-	if b.disabled != (why != ""):
-		b.disabled = why != ""
-	if b.tooltip_text != why:
-		b.tooltip_text = why
+static func _off(b: Button, why_not: String) -> void:
+	if b.disabled != (why_not != ""):
+		b.disabled = why_not != ""
+	if b.tooltip_text != why_not:
+		b.tooltip_text = why_not
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):

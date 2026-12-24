@@ -41,6 +41,7 @@ var color := 0
 var _open := false
 var _armed := false           # Delete pressed once
 var _open_frame := -1
+var _named := Callable()      # SPACE: only a name is asked for (open_name): Save hands it over
 
 func _init() -> void:
 	layer = 12                 # above the map (3), the HUD (5, 6), the screens (8, 9) and the menu (10)
@@ -168,6 +169,17 @@ func open_edit(p_sim, id: int) -> void:
 	color = int(w.color)
 	_show("Edit waypoint", String(w.name))
 
+## SPACE: the same window with nothing but the name box (a ship's name). `named` gets what was typed.
+func open_name(p_sim, heading: String, nm: String, longest: int, named: Callable) -> void:
+	sim = p_sim
+	wp_id = 0
+	_show(heading, nm)
+	_named = named
+	edit.max_length = longest
+	swatches[0].get_parent().visible = false
+	xy_row.visible = false
+	info.visible = false
+
 func close() -> void:
 	if not _open:
 		return
@@ -187,6 +199,10 @@ func save() -> void:
 	if not _open or sim == null:
 		return
 	var nm := Explore.clean_name(edit.text)
+	if _named.is_valid():
+		_named.call(nm)
+		close()
+		return
 	var at := typed_tile()                    # lane qol-wp: X / Y boxes (= tile when not shown)
 	if wp_id == 0:
 		sim.enqueue(Commands.waypoint_add(sim.tick, at.x, at.y, nm, color))
@@ -269,6 +285,10 @@ func _show(heading: String, nm: String) -> void:
 	_armed = false
 	_open_frame = Engine.get_process_frames()
 	title.text = heading
+	_named = Callable()
+	edit.max_length = Explore.WP_NAME_MAX
+	swatches[0].get_parent().visible = true
+	info.visible = true
 	edit.text = nm
 	var w: Dictionary = _ex(sim).waypoint(wp_id) if wp_id != 0 else {}
 	var home: bool = w.get("auto", "") == "home"

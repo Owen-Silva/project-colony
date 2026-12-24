@@ -164,6 +164,7 @@ func scene_test_space_flight_planets_ahead(t) -> void:
 func test_space_map_full_town(t) -> void:
 	var r := {"name": "Ship 1", "phase": 2, "pad": -1, "start": 0, "end": 10, "full": false}
 	t.check(SpaceMap.ship_do(r) == "Pick a place" and SpaceMap.ship_line(r, "Vela", 20).contains("Pick a place"), SpaceMap.ship_line(r, "Vela", 20))
+	t.check(SpaceMap.ship_do(r.merged({"phase": 1}, true)) == "Change place", "on the way his place can still be changed")
 	r.full = true
 	t.check(SpaceMap.ship_line(r, "Vela", 20).contains("Vela because the town there is full"), SpaceMap.ship_line(r, "Vela", 20))
 	t.check(SpaceMap.ship_do(r) == "", "no button while it cannot go")
@@ -272,7 +273,8 @@ class Around:
 	func aside(_on): pass
 	func _modal(): return false
 
-class FlightStub:
+## No flight is on the screen. (Not "Sky": Godot has a class of that name.)
+class NoFlight:
 	extends RefCounted
 	var ship := {}
 	func is_open(): return false
@@ -291,7 +293,7 @@ func test_space_landing_line_when_i_see_it(t) -> void:
 	ui.main = a
 	for k in ["view", "load_screen", "route_screen", "space_map", "card", "away", "ships"]:
 		ui.set(k, a)
-	ui.flight = FlightStub.new()
+	ui.flight = NoFlight.new()
 	ui._watched = 1
 	ui.refresh()
 	a.bodies = {1: a}

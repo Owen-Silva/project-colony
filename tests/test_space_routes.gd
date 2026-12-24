@@ -535,7 +535,7 @@ func test_routes_a_refused_landing(t) -> void:
 		r.at = [posmod(home.x + Defs.WORLD_W / 2, Defs.WORLD_W), home.y]       # nothing of his is near there
 		_jump(u, int(r.t1) - u.tick)
 		t.check(int(r.ph) == Ships.Ph.WAY and r.at.is_empty() and r.load.goods == [[R.LOGS, 40]], "it stays up there: %s" % [r])
-		t.check(_said(u, "Stop its route to pick a place.") == (0 if stopped else 1) and _said(u, "Pick another place for your ship.") == (1 if stopped else 0),
+		t.check(_said(u, "Stop its route to pick a place.") == (0 if stopped else 1) and _said(u, "Pick another place for your ship: open the map") == (1 if stopped else 0),
 			"stopped %s: %s" % [stopped, u.home.events.slice(-2)])
 
 ## Any place will do, and there is none: the line says how he gets to choose.

@@ -33,14 +33,14 @@ const E_NO_FUEL := "That ship has no fuel left. Use a rocket on a launch pad."
 const E_TOO_FAR := "This ship can't fly that far yet."
 const E_OFF_MAP := "That place is not on the map."
 const E_NAME := "Give the ship a name first."
-const E_STORE := "Storage is full. The rest stays aboard."
+const E_STORE := "Storage is full. The rest stays aboard. Build Storage, then unload."
 const APART := "Your ship did not land on a launch pad, so it can't fly again. It was taken apart: %s."
 const APART_IN := " All of it went to storage."
 const APART_WAIT := " Storage has no room for %d of these. They wait in the ship: make room and unload it."
 const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
-const ALL_WAIT := "Your ship waits over %s because the town there is full."
+const ALL_WAIT := "Your ship waits over %s because the town there is full. Open the map, then Space map."
 const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
 const E_LEFT := "You left before your ship could do that. Give the order again."
 const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
@@ -517,7 +517,7 @@ static func _arrive(u, r: Dictionary) -> void:
 			sure | (Manifest.QUIET if Routes.on(r) else 0))
 	if why != "":
 		r.at = []
-		tell(u, pid, -1, why + (" Stop its route to pick a place." if Routes.on(r) else " Pick another place for your ship."))
+		tell(u, pid, -1, why + (" Stop its route to pick a place." if Routes.on(r) else " Pick another place for your ship: open the map, then Space map."))
 		return
 	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
 		r.load.erase("hero")
@@ -544,7 +544,7 @@ static func _arrive(u, r: Dictionary) -> void:
 
 static func _ask(u, r: Dictionary, late: int) -> void:
 	if late % REMIND == 0 and u.online(int(r.pid)):
-		tell(u, int(r.pid), -1, "Your ship is over %s. Pick a place to land." % u.body_name(int(r.to)))
+		tell(u, int(r.pid), -1, "Your ship is over %s. Pick a place to land: open the map, then Space map." % u.body_name(int(r.to)))
 
 # --- Lost --------------------------------------------------------------------------------------------------------------
 
