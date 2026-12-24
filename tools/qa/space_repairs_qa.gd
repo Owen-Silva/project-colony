@@ -30,9 +30,23 @@ func _pad_shot(name: String) -> void:
 	check(name + ": the panel is on the screen", Rect2(Vector2.ZERO, Vector2(root.size)).encloses(QA.rect_of(main.hud_colony.panel)), str(QA.rect_of(main.hud_colony.panel)))
 	await qa.shot(name)
 
+## The loading screen with the squads there are now.
+func _squads_shot(name: String) -> void:
+	await _panel_open()
+	if not await _press("FlightLoad"):
+		return
+	var ls = main.space_ui.load_screen
+	await qa.wait(0.4)
+	_fits(name, ls, ls.panel)
+	await qa.shot(name)
+	await qa.tap(KEY_ESCAPE)
+	await qa.wait(0.3)
+
 func _soldiers(s) -> void:
-	ShipTest._grow(s, 0, 30)
+	await _squads_shot("load-0-no-squad")
+	ShipTest._grow(s, 0, 40)
 	var four: int = ShipTest._squad(s, 0, 1, 4, 9000, [0, 1])
+	await _squads_shot("load-0-one-squad")
 	var nine: int = ShipTest._squad(s, 0, 1, 9, 9000, [0, 1])
 	check("setup: squads of 4 and 9", four >= 0 and nine >= 0)
 	await _panel_open()
@@ -51,6 +65,14 @@ func _soldiers(s) -> void:
 	check("four soldiers go", ls.men_lbl.text == "4 of 12", ls.men_lbl.text)
 	_fits("soldiers", ls, ls.panel)
 	await qa.shot("load-2-soldiers")
+	for n in [9, 3, 9]:
+		check("setup: one more squad of %d" % n, ShipTest._squad(s, 0, 1, n, 9000, [0, 1]) >= 0)
+	await qa.wait(0.6)
+	_fits("many squads", ls, ls.panel)
+	await qa.shot("load-2-many-squads")
+	await qa.scroll_into_view(ls.men_rows[4].btn)
+	await qa.wait(0.4)
+	await qa.shot("load-2-many-squads-end")
 	await _press("LoadShip")
 	await qa.until(func(): return not _ship().is_empty(), 3.0)
 	check("they are aboard", int(_ship().get("soldiers", 0)) == 4 and int(_ship().get("people", 0)) == 2, str(_ship()))
