@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPACE screens, six small faults: tools/qa/space_left_qa.gd at three sizes (cloudtest), as the game is ("after") and with
 # the six repairs cut out ("before", the cuts of cloud_space_screens_red.sh, in a copy). Shots into shots/<when>_<size>/.
-# Judge by "LEFT GATE OK|BAD": every "after" size OK, and every "before" size with failed checks.
+# Judge by "LEFT GATE OK|BAD": every "after" size OK, every "before" size with failed checks, no script error in any.
 set -u
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
@@ -30,10 +30,10 @@ for W in after before; do
 		grep -aE "FLYQA (FAIL|SKIP|note|summary|GATE)|SCRIPT ERROR|Parse Error|Error calling method" "$O/log.txt" | cut -c1-400 | head -40
 		if [ $W = after ]; then
 			grep -aq "FLYQA GATE OK" "$O/log.txt" || bad=1
-			grep -aqE "SCRIPT ERROR|Error calling method" "$O/log.txt" && bad=1
 		else
 			grep -aq "FLYQA GATE BAD" "$O/log.txt" || bad=1
 		fi
+		grep -aqE "SCRIPT ERROR|Error calling method" "$O/log.txt" && bad=1
 	done
 done
 # The loading screen alone: at phone sizes, and on the desktop byte for byte as in the build before (OLD, a pushed commit).

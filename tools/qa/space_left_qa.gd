@@ -70,6 +70,14 @@ func _pad_side(s) -> void:
 ## be compared byte for byte.
 func _load_only(s) -> void:
 	s.paused = true
+	var under := CanvasLayer.new()           # one flat colour below the screen (layer 8): the world shows through the corners
+	under.layer = 7                          # of the panel, and no two games draw the same moment of it
+	var flat := ColorRect.new()
+	flat.color = Color(0.2, 0.3, 0.2)
+	flat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	flat.set_anchors_preset(Control.PRESET_FULL_RECT)
+	under.add_child(flat)
+	main.add_child(under)
 	ShipTest._grow(s, 0, 30)
 	var four: int = ShipTest._squad(s, 0, 1, 4, 700, [0, 1])
 	var nine: int = ShipTest._squad(s, 0, 1, 9, 700, [0, 1])
@@ -129,12 +137,13 @@ func _away_side() -> void:
 	if not check("setup: he landed on the pad there", int(uni.fleet.ship(id).get("pad", 0)) == there and uni.where(0) == to, str(uni.fleet.ship(id))):
 		return
 	# The first ship goes home again, beside the pad there: his own is the only one left, and the pad at home is free for it.
+	# At home a ship beside the pad has no fuel to fly on: once empty it is taken apart (flights.gd _used_up), so it is gone.
 	Fly._do(uni, Commands.space_load(0, -first, {"people": [int(c.agents[0].id)]}), 0, to)
 	var beside: Vector2i = uni.good_spots(0, 0)[-1]
 	Fly._do(uni, Commands.space_launch(0, -first, 0, beside.x, beside.y), 0, to)
 	Fly._arrive(uni, first)
 	var free_pad := Manifest.pad_at(uni.home, 0)
-	check("setup: the first ship is home and the pad there is free", free_pad.x >= 0 and free_pad != beside and int(uni.ship(first).get("from", -1)) == 0, "%s %s %s" % [free_pad, beside, uni.ship(first)])
+	check("setup: the first ship came home and was taken apart, the pad there is free", free_pad.x >= 0 and free_pad != beside and uni.ship(first).is_empty(), "%s %s %s" % [free_pad, beside, uni.ship(first)])
 	main.show_body(to)
 	Rig.light(s, false)
 	await qa.wait(3.0)
@@ -172,8 +181,9 @@ func _question(id: int, to: int, there: int) -> void:
 		await qa.wait(0.5)
 		check("Not now keeps it here", not ask.is_open() and int(uni.ship(id).phase) == 0, str(uni.ship(id)))
 	else:                                    # the game without the question: it left. Back to the moment before, for the next picture
-		uni.fleet.ship(id).clear()
-		uni.fleet.ship(id).merge(ship)
+		var row: Dictionary = uni.fleet.ship(id)     # once: an emptied row has no id to be found by
+		row.clear()
+		row.merge(ship)
 		c.building(there)["rk"] = rocket
 	main.deselect()
 
