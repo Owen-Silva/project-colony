@@ -206,6 +206,24 @@ func cancel(cid: int) -> void:
 	if not it.is_empty() and it.state == "open":
 		it.state = "cancelled"
 		it.end_d = _today()
+		_drop_old_cancelled()
+
+## Of the cancelled contracts only the last KEEP_FINISHED stay, the oldest going first. quarter() alone would let one
+## player who posts and cancels all day fill the save and every machine's hash. Nobody took them, so nothing is owed.
+func _drop_old_cancelled() -> void:
+	var drop := -KEEP_FINISHED
+	for it in items:
+		if it.state == "cancelled":
+			drop += 1
+	if drop <= 0:
+		return
+	var keep: Array = []
+	for it in items:
+		if drop > 0 and it.state == "cancelled":
+			drop -= 1
+			continue
+		keep.append(it)
+	items = keep
 
 func set_auto_award(on: bool, mode: String, cause: int = DE.Cause.PLAYER) -> void:
 	var m := mode if mode in ["cheapest", "best_value"] else auto_mode

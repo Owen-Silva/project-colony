@@ -22,6 +22,10 @@ const TR = preload("res://tests/test_transport.gd")
 const B2 = preload("res://tests/test_boats_2.gd")
 const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
+const Orders = preload("res://tests/test_v031_orders.gd")
+const Contracts = preload("res://sim/econ/contracts.gd")
+const CE = preload("res://sim/econ/commands_econ.gd")
+const Econ = preload("res://sim/econ/econ.gd")
 const R = Defs.Res
 
 var ROOT := "user://test_tmp/%d/worlds_small_rules/" % OS.get_process_id()
@@ -296,3 +300,39 @@ func test_small_rules_new_block_behind_a_ship(t) -> void:
 		t.check(int(v.wait) == 0 and int(v.to) == to and int(v.t1) == end, "behind: the ship sails on (wait %d)" % int(v.wait))
 		B2._run_ahead(s, tr, end)
 		t.check(int(v.at) == to and int(v.st) != Vessel.ST_SAILING, "behind: and arrives (at %d, want %d)" % [int(v.at), to])
+
+# ------------------------------------------------------------------------------------------------ cancelled contracts
+
+## 500 contracts posted and cancelled in one hour: only the last few stay in the list, whatever else is in it.
+func test_small_rules_cancelled_contracts_pile_up(t) -> void:
+	var o = Orders.new()
+	var e = o._econ()[0]
+	var ct = e.contracts
+	var sp: Dictionary = o._supply({"budget": 1, "qty": 1})
+	for i in 3:
+		t.check(e.apply_command(CE.post_contract(0, sp), null) == "", "contract %d is posted" % i)
+	ct.items[1].state = "done"
+	ct.items[2].state = "no_bids"
+	var last := -1
+	var most := 0
+	for i in 500:
+		if e.apply_command(CE.post_contract(0, sp), null) != "":
+			t.check(false, "post %d: %s" % [i, ct.last_error()])
+			return
+		last = ct.next_cid - 1
+		if e.apply_command(CE.cancel_contract(0, last), null) != "":
+			t.check(false, "cancel %d" % i)
+			return
+		most = maxi(most, ct.items.size())
+		if i == Contracts.KEEP_FINISHED - 1:
+			t.check(ct.items.size() == 3 + Contracts.KEEP_FINISHED, "a few cancelled ones all stay in the history")
+	var cids: Array = []
+	for it in ct.items:
+		cids.append(int(it.cid))
+	var want: Array = [0, 1, 2]
+	want.append_array(range(last - Contracts.KEEP_FINISHED + 1, last + 1))
+	t.check(most <= 3 + Contracts.KEEP_FINISHED, "500 posts and cancels leave at most %d rows" % most)
+	t.check(cids == want, "the others and the newest cancelled ones stay, in order: %d rows" % cids.size())
+	var e2 = Econ.new()
+	e2.from_dict(JSON.parse_string(JSON.stringify(e.to_dict())))
+	t.check(e2.contracts.items == ct.items and e2.contracts.next_cid == ct.next_cid, "a save keeps the same list")
