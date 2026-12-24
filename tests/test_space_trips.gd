@@ -694,6 +694,20 @@ func _on_ground(r: Dictionary, there: int, silly: bool) -> void:
 			var at := _place(r, there)
 			_order("launch", Commands.space_launch(0, pad, there, at.x, at.y), pid, body)
 
+## What fills player pid's storage at home: [slots, free, room for goods that are no food, food stored, the four biggest heaps],
+## and what his ships that can't fly still hold.
+func _store(pid: int) -> Array:
+	var u = ms[0]
+	var c = u.home.player(pid).colony
+	var heaps: Array = range(Defs.RES_COUNT)
+	heaps.sort_custom(func(x, y): return int(c.stock[x]) > int(c.stock[y]) or int(c.stock[x]) == int(c.stock[y]) and x < y)
+	var held := 0
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and _stuck(r):
+			held += Manifest.goods_in(r.load)
+	return [c.capacity(), c.storage_free(), c.room_for(Defs.Res.STEEL), c.food_stored(),
+		heaps.slice(0, 4).map(func(r): return "%s %d" % [Defs.RES_IDS[r], int(c.stock[r])]), held]
+
 func test_trips_a_thousand_with_three_players(p_t) -> void:
 	t = p_t
 	var ms0 := Time.get_ticks_msec()
@@ -726,6 +740,7 @@ func test_trips_a_thousand_with_three_players(p_t) -> void:
 				int(n.get("trips", 0)), int(n.get("launch", 0)), int(n.get("launch refused", 0)), int(n.get("sent on", 0)),
 				range(PLAYERS).map(func(p): return [ms[0].population(p, ms[0].HOME), ms[0].population(p, to)]),
 				ms[0].fleet.rows.map(func(q): return [int(q.pid), int(q.ph), int(q.from), (q.load as Dictionary).size()])])
+			print("SPACEWIRE TRIPS round %d: stores at home %s; refused %s" % [rounds, range(PLAYERS).map(_store), whys])
 	_same("at the end")
 	if bad == 0:
 		_steps(2000)
