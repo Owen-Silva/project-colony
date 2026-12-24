@@ -10,6 +10,7 @@ const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Census = preload("res://sim/space/census.gd")
+const Drops = preload("res://sim/space/drops.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
@@ -38,10 +39,36 @@ static func _ship(u, pid: int, to: int, kind: int, task := 0, foe := -1) -> Dict
 	r.merge({"stay": u.tick, "task": task, "foe": foe}, true)
 	return r
 
-## Two soldiers and some bread aboard. The soldiers are only counted here, never landed.
+## Two soldiers and some bread aboard.
 static func _laden(r: Dictionary) -> Dictionary:
-	r.load = {"goods": [[Defs.Res.BREAD, 40]], "squads": [{"men": [{}, {}], "food": [], "lo": 0, "form": 0, "stance": 0}]}
+	r.load = {"goods": [[Defs.Res.BREAD, 40]], "squads": [_squad(2)]}
 	return r
+
+static var _real := {}                              # a full squad out of a small game of its own, made once
+
+## A squad of n in a load. While nobody can land (lane O3 is not in yet) its men are only counted; then they are real ones.
+static func _squad(n: int) -> Dictionary:
+	if not Orbit._knows(Manifest, "squad_out"):
+		return {"men": range(n).map(func(_i): return {}), "food": [], "lo": 0, "form": 0, "stance": 0}
+	if _real.is_empty():
+		var s = load("res://sim/sim.gd").new()
+		s.new_game(4712)
+		var h: Vector2i = s.colony.home
+		var sq: int = Orbit._ask(load("res://tests/test_town_fight.gd"), "_troops", [s, Manifest.MAX_SOLDIERS, h.x + 8, h.y])[0]
+		_real = Orbit._ask(Manifest, "squad_out", [s, sq, []])
+		for u: int in s.army.squads.members[sq]:
+			_real.men.append({"cls": 1, "ago": 100, "left": -1, "kit": [0, 1], "unit": Orbit._ask(Manifest, "unit_out", [s.army, u]), "who": {"a": {"id": 1}, "age": 9000}})
+	var out := _real.duplicate(true)
+	out.men = out.men.slice(0, n)
+	return out
+
+## Soldiers of player `pid` who came down from orbit on planet `to`.
+static func _down(u, to: int, pid: int) -> int:
+	var drops = u.bodies[to].get("drops")
+	var n := 0
+	for row: Dictionary in (drops.rows if drops != null else []):
+		n += row.men.size() if int(row.pid) == pid else 0
+	return n
 
 static func _attack(u, to: int, by: int, foe: int) -> void:
 	u.orbit.rows.append(Frame._row(to, by, foe, 0, u.tick + Orbit.ATTACK_MAX))
@@ -122,7 +149,7 @@ static func _table() -> Array:
 		{"what": "1 the attacker is back soon", "stage": _duel, "first": 60, "gone": [1], "safe": [0, 1], "ticks": 3000, "then": _goes_on.bind([1])},
 		{"what": "2 the defender leaves for long", "stage": _duel, "first": 60, "gone": [0], "safe": [0, 1], "ticks": LONG, "then": _new_warning},
 		{"what": "2 the defender is back soon", "stage": _duel, "first": 60, "gone": [0], "safe": [0, 1], "ticks": 3000, "then": _goes_on.bind([0])},
-		{"what": "2 the defender leaves with a shot and soldiers in the air", "stage": _in_the_air, "first": 1, "gone": [0], "safe": [0, 1],
+		{"what": "2 the defender leaves with a shot and soldiers in the air", "stage": _in_the_air, "first": 1, "gone": [0], "safe": [0],
 			"ticks": 200, "then": _nothing_in_the_air},
 		{"what": "2 the defender's stopped ship may land", "stage": _stopped, "first": 0, "gone": [0], "ticks": 0, "before": _is_stopped, "then": _not_stopped},
 		{"what": "3 the defender is on another planet", "stage": _asleep_warning, "first": 0, "gone": [], "safe": [0, 1], "ticks": 870, "then": _woken},
@@ -254,8 +281,13 @@ static func _new_warning(t, u, _to: int) -> void:
 	R._steps(u, 4 * Orbit.ROUND)
 	t.check(_up_there(u, 0)[1] < was[1], "then the fight goes on: %s, %s" % [was, _up_there(u, 0)])
 
-static func _nothing_in_the_air(t, u, _to: int) -> void:
+## Soldiers who have jumped do come down (nobody can hurt or be hurt there while he is away); the shot is gone.
+static func _nothing_in_the_air(t, u, to: int) -> void:
 	t.check(u.orbit.falls.is_empty() and u.orbit.marks.is_empty(), "nothing is in the air any more")
+	var his := _up_there(u, 1)
+	t.check([his[0], his[1], his[3]] == [1, Ships.HP_MAX[Ships.Kind.TRANSPORT], 40], "the attacker's ship is whole: %s" % [his])
+	var lands: bool = Orbit._knows(Drops, "up_error")
+	t.check([his[2], _down(u, to, 1)] == ([0, 2] if lands else [2, 0]), "his two soldiers are there once: %d aboard, %d down" % [his[2], _down(u, to, 1)])
 
 static func _not_stopped(t, u, to: int) -> void:
 	var r: Dictionary = u.fleet.rows[-1]

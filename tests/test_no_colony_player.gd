@@ -245,7 +245,7 @@ static func _space_orders(pad: int, ships: Array, to: int) -> Array:
 		for cmd in [Commands.orbit_go(0, id, to), Commands.orbit_task(0, [id], 1, 1), Commands.orbit_drop(0, id, 5, 5),
 				Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0)]:
 			out.append([cmd, Orbit.E_NOT_YOURS if id in ships else Ships.E_NO_SHIP])
-	out.append([Commands.orbit_up(0, pad, to), Orbit.E_LATER])
+	out.append([Commands.orbit_up(0, pad, to), Flights.E_NOBODY if Orbit._knows(Flights, "up_error") else Orbit.E_LATER])
 	for ty in ["orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]:
 		out.append([{"type": ty}, Flights.E_BAD])
 	for want in [null, [], "x", 5, {"hero": 1}, {"goods": [[0, -5]]}, {"goods": [[0]]}, {"goods": 3}, {"people": [1.5]}, {"people": "1"}, {"gold": 1}]:

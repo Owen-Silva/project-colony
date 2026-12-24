@@ -435,8 +435,8 @@ func test_orbit_soldiers_on_their_way_down(t) -> void:
 	_ticks(u, Orbit.FALL - 1)
 	t.check(u.orbit.falls.size() == 1 and Manifest.soldiers_in(r.load) == 2, "aboard until they are down")
 	_ticks(u, 1)
-	if Drops.land(u.bodies[to], 1, 0, [], Vector2i(40, 20)) == Drops.E_LATER:
-		t.check(u.orbit.falls.is_empty() and Manifest.soldiers_in(r.load) == 2, "no place to land (lane O3 is not in yet): aboard again")
+	var there := [Manifest.soldiers_in(r.load), Away._down(u, to, 1)]
+	t.check(u.orbit.falls.is_empty() and there == ([0, 2] if Orbit._knows(Drops, "up_error") else [2, 0]), "all down, or all aboard again while nobody can land (lane O3 is not in yet): %s" % [there])
 
 func test_orbit_shots_at_the_ground(t) -> void:
 	var g := Away._war(true)
@@ -681,6 +681,20 @@ func test_orbit_falls_do_not_search_the_fleet(t) -> void:
 	_ticks(u, 20)
 	t.check(u.orbit.falls.is_empty(), "the others are down")
 
+## An order up may name the ship that stands on the ground, not its pad (lane O2 wakes the planet for it).
+func test_orbit_join_up_by_its_number(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	F._rocket(u)
+	var id: int = u.fleet.add(0, TRANSPORT, u.HOME, u.tick)
+	var up := Commands.orbit_go(0, id, to)
+	if not Orbit._knows(Orbit.Flights, "up_error"):
+		t.check(u.orbit_why(0, up) == Orbit.E_LATER, "lane O2 is not in yet, and that is what it says: '%s'" % u.orbit_why(0, up))
+	else:
+		t.check(u.orbit_why(0, up) == String(Orbit._ask(Orbit.Flights, "up_error", [u, 0, up])), "lane O2 decides: '%s'" % u.orbit_why(0, up))
+	t.check(u.orbit_why(1, up) == Orbit.E_NOT_YOURS, "not with somebody else's ship")
+
 ## The two halves together, once lane O3 is in: Sam's two soldiers stand on the ground, and his ship has room for one. Exactly
 ## one comes aboard, the other stays; nobody is lost and nobody is there twice.
 func test_orbit_join_pickup(t) -> void:
@@ -693,14 +707,13 @@ func test_orbit_join_pickup(t) -> void:
 	if not Orbit._knows(Drops, "up_error"):
 		t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "lane O3 is not in yet: this test waits for it")
 		return
-	var made: GDScript = load("res://tests/test_orbit_drops.gd")        # its soldiers are real ones
 	var spot := NC._land(s, u.home.colony.home, 60)
-	var no := String(Drops.callv("land", [s, 1, 0, [made.call("_made", 2)], spot, {"name": "Sam", "civ": "", "color": 1}]))
+	var no := String(Orbit._ask(Drops, "land", [s, 1, 0, [Away._squad(2)], spot, {"name": "Sam", "civ": "", "color": 1}]))
 	t.check(no == "" and s.drops.rows.size() == 1 and s.drops.rows[0].men.size() == 2, "two are down: '%s'" % no)
-	ship.load = {"squads": [made.call("_made", Manifest.MAX_SOLDIERS)]}
+	ship.load = {"squads": [Away._squad(Manifest.MAX_SOLDIERS)]}
 	t.check(_direct(u, 1, lift.duplicate()) != "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 2, "a full ship takes nobody")
 	t.check(_direct(u, 0, lift.duplicate()) == Orbit.E_NOT_YOURS, "not with somebody else's ship")
-	ship.load = {"squads": [made.call("_made", Manifest.MAX_SOLDIERS - 1)]}
+	ship.load = {"squads": [Away._squad(Manifest.MAX_SOLDIERS - 1)]}
 	no = _direct(u, 1, lift.duplicate())
 	t.check(no == "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 1, "room for one: one comes, one stays: '%s', %d aboard" % [no, Manifest.soldiers_in(ship.load)])
 	var next := Away._ship(u, 1, to, TRANSPORT)
