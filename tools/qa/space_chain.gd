@@ -29,6 +29,7 @@ const Power = preload("res://sim/power.gd")
 const Automation = preload("res://sim/automation.gd")
 const Charter = preload("res://sim/charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
@@ -315,6 +316,36 @@ class ChainPlayer extends S3.S3Player:
 		say("T seed=%d cost=%d %s real=%ds people=%d dead=%d crew=%s/%s hunger=%d tech=%s want[%s] %s" % [seed_v, cost_pct,
 			clock4(s.tick), Time.get_ticks_msec() / 1000, c.population(), deaths, cr.get("hired", "?"), cr.get("slots", "?"), c.hunger,
 			c.tech.current, wish_now, _stock_line()])
+		_maker_rows()
+
+	## After the charter, one line for each trade behind glass and concrete: what the owners who may found one see
+	## (sim/econ/entry.gd, as of the last quarter) and what the state does. Reads only.
+	func _maker_rows() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		var e = c.econ
+		var m = e.market
+		var en = e.entry
+		if en.gap.size() < DE.SECTORS.size() or en._in_units.size() < DE.SECTORS.size():
+			return
+		say("E seed=%d %s gov=%d arrears=%s pool=%d owners=%d hurdle=%d booked=%d no_site=%d born=%d stage=%d stone[off=%d in=%d sold=%d pub=%d] coal[off=%d in=%d sold=%d pub=%d]" % [
+			seed_v, clock4(s.tick), e.ledger.bal(DE.ACC_GOV), e.gov.in_arrears(), en._pool, e.ledger.bal(DE.ACC_HH + DE.Cls.OWN),
+			en.hurdle, en.booked, en.no_site, en.born, en._st,
+			m.supply(DE.good("stone")), m.supply_ema[DE.good("stone")], m.sales_ema[DE.good("stone")], c.econ_stock(R.STONE),
+			m.supply(DE.good("coal")), m.supply_ema[DE.good("coal")], m.sales_ema[DE.good("coal")], c.econ_stock(R.COAL)])
+		for si in DE.SECTORS.size():
+			var kind := String(DE.SECTORS[si].kind)
+			if not ["glassworks", "cement_works", "kiln", "quarry"].has(kind):
+				continue
+			var g: int = DE.good(String(DE.SECTORS[si].out))
+			var dem := 0
+			for k in DE.CAT_COUNT:
+				dem += m.dem_cat[g * DE.CAT_COUNT + k]
+			say("F seed=%d %s %s firms=%d building=%d gap=%d roi=%d blocked=%d inputs_for=%d dem=%d short=%d price=%d ref=%d wtp=%d capex=%d wage=%d" % [
+				seed_v, clock4(s.tick), kind, e.firms.producers(si), en._build_n[si] if en._build_n.size() > si else -1, en.gap[si], en.roi[si],
+				en.blocked[si], en._in_units[si], dem, m.short_bp[g], m.prices[g], m.ref_cost[g], en._wtp[g] if en._wtp.size() > g else -1,
+				e.construction.cost_estimate(kind, 1), en._wage_mix(e, si)])
 
 	# --- The late player ---
 
