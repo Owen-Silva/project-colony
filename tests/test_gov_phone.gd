@@ -332,10 +332,10 @@ func scene_test_gp_players_panel_fits_a_phone(t) -> void:
 			_looks_right(t, p.panel, vp, what)
 			t.check(kind == "one" or p.list_box.get_child_count() >= f.list.size(), what + ": every player has a row")
 			var bar: VScrollBar = p.page_scroll.get_v_scroll_bar()
-			for f: float in [0.0, 0.33, 0.5, 0.77, 1.0]:
-				p.page_scroll.scroll_vertical = int(maxf(0.0, bar.max_value - bar.page) * f)
+			for part: float in [0.0, 0.33, 0.5, 0.77, 1.0]:
+				p.page_scroll.scroll_vertical = int(maxf(0.0, bar.max_value - bar.page) * part)
 				WholeRows.flush()
-				t.check(WholeRows.ok_deep(p._page), "%s: no row cut in half at %d%% (scrolled %d of %d)" % [what, int(f * 100.0), p.page_scroll.scroll_vertical,
+				t.check(WholeRows.ok_deep(p._page), "%s: no row cut in half at %d%% (scrolled %d of %d)" % [what, int(part * 100.0), p.page_scroll.scroll_vertical,
 					int(bar.max_value - bar.page)])
 			if kind == "host":
 				t.check(bar.max_value - bar.page > 40.0, "%s: the list scrolls (%d)" % [what, int(bar.max_value - bar.page)])
