@@ -1,6 +1,7 @@
 extends PanelContainer
-## The alarm card for a civilization's army standing at my town: "Kaekhe's army is here: 14 soldiers" and a Show
-## button that moves the camera to it. One row per army, up while it is there (CivWar.St.HERE), gone when it leaves.
+## The alarm card for a civilization's army at my colony: "Kaekhe's army has landed 217 tiles away: 14 soldiers", then
+## "Kaekhe's army is here: 14 soldiers" once it is at my town (TOWN_TILES from Home), and a Show button that moves the
+## camera to it. One row per army, up while it is there (CivWar.St.HERE), gone when it leaves.
 ## Read only: the head count is the Raids tab's (CivHosts). Bandits never get a row here. main.gd makes it, inside the
 ## HUD, and answers `show_army`; ui/hud.gd places it (place_banner) and hides it under full screens.
 
@@ -9,6 +10,7 @@ signal show_army(tx: int, ty: int)
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
+const Landing = preload("res://sim/civs/civ_landing.gd")
 const CivHosts = preload("res://game/civ_hosts.gd")
 const Contract = preload("res://ui/contract.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -16,6 +18,7 @@ const GameTheme = preload("res://ui/game_theme.gd")
 
 const MAX_ROWS := 3
 const CHECK_S := 0.25
+const TOWN_TILES := Defs.SAFE_RADIUS + 8     # this near Home is "here" (the town as game/waypoint_markers.gd draws it)
 
 var sim_fn: Callable                 # () -> the sim, or null
 var me_fn: Callable                  # () -> my player id
@@ -41,7 +44,22 @@ static func here(sim, me: int) -> Array:
 
 static func words(sim, me: int, info: Dictionary) -> String:
 	var n := int(info.soldiers)
-	return "%s's army is here: %d soldier%s" % [Contract.civ_title(sim, int(info.civ), MeView.trade(sim, me)), n, "" if n == 1 else "s"]
+	return "%s's army %s: %d soldier%s" % [Contract.civ_title(sim, int(info.civ), MeView.trade(sim, me)), where(sim, me, info), n, "" if n == 1 else "s"]
+
+## "is here" only at the town (qa-1223 row 25: it was said on the beach, 217 tiles from Home), else how far off it is.
+static func where(sim, me: int, info: Dictionary) -> String:
+	var col = sim.players[me].colony if me >= 0 and me < sim.players.size() else null
+	if col == null:
+		return "is here"
+	var far := Defs.tile_dist(spot(sim, info), col.home)
+	if far <= TOWN_TILES:
+		return "is here"
+	match int(info.sea.phase) if info.has("sea") else -1:
+		Landing.Ph.ASHORE:
+			return "has landed %d tiles away" % far
+		Landing.Ph.IN, Landing.Ph.OUT:
+			return "is at sea, %d tiles away" % far
+	return "is %d tiles away" % far
 
 ## The tile its first living squad leader stands on; where they come in when none is on the map.
 static func spot(sim, info: Dictionary) -> Vector2i:

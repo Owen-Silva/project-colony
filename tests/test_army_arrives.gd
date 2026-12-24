@@ -72,7 +72,9 @@ func scene_test_army_arrives_banner(t) -> void:
 		return
 	var n := int(h.soldiers)
 	var text: String = row.get_node("Words").text
-	t.check(text == "%s's army is here: %d soldier%s" % [nm, n, "" if n == 1 else "s"], "'%s'" % text)
+	var away := Defs.tile_dist(box.spot(s, h), s.colony.home)
+	var where := "is here" if away <= box.TOWN_TILES else "is %d tiles away" % away
+	t.check(text == "%s's army %s: %d soldier%s" % [nm, where, n, "" if n == 1 else "s"], "'%s'" % text)
 	t.check(not text.contains("andit"), "not the bandits")
 	# Show moves the camera to a living soldier of theirs
 	_press(t, row.get_node("Show"), "Show")
@@ -89,7 +91,7 @@ func scene_test_army_arrives_banner(t) -> void:
 	t.check(box.here(s, 1).is_empty(), "only for the town it stands at")
 	# a stranger's army has no name yet
 	s.players[0].trade.met.erase(cid)
-	t.check(box.words(s, 0, h).begins_with("A distant nation's army is here"), "unmet: '%s'" % box.words(s, 0, h))
+	t.check(box.words(s, 0, h).begins_with("A distant nation's army is "), "unmet: '%s'" % box.words(s, 0, h))
 	s.players[0].trade.meet(s, cid, "test")
 	# under a full screen it waits
 	m.army_screen.open(s)

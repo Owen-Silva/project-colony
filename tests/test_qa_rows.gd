@@ -6,8 +6,13 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const Help = preload("res://tests/test_play_fix.gd")
 const Hooks = preload("res://tests/test_army_colony_hooks.gd")
 const TCD = preload("res://tests/test_civ_desk.gd")
-const TC = preload("res://tests/test_diplo_civ.gd")
+const TC = preload("res://tests/test_civ_diplo.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const TW = preload("res://tests/test_civ_war.gd")
+const TCL = preload("res://tests/test_civ_landing.gd")
+const CivWar = preload("res://sim/civs/civ_war.gd")
+const Landing = preload("res://sim/civs/civ_landing.gd")
+const ArmyBanner = preload("res://ui/army_banner.gd")
 const LevelsPanel = preload("res://ui/levels_panel.gd")
 const Levels = preload("res://sim/levels.gd")
 const Tech = preload("res://sim/tech.gd")
@@ -151,3 +156,31 @@ func test_r21_the_top_level_is_one_you_can_reach(t) -> void:
 	b.lv = Levels.max_level("house")
 	st = LevelsPanel.state(c, b)
 	t.check(String(st.head) == "Level %d of %d" % [b.lv, b.lv], "'%s'" % st.head)
+
+# --- row 25: "<name>'s army is here" was said on the beach, 217 tiles from Home ---
+
+func test_r25_the_army_is_here_only_at_the_town(t) -> void:
+	var sea := TCL.new()
+	var w: Array = sea._angry(t, CivWar.St.MARCH)
+	var s = w[0]
+	if s == null:
+		return
+	var cid: int = w[1]
+	t.check(TW._go(t, s, s.tick + 9 * Defs.DAY_TICKS, cid, CivWar.St.HERE), "they come")
+	t.check(_army_words(s, cid, 217).contains("'s army is at sea, 217 tiles away: "), "off the coast: '%s'" % _army_words(s, cid, 217))
+	t.check(sea._to(t, s, cid, Landing.Ph.ASHORE), "they land")
+	var n := int(s.civ_war.host_info(cid).soldiers)
+	var near: int = ArmyBanner.TOWN_TILES
+	print("SAY r25: ", _army_words(s, cid, 217), " / ", _army_words(s, cid, near))
+	t.check(_army_words(s, cid, 217).ends_with("'s army has landed 217 tiles away: %d soldiers" % n), "on the beach: '%s'" % _army_words(s, cid, 217))
+	t.check(_army_words(s, cid, near + 1).contains("has landed %d tiles away" % (near + 1)), "just outside the town")
+	t.check(_army_words(s, cid, near).ends_with("'s army is here: %d soldiers" % n), "at the town: '%s'" % _army_words(s, cid, near))
+
+## The card's words with Home `far` tiles from their first squad leader.
+static func _army_words(s, cid: int, far: int) -> String:
+	var info: Dictionary = s.civ_war.host_info(cid)
+	var home: Vector2i = s.colony.home
+	s.colony.home = ArmyBanner.spot(s, info) + Vector2i(far, 0)
+	var said := ArmyBanner.words(s, 0, info)
+	s.colony.home = home
+	return said

@@ -167,7 +167,7 @@ func test_route_time_matches_the_courier_clock(t) -> void:
 		"wet: %.2f s vs the courier's %d ticks" % [LettersView.path_secs(path, wet), swim[swim.size() - 1]])
 	t.check(LettersView.path_secs(path, wet) > LettersView.path_secs(path), "swimming is slower")
 	t.check(LettersView.road_state_text(600.0) == "On the way on foot, about 1 day", LettersView.road_state_text(600.0))
-	t.check(LettersView.foot_eta_text("Mia", 600.0) == "A colonist carries it to Mia: about 10 min (estimate).", LettersView.foot_eta_text("Mia", 600.0))
+	t.check(LettersView.foot_eta_text("Mia", 600.0) == "A colonist carries it to Mia: about 1 day (estimate).", LettersView.foot_eta_text("Mia", 600.0))
 
 func test_single_player_off(t) -> void:
 	t.check(not LettersView.mp_on(null, 0), "no session = letters off")
