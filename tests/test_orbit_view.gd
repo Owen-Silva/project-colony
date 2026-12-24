@@ -623,6 +623,52 @@ func scene_test_orbit_view_banner_and_news(t) -> void:
 		b._place()
 		t_.check(b.position == before, "the news is gone: back in its place"))
 
+## The town's news ("Population 25: the colony is growing") lay in the middle of the orbit screen, over the ships, and over a
+## button of the landing window. It waits until both are shut. An answer to a press is read at once, there too.
+func scene_test_orbit_view_news_waits(t) -> void:
+	_with(t, "orbit_news_waits/", func(t_, g):
+		var hud = g.m.hud
+		hud.clear_news()
+		hud._toast_until = 0
+		var tick := func(): hud.set_status("")
+		hud.news("Population 25: the colony is growing")
+		tick.call()
+		t_.check(g.o.is_open() and not hud.toast_box.visible and hud.news_waiting().size() == 1, "over the ships: the news waits, %s" % [hud.news_waiting()])
+		hud.toast("That ship is not in orbit.")
+		tick.call()
+		t_.check(hud.toast_box.visible and hud.toast_text() == "That ship is not in orbit.", "an answer does not wait: '%s'" % hud.toast_text())
+		hud._toast_until = 0
+		tick.call()
+		t_.check(not hud.toast_box.visible, "still over the ships: '%s'" % hud.toast_text())
+		g.o.close()
+		g.m.space_ui.picker.root.visible = true
+		tick.call()
+		t_.check(not hud.toast_box.visible, "over the landing window: '%s'" % hud.toast_text())
+		g.m.space_ui.picker.root.visible = false
+		g.m.space_ui.space_map.close()
+		tick.call()
+		t_.check(hud.toast_box.visible and hud.toast_text().begins_with("Population 25"), "both shut: now it is said, '%s'" % hud.toast_text())
+		g.o.root.visible = true
+		tick.call()
+		t_.check(not hud.toast_box.visible and hud.news_waiting().size() == 1, "the screen opens over it: it goes back and waits, %s" % [hud.news_waiting()])
+		g.o.root.visible = false
+		tick.call()
+		t_.check(hud.toast_box.visible and hud.toast_text().begins_with("Population 25"), "and it is said after: '%s'" % hud.toast_text()))
+
+## A finger does not point: on a phone the lowest line said "Point at a button to see what it does."
+func scene_test_orbit_view_no_pointing_on_a_phone(t) -> void:
+	var before: int = OrbitView.GT.ui_scale
+	for w in [[1280, true], [393, false], [320, false]]:
+		var v := SubViewport.new()
+		v.size = Vector2i(w[0], 720)
+		t.root.add_child(v)
+		var o := OrbitView.new()
+		v.add_child(o)
+		o._hint()
+		t.check(o.hint.text != "" and o.hint.text.contains("Point") == w[1], "a window of %d says '%s'" % [w[0], o.hint.text])
+		v.free()
+	OrbitView.GT.ui_scale = before
+
 ## A card like "Stage 3 reached" comes while the alarm is up: it lay on it and on its button.
 func scene_test_orbit_view_banner_and_card(t) -> void:
 	_with(t, "orbit_card/", func(t_, g):
