@@ -371,3 +371,33 @@ static func _beds(c, id: int) -> Array:
 		out.append(int(c._slots_used(id)))
 	Look.on = Look.LOOK
 	return out
+
+## Writes down which answers count (sim/look.gd) in the middle of the universe's own work.
+class Spy extends "res://sim/space/universe.gd":
+	static var seen: Array = []
+	func _sync_afar() -> void:
+		seen.append(Look.on)
+		super()
+	func _share_research() -> void:
+		seen.append(Look.on)
+		super()
+	func _run_orders() -> void:
+		seen.append(Look.on)
+		super()
+
+## Ships load, fly and land between the planets' own steps: they read a step's answers, never one a panel left behind.
+func test_flights_never_use_a_panels_answer(t) -> void:
+	var u = Spy.new(PadTest._town(0))
+	u.home.add_player("Sam", "", 1)
+	u.home.colony.stock[Defs.Res.BREAD] = 300
+	var pad := _rocket(u)
+	t.check(Look.on == Look.LOOK, "setup: outside a step a panel reads")
+	Spy.seen.clear()
+	_do(u, Commands.space_load(0, pad, {"goods": [[Defs.Res.BREAD, 10]]}))
+	_do(u, Commands.space_launch(0, pad, u.target()))
+	t.check(Spy.seen.size() >= 2 and not Spy.seen.has(Look.LOOK) and u.fleet.rows.size() == 1, "two orders: %s" % [Spy.seen])
+	t.check(Look.on == Look.LOOK, "panels read their own again")
+	Spy.seen.clear()
+	u.step()
+	t.check(Spy.seen.size() >= 2 and not Spy.seen.has(Look.LOOK), "a step: %s" % [Spy.seen])
+	t.check(Look.on == Look.LOOK, "and again")

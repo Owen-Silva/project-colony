@@ -31,6 +31,7 @@ const Landing = preload("res://sim/space/landing.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const PlanetRules = preload("res://sim/space/planet_rules.gd")
 const Commands = preload("res://sim/commands.gd")
+const Look = preload("res://sim/look.gd")
 
 const HOME := 0
 const STARTS := 5           # round a planet: from each good_spots() looks for one place
@@ -357,6 +358,12 @@ func awake(id: int) -> bool:
 
 ## One tick everywhere, in id order: the planets, then who sleeps and who wakes, then the ships.
 func step() -> void:
+	var was := Look.on
+	Look.on = Look.STEP                     # what is decided between the planets' own steps never uses a panel's answer
+	_step()
+	Look.on = was
+
+func _step() -> void:
 	if not _orders.is_empty():
 		apply_due()
 	if not has_space():
@@ -375,6 +382,12 @@ func step() -> void:
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
+	var was := Look.on
+	Look.on = Look.STEP
+	_apply_due()
+	Look.on = was
+
+func _apply_due() -> void:
 	if not has_space():
 		home.apply_due()
 		_run_orders()
