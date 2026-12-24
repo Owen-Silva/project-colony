@@ -724,6 +724,34 @@ func test_routes_the_ship_on_the_pad_has_a_name(t) -> void:
 	F._do(u, Commands.space_route(0, two, 0, {}))
 	t.check(u.fleet.ship(two).is_empty() and _line(u, one) == "Waiting: pad is taken", "a rocket without a ship's name: %s" % _line(u, one))
 
+## The same knot with the route of the ship on the pad switched off, as a player ties it: he flies that ship away by hand,
+## and the one above comes down.
+func test_routes_flying_the_ship_away_frees_the_pad(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	var b: Dictionary = u.home.player(0).colony.building(g[1])
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+	var two: int = u.fleet.rows[-1].id
+	_land(u, one)
+	_look(u, one)
+	_land(u, one)
+	_look(u, one, 5)
+	t.check(two != one and _line(u, two) == "Stopped" and _line(u, one) == "Waiting: Ship %d stands on the pad" % two, "the knot: %s, %s" % [_line(u, one), _line(u, two)])
+	F._do(u, Commands.space_route(0, two, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	t.check(_line(u, two) == "Stopped", "its route can't be switched on: the other one has the pad")
+	_stock(u, 0)[R.LOGS] = 10
+	F._do(u, Commands.space_load(0, g[1], {"goods": [[R.LOGS, 10]]}))
+	F._do(u, Commands.space_launch(0, g[1], g[2]))
+	t.check(int(u.fleet.ship(two).ph) == Ships.Ph.WAY and not b.has("rk"), "it flies, the pad is free: %s" % u.fleet.ship(two))
+	_look(u, one, 2)
+	var r: Dictionary = u.fleet.ship(one)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.get("pad", 0)) == g[1] and Routes.on(r), "the one above is down on its pad: %s" % r)
+
 func test_routes_changed_in_flight(t) -> void:
 	var g := _two()
 	var u = g[0]
@@ -1446,15 +1474,37 @@ func test_routes_crowd_cost(t) -> void:
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
-## The pad a player takes who has read "one pad, one route": his `pad`, or the first one no other route of his has chosen.
-## All of them chosen: `pad`, and he is refused.
+## The pad a player takes who does what a refusal says. A ship that stands on a pad: that one ("The ship stands on
+## another pad"). Else his `pad`, or the first one no other route of his has chosen ("Pick another one"). All of them
+## chosen: `pad`, and he is refused.
 static func _free_pad(u, pid: int, id: int, pads: Array, pad: int) -> int:
+	var r: Dictionary = u.fleet.ship(id) if id > 0 else {}
+	if not r.is_empty() and int(r.ph) == Ships.Ph.LOADING and int(r.from) == 0 and int(r.get("pad", 0)) in pads:
+		return int(r.pad)
+	if id == 0 and u.home.player(pid).colony.building(pad).has("rk"):
+		return pad
 	var hers: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and int(r.id) != id and Routes.on(r)).map(func(r): return int(r.route.a))
 	if pad in hers:
 		for p: int in pads:
 			if not p in hers:
 				return p
 	return pad
+
+## "Ship 29 flies its route from this pad", and the ship of this order stands on it, so it has no other: the order that
+## stops ship 29's route, {} = nothing is in the way.
+static func _stop_other(u, pid: int, id: int, cmd: Dictionary) -> Dictionary:
+	var rt = Routes.clean(cmd.route) if cmd.route is Dictionary and not cmd.route.is_empty() else null
+	if rt == null or int(rt.on) == 0 or not u.home.player(pid).colony.building(int(cmd.pad)).has("rk"):
+		return {}
+	var r: Dictionary = u.fleet.ship(id) if id > 0 else Flights.standing(u, pid, 0, int(cmd.pad))
+	if id > 0 and (int(r.ph) != Ships.Ph.LOADING or int(r.from) != 0):
+		return {}
+	var no: String = Routes._pads_error(u, pid, r, int(cmd.pad), rt)
+	for o: Dictionary in u.fleet.rows:
+		if int(o.pid) == pid and Routes.on(o) and no == Routes.E_PAD_TAKEN % Routes.ship_name(o):
+			var was: Dictionary = o.route
+			return Commands.space_route(0, int(o.id), int(cmd.pad), _rt(int(was.a), was.out.duplicate(true), was.back.duplicate(true), int(was.days), 0, int(was.b)))
+	return {}
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1504,6 +1554,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 		var what := rng.randi_range(0, 99)
 		var edit := Callable()
 		var cmd := {}
+		var first := {}                      # an order he gives before that one
 		if what < 6:
 			var g: int = goods[rng.randi_range(0, goods.size() - 1)]
 			var many := rng.randi_range(5, 60)
@@ -1541,6 +1592,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 				cmd.route = {}
 			if rng.randi_range(0, 19) == 0:
 				cmd.route = [{"a": 1}, 7, null, {"a": pad, "b": "x", "out": 3, "back": {}, "days": 1, "on": 1}][rng.randi_range(0, 3)]
+			first = _stop_other(h, pid, id, cmd)
 		elif what < 37:
 			cmd = Commands.player_offline(0, pid) if h.online(pid) else Commands.player_online(0, pid)
 			edit = func(m): TripsTest._tell(m, cmd.duplicate())
@@ -1557,7 +1609,10 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 		var was := _count(ms[0])
 		if not cmd.is_empty() and not edit.is_valid():
 			for m in ms:
+				if not first.is_empty():
+					F._do(m, first.duplicate(true), pid)
 				F._do(m, cmd.duplicate(true), pid)
+			n["others stopped"] = int(n.get("others stopped", 0)) + (0 if first.is_empty() else 1)
 		# On to the next tick a ship looks at its route.
 		h = ms[0]
 		var whole: Array = h.fleet.rows.filter(func(r): return not r.has("apart"))

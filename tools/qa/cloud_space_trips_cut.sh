@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Why did the number of the 200 trips (tests/test_space_routes.gd, DIGEST) change? The trips as they are, and with the
 # rules in CUTS taken out again: with them out it must be the old number. Linux and Windows (Git Bash), cloud only.
-#   cloud_space_trips_cut.sh <old number> [new number] [each]     (each: the player as he was before, alone (c7) and with one rule out, too)
+#   cloud_space_trips_cut.sh <old number> [new number] [each]     (each: the player as he was before (c7,8), and the player of now with one rule out, too)
 # Judge by "TRIPS CUT OK|BAD".
 set -u
 OLD=$1 NEW=${2:-[0-9]+}
@@ -31,8 +31,10 @@ CUTS = [
 	(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass"),
 	# A ship over a town without ground asks again later and later.
 	(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n"),
-	# Not a rule: the random player of the test takes a pad no other route of his has chosen.
+	# Not rules: the random player of the test does what a refusal says. He takes a pad no other route of his has chosen,
+	# and he stops the other route when his ship stands on its pad.
 	("tests/test_space_routes.gd", "\t\t\tpad = _free_pad(h, pid, id, pads, pad)\n", ""),
+	("tests/test_space_routes.gd", "\t\t\tfirst = _stop_other(h, pid, id, cmd)\n", ""),
 ]
 for path, a, b in CUTS if sys.argv[2] == "all" else [CUTS[int(i)] for i in sys.argv[2].split(",")]:
 	p = sys.argv[1] + "/" + path
@@ -50,9 +52,9 @@ one() {
 }
 one now & one cut & wait
 if [ "${3:-}" = each ]; then
-	for i in 7 7,1 7,2 7,3 7,5; do
+	for i in 7,8 1 2 3 5; do
 		cp -r . "$W/c$i" && $PY ../w/cut.py "$W/c$i" $i && one c$i &
-		[ $i = 7,2 ] && wait
+		[ $i = 2 ] && wait
 	done
 	wait
 	grep -aE 'SPACEROUTES (trips|seen|stands|pads)' "$W"/*.log | tr -d '\r' | sed 's|^.*/w/||' | cut -c1-1500

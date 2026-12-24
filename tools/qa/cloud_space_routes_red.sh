@@ -60,7 +60,9 @@ CUTS = {
 	"never_empty": ("every_n_days", [(RT, 'if short == "" or not (must and out.is_empty()):', "if true:")]),
 	"people": ("broken_orders", [(RT, "elif _people(r.load):", "elif false:")]),
 	"whose_ship": ("broken_orders", [(RT, "var no: String = Manifest.ship_error(u.fleet, id, pid, -1)", 'var no := ""')]),
-	"one_on_a_pad": ("says_why_it_waits", [(RT, ' and not b.has("rk") else Vector2i(-1, -1)', " else Vector2i(-1, -1)")]),
+	"one_on_a_pad": ("says_why_it_waits", [(RT, ' and not b.has("rk") else Vector2i(-1, -1)', " else Vector2i(-1, -1)"),
+		(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass")]),      # two guards for one rule
+	"pad_kept": ("flying_the_ship_away_frees_the_pad", [("sim/space/pad.gd", '\tif e == "":\n\t\tb.erase("rk")\n', "")]),
 	"near": ("an_empty_ship_without_a_pad", [(RT, "else ground(u, r, s, BARE)", "else at")]),
 	"call": ("a_planet_asleep", [(RT, "_call(u, r, here)", "pass")]),
 	"call_once_a_day": ("full_storage_on_a_planet_asleep", [(RT, "if u.tick < int(r.route.nx) or int(n.wake) >= 0", "if int(n.wake) >= 0")]),
