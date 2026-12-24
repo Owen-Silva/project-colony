@@ -162,7 +162,7 @@ func _build_offers(mk, _today: int) -> void:
 	var all := _button(self, "Decline all")
 	all.name = "DeclineAll"
 	all.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	all.pressed.connect(_on_decline_all)
+	all.pressed.connect(_on_decline_all.bind(offers.map(func(o): return int(o.id))))
 
 func _build_requests(mk, today: int) -> void:
 	var reqs: Array = mk.requests_view()
@@ -465,12 +465,14 @@ func _emit(cmd: Dictionary) -> void:
 	c["tick"] = int(sim.tick) if sim != null else 0
 	command.emit(c)
 
-func _on_decline_all() -> void:
+## `shown`: the offers on the list the button stands under. One that came in while it was held is not declined unseen.
+func _on_decline_all(shown: Array) -> void:
 	var mk = market()
 	if mk == null:
 		return
 	for o in mk.offers_view():
-		_emit(Commands.arms_offer(0, int(o.id), "decline"))
+		if int(o.id) in shown:
+			_emit(Commands.arms_offer(0, int(o.id), "decline"))
 
 func _on_post() -> void:
 	var mk = market()

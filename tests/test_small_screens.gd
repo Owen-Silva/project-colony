@@ -133,3 +133,29 @@ func scene_test_host_list_waits_for_a_held_row(t) -> void:
 	t.check(m._host_sel == other and m._host_rows[other].button_pressed, "host list: the picked world stays picked")
 	mt._done(c)
 	st.done()
+
+# --- Arms market --------------------------------------------------------------------------------------------------
+
+## "Decline all" is for the offers that stood there. One that comes in while the button is held is not declined.
+func scene_test_decline_all_leaves_a_late_offer(t) -> void:
+	var st := HC.Stage.new(t)
+	var r: Array = AS._with_barracks(AM.SEED)
+	var s = r[0]
+	var seeded: Dictionary = AM.seed_market(s.colony)
+	t.check(not seeded.is_empty(), "decline all: the market has offers")
+	s.colony.tech.unlock_all(true)
+	var m = s.colony.arms_market
+	var all: Array = m.of.duplicate()
+	m.of = m.of.slice(0, MarketScr.OC)
+	var sent: Array = []
+	var scr = AS.new()._screen(st, s)
+	scr.command.connect(func(c): sent.append(c))
+	scr.show_tab(ArmyScreen.T_ARMS)
+	var p = scr.market
+	t.check(m.offers_view().size() == 1 and p.find_child("Offer_2", true, false) == null, "decline all: one offer on the list")
+	HC._across(t, p.find_child("DeclineAll", true, false), "decline all", func(): m.of = all, func(): scr._process(1.0))
+	t.check(m.offers_view().size() == 2, "decline all: a second offer came in")
+	HC._ordered(t, sent, {"type": "arms_offer", "id": 1, "op": "decline"}, "decline all")
+	scr._process(1.0)
+	t.check(p.find_child("Offer_2", true, false) != null, "decline all: the late offer is on the list")
+	st.done()
