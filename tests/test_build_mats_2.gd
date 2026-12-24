@@ -297,8 +297,10 @@ func test_build_mats_2_saved_bids_keep_their_category(t) -> void:
 	d = e.market.to_dict()
 	t.check(not d.has("bqf") and not d.has("bqa"), "nothing goes first: the save has no new field")
 
-## One hour of a town kept short of building materials.
+## One hour of a town kept short of building materials: what its sawmills had on offer is withdrawn, else the sites have
+## all their planks within hours and none asks again.
 static func _short_hour(e, host, i: int) -> void:
+	_offer(e, DE.good("planks"), 0)
 	for g: String in ["planks", "cut_stone", "bricks"]:
 		e.market.short_bp[DE.good(g)] = 6000
 	e.market._consign(OWN, DE.good("constr"), 9)
