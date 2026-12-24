@@ -13,6 +13,7 @@ const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
+const F2 = preload("res://tests/test_simfix2.gd")
 const NEWS := "The town charter is signed. The town's money is the crown. Your families can now earn, spend and save it, and the Economy screen shows where it goes."
 
 class Errs extends Logger:
@@ -114,6 +115,9 @@ func _run() -> void:
 	await step_zones()
 	await step_stone()
 	await step_card()
+	await step_hover_build()
+	await step_works()
+	await step_tall_cards()
 	await step_econ()
 	print("LU DONE %dx%d shots=%d bad=%d errors=%d" % [size.x, size.y, nshot, bad, errs.count])
 	quit(0)
@@ -196,6 +200,17 @@ func step_map() -> void:
 	apart("ARMY list and top bar", rect(ov.panel), main.hud_colony.top_rect())
 	apart("ARMY list and squad strip", rect(ov.panel), rect(main.squad_chips._row))
 	await shot("a16_map")
+	mv.sim_explore(s, mv.me).knocked_out(c.home.x + 12, c.home.y)
+	await settle()
+	info("waypoint list", rect(mv._wp_panel))
+	for p in mv._row_parts:
+		var nm: Label = p[2]
+		row("waypoint name is whole", nm.get_visible_line_count() >= nm.get_line_count() and nm.size.x >= nm.get_theme_font(&"font").get_multiline_string_size(nm.text,
+			HORIZONTAL_ALIGNMENT_LEFT, nm.size.x if nm.autowrap_mode != 0 else -1.0, nm.get_theme_font_size(&"font_size")).x,
+			"'%s' has %s, tip '%s'" % [nm.text, nm.get_global_rect(), p[0].tooltip_text])
+	apart("waypoint list and top bar", rect(mv._wp_panel), main.hud_colony.top_rect())
+	apart("waypoint list and ARMY list", rect(mv._wp_panel), rect(ov.panel))
+	await shot("wp_list")
 	await qa.tap(KEY_A, false, true)
 	await settle()
 	await shot("a16_squads")
@@ -328,8 +343,8 @@ func step_stone() -> void:
 	main.mouse_override = Vector2(size) * Vector2(0.5, 0.45)
 	c.stock[Defs.Res.STONE] = 0
 	c.rock = {"low": 1, "none": 1, "out": 1, "ox": posmod(c.home.x + 40, Defs.WORLD_W), "oy": c.home.y - 30}
-	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c._rock_seen(),
-			"No place for another quarry is left near home. " + c._rock_way_line()]:
+	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c._way_seen(Defs.Res.STONE),
+			"No place for another quarry is left near home. " + c._way_line(Defs.Res.STONE)]:
 		main.hud.clear_news()
 		main.hud.toast(l)
 		await settle()
@@ -384,6 +399,128 @@ func step_card() -> void:
 	await shot("card_over_bars")
 	main.deselect()
 	await settle()
+
+func add_done(kind: String) -> Dictionary:
+	var p: Vector2i = F2.new()._spot(s, kind, c.home)
+	if p.x == -1:
+		row("a spot for a " + kind, false, p)
+		return {}
+	var b: Dictionary = c._new_building(kind, p.x, p.y)
+	c._add_building(b)
+	c.debug_complete(int(b.id))
+	return b
+
+## A building's hover box is up, then key 1 opens the Build panel under the still mouse.
+func step_hover_build() -> void:
+	var cv = main.selection.cit_view
+	main.build_mode.enter()
+	await settle()
+	var dock := rect(main.build_mode.dock)
+	main.build_mode.leave(true)
+	await settle()
+	main.mouse_override = dock.get_center()
+	await qa.frames(3)
+	cv._show_tip("Public - the government's. Your works crew work here.\nSawmill", dock.get_center(), "bld:1", 0)
+	cv._pin_t = 0.0
+	await qa.tap(KEY_1)
+	await settle()
+	dock = rect(main.build_mode.dock)
+	row("the Build panel is open", dock.has_area(), dock)
+	apart("hover box and Build panel", rect(cv.tip), dock)
+	await shot("hover_build")
+	main.build_mode.leave(true)
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+
+## The Works list (Government, Works crew) with a quarry that has no rock left to cut.
+func step_works() -> void:
+	var b := add_done("quarry")
+	if b.is_empty() or c.cit_host == null:
+		row("a quarry in a town", false, b)
+		return
+	b["dry"] = 1
+	c.cit_host.recount_places()
+	var g = main.cit_ui.gov
+	g.open()
+	g.show_tab("crew")
+	await settle()
+	var lb: Label = null
+	for l in g.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree() and l.text == "No places now":
+			lb = l
+	row("the empty quarry says No places now", lb != null, "")
+	if lb != null:
+		var n: Node = lb.get_parent()
+		while n != null:
+			if n is ScrollContainer:
+				n.ensure_control_visible(lb)
+				await qa.frames(3)
+			n = n.get_parent()
+		info("empty quarry row", rect(lb))
+	await shot("works_empty_quarry")
+	g.close()
+	await settle()
+
+## How far a finger that goes up 60 px from `at` moves the list: a real touch, with the mouse events the engine makes of it.
+func finger(box: ScrollContainer, at: Vector2) -> int:
+	box.scroll_vertical = 0
+	await qa.frames(2)
+	var e := InputEventScreenTouch.new()
+	e.position = at
+	e.pressed = true
+	Input.parse_input_event(e)
+	await qa.frames(2)
+	for i in 10:
+		var d := InputEventScreenDrag.new()
+		d.position = at - Vector2(0, 6 * (i + 1))
+		d.relative = Vector2(0, -6)
+		Input.parse_input_event(d)
+		await qa.frames(1)
+	var got := box.scroll_vertical
+	var u := InputEventScreenTouch.new()
+	u.position = at - Vector2(0, 60)
+	Input.parse_input_event(u)
+	await qa.frames(3)
+	box.scroll_vertical = 0
+	return got
+
+## The tall cards on a small screen: a farm at level 3 and the mason: where they stand, and a finger on every part.
+func step_tall_cards() -> void:
+	Input.emulate_touch_from_mouse = true             # a touch screen, for ScrollContainer
+	for kind: String in ["farm", "mason"]:
+		var b := add_done(kind)
+		if b.is_empty():
+			continue
+		if kind == "farm":
+			row("the farm grows to level 3", c._econ_level(b, 2) and c._econ_level(b, 3), b.get("lv"))
+		main.mouse_override = Vector2(4, 4)
+		main.select_building(int(b.id))
+		await settle()
+		var h = main.hud_colony
+		var card := rect(h.panel)
+		info(kind + " card", "%s bottom bar %s pack %s" % [card, h._hotbar_rect(), rect(h.pack_box)])
+		apart(kind + " card and the bottom bar", card, h._hotbar_rect())
+		apart(kind + " card and the menu bar", card, h.menu_bar_rect())
+		row(kind + " card on screen", Rect2(Vector2.ZERO, size).grow(1).encloses(card), card)
+		await shot("card_" + kind)
+		for box: ScrollContainer in [h._mid_box, h._info_box]:
+			if box.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED or not box.is_visible_in_tree():
+				continue
+			var r := rect(box)
+			info(kind + " card scrolls", "%s %s of %d" % [box.name, r, box.get_child(0).size.y])
+			var dead := []
+			var spots := 0
+			for fx in [0.15, 0.5, 0.8]:
+				for y in range(int(r.position.y) + 5, int(r.end.y) - 2, 12):
+					var at := Vector2(r.position.x + r.size.x * fx, y)
+					spots += 1
+					if await finger(box, at) < 20:
+						var on := root.gui_get_hovered_control()
+						dead.append("%s %s" % [at, on.name if on != null else "-"])
+			row(kind + " card: a finger moves the list", dead.is_empty(), "%d of %d spots do not: %s" % [dead.size(), spots, dead.slice(0, 6)])
+		main.deselect()
+		await settle()
+	Input.emulate_touch_from_mouse = false
 
 ## Item 8: the exchange page's width and the arrows of the overview.
 func step_econ() -> void:
