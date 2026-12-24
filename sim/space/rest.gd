@@ -280,7 +280,7 @@ static func wake(u, id: int) -> String:
 		return String(n.bad)
 	var rd = u._readers.get(id)
 	u._readers.erase(id)
-	var got: Dictionary = Books.land(rd.take() if rd != null else Books.read(n.text), n.books, u.tick - int(n.since))
+	var got: Dictionary = Books.land(rd.take() if rd != null else Books.read(n.text), n.books, u.tick - int(n.since), int(u.home.day))
 	if got.sim == null:
 		n["bad"] = String(got.why)
 		push_error("space: planet %d can't wake: %s" % [id, got.why])

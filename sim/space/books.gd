@@ -356,8 +356,8 @@ static func wake(text: String, books: Dictionary, ticks := -1) -> Dictionary:
 	return land(read(text), books, ticks)
 
 ## The short part of waking: the Sim built from the reading, then the totals applied. `ticks` = how long it slept in all
-## (-1 = the days the books have counted). Returns {"sim": Sim or null, "why": "" or the reason, "news": what changed}.
-static func land(reading: Dictionary, books: Dictionary, ticks := -1) -> Dictionary:
+## (-1 = the days the books have counted), `today` = the day it is now (-1 = as many as it slept). Returns {"sim": Sim or null, "why": "" or the reason, "news": what changed}.
+static func land(reading: Dictionary, books: Dictionary, ticks := -1, today := -1) -> Dictionary:
 	if String(reading.get("why", "nothing read")) != "":
 		return {"sim": null, "why": String(reading.get("why", "nothing read")), "news": {}}
 	var s = Sim.new()
@@ -365,10 +365,10 @@ static func land(reading: Dictionary, books: Dictionary, ticks := -1) -> Diction
 	for p in s.players:
 		if p.colony != null:
 			p.colony.tick = maxi(0, int(s.tick) - 1)      # as on a planet that plays: who is born or comes now is dated from today
-	return {"sim": s, "why": "", "news": apply(s, books, ticks)}
+	return {"sim": s, "why": "", "news": apply(s, books, ticks, today)}
 
 ## The totals onto a Sim just read back. Nothing at all when no time has passed.
-static func apply(sim, books: Dictionary, ticks := -1) -> Dictionary:
+static func apply(sim, books: Dictionary, ticks := -1, today := -1) -> Dictionary:
 	var slept: int = int(books.ticks) if ticks < 0 else ticks
 	catch_up(books, slept)
 	if int(books.ticks) < slept:
@@ -376,7 +376,7 @@ static func apply(sim, books: Dictionary, ticks := -1) -> Dictionary:
 	var news := {"ticks": slept, "towns": []}
 	if slept <= 0:
 		return news
-	calendar(sim, slept)
+	calendar(sim, slept, maxi(0, today - int(sim.day)) if today >= 0 else -1)
 	for p in sim.players:
 		if p.colony == null:
 			continue
@@ -442,7 +442,7 @@ static func _put_in(c, r: int, n: int) -> int:
 ## The calendar moved on by `ticks`. The planet's own `tick` stood still, so everything due at a tick is as far off as
 ## when it fell asleep. What is written down as a calendar DAY moves by the whole days asleep. A sunrise inside the last
 ## piece of a day is not counted there: its pay, rent and crew day still run, once, on the first tick awake.
-static func calendar(sim, ticks: int) -> void:
+static func calendar(sim, ticks: int, days := -1) -> void:
 	var t: int = int(sim.day_time) + ticks
 	sim.day_time = t % Defs.DAY_TICKS
 	sim.day += t / Defs.DAY_TICKS
@@ -451,6 +451,8 @@ static func calendar(sim, ticks: int) -> void:
 	if t >= Defs.DAY_TICKS and sim.sun_pending:
 		sim._sun_start()                             # "/sun on" waits for a sunrise, and one has passed
 	var n: int = ticks / Defs.DAY_TICKS
+	if days >= 0:                                    # the calendar was set on or back meanwhile: no stored day lies ahead of it
+		n = clampi(n, maxi(0, days - 1), days)
 	for p in sim.players:
 		if p.colony != null and p.colony.cit != null:
 			shift_days(p.colony.cit, n)
