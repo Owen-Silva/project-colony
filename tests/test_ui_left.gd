@@ -609,6 +609,7 @@ func scene_test_a14_news_moves_nothing_on_the_desk(t) -> void:
 					continue
 			m.hud.clear_news()
 			for i in 5:
+				desk.phone.due = desk.phone.on      # in the game the opened form says so itself, at the end of its frame
 				_settle(m, [desk.root], true)
 				desk._process(0.016)
 				m.hud.clear_news()

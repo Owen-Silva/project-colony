@@ -52,6 +52,7 @@ func _set_on(yes: bool) -> void:
 		_col = EUI.scroll(home)
 		scroll = _col.get_parent()
 		scroll.name = "PhonePage"
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE      # A14: the bar coming up moves no word
 		_col.minimum_size_changed.connect(_changed)
 		_header.minimum_size_changed.connect(_changed)
 	if not yes:
