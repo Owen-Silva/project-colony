@@ -250,6 +250,16 @@ func _phone(t, m, s, pad: int) -> void:
 	t.check(_rects(ls) == desk, "the desktop page is back as it was: %s, then %s" % [desk.slice(0, 6), _rects(ls).slice(0, 6)])
 	ls.close()
 
+## Where the engine draws a page's scroll bar: along its right edge, over the whole height. The bar itself can't be asked: it
+## is put there in a deferred call, and before that it is a stub in the page's top left corner. No area = no bar shows.
+static func _bar_at(p: ScrollContainer) -> Rect2:
+	var bar := p.get_v_scroll_bar()
+	if not bar.is_visible_in_tree():
+		return Rect2()
+	var r := p.get_global_rect()
+	var w := bar.get_combined_minimum_size().x
+	return Rect2(r.end.x - p.get_theme_stylebox(&"panel").get_margin(SIDE_RIGHT) - w, r.position.y, w, r.size.y)
+
 func _on_phone(t, ls, vp: Vector2i) -> void:
 	var view := Rect2(Vector2.ZERO, Vector2(vp))
 	var frame: Rect2 = ls.panel.get_global_rect()
@@ -276,10 +286,9 @@ func _on_phone(t, ls, vp: Vector2i) -> void:
 				on = on.intersection((p as Control).get_global_rect())
 				if (p as ScrollContainer).vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED:
 					bars += 1
-					var bar := (p as ScrollContainer).get_v_scroll_bar()
-					if bar.is_visible_in_tree() and bar.get_global_rect().intersects(c.get_global_rect()):
-						bad.append("%s %s under the scroll bar %s (its page %s, scrolled %d, %d, holds %s)" % [c.name, c.get_global_rect(), bar.get_global_rect(),
-								(p as Control).get_global_rect(), p.scroll_horizontal, p.scroll_vertical, (p.get_child(0) as Control).get_global_rect()])
+					var bar := _bar_at(p as ScrollContainer)
+					if bar.intersects(c.get_global_rect()):
+						bad.append("%s %s under the scroll bar %s" % [c.name, c.get_global_rect(), bar])
 			p = p.get_parent()
 		var r := c.get_global_rect()
 		if not on.grow(0.5).encloses(r):
@@ -296,6 +305,10 @@ func _on_phone(t, ls, vp: Vector2i) -> void:
 				if PixelFont.text_width(word) * float(GameTheme.ui_scale) * float(l.get_meta(&"gt_fs", 1)) > r.size.x + 0.5:
 					bad.append("%s: '%s' is wider than its line" % [l.name, word])
 	t.check(bad.is_empty(), "%s: %d faults of %d parts: %s" % [vp, bad.size(), all.size(), bad.slice(0, 8)])
+	var page_bar := _bar_at(ls.page)
+	t.check(page_bar.has_area(), "%s: setup: the page is longer than the screen and has its bar" % vp)
+	for box: Control in ls._cols.get_children():   # the frames round the parts too
+		t.check(box.get_global_rect().end.x <= page_bar.position.x + 0.5, "%s: the box %s ends before the scroll bar %s" % [vp, box.get_global_rect(), page_bar])
 	# A good is one line of the table. At 320 there is no room for that: what it is on the first line, the four buttons with
 	# the number between them on the second.
 	var two := vp.x == 320

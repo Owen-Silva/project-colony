@@ -37,6 +37,7 @@ CUTS = {
 	"wide": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "_side.size_flags_horizontal = _grid.size_flags_horizontal", "pass"),
 	"twolines": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "		_two_lines(true)", "		pass"),
 	"twowide": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "two.size_flags_horizontal = Control.SIZE_EXPAND_FILL", "pass"),
+	"pagebar": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", 'override(&"margin_right", PAGE_BAR * GT.ui_scale)', 'override(&"margin_right", 0)'),
 	"padlost": ("test_flights_a_lost_pad_leaves_the_way_home", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', "if false:", "test_space_flights"),
 	"guide": ("test_helper_guide_tells_who_stays_behind", "tools/helper_guide_text.gd", "without your hero, the game asks first", "without your hero", "test_helper_guide"),
 	"tallfade": ("scene_test_prewarm_draws_the_tall_fade", "game/prewarm.gd", 'if parts.contains("f"):', "if false:", "test_prewarm"),
