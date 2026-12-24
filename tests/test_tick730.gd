@@ -15,20 +15,20 @@ static func _town(t, rock: Array) -> Dictionary:
 	var q := Vector2i(c.home.x + 9, c.home.y - 1)
 	_grass(s, q + Vector2i(1, 1))
 	for p: Vector2i in rock:
-		_set(s, q + Vector2i(1, 1) + p, T.ROCK)
+		_put(s, q + Vector2i(1, 1) + p, T.ROCK)
 	var id: int = c.place("quarry", q.x, q.y)
 	t.check(id > 0, "the quarry stands: '%s'" % c.placement_error("quarry", q.x, q.y))
 	c.debug_complete(id)
 	return {"s": s, "c": c, "b": c.building(id), "m": q + Vector2i(1, 1)}
 
-static func _set(s, p: Vector2i, k: int) -> void:
+static func _put(s, p: Vector2i, k: int) -> void:
 	if not s.world.blocked.has(Defs.tkey(p.x, p.y)):
 		s.world.set_tile(posmod(p.x, Defs.WORLD_W), p.y, k)
 
 static func _grass(s, m: Vector2i) -> void:
 	for y in range(m.y - R, m.y + R + 1):
 		for x in range(m.x - R, m.x + R + 1):
-			_set(s, Vector2i(x, y), T.GRASS)
+			_put(s, Vector2i(x, y), T.GRASS)
 
 ## As if nobody had asked about this ground yet.
 static func _forget(c) -> void:
@@ -66,7 +66,7 @@ func test_look_still_marks_a_quarry_whose_rock_is_shut_in(t) -> void:
 	for y in range(0, 8):
 		for x in range(3, 11):
 			if y < 2 or y > 5 or x < 5 or x > 8:
-				_set(d.s, d.m + Vector2i(x, y), T.WATER)
+				_put(d.s, d.m + Vector2i(x, y), T.WATER)
 	_forget(d.c)
 	t.check(d.c._gather_tiles_at(d.b) == 0, "nothing in reach")
 	_forget(d.c)
@@ -91,7 +91,7 @@ func test_short_walk_never_contradicts_the_count(t) -> void:
 		for y in range(-R, R + 1):
 			for x in range(-R, R + 1):
 				var v := rng.randf()
-				_set(d.s, d.m + Vector2i(x, y), T.ROCK if v < hard else (T.WATER if v < hard + wet else T.GRASS))
+				_put(d.s, d.m + Vector2i(x, y), T.ROCK if v < hard else (T.WATER if v < hard + wet else T.GRASS))
 		_forget(c)
 		var near: bool = c._gather_near(d.b)
 		var n: int = c._gather_tiles_at(d.b)
