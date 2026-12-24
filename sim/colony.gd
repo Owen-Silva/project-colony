@@ -3387,7 +3387,7 @@ func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 	var size: Vector2i = def(WAYS[r].kind).size
 	for i in d.tiles.size() * 4:
 		var p := _way_foot(d, i)
-		var free := Defs.tile_dist(p, home) > Defs.COLONY_RADIUS and (civs == null or civs.owner_at(p.x, p.y) < 0)
+		var free: bool = Defs.tile_dist(p, home) > Defs.COLONY_RADIUS and (civs == null or civs.owner_at(p.x, p.y) < 0)
 		for oy in size.y:
 			for ox in size.x:
 				free = free and world.passable(p.x + ox, p.y + oy) and not world.decks.has(Defs.tkey(p.x + ox, p.y + oy))
