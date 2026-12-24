@@ -183,8 +183,10 @@ static func sleep_hint(sim) -> String:
 func _tell_once(sim) -> void:
 	if not sim.is_night():
 		_told = 0
-		if int(sim.day) <= 1 and _nights_told().has(_world_key()):
-			_nights_told().erase(_world_key())   # a new world on an old seed starts over (saved with the next hint)
+		# A new world on an old seed starts over (saved with the next hint): the clock went back to day 1. Day 1 alone is no
+		# sign of it: under the real sun a home can see night and then morning on the same day 1.
+		if int(sim.day) <= 1 and _told_here_before().y > 1:
+			_nights_told().erase(_world_key())
 		return
 	if _told == sim.get_instance_id() or main.hud.toast_text() != "":
 		return
@@ -192,16 +194,21 @@ func _tell_once(sim) -> void:
 	if h == HINT_BUILD or h == HINT_NEAR:
 		_told = sim.get_instance_id()
 		var told := _nights_told()
-		var n := int(told.get(_world_key(), 0))
+		var n: int = _told_here_before().x
 		if n >= TELL_NIGHTS:
 			return
-		told[_world_key()] = n + 1
+		told[_world_key()] = Vector2i(n + 1, int(sim.day))
 		if main.get("prefs") != null:
 			main.prefs.save_cfg()
 		main.hud.toast(h)
 
-## World key -> nights told, in the UI prefs (a view thing: no sim field). The key is the goal cards': the world's
-## folder name, or its seed.
+## This world's entry: x = nights told, y = the day of the last one (0, 0 = none yet).
+func _told_here_before() -> Vector2i:
+	var v: Variant = _nights_told().get(_world_key())
+	return v if v is Vector2i else Vector2i.ZERO
+
+## World key -> (nights told, day of the last one), in the UI prefs (a view thing: no sim field). The key is the goal
+## cards': the world's folder name, or its seed.
 func _nights_told() -> Dictionary:
 	var p = main.get("prefs")
 	return p.sleep_told if p != null else _told_here

@@ -11,7 +11,7 @@ var home_design := ""     # "" = HomeLoader.default_design()
 var minimap := true
 var citizens := true      # lane cit-bal: new worlds land with self-running citizens (/citizens on|off sets it)
 var jobs := false         # lane v021-J2: new worlds (and disk loads) get wage jobs and skills (/jobs on|off sets it)
-var sleep_told := {}      # first-hour: world key -> nights the sleep hint came by itself there (game/sleep.gd stops at 3)
+var sleep_told := {}      # first-hour: world key -> Vector2i(nights the sleep hint came by itself there, day of the last one); game/sleep.gd stops at 3
 var goals_open: Array = []  # playfix-1222: worlds whose folded goal cards were opened again (they never fold twice)
 
 func load_cfg() -> void:
