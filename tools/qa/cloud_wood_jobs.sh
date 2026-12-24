@@ -21,11 +21,33 @@ cut(p, "const SEED := 12\n", "static var SEED := int(OS.get_environment(\"WSEED\
 cut(p, "\tfor i in n:\n", "\tfor i in n:\n\t\tif i == 1800 and OS.get_environment(\"WPLACE\") == \"1\":\n"
     "\t\t\tvar wp: Vector2i = load(\"res://sim/sandbox.gd\")._spot(s, \"woodcutter\", c.home)\n"
     "\t\t\tif wp.x >= 0:\n\t\t\t\ts.enqueue(load(\"res://sim/commands.gd\").place(s.tick, \"woodcutter\", wp.x, wp.y))\n")
+cut(p, "\t\t\tby_day.append(int(c.cit.stats().get(\"hires\", 0)))\n",
+    "\t\t\tby_day.append(int(c.cit.stats().get(\"hires\", 0)))\n\t\t\t_day_row(c, i / Defs.DAY_TICKS)\n")
+open(p, "a", encoding="utf-8", newline="").write('''
+## One line a day: the town's logs, its woodcutter, the families without a home and what every open family site lacks.
+func _day_row(c, day: int) -> void:
+	var cit = c.cit
+	var hh = cit.hh
+	var wood := "none"
+	for bid in cit.host.cit_building_ids():
+		var at: Dictionary = cit.host.cit_building_pos(bid)
+		if str(at.get("kind", "")) == "woodcutter":
+			wood = "done" if bool(at.get("done", false)) else "site %s" % str(cit.host.cit_building(bid).get("need_res", []))
+	var homeless := 0
+	var sites := ""
+	for hid in hh.ids():
+		homeless += 1 if hh.home[hid] == 0 else 0
+		if str(hh.plan_kind[hid]) != "":
+			sites += " f%d:%s/%d lacks %s holds %d logs granted %d;" % [hid, hh.plan_kind[hid], hh.plan_state[hid],
+				str(cit.site_lacks(hh.plan_site[hid])), hh.claim(hid, Defs.Res.LOGS), hh.granted[hid]]
+	print("CITDAY %d pub_logs %d woodcutter %s homeless %d food %d%s" % [day, int(cit.pub[Defs.Res.LOGS]), wood, homeless,
+		int(c.stock[Defs.Res.FOOD]), sites])
+''')
 cut("tests/test_cit_grow.gd", "\ts.new_game(2)\n", "\ts.new_game(int(OS.get_environment(\"WSEED\")))\n")
 E
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 jobs_list() {
-	for seed in ${SEEDS:-1 2 3 5 7 11 12 13}; do for mode in ${MODES:-off on t5}; do for what in hire0 hire1 grow; do
+	for seed in ${SEEDS:-1 2 3 5 7 11 12 13}; do for mode in ${MODES:-off on t5}; do for what in ${WHATS:-hire0 hire1 grow}; do
 		echo "$seed $mode $what"
 	done; done; done
 }
@@ -35,12 +57,13 @@ one() {
 	[ "$3" = grow ] && only=test_cit_grow
 	WSEED="$1" WMODE="$2" WPLACE="$([ "$3" = hire1 ] && echo 1 || echo 0)" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$only XDG_DATA_HOME="$OUT/home_$1_$2_$3" \
 		timeout 2400 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 1000000 >"$OUT/$3_$1_$2.log"
-	sed -nE "s/^(CITJOBSBAL seed|CITGROW)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
+	sed -nE "s/^(CITJOBSBAL seed|CITGROW|CITDAY)/WOODJOBS $3 seed=$1 mode=$2 | \1/p" "$OUT/$3_$1_$2.log" | cut -c1-900
 }
 export -f one
 N=$(jobs_list | wc -l)
 jobs_list | xargs -P "$(nproc)" -L 1 bash -c 'one "$@"' _ >"$OUT/rows_raw.txt"
-sort "$OUT/rows_raw.txt" | tee "$OUT/rows.txt"
+sort "$OUT/rows_raw.txt" >"$OUT/rows.txt"
+grep -v CITDAY "$OUT/rows.txt" | cut -c1-300
 grep -h -A3 -E "SCRIPT ERROR|Parse Error|Error calling" "$OUT"/*_*_*.log | head -20
 rm -rf "$OUT"/home_*
 echo "WOOD JOBS runs=$(cat "$OUT"/*_*_*.log | grep -cE '[0-9]+ passed') of $N script errors: $(cat "$OUT"/*_*_*.log | grep -cE 'SCRIPT ERROR|Parse Error|Error calling')"
