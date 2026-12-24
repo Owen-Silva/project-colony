@@ -245,7 +245,7 @@ func _term_row(i: int) -> void:
 	var row := EUI.vbox(terms_box, 2)
 	row.name = "Row_%d" % i
 	var h := EUI.hbox(row, 2)
-	var kp := _option(h, "Kind", 99)
+	var kp := _option(h, "Kind", 97)
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
@@ -253,7 +253,7 @@ func _term_row(i: int) -> void:
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
 		_changed())
-	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 75)     # "They share" is the longest, and its row has no amount
+	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 78)     # "They share" is the longest, and its row has no amount; 75 cut "They give" at scale 1
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
