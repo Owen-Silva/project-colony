@@ -28,7 +28,7 @@ const WARN := Color(1.0, 0.62, 0.5)
 const DIM := Color(1, 1, 1, 0.75)
 const SURE_MS := 3000   # "Take down" asks for a second press within this time
 const FAR := 1 << 24     # men_for's sort key
-const LINE_W := 130     # widest line of the two cost lists, art px (a phone-narrow screen is 393)
+const LINE_W := 140     # widest line of the two cost lists, art px: as wide as the gate's own lines (a phone-narrow screen is 393)
 const FOOT := [AD.Cls.SPEAR, AD.Cls.BLADE, AD.Cls.ARCHER, AD.Cls.RIFLE, AD.Cls.MEDIC]   # who climbs into a tower
 const NICE := {"mg_nest": "MG nest", "at_gun": "AT gun", "gun_turret": "Gun turret",
 	"aa_gun": "AA gun", "coastal_gun": "Coastal gun", "radar_post": "Radar post"}   # navy-n8: the N1 defences
