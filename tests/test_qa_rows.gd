@@ -360,7 +360,7 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 		for x in box.col.get_children():
 			box.col.remove_child(x)
 			x.queue_free()
-		box._row(m.sim, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+		box._row(m.sim, 0, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
 		for i in 3:
 			m.hud.place_banner(box)
 			_lay(box)
