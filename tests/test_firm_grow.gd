@@ -537,6 +537,31 @@ func test_firm_grow_family_paid_level_is_the_companys(t) -> void:
 	t.check(not b.has("up") and LG.Levels.lv(b) == 2, "the building is level %d" % LG.Levels.lv(b))
 	t.check(int(fm.level[fid]) == 2, "and so is its company: %d" % int(fm.level[fid]))
 
+## A charter company on the posts it kept from before building levels counts a losing quarter as any company within its
+## posts does; with more people than those it does not.
+func test_firm_grow_kept_posts_count_their_losses(t) -> void:
+	var r := _ready_firm(43)
+	var e = r[0].colony.econ
+	var fm = e.firms
+	var fid: int = r[1]
+	t.check(fid >= 0, "a charter company")
+	if fid < 0:
+		return
+	var si: int = fm.kind[fid]
+	var w: int = fm.jobs_at(si, fm.level[fid]) + 20
+	fm.grace_h = 0
+	fm.grace[fid] = [fm.serial_of(fid), -1]
+	fm.prof_q[fid * 4 + fm.q_head] = -1000
+	fm.loss_q[fid] = 0
+	_staffed(fm, fid, w)
+	fm.kept.erase(fid)
+	fm._review(e, fid, si, r[2], DE.ACC_FIRM + fid)
+	t.check(int(fm.loss_q[fid]) == 0, "more people than posts: the quarter does not count (%d)" % int(fm.loss_q[fid]))
+	fm.kept[fid] = [fm.serial_of(fid), w]
+	t.check(fm.posts(fid) == w, "it kept %d posts" % fm.posts(fid))
+	fm._review(e, fid, si, r[2], DE.ACC_FIRM + fid)
+	t.check(int(fm.loss_q[fid]) == 1, "on its kept posts: the losing quarter counts (%d)" % int(fm.loss_q[fid]))
+
 # --- firm-grow-2: the lot, the start hour, the panel's answer ----------------------------------------------------------
 
 const FOREIGN := 987654              # a building id nobody has
