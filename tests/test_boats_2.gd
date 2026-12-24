@@ -379,7 +379,7 @@ func test_recheck_cost(t) -> void:
 	for r in Defs.RES_COUNT:
 		s.players[0].colony.stock[r] = 100000
 	var tr = Transport.new()
-	tr.water = WaterRoute.new()
+	tr.water = WaterRoute   # the script itself, as Transport loads it: validate is static
 	var bid := 700
 	for row in rows:
 		var pts: Array = []
