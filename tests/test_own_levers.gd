@@ -170,6 +170,66 @@ func scene_test_school_steppers_say_why_not(t) -> void:
 	t.check(_queue_of(m, "econ_set_school").is_empty(), "nothing is sent")
 	m.queue_free()
 
+## The two rows with nothing to show: both buttons grey, the reason on the row and on the buttons, a press sends nothing.
+func _grey(t, m, g, why: String, who: String) -> void:
+	t.check(g.school_why(m.sim) == why, "%s: the reason is '%s', got '%s'" % [who, why, g.school_why(m.sim)])
+	for row in GovScreen.SCHOOL_ROWS:
+		var lever := String(row[0])
+		for name in ["SchoolUp_", "SchoolDown_"]:
+			var b := _btn(g, name + lever)
+			t.check(b.disabled and b.tooltip_text == why, "%s: %s%s is grey and says why ('%s')" % [who, name, lever, b.tooltip_text])
+		t.check((g.school_ctl[lever].note as Label).text == why, "%s: the row says '%s'" % [who, (g.school_ctl[lever].note as Label).text])
+		t.check((g.school_ctl[lever].value as Label).text == "0 meals", "%s: no meals (%s)" % [who, (g.school_ctl[lever].value as Label).text])
+		g._step_school(lever, 1)
+	t.check(not (g.school_lock.row as Control).visible, who + ": no minister's row")
+	t.check(_queue_of(m, "econ_set_school").is_empty(), who + ": nothing is sent")
+
+## The page of a player whose part of the world is missing (the full test found 7 script errors here): a world without
+## citizens, a guest in it, a player with no town, wage jobs off. The runner counts every script error.
+func scene_test_school_page_without_numbers(t) -> void:
+	var m = h._new_main(t, false)
+	h._steps(m, 3)
+	var g = m.cit_ui.gov
+	t.check(m.sim.colony.cit == null, "a world without citizens")
+	g.open()
+	g.show_tab("laws")
+	t.check(g.is_open() and g.info.text == GovScreen.NO_CITIZENS, "no citizens: the page opens and the head line says so ('%s')" % g.info.text)
+	_grey(t, m, g, GovScreen.NO_CITIZENS, "no citizens")
+	g._refresh_laws(m.sim)
+	_grey(t, m, g, GovScreen.NO_CITIZENS, "no citizens, the laws page alone")
+	var duo: Array = Wire._duo(t, 4242)
+	if not duo.is_empty():
+		var s = duo[0]
+		m._attach(s)
+		g = m.cit_ui.gov
+		Contract.me_override = 1
+		g.open()
+		g.show_tab("laws")
+		_grey(t, m, g, GovScreen.NO_CITIZENS, "a guest")
+		var town = s.players[1].colony
+		s.players[1].colony = null
+		if Contract.colony(s) == null:
+			g.refresh()
+			t.check(g.info.text == GovScreen.NO_TOWN, "no town: the head line says so ('%s')" % g.info.text)
+			_grey(t, m, g, GovScreen.NO_TOWN, "no town")
+			g._refresh_school(s)
+		else:
+			t.check(false, "test setup: the guest still has a town")
+		s.players[1].colony = town
+		Contract.me_override = -1
+	g.close()
+	m.queue_free()
+
+func scene_test_school_page_wage_jobs_off(t) -> void:
+	var s = Ed._town(43)
+	var m = _open(t, s)
+	var g = _laws(m)
+	t.check(g.school_why(s) == "", "with wage jobs on both rows work")
+	s.colony.cit.jobs_on = false
+	g.refresh()
+	_grey(t, m, g, GovScreen.SCHOOL_NO_JOBS, "wage jobs off")
+	m.queue_free()
+
 func scene_test_school_overrule_and_hand_back(t) -> void:
 	var s = Ed._town(43)
 	var off = s.colony.econ.officials

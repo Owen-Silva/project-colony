@@ -89,6 +89,8 @@ const SCHOOL_NAME_W := 92          # art px: "Skilled post bonus" does not fit N
 const SCHOOL_COUNT_MS := 1000      # the people are counted at most this often while the page just stays open
 const SCHOOL_NO_JOBS := "Wage jobs are off in this world"
 const SCHOOL_NO_CHARTER := "Needs the town charter first"
+const NO_TOWN := "You have no town yet"
+const NO_CITIZENS := "Citizens are off in this world"
 const HIRE_FIRST := 3
 
 var sim_getter: Callable           # () -> the Sim (cit_ui: main.sim)
@@ -310,7 +312,8 @@ func refresh() -> void:
 	polls += 1
 	var s = _sim()
 	if not UiApi.on(s):
-		_put(info, "Citizens are off in this world")
+		_put(info, off_why(s))
+		_refresh_school(s)
 		return
 	_put(info, info_text(s))
 	update_tabs(s)
@@ -326,6 +329,13 @@ func refresh() -> void:
 		"bounties": _refresh_bounties(s)
 		"stock": _refresh_stock(s)
 		"economy": _refresh_economy(s)
+
+## Why this player has no numbers yet ("" = he has them): no town, or a world where the citizens are off. The one place
+## that says so: while it answers, nothing on this screen may read cit(s), which is null.
+static func off_why(s) -> String:
+	if UiApi.on(s):
+		return ""
+	return NO_TOWN if UiApi.my_colony(s) == null else NO_CITIZENS
 
 ## Lane simp-a: does tab `id` have something to show (LATER_TABS only; every other tab always does)?
 static func tab_has_content(s, id: String) -> bool:
@@ -668,8 +678,12 @@ func _build_school(pg: VBoxContainer) -> void:
 		n.mouse_filter = Control.MOUSE_FILTER_PASS
 		school_ctl[lever] = {"down": dn, "value": v, "up": up, "note": n}
 
-## Why the two levers cannot be used now ("" = they can): the sim refuses econ_set_school for the same two reasons.
+## Why the two levers cannot be used now ("" = they can): no numbers yet (off_why), or one of the two reasons for which
+## the sim refuses econ_set_school.
 func school_why(s) -> String:
+	var off := off_why(s)
+	if off != "":
+		return off
 	if not bool(UiApi.cit(s).jobs_on):
 		return SCHOOL_NO_JOBS
 	return "" if _is_chartered() and _officials(s) != null else SCHOOL_NO_CHARTER
@@ -680,7 +694,7 @@ static func _officials(s):
 	return e.officials if e != null else null
 
 static func school_value(s, lever: String) -> int:
-	return int(UiApi.cit(s).gov.get(lever))
+	return 0 if off_why(s) != "" else int(UiApi.cit(s).gov.get(lever))
 
 ## [students, skilled crew] the two levers would pay today: the same people, by the same rule, as gov._pay_jobs_laws.
 static func school_people(cit) -> Vector2i:
