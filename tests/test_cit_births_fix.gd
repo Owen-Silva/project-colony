@@ -95,3 +95,37 @@ func test_card_says_the_cap_first(t) -> void:
 		var got: Dictionary = c.families.couples_stopped(c)
 		t.check(got.size() == 1 and int(got.get("max", 0)) > 0, "a full town (%s): %s" % [k, got])
 		t.check(FamiliesPanel.stop_words(got) == "No more children: %d people is the most a town can have." % Defs.POP_MAX, "the card: %s" % FamiliesPanel.stop_words(got))
+
+# --- 6. The open Families card is not a day behind --------------------------------------------------------------------
+
+func test_open_card_counts_again(t) -> void:
+	var s = GrowTest.new()._real()[0]
+	var c = s.colony
+	c.hunger = 0
+	c.stock[Defs.Res.FOOD] = 6000
+	c.cit.pub[Defs.Res.FOOD] = 6000
+	var sv := SubViewport.new()
+	t.root.add_child(sv)
+	var card = FamiliesPanel.new()
+	sv.add_child(card)
+	card.setup(s)
+	var l: Label = card.find_child("NoChild", true, false)
+	var before: String = l.text
+	c.hunger = 3                                     # the town goes hungry: no day turned, no bed changed
+	var n0: int = card.stop_counts
+	for k in 20:                                     # two seconds of the open card, in 200 frames
+		for f in 10:
+			card._process(0.01)
+	t.check(l.text != before and l.text.ends_with("Make more food."), "two seconds later the card says '%s' (it said '%s')" % [l.text, before])
+	t.check(card.stop_counts - n0 >= 1 and card.stop_counts - n0 <= 2, "counted %d times in 200 frames" % (card.stop_counts - n0))
+	card.visible = false
+	c.hunger = 0
+	var n1: int = card.stop_counts
+	for f in 1000:
+		card._process(0.01)
+	t.check(card.stop_counts == n1, "closed for ten seconds: counted %d times" % (card.stop_counts - n1))
+	card.visible = true
+	card._process(0.01)
+	t.check(l.text == before, "opened again it says at once '%s' (want '%s')" % [l.text, before])
+	t.root.remove_child(sv)
+	sv.free()
