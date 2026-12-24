@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane coal-way, one cloud run: do the scripts parse at all, the helper's guide from its texts, the unit tests that read these
 # words, the hands-off economy against BASE, the benches, the red proofs of stone and of coal (each in its own copy), the
-# pictures. Judge by each part's last line. $1 = tests, $2 = red | nored. Needs --fetch-depth 0 for BASE.
+# pictures. Judge by each part's last line. $1 = tests, $2 = red | coal (only the red proofs of coal) | nored. Needs --fetch-depth 0 for BASE.
 set -u
 . tools/qa/cloud_capped.sh
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -39,10 +39,10 @@ echo "ECON GATE $([ $ok = 1 ] && echo OK || echo BAD), hashes $(cmp -s /tmp/econ
 bash tools/qa/cloud_coal_bench.sh
 bash tools/qa/cloud_rock_bench.sh | tail -4
 bash tools/qa/cloud_coal_way_shots.sh
-if [ "${2:-red}" = red ]; then
+if [ "${2:-red}" != nored ]; then
 	rm -rf /tmp/two
 	cp -r . /tmp/two
-	(cd /tmp/two && HOME=/tmp/two_home XDG_DATA_HOME=/tmp/two_home/share python3 tools/stone_findings.py "$G" test_stone_dry 2>&1 | stdbuf -oL cut -c1-420 | sed -u 's/^/stone /') &
+	[ "${2:-red}" = red ] && (cd /tmp/two && HOME=/tmp/two_home XDG_DATA_HOME=/tmp/two_home/share python3 tools/stone_findings.py "$G" test_stone_dry 2>&1 | stdbuf -oL cut -c1-420 | sed -u 's/^/stone /') &
 	python3 tools/stone_findings.py "$G" test_coal_way 2>&1 | stdbuf -oL cut -c1-420
 	wait
 fi

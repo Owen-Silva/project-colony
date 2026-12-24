@@ -358,7 +358,8 @@ func test_saved_in_the_middle_of_a_look(t) -> void:
 		t.check(not _note(w.c).has("look") and _count(s, END) == 1 and _count(s2, END) == 1, "far %s: said in both: %s | %s" % [far, _said(s), _said(s2)])
 		t.check(s2.state_hash() == s.state_hash(), "far %s: and the same hash" % far)
 
-## Two towns that look for coal and stone on the same ticks: one dear step a tick between them all.
+## Two towns that look for coal and stone on the same ticks: one dear step a tick between them all. The second looks for
+## coal only, so it waits through the first one's look for stone and for coal.
 func test_two_towns_look_for_stone_and_coal_in_turns(t) -> void:
 	var s = _town(t, 300, 250).s
 	var h: Vector2i = s.colony.home
@@ -368,8 +369,8 @@ func test_two_towns_look_for_stone_and_coal_in_turns(t) -> void:
 	var towns: Array = s.players.map(func(p): return p.colony)
 	for c in towns:
 		c.tech.done["mining"] = true
-		c.rock = {"low": 1, "look": [c.LOOK_PLACE, 0, 0, 0]}
 		c._way_start(R.COAL, {"say": 1})
+	towns[0].rock = {"low": 1, "look": [towns[0].LOOK_PLACE, 0, 0, 0]}
 	var both := 0
 	var waited := 0
 	var n := 0
