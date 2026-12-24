@@ -10,6 +10,7 @@ const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Orders = preload("res://sim/orders.gd")
+const Cmd = preload("res://ui/army_cmds.gd")
 const Trade = preload("res://sim/trade.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const Lockstep = preload("res://net/lockstep.gd")
@@ -86,6 +87,11 @@ static func _rows() -> Dictionary:
 			"mine": [[7, 50, 90]],
 		},
 		OrdersArmy: {"order": ARMY_ORDER},
+		Cmd: {
+			"arms_add": [[7, 1, 12, 4], [7, 1, 12]], "arms_remove": [[7, 2]], "arms_reorder": [[7, 2, 1]], "arms_keep": [[7, 0, 5]],
+			"retrain": [[7, [3, 4], "rifleman"]], "loadout": [[7, 1, ["archer", "militia"]], [7, 1, []]],
+			"wall_upgrade": [[7, 50, 90, "bunker"]], "wall_upgrade_cancel": [[7, 50, 90]], "mine": [[7, 50, 90]],
+		},
 		CE: {
 			"charter": [[7]], "set_tax": [[7, "income", 0, 1050], [7, "income", -1, 1550], [7, "sales", -1, 550]], "set_rate": [[7, 425]],
 			"set_rate_auto": [[7, false]], "set_benefit": [[7, 5300]], "set_min_wage": [[7, 500]], "set_pub_wage": [[7, 1, 22100]],
@@ -142,7 +148,7 @@ func test_every_builder_is_taken(t) -> void:
 			if (int(m.flags) & METHOD_FLAG_STATIC) == 0 or int(m["return"].type) != TYPE_DICTIONARY or NOT.has(m.name):
 				continue
 			# Files with a list of builders only: every static function that returns a dictionary is one.
-			if script in [Commands, CommandsArmy, CE]:
+			if script in [Commands, CommandsArmy, CE, Cmd]:
 				t.check(rows[script].has(m.name), "%s: %s has a row here" % [file, m.name])
 			there[m.name] = true
 		t.check(not there.is_empty(), "%s: its builders are found" % file)
