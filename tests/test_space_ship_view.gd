@@ -176,3 +176,81 @@ func test_ship_view_each_kind_in_the_open(t) -> void:
 			m.me = 1
 			t.check(view.at_screen(Vector2.ZERO) == 0, "%s: not mine, no panel" % n)
 		_shut(m, view)
+
+## Out of orbit a ship is down in the tick of its order. I see it come down all the same, a few seconds late, and until then
+## its pad stands empty; nothing of that is in the game itself.
+func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
+	for kind in 3:
+		for open: bool in [false, true]:
+			var g := C._game(kind)
+			var u = g[0]
+			var n := "%s, %s" % [_name(kind), "in the open" if open else "on its pad"]
+			var see := _see(u)
+			var view = see[1]
+			var cv = see[0].colony_view
+			var b: Dictionary = Rig._pad(u.home)
+			cv._update_building(b)
+			var pad: Dictionary = cv.space_view._pads[int(b.id)]
+			var id := int(Flights._on_pad(u, 0, u.HOME, g[1]).id)
+			view.step(1.0)
+			C._order_up(u, g[1], u.HOME)
+			R._steps(u, 305)
+			cv._update_building(b)
+			view.step(1.0)
+			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.ORBIT and not view.busy(), "%s: it is up there" % n)
+			var at: Vector2i = C._home_spot(u) if open else Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
+			F._do(u, Commands.space_land(0, id, at.x, at.y))
+			R._steps(u, 2)
+			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.LOADING and (int(u.fleet.ship(id).pad) < 0) == open, "%s: it is down" % n)
+			cv._update_building(b)
+			view.step(1.0)
+			var r: Dictionary = view._v.get(id, {})
+			t.check(not r.is_empty() and r.mode == ShipView.DOWN, "%s: I see it come down" % n)
+			if r.is_empty():
+				_shut(see[0], view)
+				continue
+			var high: float = view.ride_spot(id).rise
+			t.check(high > 700.0 and r.rocket.modulate.a < 0.4, "%s: from far up, %.0f px" % [n, high])
+			t.check(open or not pad.rk.visible, "%s: the pad is still empty" % n)
+			R._steps(u, 60)
+			cv._update_building(b)
+			view.step(1.0)
+			var low: float = view.ride_spot(id).rise
+			t.check(low > 60.0 and low < high / 2 and r.flame.visible and r.rocket.modulate.a == 1.0, "%s: 2 seconds later %.0f px" % [n, low])
+			t.check(open or not pad.rk.visible, "%s: and the pad is empty" % n)
+			R._steps(u, 62)
+			for i in 2:                      # it touches down, and in the next picture the pad has it
+				cv._update_building(b)
+				view.step(0.0)
+			t.check(open or (pad.rk.visible and not r.rocket.visible), "%s: down, and the pad's own picture shows it" % n)
+			t.check(not open or (r.rocket.visible and view.ride_spot(id).rise == 0.0), "%s: down, and it stands there" % n)
+			R._steps(u, 70)
+			view.step(1.0)
+			t.check(open == view.busy() and (not open or r.mode == ShipView.STAND), "%s: the smoke is gone" % n)
+			_shut(see[0], view)
+
+## It starts again before my eyes saw it land, or I look at another planet meanwhile: the pad is not left empty for good.
+func test_ship_view_a_landing_cut_short(t) -> void:
+	var g := C._game(1)
+	var u = g[0]
+	var see := _see(u)
+	var view = see[1]
+	var cv = see[0].colony_view
+	var b: Dictionary = Rig._pad(u.home)
+	cv._update_building(b)
+	var pad: Dictionary = cv.space_view._pads[int(b.id)]
+	var id := int(Flights._on_pad(u, 0, u.HOME, g[1]).id)
+	view.step(1.0)
+	C._order_up(u, g[1], u.HOME)
+	R._steps(u, 305)
+	view.step(1.0)
+	F._do(u, Commands.space_land(0, id, int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2))
+	R._steps(u, 2)
+	cv._update_building(b)
+	view.step(1.0)
+	t.check(view.busy() and not pad.rk.visible, "it comes down, the pad is empty")
+	view.reset()
+	t.check(not view.busy() and pad.rk.visible, "I looked away: it stands on its pad")
+	view.step(1.0)
+	t.check(not view.busy(), "and it does not come down a second time")
+	_shut(see[0], view)

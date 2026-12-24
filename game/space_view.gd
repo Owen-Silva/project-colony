@@ -164,6 +164,14 @@ static func look_of(b: Dictionary) -> int:
 		return clampi(int(b.progress) * 3 / maxi(1, Defs.build_of(b) * 100), 0, 2)
 	return 10000 * Pad.kind_of(b) + 1000 * (1 + Pad.state(b)) + (Pad.built_pct(b) if b.has("rk") else 0)
 
+## The ship on pad b is still in the air before my eyes (game/ship_view.gd): the pad stands empty until it is down.
+func coming(b: Dictionary, on: bool) -> void:
+	var r = _pads.get(int(b.id))
+	if r != null and r.get("coming", false) != on:
+		r["coming"] = on
+		r.look = -1
+		track(b)
+
 func track(b: Dictionary, now := 0) -> void:
 	var r = _pads.get(int(b.id))
 	if r == null or not ready():
@@ -177,7 +185,7 @@ func track(b: Dictionary, now := 0) -> void:
 	var n: String = STAGES[look] if look < 1000 else "pad"
 	_show(r.s, n)
 	_show(r.sh, n + ".shadow")
-	var st := Pad.state(b) if look >= 1000 else Pad.EMPTY
+	var st := Pad.state(b) if look >= 1000 and not r.get("coming", false) else Pad.EMPTY
 	if st != Pad.EMPTY and r.rk == null:
 		var at := Vector2(SpaceArt.ROCKET_ON_PAD)
 		r.rs = _sprite("rocket.shadow", at)

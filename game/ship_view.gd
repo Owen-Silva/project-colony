@@ -19,6 +19,7 @@ const LOOK_S := 0.25                   # seconds between two looks at the ships 
 const FIRE_S := 1.5                    # engines burn this long before the rocket leaves the ground
 const UP_S := 10.0                     # the whole launch, smoke included
 const DOWN_S := 6.0                    # the last seconds of a flight, coming down
+const LATE_S := 4.0                    # a ship in orbit is down in the tick of its order: my eyes see it come down this much later
 const SMOKE_S := 2.0                   # smoke left over after a landing
 const GONE_S := 2.5                    # a used up rocket stands this long, then it is taken away
 const PULL := 60.0                     # px per second squared, half of the climb
@@ -34,6 +35,7 @@ const ONE_FLAME := 32                  # px wide: the middle one of the rocket's
 var main
 var _v := {}                           # ship id -> its record
 var _from := {}                        # ship id -> where it stood last: a launch goes up from there
+var _high := {}                        # ship id -> true: the last time I looked it was in orbit
 var _uni                               # the game the places above belong to
 var _sim                               # the world whose ships stand here
 var _sig := 0
@@ -55,6 +57,7 @@ func reset() -> void:
 	if _uni != main.uni:
 		_uni = main.uni
 		_from.clear()
+		_high.clear()
 
 ## Have I looked at the ships of the planet on the screen yet? (always, before their pictures are made)
 func looked() -> bool:
@@ -92,6 +95,9 @@ func look() -> void:
 		there[id] = true
 		if int(r.phase) == Ships.Ph.ORBIT:
 			_from.erase(id)              # it comes down from there: no launch from where it stood long ago
+			_high[id] = true
+		elif int(r.phase) == 1:
+			_high.erase(id)
 		if int(r.phase) == 0:
 			_loading(r, body)
 		elif int(r.phase) == 1:
@@ -118,25 +124,39 @@ func look() -> void:
 	for id: int in _from.keys():
 		if not there.has(id):
 			_from.erase(id)
+	for id: int in _high.keys():
+		if not there.has(id):
+			_high.erase(id)
 
 func _loading(r: Dictionary, body: int) -> void:
 	var id := int(r.id)
+	var fell := _high.erase(id)
 	var p := {}
+	var b = null
 	if int(r.pad) < 0:
 		p = {"body": int(r["from"]), "pad": {}, "at": r.at}
 	else:
 		var s = main.uni.bodies.get(int(r["from"]))
 		var c = s.player(int(r.owner)).colony if s != null else null
-		var b = c.building(int(r.pad)) if c != null else null
+		b = c.building(int(r.pad)) if c != null else null
 		if b != null:
 			p = {"body": int(r["from"]), "pad": {"x": b.x, "y": b.y, "w": b.w, "h": b.h}, "at": Vector2i(-1, -1)}
 	if not p.is_empty():
 		_from[id] = p
+		if fell and int(p.body) == body:
+			_make(id, DOWN, p, r, int(r.end) + int(LATE_S * Defs.TICK_RATE))
+			if b != null and _v.has(id):
+				_v[id].b = b
+				main.colony_view.space_view.coming(b, true)
 	if p.is_empty() or int(p.body) != body or (int(r.pad) >= 0 and not _v.has(id)):
 		if _v.has(id):
 			_free(id)
 		return
 	if int(r.pad) >= 0:                  # it came down on a pad: the pad shows the rocket now, only the smoke is left
+		if _v[id].has("b"):
+			if not _v[id].landed:
+				return                   # out of orbit, and still in the air before my eyes
+			_show_on_pad(_v[id])
 		_v[id].rocket.visible = false
 		_v[id].shadow.visible = false
 		if _v[id].mode != DOWN or _secs(_v[id].t0) >= SMOKE_S:
@@ -147,6 +167,10 @@ func _loading(r: Dictionary, body: int) -> void:
 			_v[id].mode = STAND
 	else:                                # it came down only just now, and my eyes came with it: the last smoke is still there
 		_make(id, DOWN if _secs(int(r.end)) < SMOKE_S - 0.5 else STAND, p, r)
+
+func _show_on_pad(r: Dictionary) -> void:
+	main.colony_view.space_view.coming(r.b, false)
+	r.erase("b")
 
 ## A ship nobody loaded goes up in the tick of its order: I never saw its row on the pad. It is the pad of its owner that
 ## emptied last, since that order.
@@ -211,7 +235,8 @@ static func middle(row: Dictionary) -> float:
 	var ship := ship_of(row)
 	return (SpaceArt.ROCKET_H if ship[0] == "rocket" else int(ship[2])) * 0.5
 
-func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
+## t0: the tick of its start or its landing when the picture has one of its own, -1 = the row's.
+func _make(id: int, mode: int, p: Dictionary, row: Dictionary, t0 := -1) -> void:
 	if _v.has(id):
 		if _v[id].mode == mode and _v[id].p == p:
 			return
@@ -221,7 +246,7 @@ func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
 	var cv = main.colony_view
 	var on_pad: bool = not p.pad.is_empty()
 	var r := {"mode": mode, "p": p, "row": row, "t0": 0, "on_pad": on_pad, "landed": false, "blast": -1, "puffs": 0, "heard": false}
-	r.t0 = int(row.start) if mode == UP else (int(row.end) if mode == DOWN else int(main.uni.tick))
+	r.t0 = t0 if t0 >= 0 else (int(row.start) if mode == UP else (int(row.end) if mode == DOWN else int(main.uni.tick)))
 	r.n = Node2D.new()
 	r.n.name = "Ship%d" % id
 	r.m = Node2D.new()                  # stands where the rocket's foot is: the night's lamps and lit windows count from it
@@ -252,6 +277,8 @@ func _make(id: int, mode: int, p: Dictionary, row: Dictionary) -> void:
 func _free(id: int) -> void:
 	var r: Dictionary = _v[id]
 	_v.erase(id)
+	if r.has("b"):
+		_show_on_pad(r)
 	for n in [r.n, r.host, r.shadow]:
 		if is_instance_valid(n):
 			n.queue_free()
@@ -318,8 +345,10 @@ func _move(id: int) -> void:
 		DOWN:
 			rise = _rise(DOWN, t)
 			fire = t < 0.0
-			if t >= 0.0:
+			if t >= 0.0 and not r.landed:
 				r.landed = true
+				if r.has("b"):
+					_wait = 0.0             # the pad takes over in the next picture
 			if rise < 260.0 and t < SMOKE_S:
 				smoke = "pad.start"
 				haze = clampf(1.0 - rise / 260.0, 0.0, 1.0) if t < 0.0 else 1.0 - t / SMOKE_S
