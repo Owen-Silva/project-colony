@@ -214,6 +214,56 @@ func test_boat_past_the_block_sails_on(t) -> void:
 	TR._run_to(b[0], b[1], 1761)
 	t.check(int(v.at) == int(b[3]) and int(v.st) != Vessel.ST_SAILING, "and arrives")
 
+## A slanting leg through a channel only as wide as the planned way: each tile ahead counts, no other tile does.
+func test_way_left_is_the_planned_way(t) -> void:
+	var s = TR._mk(1)
+	var a := Vector2i(1000, 100)
+	var b := Vector2i(1023, 109)
+	var way := WaterRoute._raster(a.x, a.y, b.x, b.y)
+	for k in way:
+		s.world.water[Vector2i(k % Defs.WORLD_W, k / Defs.WORLD_W)] = true
+	var tr = Transport.new()
+	tr.water = Lines.LegWater.new()
+	var l := {"v": DT.V_BARGE}
+	var v := {"id": 1, "st": Vessel.ST_SAILING, "pts": [a, b], "tpt": 5, "t0": 0}
+	var end := Vessel.leg_ticks(v)
+	var bad := 0
+	for now in end + 1:
+		bad += 0 if tr._way_clear(s, v, l, now) else 1
+	t.check(end > 100 and bad == 0, "open water ahead is never a block (%d of %d ticks wrong)" % [bad, end])
+	var j := way.size() / 2
+	s.world.decks[way[j]] = true
+	for now in end + 1:
+		var at := Vessel.tile_of(v, now)
+		var ahead: bool = at.x - a.x + at.y - a.y <= j
+		bad += 0 if tr._way_clear(s, v, l, now) != ahead else 1
+	t.check(bad == 0, "a bridge counts until the boat is past it (%d wrong)" % bad)
+
+## In a real world an open way is remembered until a tile turns to or from water.
+func test_way_left_sees_a_new_bridge(t) -> void:
+	var s = TR._mk(1)
+	var w = World.new(20261213, 2)
+	s.world = w
+	var rows := _rows(w)
+	if rows.is_empty():
+		t.check(false, "a row of deep water")
+		return
+	var y: int = rows[0][0]
+	var x: int = rows[0][1]
+	var tr = Transport.new()
+	tr.water = WaterRoute
+	var l := {"v": DT.V_SHIP}
+	var v := {"id": 1, "st": Vessel.ST_SAILING, "pts": [Vector2i(x, y), Vector2i(x + 200, y), Vector2i(x + 400, y)], "tpt": 5, "t0": 0}
+	t.check(tr._way_clear(s, v, l, 50), "open")
+	t.check(tr._way_clear(s, v, l, 100), "still open")
+	w.set_tile(x + 300, y, Defs.Terrain.GRAVEL)
+	t.check(not tr._way_clear(s, v, l, 150), "a bridge further on is seen")
+	w.set_tile(x + 300, y, Defs.Terrain.WATER)
+	t.check(tr._way_clear(s, v, l, 200), "gone again")
+	w.set_tile(x + 100, y, Defs.Terrain.GRAVEL)
+	t.check(not tr._way_clear(s, v, l, 250), "a bridge on this leg is seen")
+	t.check(tr._way_clear(s, v, l, 550), "and is no block once it lies behind")
+
 # ------------------------------------------------------------------------------------------------ 4. fallen civs
 
 ## A trader of the nearest civ just before the swap, by `mode`: [s, cid, caravan] or [].
