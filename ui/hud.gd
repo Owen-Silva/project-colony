@@ -1228,7 +1228,7 @@ func news(msg: String, parts: Array = [], ms := 2500, important := false) -> voi
 			w[3] = w[3] or important
 			return
 	_say.append([msg, parts, ms, important, now])
-	if now >= _toast_until and _say.size() == 1:
+	if now >= _toast_until and _say.size() == 1 and not _news_off():
 		_next_news()
 		return
 	while _say.size() > SAY_MAX:
@@ -1266,6 +1266,12 @@ func _say_slot() -> int:
 	if _say.is_empty():
 		return SAY_MS
 	return clampi((int(_say[-1][4]) + SAY_LATE_MS - _toast_from) / _say.size(), SAY_LOW_MS, SAY_MS)
+
+## Ships in orbit fill the screen, or the window where to land is open: the town's news waits until I am back (what
+## happens up there is said on that screen). True = not now. An answer to a press never waits.
+var news_off := Callable()
+func _news_off() -> bool:
+	return news_off.is_valid() and news_off.call()
 
 func _next_news() -> void:
 	_toast_news = _say.pop_front()
@@ -1313,7 +1319,12 @@ func drop_toast(msg: String) -> void:
 func set_status(speed_text: String) -> void:
 	_watch_session()
 	status_label.text = speed_text
-	if not _say.is_empty() and (Time.get_ticks_msec() >= _toast_until or Time.get_ticks_msec() - _toast_from >= _say_slot()):
+	if _news_off():
+		if not _toast_news.is_empty() and _toast_news[0] == _toast and Time.get_ticks_msec() < _toast_until:
+			_say.push_front(_toast_news)     # it was up when the screen opened
+			_toast_news = []
+			_toast_until = 0
+	elif not _say.is_empty() and (Time.get_ticks_msec() >= _toast_until or Time.get_ticks_msec() - _toast_from >= _say_slot()):
 		_next_news()
 	var on := Time.get_ticks_msec() < _toast_until and not _status_off.has("f1")
 	if toast_box.visible != on:

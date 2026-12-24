@@ -53,6 +53,7 @@ const BUTTONS := [["OrbitStand", "Stand by"], ["OrbitAttack", "Attack"], ["Orbit
 	["OrbitDrop", "Drop soldiers"], ["OrbitFire", "Fire at ground"], ["OrbitLift", "Pick up"], ["OrbitLand", "Land"],
 	["OrbitSend", "Send to another planet"]]
 const POINT := "Point at a button to see what it does."
+const TAP := "Tap a button to give an order."      # a finger does not point
 ## The cost of a lost ship: a hero aboard always gets home (Orbit), everything else is gone.
 const LOSS := "If you lose a ship, its soldiers and goods are gone. Your hero always comes home."
 
@@ -964,7 +965,7 @@ func _fill_buttons() -> void:
 		_tips[d[0]] = p.why if p.why != "" else p.tip
 
 func _hint() -> void:
-	var t := POINT
+	var t := TAP if Picker.thumb(root) > 0 else POINT
 	if _said_t > 0.0:
 		t = _said
 	elif _over != "" and _tips.has(_over):

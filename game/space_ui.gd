@@ -145,6 +145,7 @@ func _add_orbit() -> void:
 	flight.run_pressed.connect(func(id: int): orbit.run(id))
 	alarm = OrbitView.Alarm.new()
 	alarm.hud = main.hud
+	main.hud.news_off = func() -> bool: return orbit.root.visible or picker.root.visible
 	alarm.map_fn = func(): return main.minimap
 	main.hud.root.add_child(alarm)
 	alarm.show_orbit.connect(open_orbit)
