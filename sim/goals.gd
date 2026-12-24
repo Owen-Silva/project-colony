@@ -109,9 +109,10 @@ static func step_text(st: Array, c = null) -> String:
 
 ## A tech's display name from the tree (the id if it is unknown).
 static func tech_name(id: String) -> String:
-	for n in Tech.NODES:
-		if String(n.id) == id:
-			return String(n.name)
+	for block: Array in [Tech.NODES, Tech.LEVELS_NODES, Tech.SPACE_NODES, Tech.JOBS_NODES, Tech.TRANSPORT_NODES, Tech.NAVY_NODES]:
+		for n in block:
+			if String(n.id) == id:
+				return String(n.name)
 	return id
 
 static func _plural(s: String) -> String:

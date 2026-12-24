@@ -468,8 +468,9 @@ static func _made_by(r: int) -> Array:
 func test_goals_cards_static(t) -> void:
 	var ids := {}
 	var techs := {}
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
 		techs[String(n.id)] = true
+		t.check(Goals.tech_name(String(n.id)) == String(n.name), "a goal calls %s by its name: %s" % [n.id, Goals.tech_name(String(n.id))])
 	for cd in Goals.CARDS:
 		var id := String(cd.id)
 		t.check(not ids.has(id), "duplicate card id %s" % id)
