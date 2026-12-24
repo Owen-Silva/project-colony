@@ -165,7 +165,11 @@ func test_bricks_never_out_of_itself(t) -> void:
 		var good := int(Defs.bdef(kind).craft.out)
 		for l in range(Levels.base_level(kind), Levels.max_level(kind) + 1):
 			var own: bool = int(Levels.cost(kind, l)[good]) > 0
-			t.check((Levels.place_level_error(c, kind, l) != "") == own, "%s level %d: '%s'" % [kind, l, Levels.place_level_error(c, kind, l)])
+			var err := Levels.place_level_error(c, kind, l)
+			if own:
+				t.check(err != "" and Levels.needs_own_good(kind, l), "%s level %d takes its own good: '%s'" % [kind, l, err])
+			else:                                     # only what refused it before: the research, the charter, the stage
+				t.check(err == Levels.level_unlocked(c, kind, l) and not Levels.needs_own_good(kind, l), "%s level %d: '%s'" % [kind, l, err])
 	t.check(int(Levels.cost("kiln", 3)[R.BRICKS]) > 0, "setup: a level 3 kiln takes bricks")
 	var why := String(c.placement_error("kiln", p.x, p.y, 3))
 	t.check(why == "it takes bricks to build. Place level 1 first, then level it up", "it says why: '%s'" % why)
@@ -393,7 +397,9 @@ func test_bricks_all_the_way(t) -> void:
 	var s = _asking()
 	var c = s.colony
 	var up: Dictionary = c.buildings.filter(func(q): return q.has("up"))[0]
-	var b := _add(s, "kiln", _spot(s, 2, 2))
+	var p := _spot(s, 6, 7)
+	var b := _add(s, "kiln", p)
+	_add(s, "warehouse", p + Vector2i(0, 4))
 	c.set_workers(int(b.id), 2)
 	for row in [[R.STONE, 150, 5000], [R.COAL, 75, 2000]]:     # in store, kept
 		c.stock[row[0]] = row[1]
@@ -401,6 +407,7 @@ func test_bricks_all_the_way(t) -> void:
 		c.econ.gov.reserve[row[0]] = row[2]
 	c.cit_host._need_tick = -1
 	t.check(int(c.cit_host._state_keep(R.STONE)) == 5000 and int(c.cit_host._site_need(0, R.BRICKS)) > 0, "setup: the town keeps more stone than it has, bricks are waited for")
+	t.check(c.room_for(R.BRICKS) >= 20, "setup: the store has room for bricks: %d" % c.room_for(R.BRICKS))
 	t.check(c.cit_host.avail_for(b, R.STONE) > 0 and c.cit_host.avail_for(b, R.COAL) > 0, "its stone and coal may be carried in: %d, %d" % [c.cit_host.avail_for(b, R.STONE), c.cit_host.avail_for(b, R.COAL)])
 	var fed := _run(s, Defs.DAY_TICKS, func() -> bool: return int(b.inp[R.STONE]) > 0)
 	t.check(fed >= 0, "stone comes to the kiln")
