@@ -806,13 +806,23 @@ The host drops a connected player it hears nothing from, so a dead line never fr
     resynced waits for the host's), from the host's `snap` until that player says `loaded` or the host has its
     checkpoint `hash`, of the load's turn or later (`Session.load_done`; inputs are sent ahead, so they do not count).
 - **`{"t": "loaded", "u": turn}`** (client to host, lane join-hitch, 2026-12-23, PROTO unchanged): the world of turn `u`
-  stands and its view is built; sent at the client's next frame. A line that dies right after a join is the 10 s rule
-  again at once, not after the next checkpoint (up to 6 s, or never if the line died before it: everybody waited up to
-  120 s). It may come before the host is done itself: the host keeps the newest `u` (`loaded_u`) and starts no
-  `LOAD_MS` for a load that is over. An older host ignores the message; an older client is cleared by its `hash`.
+  stands and its view is built; sent at the client's next frame. A line that dies right after a join is waited for
+  30 s (next point), not up to 120 s because no checkpoint came. It may come before the host is done itself: the host
+  keeps the newest `u` (`loaded_u`) and starts no `LOAD_MS` for a load that is over. An older host ignores the message;
+  an older client is cleared by its `hash`.
+- **Just loaded: `SETTLE_KICK_MS` (30 s)** (lane v031-settle, 2026-12-24, PROTO unchanged, host side only). When a load
+  ends (by `loaded` or by a `hash`, also a `loaded` that came before the host was done), the host notes the time
+  (`settle_ms`); the next load clears it. While a player's last word came within `SETTLE_FOR_MS` (30 s) of that time
+  (`Session.settling`), it may be silent for 30 s instead of 10, and hold the world up for 30 s instead of 15.
+  Reason: `loaded` goes out after ONE frame, and a slow PC can stand still again right after it. In two release checks
+  such a frame took 11.1 s and 13.4 s, and with the 10 s rule a friend was thrown out just after joining, or because
+  somebody else joined. The others read "Waiting for <name>..." all that time.
+- **Holding the world up** (`Session.input_late`, tests/test_net_alive.gd): a player the world has waited for at one turn
+  for `NO_INPUT_MS` (15 s) is out, even if it still sends pings. While it loads the limit is `LOAD_MS`, just loaded
+  30 s. What it held up while loading does not count once the load is over.
 - The same key joins again while its first window is still in: the first connection closes with 4001 and
   "You joined this world from another window or computer, so it closed here." (`T_ELSEWHERE`).
-- Otherwise (in the world, load done): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
+- Otherwise (in the world, its last load longer ago): `KICK_AFTER_MS` (10 s; 20 s before Owen 12-16).
 - A refused player (`closing`) keeps its connection `KICK_AFTER_MS` to take the close.
 - **A time-out is never silent.** The host removes the player (its colony stays, offline; it can join again), shows
   "<name> timed out (nothing heard from their game for N s). They can join again." (`T_TIMED_OUT_HOST`), the others
