@@ -138,6 +138,10 @@ static func _war(a, e0: int = 2, e1: int = 2) -> FakeSim:
 	a.sim = s
 	return s
 
+## A short fingerprint of a state, printed so that a Windows and a Linux run can be compared.
+static func _mark(id: String, v) -> void:
+	print("  [ORBIT4 HASH %s %s]" % [id, str(v).sha256_text().left(16)])
+
 # --- The piece -------------------------------------------------------------------------------------------------
 
 func test_orbit_ground_piece(t) -> void:
@@ -250,6 +254,22 @@ func test_orbit_ground_save_and_hash(t) -> void:
 	t.check(w.kind_at(BX, BY) == _kind() and w.canonical() == d.walls.canonical(), "the piece comes back from a save")
 	t.check(b.canonical() == d.canonical() and b.turret_ammo(BX, BY) == CAP - 1, "gun, rounds and hash come back from a save")
 	t.check(_shots(b, 0, 100 + CD - 1) == 0 and _shots(b, 0, 100 + CD) == 1, "the reload time comes back from a save")
+	_mark("guns", b.canonical())
+
+## A gun whose piece is gone, or is somebody else's now, is silent before the next tick has tidied it away.
+func test_orbit_ground_knocked_down(t) -> void:
+	for k in [_kind(), Walls.AA_GUN]:
+		var sky: bool = k != Walls.AA_GUN
+		var d := _defences(_arena())
+		_piece(d, Walls.RADAR, BX, BY + 2)
+		t.check(_piece(d, k, BX, BY), "gun placed")
+		var ask := func(now: int) -> int: return _shots(d, 0, now) if sky else _fall(d, 0, BX, BY, now)
+		t.check(ask.call(50) == 1, "%s: it shoots while it stands" % ["AA gun", "launcher"][int(sky)])
+		d.walls.damage(BX, BY, 1 << 30)
+		t.check(d.walls.kind_at(BX, BY) < 0 and d.has_turret(BX, BY), "knocked down, not tidied away yet")
+		t.check(ask.call(50 + CD) == 0, "%s: knocked down, it does not shoot" % ["AA gun", "launcher"][int(sky)])
+		t.check(k >= 0 and d.walls.place(BX, BY, k, AD.player_faction(1), 1) == "", "player 1 builds one on that tile")
+		t.check(ask.call(50 + 2 * CD) == 0, "%s: another player's piece does not shoot for player 0" % ["AA gun", "launcher"][int(sky)])
 
 # --- AA guns against soldiers who fall from orbit ----------------------------------------------------------------
 
@@ -388,6 +408,7 @@ func test_orbit_ground_shell_saved_in_flight(t) -> void:
 		x.shells_step()
 	t.check(_hp(a, foe) < h and _hp(b, foe) == _hp(a, foe), "and lands the same")
 	t.check(b.canonical() == a.canonical(), "the same hash after it landed")
+	_mark("shell", b.canonical())
 
 func test_orbit_ground_shell_with_nobody_there(t) -> void:
 	var a = _arena()
@@ -435,6 +456,7 @@ func test_orbit_ground_real_sim(t) -> void:
 	var q = Sim.new()
 	q.from_dict(_json(s.to_dict()))
 	t.check(q.state_hash() == s.state_hash(), "the same hash after a save")
+	_mark("game", q.state_hash())
 	t.check(q.defences.turret_ammo(g.x, g.y) == CAP - 1 and _shots(q.defences, 1, q.tick + CD) == 1, "it shoots after a load too")
 
 # --- The menus --------------------------------------------------------------------------------------------------------

@@ -95,6 +95,28 @@ OLD = [
     ("p2 keep", "the town sells the electronics its rocket needs", "sim/colony.gd", "out[r] = maxi(out[r], int(made[r]))", "pass", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 home", "a plant sent home goes on asking", "sim/colony.gd", " or _sent_home(b):", ":", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 pad", "a rocket on order asks for nothing", "sim/colony.gd", "elif b.kind == Pad.KIND and Pad.busy(b):", "elif false:", "test_space_plants", "test_space_plants_pad_asks"),
+    # the ground against ships overhead, and shells from above (lane orbit-4)
+    ("o4 reload", "a launcher needs no time to reload", "sim/army/defences.gd", "\t\tt_ready[i] = now + G_CD[GUN_SKY]\n", "", "test_orbit_ground", "test_orbit_ground_rounds_and_reload"),
+    ("o4 rounds", "a shot at the sky costs no round", "sim/army/defences.gd", " or not radar_near(t_key[i], pid) or not _spend(i, now):", " or not radar_near(t_key[i], pid):", "test_orbit_ground", "test_orbit_ground_rounds_and_reload"),
+    ("o4 radar", "a launcher shoots without a radar post", "sim/army/defences.gd", " or not radar_near(t_key[i], pid) or not _spend(i, now):", " or not _spend(i, now):", "test_orbit_ground", "test_orbit_ground_needs_radar"),
+    ("o4 map", "a launcher aims at soldiers on the map", "sim/army/defences.gd", "\tif cm == 0:\n\t\treturn -1            # the sky launcher: nothing on the map is ever its target\n\tvar rng: int = _reach(i, g)\n", "\tif cm == 0:\n\t\tcm = _ALL_BUT_PLANE\n\tvar rng: int = maxi(_reach(i, g), 10 * AD.SUB)\n", "test_orbit_ground", "test_orbit_ground_never_aims_at_the_map"),
+    ("o4 owner", "another player's launcher shoots for you", "sim/army/defences.gd", "if t_pid[i] != pid or now < t_ready[i] or", "if now < t_ready[i] or", "test_orbit_ground", "test_orbit_ground_counts_own_launchers"),
+    ("o4 down", "a launcher that is knocked down still shoots", "sim/army/defences.gd", " or _gun(i) != GUN_SKY or not _piece_ok(i):", ":", "test_orbit_ground", "test_orbit_ground_knocked_down"),
+    ("o4 rebuilt", "a launcher another player built on the tile shoots for the old owner", "sim/army/defences.gd", " or _gun(i) != GUN_SKY or not _piece_ok(i):", " or _gun(i) != GUN_SKY:", "test_orbit_ground", "test_orbit_ground_knocked_down"),
+    ("o4 five", "more than five guns count against one fall", "sim/army/defences.gd", "if guns >= FALL_GUNS_MAX:", "if false:", "test_orbit_ground", "test_orbit_ground_fall_guns_five_at_most"),
+    ("o4 fall rounds", "a gun that shoots at a fall spends no round", "sim/army/defences.gd", "if dx * dx + dy * dy <= rng * rng and _spend(i, now):", "if dx * dx + dy * dy <= rng * rng:", "test_orbit_ground", "test_orbit_ground_fall_guns"),
+    ("o4 fall kind", "every big gun shoots at a fall", "sim/army/defences.gd", "_gun(i) != GUN_AA or", "_gun(i) < GUN_AA or", "test_orbit_ground", "test_orbit_ground_fall_guns"),
+    ("o4 fall owner", "the guns of a player who is not attacked count", "sim/army/defences.gd", "if t_pid[i] != pid or _gun(i) != GUN_AA", "if _gun(i) != GUN_AA", "test_orbit_ground", "test_orbit_ground_fall_guns"),
+    ("o4 fall radar", "an AA gun without radar reaches as far", "sim/army/defences.gd", "var rng: int = _reach(i, GUN_AA)", "var rng: int = G_RNG[GUN_AA]", "test_orbit_ground", "test_orbit_ground_fall_guns"),
+    ("o4 fall down", "an AA gun another player built on the tile counts for the old owner", "sim/army/defences.gd", "_gun(i) != GUN_AA or not _piece_ok(i) or", "_gun(i) != GUN_AA or", "test_orbit_ground", "test_orbit_ground_knocked_down"),
+    ("o4 own", "a shell hurts the shooter's own soldiers", "sim/army/combat.gd", "var hm: int = spatial.fpres & HOSM[fa]     # only hostile", "var hm: int = spatial.fpres     # only hostile", "test_orbit_ground", "test_orbit_ground_shell_hits_soldiers"),
+    ("o4 war", "a shell does not ask the war rule", "sim/army/combat.gd", "if PVPF[fa * AD.FACTION_MAX + faction[w]] != 0 and not _pvp_lands(fa, AD.faction_pid(faction[w]), kf):", "if false:", "test_orbit_ground", "test_orbit_ground_shell_asks_the_war_rule"),
+    ("o4 era", "a shell does not ask the era rule", "sim/army/combat.gd", "not _pvp_lands(fa, AD.faction_pid(faction[w]), kf):", "not _pvp_lands(fa, AD.faction_pid(faction[w]), 0):", "test_orbit_ground", "test_orbit_ground_shell_era_rule"),
+    ("o4 turret", "a shell from above hurts a gun turret", "sim/army/combat.gd", "var skf := AD.F_FIXED if above or K_CLS", "var skf := AD.F_FIXED if K_CLS", "test_orbit_ground", "test_orbit_ground_shell_never_hits_buildings"),
+    ("o4 wall", "a shell from above hurts a wall", "sim/army/combat.gd", "if (shells[b + SH_FL] & 1) != 0 and los != null", "if los != null", "test_orbit_ground", "test_orbit_ground_shell_never_hits_buildings"),
+    ("o4 left shooter", "the shell of a player who left still hits", "sim/army/combat.gd", "if above and AD.faction_pid(fa) >= 0 and not _in_game(AD.faction_pid(fa)):", "if false:", "test_orbit_ground", "test_orbit_ground_shell_when_a_player_left"),
+    ("o4 left target", "a shell hits the soldiers of a player who left", "sim/army/combat.gd", "if above and AD.faction_pid(faction[w]) >= 0 and not", "if false and not", "test_orbit_ground", "test_orbit_ground_shell_when_a_player_left"),
+    ("o4 nobody", "a shell stays in the air for ever where no soldier is", "sim/army/combat.gd", "\tif live == 0:\n\t\treturn               # nobody to hit", "\tif false:\n\t\treturn               # nobody to hit", "test_orbit_ground", "test_orbit_ground_shell_with_nobody_there"),
 ]
 if len(sys.argv) > 2:
     OLD = [o for o in OLD if o[0].split()[0] in sys.argv[2:]]
