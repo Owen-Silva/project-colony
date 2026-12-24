@@ -366,6 +366,79 @@ func test_second_a_visitor_cannot_sleep(t) -> void:
 
 # --- 10: who is where, every tick ------------------------------------------------------------------------------------------------------
 
+## The rule of Universe._sync_afar, asked the long way: does a town of his live on another planet than `id`?
+static func _kept_on(u, id: int) -> Dictionary:
+	var out := {}
+	for pid in u.home.players.size():
+		var towns: Array = u.planets_of(pid).filter(func(i): return u.population(pid, i) > 0)
+		if towns.any(func(i): return i != id):
+			out[pid] = true
+		elif id != 0 and u.home.players.size() > 1 and u.home.players[pid].colony != null:
+			out[pid] = false
+	return out
+
+static func _dies_out(s, pid: int) -> void:
+	for a in s.players[pid].colony.agents.duplicate():
+		s.players[pid].colony._kill(a, "a test")
+
+## Every awake planet knows it, and is told only when something changed.
+func _knows(t, u, what: String) -> void:
+	u._sync_afar()
+	for id in u.ids:
+		var want := _kept_on(u, id)
+		t.check(u.bodies[id].kept == want, "%s: planet %d has %s, not %s" % [what, id, want, u.bodies[id].kept])
+	var was: Array = u.ids.map(func(id): return [u.bodies[id].kept, u.bodies[id].afar])
+	u._sync_afar()
+	for i in u.ids.size():
+		var s = u.bodies[u.ids[i]]
+		t.check(is_same(s.kept, was[i][0]) and is_same(s.afar, was[i][1]), "%s: nothing changed, so planet %d is left alone" % [what, u.ids[i]])
+
+func test_second_who_lives_where_on_hard(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	_knows(t, u, "not Hard")
+	t.check(u.home.kept.is_empty() and u.bodies[to].kept.is_empty(), "not Hard: nobody asks")
+	Apart._hard(u)
+	_knows(t, u, "Hard, both towns live")
+	t.check(u.home.kept == {0: true} and u.bodies[to].kept.get(0) == true and u.bodies[to].kept.get(1) == true, "setup: his two towns, Sam's one")
+	_dies_out(u.home, 1)
+	_knows(t, u, "Sam's town is empty")
+	_dies_out(u.bodies[to], 0)
+	_knows(t, u, "his town there is empty")
+	t.check(u.home.kept.is_empty() and u.bodies[to].kept == {0: true, 1: false}, "home lives, Sam waits: %s, %s" % [u.home.kept, u.bodies[to].kept])
+	_dies_out(u.home, 0)
+	_knows(t, u, "both are empty")
+	u.home.players[0].colony = null
+	_knows(t, u, "and home's is gone")
+	t.check(not u.bodies[to].kept.has(0), "nothing to wait for: %s" % [u.bodies[to].kept])
+	g = Z._away()
+	u = g[0]
+	to = g[1]
+	Apart._hard(u)
+	Rest.put_to_sleep(u, to)
+	_knows(t, u, "it sleeps")
+	t.check(u.home.kept == {0: true}, "a town asleep lives: %s" % [u.home.kept])
+	var v = Apart._again(t, u, "asleep, on Hard")
+	_knows(t, v, "a machine that has just loaded it")
+	u.naps[100] = u.naps[to].duplicate(true)
+	u.naps[to].books.towns[0].pop = Books.K - 1
+	_knows(t, u, "one of two asleep dies out")
+	u.naps[100].books.towns[0].pop = 0
+	_knows(t, u, "the other one too")
+	t.check(u.home.kept.is_empty(), "nobody lives out there: %s" % [u.home.kept])
+	u.naps.erase(100)
+	u.naps[to].books.towns[0].pop = 2 * Books.K
+	Rest.wake(u, to)
+	_knows(t, u, "it wakes")
+	Empty._offline(u)
+	_knows(t, u, "he goes offline")
+	Apart._hard(u)
+	for id in u.ids:
+		u.bodies[id].difficulty = Defs.Difficulty.CHILL
+	_knows(t, u, "Hard is over")
+	t.check(u.home.kept.is_empty(), "and nobody asks any more")
+
 ## Six players, five planets asleep. Printed for whoever reads the log; how long it takes is no check.
 func test_second_who_is_where_costs(t) -> void:
 	var g := Z._away()

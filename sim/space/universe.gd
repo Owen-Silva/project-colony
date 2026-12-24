@@ -43,6 +43,8 @@ const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of 
 const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
+const NOWHERE := -1          # _living: no town of his has people...
+const MANY := -2             # ...or towns on more than one planet have
 
 var home                 # body 0's Sim; bodies[HOME] is the same object
 var bodies := {}         # body id -> Sim
@@ -262,15 +264,21 @@ func _sync_afar() -> void:
 	for id: int in ids:                     # lane planet-rules: a hero breathes near his own standing ship. Before the early
 		if bodies[id].pl_air == PlanetRules.TOXIC:   # return below: ships land and leave with nobody changing planet
 			bodies[id].air_ships = _standing(id)
-	var hard: bool = home.difficulty == Defs.Difficulty.HARD
-	var now := PackedInt64Array()           # who is where and which planets there are: the same as last time = nothing to do
-	for pid in home.players.size():
+	var hard: bool = home.difficulty == Defs.Difficulty.HARD and has_space()
+	var now := PackedInt64Array([int(hard)])   # who is where, which planets there are and, on Hard, who lives where: the
+	for pid in home.players.size():         # same as last time = nothing to do
 		now.append(where(pid) * 2 + int(online(pid)))
 	for id: int in ids:
 		now.append(bodies[id].get_instance_id())
-	if now == _afar_of and not hard:
+	var lives := PackedInt64Array()
+	if hard:
+		lives = _living()
+		now.append_array(lives)
+		for p in home.players:
+			now.append(int(p.colony != null))
+	if now == _afar_of:
 		return
-	_afar_of = PackedInt64Array() if hard else now
+	_afar_of = now
 	for id: int in ids:
 		var m := {}
 		for pid in home.players.size():
@@ -278,17 +286,35 @@ func _sync_afar() -> void:
 				m[pid] = true
 		bodies[id].afar = m
 		bodies[id].kept = {}
-	if not hard or not has_space():
+	if not hard:
 		return
 	# Hard: nobody is defeated while a town of his lives on another planet. With none left, home in a shared world still
 	# gets people again (Sim._relief, _lost_pass): a hero down on a planet waits for them (false). Alone it is the end.
 	for pid in home.players.size():
-		var towns: Array = planets_of(pid).filter(func(id): return population(pid, id) > 0)
 		for id: int in ids:
-			if towns.any(func(i): return i != id):
+			if lives[pid] != NOWHERE and lives[pid] != id:
 				bodies[id].kept[pid] = true
 			elif id != HOME and home.players.size() > 1 and home.players[pid].colony != null:
 				bodies[id].kept[pid] = false
+
+## By player number: the planet with people of his, NOWHERE or MANY. population() for everyone in one walk, because this
+## runs twice a tick. Read anew each time: a machine that has just joined must find the same as the others.
+func _living() -> PackedInt64Array:
+	var out := PackedInt64Array()
+	out.resize(home.players.size())
+	out.fill(NOWHERE)
+	for id: int in ids:
+		var players: Array = bodies[id].players
+		for pid in mini(players.size(), out.size()):
+			var c = players[pid].colony
+			if c != null and c.population() > 0:
+				out[pid] = id if out[pid] == NOWHERE else MANY
+	for id: int in naps:
+		for town: Dictionary in naps[id].books.get("towns", []):
+			var pid := int(town.pid)
+			if int(town.pop) >= Rest.Books.K and pid < out.size():
+				out[pid] = id if out[pid] == NOWHERE else MANY
+	return out
 
 ## Hard: his town there is dead, the wait after his knock-out is over, and a town of his lives on another planet: that is
 ## where he gets up. Home first.
