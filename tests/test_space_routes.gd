@@ -547,6 +547,35 @@ func test_routes_no_landing_by_hand(t) -> void:
 	F._do(u, Commands.space_land(0, id, at.x, at.y))
 	t.check(r.at == [at.x, at.y], "stopped: he picks the place: %s" % [r])
 
+## No news for each new rocket of a route; as soon as the route is off, its rocket is news again.
+func test_routes_the_rocket_is_news_again(t) -> void:
+	for how in ["on", "stopped", "cleared", "banned"]:
+		var g := _two()
+		var u = g[0]
+		var c = u.home.player(0).colony
+		_stock(u, 0)[R.LOGS] = 40
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		_land(u, id)
+		_look(u, id)
+		_land(u, id)
+		var r: Dictionary = u.fleet.ship(id)
+		var b: Dictionary = c.building(g[1])
+		t.check(int(r.pad) == g[1] and b.rk.has("q"), "%s: home on its pad, quiet: %s, %s" % [how, r, b.rk])
+		match how:
+			"stopped":
+				F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+			"cleared":
+				F._do(u, Commands.space_route(0, id, 0, {}))
+			"banned":
+				Routes._stop(u, r)
+		b.rk.s = Pad.STEPS.size() - 1
+		b.rk.n = int(Pad.STEPS[-1].n) - 1
+		u.home.events.clear()
+		Pad.finish(c, b)
+		t.check(Pad.state(b) == Pad.READY and _said(u, "The rocket is ready on the launch pad.") == (0 if how == "on" else 1), "%s: %s" % [how, u.home.events])
+
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
 	var u = g[0]

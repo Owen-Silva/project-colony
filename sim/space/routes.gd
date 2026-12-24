@@ -112,11 +112,20 @@ static func stop_all(u, pid: int) -> void:
 		return
 	for r: Dictionary in u.fleet.rows:
 		if int(r.pid) == pid and on(r):
-			_stop(r)
+			_stop(u, r)
 
-static func _stop(r: Dictionary) -> void:
+static func _stop(u, r: Dictionary) -> void:
 	r.route.on = 0
 	r.route.w = 0
+	_loud(u, r)
+
+## Its route is off: the pad it stands on says again when the rocket is ready (pad.gd). A pad on a planet asleep can't be
+## reached, it stays quiet for this one rocket.
+static func _loud(u, r: Dictionary) -> void:
+	var s = u.bodies.get(int(r.from)) if int(r.ph) == Ships.Ph.LOADING else null
+	var b = _pad(s, int(r.pid), int(r.get("pad", 0))) if s != null else null
+	if b != null and b.has("rk"):
+		b.rk.erase("q")
 
 ## Set, change, stop or clear ({}) the route of a ship: `ship` = its id, or 0 and `pad` = the pad a rocket stands on.
 static func order(u, pid: int, cmd: Dictionary) -> String:
@@ -139,6 +148,7 @@ static func order(u, pid: int, cmd: Dictionary) -> String:
 	if want.is_empty():
 		if not r.has("route"):
 			return E_NONE
+		_loud(u, r)
 		r.erase("route")
 		if int(r.ph) == Ships.Ph.LOADING:
 			F._used_up(u, r)
@@ -167,6 +177,8 @@ static func order(u, pid: int, cmd: Dictionary) -> String:
 	rt["told"] = 0
 	rt["nx"] = 0
 	r["route"] = rt
+	if int(rt.on) == 0:
+		_loud(u, r)
 	return ""
 
 static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) -> String:
@@ -360,7 +372,7 @@ static func step(u, r: Dictionary) -> void:
 	if why == "":
 		why = F._launch(u, pid, here, int(r.pad), there, -1, -1)
 	if why != "":                       # state() knows every reason; should it ever miss one, its player reads it
-		_stop(r)
+		_stop(u, r)
 		F.tell(u, pid, here, "%s stopped its route. %s" % [ship_name(r), why])
 	elif here == u.HOME:
 		r.route.left = u.tick
