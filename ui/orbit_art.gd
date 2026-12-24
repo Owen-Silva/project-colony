@@ -261,10 +261,10 @@ const MAPS := {
 	],
 	"flame.side.1": [
 		"BDB",
+		"BDB",
 		"BCB",
-		"BCB",
-		"ABA",
 		".A.",
+		"...",
 	],
 	"flame.side.2": [
 		"BDB",
