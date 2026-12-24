@@ -17,6 +17,7 @@ extends RefCounted
 
 const Books = preload("res://sim/space/books.gd")
 const Flights = preload("res://sim/space/flights.gd")
+const Routes = preload("res://sim/space/routes.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
@@ -113,7 +114,7 @@ static func needs(u, r: Dictionary, id: int) -> bool:
 	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id:
 		return false
 	var left: int = int(r.t1) - u.tick
-	if left > SOON:
+	if left > (Routes.LEAD if Routes.on(r) else SOON):
 		return false
 	return u.online(pid) or (left > -SOON and (not (r.at as Array).is_empty() or u.population(pid, id) >= 0))
 

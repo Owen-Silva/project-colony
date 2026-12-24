@@ -62,6 +62,7 @@ const SPACE := Color("#1b2038")
 const DISC := [Color("#222946"), Color("#2b3455"), Color("#374268")]
 const ORBIT := Color("#5a668c")
 const TEXT := Color("#fff8ea")
+const ROUTE := Color("#e0b050")        # the line of a ship that flies a route
 const TEXT_DIM := Color("#a9b3d3")
 
 var root: Control
@@ -215,6 +216,8 @@ static func progress(ship: Dictionary, tick: int) -> float:
 
 ## One line for the list: "Star Hopper to Oru: 3 min 20 s left".
 static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
+	if ship.has("words"):   # it flies a route: what the ship itself goes by (sim/space/routes.gd)
+		return "%s, route: %s" % [ship.name, ship.words]
 	match int(ship.phase):
 		1:   # on the way (Ships.PH_NAME)
 			return "%s to %s: %s left" % [ship.name, to_name, time_text(int(ship.end) - tick)]
@@ -226,6 +229,8 @@ static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 
 ## What I can do about a ship from here ("" = nothing).
 static func ship_do(ship: Dictionary) -> String:
+	if ship.has("words"):
+		return "Show route"
 	if int(ship.phase) == 2:
 		if not ship.get("full", false):
 			return "Pick a place"
@@ -877,6 +882,9 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 			a = _at(it.pos)
 		if it.id == int(s.to):
 			b = _at(it.pos)
+	if s.has("route_to"):
+		_draw_route(s, marks)
+		return
 	if a == Vector2.INF or b == Vector2.INF or int(s.phase) == 0:
 		return
 	var t := progress(s, int(travel.tick))
@@ -891,6 +899,43 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 	if int(s.phase) == 1:
 		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
+
+## A ship with a route: one thin line from home to its other town, bowed a little more for each ship so that no two lie on
+## each other, and the ship on it, also while it stands.
+func _draw_route(s: Dictionary, marks: Array) -> void:
+	var ends := {}
+	for it in _items:
+		ends[int(it.id)] = it
+	var to := int(s.route_to)
+	if not ends.has(Galaxy.HOME) or not ends.has(to):
+		return
+	var a := _at(ends[Galaxy.HOME].pos)
+	var b := _at(ends[to].pos)
+	var nth := 0
+	for o in travel.get("ships", []):
+		if o.has("route_to") and int(o.id) < int(s.id):
+			nth += 1
+	var bow := (b - a).orthogonal().normalized() * (14.0 + 9.0 * (nth / 2)) * (1.0 if nth % 2 == 0 else -1.0)
+	var on := int(s.route.on) == 1
+	var n := maxi(1, int(a.distance_to(b) / 2.0))
+	for i in range(1, n):
+		map.draw_rect(Rect2(_on_route(a, b, bow, i / float(n)).floor(), Vector2.ONE), ROUTE if on else ORBIT)
+	var span := maxf(1.0, a.distance_to(b))
+	var near := clampf((_radius(ends[Galaxy.HOME]) + 9.0) / span, 0.0, 0.45)
+	var far := 1.0 - clampf((_radius(ends[to]) + 9.0) / span, 0.0, 0.45)
+	var f := progress(s, int(travel.tick)) if int(s.phase) == 1 else 1.0
+	if int(s.phase) == 0:
+		f = near if int(s["from"]) == Galaxy.HOME else far
+	else:
+		f = clampf(f if int(s.to) == to else 1.0 - f, near, far)
+	var at := _on_route(a, b, bow, f).floor()
+	var tex := Art.rocket()
+	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
+	if int(s.phase) == 1:
+		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
+
+static func _on_route(a: Vector2, b: Vector2, bow: Vector2, f: float) -> Vector2:
+	return a.lerp(b, f) + bow * 4.0 * f * (1.0 - f)
 
 ## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
 ## it instead. No name covers a star in `dots` or another name: one with no free place is left out (the brackets, the

@@ -180,9 +180,11 @@ func _on_building() -> void:
 ## so "Esc to close" needed a second press after resting the mouse on Deposit all (checklist r1/r4, storage lane).
 ## The popup is a child of the control it belongs to (Viewport._gui_show_tooltip), so only this screen is searched.
 func shown_tooltip() -> PopupPanel:
-	if not _open or not root.is_inside_tree():
-		return null
-	var todo: Array[Node] = [root]
+	return tooltip_in(root) if _open and root.is_inside_tree() else null
+
+## The same for any screen: `top` = the node all of it hangs under.
+static func tooltip_in(top: Node) -> PopupPanel:
+	var todo: Array[Node] = [top]
 	while not todo.is_empty():
 		var n: Node = todo.pop_back()
 		var pp := n as PopupPanel
@@ -194,7 +196,9 @@ func shown_tooltip() -> PopupPanel:
 ## v021-check: free the tooltip showing over this screen (true if there was one). Freed, not hidden: the viewport
 ## clears its tooltip pointer when the popup is deleted, so no later Esc is taken for a hidden tooltip either.
 func drop_tooltip() -> bool:
-	var pp := shown_tooltip()
+	return free_tooltip(shown_tooltip())
+
+static func free_tooltip(pp: PopupPanel) -> bool:
 	if pp == null:
 		return false
 	pp.hide()

@@ -141,7 +141,8 @@ static func _space_problem(sp) -> String:
 		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
 				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
 				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or not _whole(r.get("apart", 0)) or r.pid < 0 or r.pid >= MAX_PID \
-				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole):
+				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole) \
+				or (r.has("route") and not load("res://sim/space/routes.gd").sound(r.route)):
 			return "bad ships in the save"
 	return load("res://sim/space/rest.gd").problem(sp, MAX_BODY)   # the planets asleep
 

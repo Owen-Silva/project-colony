@@ -4,12 +4,13 @@ extends VBoxContainer
 ## show_building(sim, id) four times a second while the panel is open; a text is written only when it changes.
 
 signal command(cmd: Dictionary)
-signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch": game/space_ui.gd answers
+signal flight_pressed(what: String, pad: int)   # "load" | "where" | "launch" | "route": game/space_ui.gd answers
 
 const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
 const Commands = preload("res://sim/commands.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Inventory = preload("res://ui/inventory.gd")
 const WHY_RED := Color(0.62, 0.12, 0.08)      # levels_panel.gd's dark red
 const WRAP := 150                              # like the level section: the panel never widens for a long line
 const STOP_TIP := "Goods already built into the rocket are lost. Unused goods go back to storage."
@@ -29,7 +30,9 @@ var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"info", "why"}: set by game/space_ui.gd, asked while a rocket is ready
+var route_info: Label            # what its route does now (sim/space/routes.gd)
+var route_btn: Button
+var flight_view := Callable()    # (sim, pad id) -> {"info", "why", "busy", "route", "stuck", "route_why"}: set by game/space_ui.gd, asked while there is a rocket
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -78,6 +81,10 @@ func _init() -> void:
 	where_btn = _flight("Where to", "FlightWhere", "where")
 	launch_btn = _flight("Launch", "FlightLaunch", "launch")
 	flight_why = _label("FlightWhy")
+	route_info = _label("RouteInfo")
+	route_btn = _button(self, "Cargo route", "FlightRoute")
+	route_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	route_btn.pressed.connect(func(): flight_pressed.emit("route", building_id))
 	visible = false
 
 func _flight(text: String, nm: String, what: String) -> Button:
@@ -142,7 +149,7 @@ func show_building(sim, id: int) -> void:
 	_show(stop_btn, st == Pad.BUILDING and not asking)
 	_show(yes_btn, asking)
 	_show(no_btn, asking)
-	_show_flight(sim, id, st == Pad.READY and flight_view.is_valid())
+	_show_flight(sim, id, st == Pad.READY, st != Pad.EMPTY)
 	_show(self, true)
 
 ## A ship of mine that stands in the open (ui/ship_card.gd): only the flight part. `pad` = minus its ship id.
@@ -152,18 +159,33 @@ func show_ship(sim, pad: int) -> void:
 	asking = false
 	for n in [info, bar, needs, why, sure, build_btn, stop_btn, yes_btn, no_btn]:
 		_show(n, false)
-	_show_flight(sim, pad, flight_view.is_valid())
+	_show_flight(sim, pad, true, true)
 	_show(self, true)
 
-func _show_flight(sim, id: int, on: bool) -> void:
-	var f: Dictionary = flight_view.call(sim, id) if on else {}
+## `on`: it can be loaded and flown; `rocket`: there is one, so it can have a route.
+func _show_flight(sim, id: int, on: bool, rocket: bool) -> void:
+	on = on and flight_view.is_valid()
+	rocket = rocket and flight_view.is_valid()
+	var f: Dictionary = flight_view.call(sim, id) if rocket else {}
+	_text(route_info, String(f.get("route", "")))
+	route_info.add_theme_color_override("font_color", WHY_RED if f.get("stuck", false) else Inventory.HEADING)
+	_show(route_btn, rocket)
+	_off(route_btn, String(f.get("route_why", "")))
+	if not on:
+		f = {}
 	_text(flight_info, String(f.get("info", "")))
 	_text(flight_why, String(f.get("why", "")))
 	_show(flight, on)
-	if on and launch_btn.disabled != (f.why != ""):
-		launch_btn.disabled = f.why != ""
-	if on and launch_btn.tooltip_text != f.why:
-		launch_btn.tooltip_text = f.why
+	if on:
+		_off(launch_btn, f.why)
+		_off(load_btn, f.get("busy", ""))
+		_off(where_btn, f.get("busy", ""))
+
+static func _off(b: Button, why: String) -> void:
+	if b.disabled != (why != ""):
+		b.disabled = why != ""
+	if b.tooltip_text != why:
+		b.tooltip_text = why
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):

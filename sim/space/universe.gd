@@ -41,7 +41,7 @@ const HOME_ONLY := ["pause", "speed"]
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "player_banned", "world_opened", "difficulty", "pvp",
 	"towns_home"]          # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch"]   # those of them that need their planet awake
-const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name"]   # not one planet's: flights.gd
+const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name", "space_route"]   # not one planet's: flights.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
 const NOWHERE := -1          # _living: no town of his has people...
@@ -67,6 +67,8 @@ var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _part := {}          # a load on its way (load_step): {out, at: the row of space.bodies, -1 = home, sim, i: its next part}
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
+const NOT_YET := -2
+var _goal := NOT_YET      # target() of that galaxy
 
 func _init(p_home = null) -> void:
 	home = p_home if p_home != null else Sim.new()
@@ -563,6 +565,7 @@ func _tell_all(cmd: Dictionary) -> void:
 			Rest.wake(self, where(pid))
 	if ty == "towns_home":
 		Rest.towns_home(self, pid)
+		Rest.Routes.stop_all(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:
@@ -705,14 +708,19 @@ func _load_space(sp: Dictionary) -> void:
 func gal():
 	if _gal == null or _gal.world_seed != home.seed:
 		_gal = Galaxy.new(home.seed)
+		_goal = NOT_YET
 	return _gal
 
 ## The one planet a ship can go to in the first release: the first solid planet of the home system. -1 = none.
 func target() -> int:
-	for id: int in gal().body_ids(Galaxy.system_of(HOME)):
-		if id != HOME and bool(gal().body(id).get("landable", false)):
-			return id
-	return -1
+	var g = gal()
+	if _goal == NOT_YET:               # every ship on a route asks, and it is the same as long as the galaxy is
+		_goal = -1
+		for id: int in g.body_ids(Galaxy.system_of(HOME)):
+			if id != HOME and bool(g.body(id).get("landable", false)):
+				_goal = id
+				break
+	return _goal
 
 func body_name(id: int) -> String:
 	return gal().body_name(id)
@@ -738,7 +746,7 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
 		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
 		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
-		"soldiers": Manifest.soldiers_in(l), "goods": goods, "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
+		"soldiers": Manifest.soldiers_in(l), "goods": goods, "route": r.get("route", {}), "load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:
 	var all: Array = ids + naps.keys()

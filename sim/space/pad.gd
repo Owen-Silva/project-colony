@@ -236,7 +236,7 @@ static func finish(c, b: Dictionary) -> void:
 	b.rk.n = 0
 	if int(b.rk.s) == FUEL_STEP:
 		c._event("The rocket is built. The crew is filling it with fuel.")
-	elif int(b.rk.s) == STEPS.size():
+	elif int(b.rk.s) == STEPS.size() and not b.rk.has("q"):   # q: a ship on a route (flights.gd)
 		c._event("The rocket is ready on the launch pad.")
 
 ## A crew member dropped its bundle: the goods go back into the pad's buffer.
