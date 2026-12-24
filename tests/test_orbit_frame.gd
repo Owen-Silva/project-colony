@@ -95,7 +95,7 @@ func test_orbit_quiet_ship_lets_the_planet_sleep(t) -> void:
 
 func test_orbit_save_version(t) -> void:
 	var u = F._game()[0]
-	var old: int = SaveSystem.save_version_for(u)
+	t.check(SaveSystem.save_version_for(u) < SaveSystem.SPACE_SAVE_VERSION, "nothing of space yet: an older version")
 	var r := _up(u, 0, u.HOME)
 	t.check(SaveSystem.save_version_for(u) == 11 and SaveSystem.ORBIT_SAVE_VERSION == 11, "a ship over home, no other planet: version 11")
 	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(u, 1))
@@ -103,7 +103,10 @@ func test_orbit_save_version(t) -> void:
 	d.sim.erase("space")
 	t.check(SaveSystem.unpack(d)[0] != "", "version 11 with nothing of space in it is refused")
 	r.ph = Ships.Ph.WAY
-	t.check(SaveSystem.save_version_for(u) == old, "on its way again: the old version")
+	r["stay"] = u.tick
+	t.check(SaveSystem.save_version_for(u) == 11, "on its way up to stay there: only a game with orbit knows that")
+	r.erase("stay")
+	t.check(SaveSystem.save_version_for(u) == SaveSystem.SPACE_SAVE_VERSION, "a rocket on its way again, as before orbit: version 10")
 	var g := R._away()
 	u = g[0]
 	for part in [[u.orbit.rows, _row(g[1])], [u.orbit.marks, {"body": g[1], "by": 0, "foe": 1, "x": 1, "y": 1, "t": 9}]]:

@@ -728,7 +728,7 @@ func test_orbit_pulled_out_of_two_attacks(t) -> void:
 ## It ends at once when the ship comes down, is lost, or one of the two leaves the game.
 func test_orbit_pulled_out_then_gone(t) -> void:
 	for how in ["down", "lost", "attacker leaves", "defender leaves"]:
-		var g := _pulled(false)
+		var g := _pulled(false, 0 if how == "down" else -1)   # (an empty ship comes down only where he has a town: over home)
 		var u = g[0]
 		var a: Dictionary = g[2]
 		_task(u, 1, [a], STAND)
