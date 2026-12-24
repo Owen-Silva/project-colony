@@ -531,8 +531,9 @@ static func _bake() -> void:
 			x = 1
 			y += shelf + 1
 			shelf = 0
-		_src[e[0]] = Rect2(Vector2(x, y), u.size)
-		_dst[e[0]] = Rect2(u.position - e[2], u.size)
+		var point: Vector2i = e[2]
+		_src[e[0]] = Rect2(x, y, u.size.x, u.size.y)
+		_dst[e[0]] = Rect2(Rect2i(u.position - point, u.size))
 		_whole[e[0]] = Rect2i(u.position, e[1].get_size())
 		x += u.size.x + 1
 		shelf = maxi(shelf, u.size.y)
