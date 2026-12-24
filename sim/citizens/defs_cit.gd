@@ -275,10 +275,11 @@ const BUSINESS_EXTRA := ["housebuilder"]   # lane v021-H1 hook 1: a housebuilder
 static func is_business(kind: String) -> bool:
 	return BUSINESS_KINDS.has(kind) or BUSINESS_EXTRA.has(kind)
 
-## Lane store-sells: a value (BASE_VP) as the player reads it: "goods worth 25 logs", rounded up.
+## Lane store-sells: a value (BASE_VP) as the player reads it: "goods worth 25 logs", rounded up and then
+## said so: 50 = "goods worth about 3 logs" (lane store-fix).
 static func worth_words(v: int) -> String:
 	var one: int = BASE_VP[Defs.Res.LOGS]
-	return "goods worth %s" % Defs.amount((v + one - 1) / one, Defs.Res.LOGS)
+	return "goods worth %s%s" % ["" if v % one == 0 else "about ", Defs.amount((v + one - 1) / one, Defs.Res.LOGS)]
 
 static func skill_of_kind(kind: String) -> int:
 	return int(SKILL_OF_KIND.get(kind, SK_GATHER))

@@ -297,3 +297,10 @@ func test_a_load_on_its_way_home_goes_to_the_new_family(t) -> void:
 		var put: int = c.deposit(STONE, 6, a)
 		t.check(put == 6 and cit.held(heir, STONE) == had + 6, "wed %s: brought home it is credited to them (%d)" % [wed, cit.held(heir, STONE) - had])
 		t.check(cit.check_ledger() == "", "wed %s: the ledger holds: %s" % [wed, cit.check_ledger()])
+
+# === Words ======================================================================================================
+
+func test_a_rounded_worth_says_about(t) -> void:
+	var one: int = VP[LOGS]
+	t.check(DC.worth_words(3 * one) == "goods worth 3 logs", "3 logs: %s" % DC.worth_words(3 * one))
+	t.check(DC.worth_words(2 * one + one / 2) == "goods worth about 3 logs", "2 and a half: %s" % DC.worth_words(2 * one + one / 2))

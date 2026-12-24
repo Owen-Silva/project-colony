@@ -21,6 +21,7 @@ OLD = [
     ("5", "a family does not pay with what its site needs", C, "\t\t\t\tpurse[r] = clampi(held(hid, r) - keep, 0, purse[r])\n", "\t\t\t\tpass\n", T, "test_a_family_never_buys_its_own_offer_back"),
     ("6a", "a load in hand goes to the heir", P, "\t\t\ta[\"co\"] = heir\n", "\t\t\tpass\n", T, "test_a_load_on_its_way_home_goes_to_the_new_family"),
     ("6b", "an errand too", P, "\t\t\ta.task[\"co\"] = heir\n", "\t\t\tpass\n", T, "test_a_load_on_its_way_home_goes_to_the_new_family"),
+    ("8", "a rounded worth says about", D, "\"\" if v % one == 0 else \"about \"", "\"\"", T, "test_a_rounded_worth_says_about"),
 ]
 
 
