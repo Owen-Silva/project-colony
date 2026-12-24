@@ -358,17 +358,19 @@ func _ship(pad: int) -> Dictionary:
 	return LoadScreen.ship_on(main.uni, main.sim, main.me, pad)
 
 static func _cargo(ship: Dictionary) -> Dictionary:
-	var p := {"hero": false, "people": 0, "goods": {}}
+	var p := LoadScreen.nobody()
 	if not ship.is_empty():
 		p.hero = bool(ship.hero)
 		p.people = int(ship.people)
+		p.soldiers = int(ship.soldiers)
+		p.men = p.soldiers
 		for g in ship.goods:
 			p.goods[int(g[0])] = int(p.goods.get(int(g[0]), 0)) + int(g[1])
 	return p
 
 ## Is anybody or anything on this ship.
 static func _carries(ship: Dictionary) -> bool:
-	return not ship.is_empty() and (int(ship.soldiers) > 0 or not LoadScreen.empty(_cargo(ship)))
+	return not LoadScreen.empty(_cargo(ship))
 
 ## "" = the ship on this pad can be loaded and can fly (a full rocket, or one that landed here with fuel), else the sim's
 ## own reason.

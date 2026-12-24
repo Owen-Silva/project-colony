@@ -14,6 +14,8 @@ const Fly = preload("res://tests/test_space_flights.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Census = preload("res://sim/space/census.gd")
 
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
@@ -103,6 +105,15 @@ func _guest(t, m, s, pad: int) -> void:
 				logs += int(g[1]) if int(g[0]) == Defs.Res.LOGS else 0
 			t.check(logs == int(want.goods.get(Defs.Res.LOGS, 0)) and logs > 3, "and my logs: %d" % logs)
 		t.check(mine.agents.size() == ids.size() - 4 and his.agents.size() == theirs, "they left my town, nobody left the host's")
+	# soldiers: only my own squad is on the list
+	ShipTest._grow(s, 0, 10)
+	ShipTest._grow(s, 1, 10)
+	var host_sq: int = ShipTest._squad(s, 0, 1, 2, 700, [0, 1])
+	var my_sq: int = ShipTest._squad(s, 1, 1, 3, 700, [0, 1])
+	t.check(host_sq >= 0 and my_sq >= 0, "setup: a squad for each of us")
+	ls.open(m.uni, s, 1, pad, -1)
+	t.check(ls._my_squads() == [my_sq] and _squad_rows(ls) == [my_sq], "my squad %d and not the host's %d: %s" % [my_sq, host_sq, _squad_rows(ls)])
+	ls.close()
 	# no colony of mine in this world: plain words, no goods, nobody to pick, my hero may still go
 	var p = s.player(1)
 	p.colony = null
@@ -315,3 +326,72 @@ func _unload(t, m, _s, pad: int) -> void:
 	b.pressed.emit()
 	u.step()
 	t.check(not bool(u.ship(id).hero) and u.where(0) == to, "my hero is off the ship: %s" % [u.ship(id)])
+
+## Soldiers go from town to the ship with the loading screen's own buttons, a squad at a time, fly, and stand on the other
+## planet. Nobody is lost or doubled on the way.
+func scene_test_space_squad_goes_along(t) -> void:
+	_with_town(t, "space_squad/", _squads)
+
+func _squad_rows(ls) -> Array:
+	return ls.men_rows.filter(func(w): return w.box.is_visible_in_tree()).map(func(w): return int(w.id))
+
+## Presses the button of this squad's row (-1 = the soldiers on the ship).
+func _press_squad(t, ls, id: int) -> bool:
+	for w in ls.men_rows:
+		if int(w.id) == id and w.btn.is_visible_in_tree() and not w.btn.disabled:
+			w.btn.pressed.emit()
+			return true
+	t.check(false, "the button of squad %d can be pressed: %s" % [id, _squad_rows(ls)])
+	return false
+
+func _men(s, pid: int) -> int:
+	var n := 0
+	for q in s.army.squads.n:
+		if s.army.squads.is_live(q) and int(s.army.squads.faction[q]) == AD.player_faction(pid):
+			n += int(s.army.squads.size(q))
+	return n
+
+func _squads(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var ls = m.space_ui.load_screen
+	var to: int = u.target()
+	ls.open(u, s, m.me, pad, to)
+	t.check(ls.men_none.is_visible_in_tree() and ls.men_none.text == ls.NO_SOLDIERS and _squad_rows(ls).is_empty(), "no soldiers: it says how to get some")
+	ls.close()
+	ShipTest._grow(s, 0, 30)
+	var four: int = ShipTest._squad(s, 0, 1, 4, 700, [0, 1])
+	var nine: int = ShipTest._squad(s, 0, 1, 9, 700, [0, 1])
+	t.check(four >= 0 and nine >= 0, "setup: squads of 4 and 9")
+	if four < 0 or nine < 0:
+		return
+	var was: Dictionary = Fly._count(u)
+	ls.open(u, s, m.me, pad, to)
+	t.check(not ls.men_none.visible and _squad_rows(ls) == [four, nine], "both squads are listed: %s" % [_squad_rows(ls)])
+	if not _press_squad(t, ls, four):
+		return
+	var w: Dictionary = ls.men_rows[1]
+	t.check(w.lbl.text == "Squad %d: 9 soldiers" % (nine + 1) and ls.men_lbl.text == "4 of 12", "seats: '%s' / '%s'" % [w.lbl.text, ls.men_lbl.text])
+	t.check(w.btn.disabled and w.why.is_visible_in_tree() and w.why.text == ls.Manifest.E_SOLDIERS % 12, "13 are too many, said at the row: '%s'" % w.why.text)
+	t.check(Census.diff(was, Fly._count(u)).is_empty(), "nothing moved yet")
+	if not _press(t, m, "HeroGoes") or not _press(t, m, "CrewPlus") or not _press(t, m, "CrewPlus") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	var id: int = u.fleet.next_id - 1
+	t.check(int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 2 and _men(s, 0) == 9, "4 soldiers and 2 settlers aboard, 9 in town: %s" % [u.ship(id)])
+	# One settler less: the ship is emptied and filled again, and the soldiers who stay aboard are still going.
+	ls.open(u, s, m.me, pad, to)
+	t.check(_squad_rows(ls) == [-1, nine] and ls.men_lbl.text == "4 of 12", "they are listed as on the ship: %s" % [_squad_rows(ls)])
+	if not _press(t, m, "CrewMinus") or not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	ls.refresh(u, s)
+	u.step()
+	id = int(u.ships(0)[0].id) if not u.ships(0).is_empty() else 0
+	t.check(not ls.is_open() and int(u.ship(id).get("soldiers", 0)) == 4 and int(u.ship(id).people) == 1 and bool(u.ship(id).hero), "one settler less, the same soldiers: %s" % [u.ship(id)])
+	was = Fly._count(u)
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	t.check(u.bodies.has(to) and u.bodies[to].army != null and _men(u.bodies[to], 0) == 4, "4 soldiers stand on the other planet")
+	var now: Dictionary = Fly._count(u)
+	t.check(now.get("people", 0) == was.get("people", -1) and now.get("units", 0) == was.get("units", -1), "nobody lost or doubled: %s, then %s" % [was, now])
