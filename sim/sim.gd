@@ -1646,6 +1646,7 @@ func step() -> void:
 ## clocks they are stamped with, so on a machine that played on they would still hold, and on one that has just loaded
 ## the save (a friend who joins) they do not: the same order would read two different answers.
 func _forget_tick() -> void:
+	look_tick = -1
 	for p in players:
 		if p.colony != null:
 			p.colony.forget_tick()
