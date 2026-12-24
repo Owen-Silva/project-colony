@@ -60,7 +60,7 @@ OLD = [
     ("h3", "a town he keeps gives no air on a toxic planet", S, "if held_towns != null and held_towns.air_near(", "if false and held_towns.air_near(", "test_space_held", "test_held_a_town_gives_air"),
     ("h3 broken", "a broken house still gives air", "sim/civs/held_towns.gd", "and not sim.town_fight.solid.fell(sid, Defs.tkey(int(b[1]), int(b[2]))):", "and true:", "test_space_held", "test_held_a_town_gives_air"),
     ("t5", "the trips test does not book what a town used asleep when its player comes back", "tests/test_space_trips.gd", "before = Census.add(before, _news_of(id, slept[id]))", "pass", "test_space_tripcheck", "test_tripcheck_a_player_back_on_a_sleeping_planet"),
-    ("c1", "who is born or comes while a planet sleeps is dated from its first day", B, "p.colony.tick = maxi(0, int(s.tick) - 1)", "pass", "test_space_books", "test_the_ages_of_who_came_asleep"),
+    ("c1", "who is born or comes while a planet sleeps is dated from its first day", S, "p.colony.tick = maxi(0, tick - 1)", "pass", "test_space_books", "test_the_ages_of_who_came_asleep"),
     ("n1", "a player without a town names and steers other players' ships", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", N, "test_space_orders_without_a_colony_beside_ships"),
     ("n2", "a player without a town unloads other players' ships", FL, "if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", "if int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", N, "test_space_orders_without_a_colony_beside_ships"),
     ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\ttell(u, pid, body, why)', "if false:\n\t\ttell(u, pid, body, why)", N, "test_space_orders_without_a_colony"),

@@ -361,10 +361,7 @@ static func land(reading: Dictionary, books: Dictionary, ticks := -1, today := -
 	if String(reading.get("why", "nothing read")) != "":
 		return {"sim": null, "why": String(reading.get("why", "nothing read")), "news": {}}
 	var s = Sim.new()
-	s.from_dict(reading.sim)
-	for p in s.players:
-		if p.colony != null:
-			p.colony.tick = maxi(0, int(s.tick) - 1)      # as on a planet that plays: who is born or comes now is dated from today
+	s.from_dict(reading.sim)      # sets each town's clock too: who is born or comes in apply() is dated from today
 	return {"sim": s, "why": "", "news": apply(s, books, ticks, today)}
 
 ## The totals onto a Sim just read back. Nothing at all when no time has passed.
