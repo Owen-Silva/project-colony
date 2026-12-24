@@ -180,7 +180,107 @@ func test_build_mats_3_first_all_hour(t) -> void:
 	t.check(int(b.last_h) == h + 1, "the site that waited got builder-hours (%d, %d)" % [int(b.last_h), h + 1])
 	t.check([int(a.mats[0][2]), int(b.mats[0][2])] == [0, 100], "and all 100 planks bought for it (%d, %d)" % [int(a.mats[0][2]), int(b.mats[0][2])])
 
-## A save keeps the plain categories(a build from before the rule counts demand by them) and lists the first bids apart.
+## The planks queued now by each site's owner: one entry per bid, [units, category as queued].
+static func _plank_bids(e, ps: Array) -> Array:
+	var bq: PackedInt64Array = e.market.bq
+	var out: Array = []
+	for p in ps:
+		var mine: Array = []
+		for i in range(0, bq.size(), 4):
+			if int(bq[i]) == DE.good("planks") and int(bq[i + 1]) == int(p.owner):
+				mine.append([int(bq[i + 2]), int(bq[i + 3])])
+		out.append(mine)
+	return out
+
+## The few planks there are come up in the hour of a bakery's site, the sawmill's own hour is two hours later.
+func test_build_mats_3_first_in_every_hour(t) -> void:
+	for short: int in [6000, 2000]:
+		var r := _sites(37, ["bakery", "bakery", "sawmill"])
+		var e = r[0]
+		var ps: Array = r[2]
+		var h := _own_hour(ps[0], e.h)
+		t.check(_own_hour(ps[2], h) == h + 2, "the sites ask in different hours (%d, %d)" % [h, _own_hour(ps[2], h)])
+		_bid_hour(e, h, short)
+		_offer(e, DE.good("planks"), 100)
+		e.market.clear_b2b_hour(h + 1)
+		e.construction.work_hour(h + 1)
+		var got: Array = ps.map(func(p): return int(p.mats[0][2]))
+		var want: Array = [0, 0, 100] if short == 6000 else [100, 0, 0]
+		t.check(got == want, "100 planks, %d bp short: %s (%s)" % [short, str(want), str(got)])
+
+## Not short: every site asks once in 12 hours, in its own hour, as a plain bid (what SITES_FIRST off does). Short: the
+## sawmill's asks every hour, the others as before.
+func test_build_mats_3_others_keep_their_hour(t) -> void:
+	for short: int in [2000, 6000]:
+		var r := _sites(38, ["bakery", "sawmill", "bakery"])
+		var e = r[0]
+		var ps: Array = r[2]
+		var wrong: Array = []
+		for h in range(e.h, e.h + 12):
+			_bid_hour(e, h, short)
+			var bids := _plank_bids(e, ps)
+			for i in ps.size():
+				var own: bool = _own_hour(ps[i], h) == h
+				var want: Array = [[100, DE.CAT_CONSTRUCTION]] if own else []
+				if short == 6000 and i == 1:
+					want = [[100, DE.CAT_CONSTRUCTION + e.market.BID_FIRST + (0 if own else e.market.BID_AGAIN)]]
+				if bids[i] != want:
+					wrong.append([h, i, bids[i], want])
+		t.check(wrong.is_empty(), "%d bp short, 12 hours: [hour, site, asked, should ask] %s" % [short, str(wrong)])
+
+## The same missing units asked for again an hour later are no new demand: only what is bought then counts.
+func test_build_mats_3_asking_again_is_no_new_demand(t) -> void:
+	var r := _sites(39, ["sawmill"])
+	var e = r[0]
+	var m = e.market
+	var pl := DE.good("planks")
+	var k := pl * DE.CAT_COUNT + DE.CAT_CONSTRUCTION
+	var h := _own_hour(r[2][0], e.h)
+	var d0: int = m.ordered_d[pl]
+	var c0: int = m.dcat_d[k]
+	_bid_hour(e, h, 6000)
+	m.clear_b2b_hour(h + 1)
+	var asked := [int(m.ordered_d[pl]) - d0, int(m.dcat_d[k]) - c0]
+	t.check(asked == [100, 100], "its own hour: 100 planks asked for (%s)" % str(asked))
+	_bid_hour(e, h + 1, 6000)
+	t.check(_plank_bids(e, r[2])[0].size() == 1, "it asks again an hour later")
+	_offer(e, pl, 30)
+	m.clear_b2b_hour(h + 2)
+	asked = [int(m.ordered_d[pl]) - d0, int(m.dcat_d[k]) - c0]
+	t.check(asked == [130, 130], "30 bought: 130, not 200 (%s)" % str(asked))
+
+## Through the economy's own hours: a site that goes first has exactly what it still misses on order, and no owner has
+## more in the queue than its sites noted (an owner may start another project meanwhile).
+func test_build_mats_3_never_more_on_order(t) -> void:
+	var r := _sites(40, ["bakery", "sawmill", "bakery"])
+	var e = r[0]
+	var con = e.construction
+	var ps: Array = r[2]
+	var pl := DE.good("planks")
+	var wrong: Array = []
+	var asked := 0
+	for i in H:
+		_short_hour(e, r[1], i)
+		var bids := _plank_bids(e, ps)
+		for j in ps.size():
+			var mt: Array = ps[j].mats[0]
+			var miss: int = int(mt[1]) - int(mt[2])
+			var queued := 0
+			for b in bids[j]:
+				queued += int(b[0])
+			var noted := 0
+			for p in con.projects:
+				if con._live(p) and int(p.owner) == int(ps[j].owner):
+					for x in p.mats:
+						noted += int(x[3]) if int(x[0]) == pl else 0
+			if queued != noted or int(mt[3]) > miss or (j == 1 and int(mt[3]) != miss):
+				wrong.append([i, j, queued, noted, int(mt[3]), miss])
+			asked += int(j == 1 and int(mt[3]) > 0)
+	t.check(wrong.is_empty(), "24 hours: [hour, site, queued, noted, on order, missing] %s" % str(wrong))
+	t.check(asked > 2, "the sawmill's site asked in %d hours" % asked)
+	t.check(int(ps[1].mats[0][2]) > 0, "and got planks (%d)" % int(ps[1].mats[0][2]))
+
+## A save keeps the plain categories (a build from before the rule counts demand by them) and lists the first bids apart.
 func test_build_mats_2_saved_bids_keep_their_category(t) -> void:
 	var r := _sites(35, ["bakery", "sawmill"])
 	var e = r[0]
@@ -194,7 +294,8 @@ func test_build_mats_2_saved_bids_keep_their_category(t) -> void:
 	var b = EL.new()._reload(e)
 	t.check(b.market.bq == e.market.bq, "loaded, the queue is what it was (%s, %s)" % [str(b.market.bq), str(e.market.bq)])
 	_hours_asked(e, r[2], 21, 2000)
-	t.check(not e.market.to_dict().has("bqf"), "nothing goes first: the save has no new field")
+	d = e.market.to_dict()
+	t.check(not d.has("bqf") and not d.has("bqa"), "nothing goes first: the save has no new field")
 
 ## One hour of a town kept short of building materials.
 static func _short_hour(e, host, i: int) -> void:
@@ -214,8 +315,10 @@ func test_build_mats_2_reload_goes_on_the_same(t) -> void:
 	var ps: Array = r[2]
 	var rushed := 0
 	var apart := -1
+	var again := 0
 	for i in 5 * H:
 		if i % 11 == 5:                      # saved and loaded with bids out
+			again += int(b.market.to_dict().has("bqa"))
 			b = EL.new()._reload(b)
 		_short_hour(a, r[1], i)
 		_short_hour(b, r2[1], i)
@@ -224,5 +327,6 @@ func test_build_mats_2_reload_goes_on_the_same(t) -> void:
 			apart = i
 	t.check(apart < 0, "a game loaded every 11 hours stays equal to the one that ran on (apart at hour %d)" % apart)
 	t.check(rushed > 4 * H, "some sites went first in %d hours" % rushed)
+	t.check(again > 1, "%d of the saves were made while a site was asking again" % again)
 	t.check(int(ps[1].done_mh) > int(ps[0].done_mh), "the sawmill's site is ahead of the first bakery's (%d, %d)" % [int(ps[1].done_mh), int(ps[0].done_mh)])
 	t.check(a.check_invariants().is_empty(), "invariants: %s" % str(a.check_invariants()))

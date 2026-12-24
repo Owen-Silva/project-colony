@@ -333,10 +333,12 @@ func work_hour(h: int) -> void:
 	# build-mats-3: who goes first is decided once, here: a site that gets its builder-hours below (last_h = h) keeps its
 	# place for its materials and for the new bids of this hour.
 	_first.clear()
+	var ask: Array = []                  # the sites that ask for materials this hour: those that go first, every hour ...
 	if _rush:
 		for p in projects:
 			if _live(p) and _is_first(p, h):
 				_first[int(p.pid)] = true
+				ask.append(p)
 	# (1) Fills of last hour's bids, per payer once per good, shared in pid order up to each project's bid. A firm payer
 	# those bids overdrew enters distress first (I2).
 	_overdrawn(e)
@@ -393,7 +395,8 @@ func work_hour(h: int) -> void:
 	if _dirty:
 		_reindex()
 	# (5) New bids, first in first out: up to the colony's builder capacity, then a quarter of the need. Then the
-	# materials of the projects whose MAT_EVERY_H turn it is (separate passes: different goods, same queue order).
+	# materials of the projects that go first and of those whose MAT_EVERY_H turn it is (separate passes: different goods).
+	# No site asks twice for the same units: what last hour's bids brought was taken in (1), the rest of them is void.
 	var cap: int = m.supply(_cg) + fm.sector_rate_h(_si_builder)
 	var committed := {}
 	var bids := PackedInt64Array()
@@ -449,14 +452,16 @@ func work_hour(h: int) -> void:
 			nb_pid.append(_rb_pid[i])
 			nb_py.append(_rb_py[i])
 			nb_q.append(qs[i])
-	if mat_turn:
-		var mb: Array = _matb[h % MAT_EVERY_H]
-		for p in mb:
-			if not _live(p) or not bool(p.approved):
-				continue
-			var py := _payer(p)
-			if _materials(e, p, py, h):
-				bids.append(int(p.pid) * PY_SPAN + py)
+	if mat_turn:                         # ... then the others whose hour it is
+		for p in _matb[h % MAT_EVERY_H]:
+			if not _first.has(int(p.pid)):
+				ask.append(p)
+	for p in ask:
+		if not _live(p) or not bool(p.approved):
+			continue
+		var py := _payer(p)
+		if _materials(e, p, py, h):
+			bids.append(int(p.pid) * PY_SPAN + py)
 	_bidders = bids
 	_cb_pid = nb_pid
 	_cb_py = nb_py
@@ -666,12 +671,13 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
 	var first: bool = _first.has(int(p.pid))
+	var turn: bool = (int(p.h0) + int(p.pid)) % MAT_EVERY_H == h % MAT_EVERY_H   # else a site that goes first asks again
 	for mt in p.mats:
 		var g: int = int(mt[0])
 		var miss: int = int(mt[1]) - int(mt[2])
 		if miss <= 0:
 			continue
-		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g) == 0:
+		if turn and h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g) == 0:
 			var extra: int = (miss * m.prices[g] + pc - 1) / pc
 			mt[1] = int(mt[2])
 			p.work_h = int(p.work_h) + extra
@@ -687,7 +693,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 					p.crew = n
 					e.firms.set_crew(own - DE.ACC_FIRM, n)
 			continue
-		m.bid(py, g, miss, DE.CAT_CONSTRUCTION, first)
+		m.bid(py, g, miss, DE.CAT_CONSTRUCTION, first, not turn)
 		mt[3] = miss
 		bid = true
 	return bid
