@@ -310,6 +310,22 @@ func scene_test_orbit_view_blocked(t) -> void:
 		_press(t_, ui.flight, "FlightTurn")
 		t_.check(got == [g.ship], "Turn back"))
 
+## A window of 512 art px (1024x768) is wide enough for list and ground side by side: the ground gives way, not the edge.
+func scene_test_orbit_view_picker_fits(t) -> void:
+	_with(t, "orbit_fits/", func(t_, g):
+		var ui = g.m.space_ui
+		var k: int = OrbitView.GT.ui_scale
+		ui.pick_place(g.to, g.ship)
+		t_.check(ui.picker.view == LandingPicker.VIEW, "1280x720: the ground is as it was: %s" % ui.picker.view)
+		var was: Vector2i = g.m.get_window().size
+		g.m.get_window().size = Vector2i(512 * k, 384 * k)
+		ui.picker._fit()
+		var wide: float = ui.picker.panel.get_combined_minimum_size().x
+		t_.check(OrbitView.GT.ui_scale == k and wide <= 512.0 * k, "%d px wide in a window of %d" % [wide, 512 * k])
+		t_.check(ui.picker.view.x >= 280, "and there is still ground to see: %s" % ui.picker.view)
+		ui.picker.close()
+		g.m.get_window().size = was)
+
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
 	_with(t, "orbit_picker/", func(t_, g):

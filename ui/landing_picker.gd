@@ -189,9 +189,9 @@ func _fit() -> void:
 	var narrow := root.get_viewport().get_visible_rect().size.x / GT.ui_scale < NARROW
 	_mid.vertical = narrow
 	view = VIEW
-	if narrow:
-		var edge := panel.get_theme_stylebox(&"panel").get_minimum_size().x + 4.0 * GT.ui_scale
-		view.x = mini(VIEW.x, floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale))
+	var edge := panel.get_theme_stylebox(&"panel").get_minimum_size().x + 4.0 * GT.ui_scale
+	var room := floori((root.get_viewport().get_visible_rect().size.x - edge) / GT.ui_scale)
+	view.x = mini(VIEW.x, room if narrow else room - LIST_W - 6)     # 6 = the gap between list and ground
 	GT.set_min(ground, Vector2(view))
 	GT.set_min(line_lbl, Vector2(view.x, 0))
 	var t := thumb(root)
