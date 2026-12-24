@@ -149,6 +149,7 @@ func scene_test_only_the_towns_share_pays(t) -> void:
 	Sim.citizens_new_worlds = true
 	s.new_game(SEED)
 	Sim.citizens_new_worlds = false
+	s.step()                                         # the landing party arrives on the first step
 	t.check(s.colony.cit != null and s.colony.cit.hh.ids().size() > 0, "a town with families")
 	if s.colony.cit == null or s.colony.cit.hh.ids().size() == 0:
 		return
