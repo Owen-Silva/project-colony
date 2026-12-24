@@ -110,14 +110,17 @@ func _fit(c: Control, w: float) -> int:
 
 ## List `c` is about to be made again. fresh = another player's: show its newest entry, the last one. Otherwise a new entry
 ## is followed only by a page that shows the end of the list, and never upwards (the player may be at the buttons below).
+## A page still on its way there goes on: opening a thread marks its letters read, which makes the list again.
 ## True = the page goes to the newest entry.
 func follow(c: Control, fresh: bool) -> bool:
 	if not on:
 		return false
 	var page := scroll.get_global_rect()
 	var end := c.get_global_rect().end.y
-	_from = 0 if fresh else scroll.scroll_vertical
-	_end = c if fresh or end <= page.end.y + GameTheme.px(6) else null
+	var going := _end_n > 0 and _end == c
+	if not going or fresh:
+		_from = 0 if fresh else scroll.scroll_vertical
+	_end = c if fresh or going or end <= page.end.y + GameTheme.px(6) else null
 	_end_n = JUMP_FRAMES
 	_jump_n = 0
 	return _end != null
