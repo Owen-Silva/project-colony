@@ -2215,11 +2215,14 @@ static func idle_capped(col) -> bool:
 		col._idle_left = int(col._idle_left) - 1
 	return false
 
-## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
-## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse; after the
-## charter also at a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
+## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes a
+## public job one who left the crew left open, at the lowest building id first (cross-fix a1: a load gives the keys in
+## another order than they were filled in). Posts at gone, unfinished or full buildings lapse; after the charter also at
+## a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
 func _take_post(a: Dictionary) -> bool:
-	for bid in posts.keys():
+	var ids: Array = posts.keys()
+	ids.sort()
+	for bid in ids:
 		var b = c.building(int(bid))
 		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b) \
 				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
