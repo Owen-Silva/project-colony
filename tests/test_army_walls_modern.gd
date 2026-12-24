@@ -243,8 +243,8 @@ func test_walls_modern_landmine(t) -> void:
 # --- Restock (SHOT first, iron fallback) ----------------------------------------------------------------
 
 func test_walls_modern_restock_shot_and_iron(t) -> void:
-	t.check(Defences.AMMO_ITEM == [Arms.Arms.SHOT, Arms.Arms.CARTRIDGES, Arms.Arms.SHELLS, Arms.Arms.CARTRIDGES, Arms.Arms.SHELLS],
-		"ammo item ids pinned to arms.gd (navy-n4: AA cartridges, coastal shells)")
+	t.check(Defences.AMMO_ITEM == [Arms.Arms.SHOT, Arms.Arms.CARTRIDGES, Arms.Arms.SHELLS, Arms.Arms.CARTRIDGES, Arms.Arms.SHELLS,
+			Arms.Arms.SHELLS], "ammo item ids pinned to arms.gd (navy-n4: AA cartridges, coastal shells; orbit: launcher shells)")
 	t.check(Defences.ammo_item_of("shot") == Arms.Arms.SHOT and Defences.ammo_item_of("landmine") == Arms.Arms.LANDMINE, "items")
 	t.check(Defences.rounds_per("ammo") == 10 and Defences.rounds_per("iron") == 10 and Defences.rounds_per("shot") == 1, "rounds")
 	t.check(Defences.restock_good(Defences.GUN_TURRET, 3) == "shot" and Defences.restock_good(Defences.GUN_TURRET, 0) == "ammo", "shot first")
