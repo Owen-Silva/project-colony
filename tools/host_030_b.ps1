@@ -61,9 +61,10 @@ foreach ($d in @("OneDrive\Documents\Owen's games & more (new)", 'Desktop\Projec
     $i++; $base = Join-Path $env:USERPROFILE $d; $Kit = if ($i -eq 1) { Join-Path $base 'host' } else { Join-Path $env:USERPROFILE 'Desktop\host' }; $Exe = Join-Path $base 'ProjectColony.exe'
     [void][IO.Directory]::CreateDirectory($base); Copy-Item $NewExe (Join-Path $env:TEMP 'pc.exe'); [IO.File]::Copy((Join-Path $env:TEMP 'pc.exe'), $Exe, $true); Get-Kit $Kit
     $env:OneDrive = Join-Path $env:USERPROFILE 'OneDrive'
-    [void](Click 'Change Game Or World.cmd' @('1', '') 60); $s = Click 'Status.cmd'; Step 'Status after the set up, before the first start' ($s -match 'NOT RUNNING' -and $s -match 'Starts with Windows' -and $s -notmatch 'Problem') $s
+    $typed = if ($i -eq 1) { @('1', '') } else { @((Drag), '1', '') }      # (the game is not next to that host folder, so it asks for it first)
+    $c = Click 'Change Game Or World.cmd' $typed 60; $s = Click 'Status.cmd'; Step 'Status after the set up, before the first start' ($s -match 'NOT RUNNING' -and $s -match 'Starts with Windows' -and $s -notmatch 'Problem') "$c`n$s"
     Remove-Item -LiteralPath (Join-Path $Kit 'host.json')
-    $w = Open-Cmd 'Start Server.cmd' @('1', '')
+    $w = Open-Cmd 'Start Server.cmd' $typed
     $ok = Wait-Screen $w $Up 90; $s = Screen $w; Step "Start Server in $d" $ok $s
     if ($i -eq 1) { Step 'it says that OneDrive is no good place' ($s -match 'inside OneDrive') }
     if (-not $ok) { & taskkill.exe /PID $w.P.Id /T /F | Out-Null; Pull-Plug; continue }
