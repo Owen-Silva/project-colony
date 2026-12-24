@@ -509,8 +509,9 @@ func _top_px(k: float, x: float) -> float:
 		top = maxf(top, hd.toast_line_end() + 3.0 * k)
 	return ceilf(minf(top, root.size.y * TOP_MOST))
 
-## join-wait: the open desk keeps the place it was opened at. It moved when a line over it came or went ("Waiting for
-## Bob..."), so a click landed beside the button. Measured when it opens and when the game window changes size.
+## join-wait: the open desk keeps the place it was opened at. It moved when something over it came or went (the STORAGE
+## FULL banner, a storm warning, a multiplayer line that takes a second row), so a click landed beside the button.
+## Measured when it opens and when the game window changes size.
 func _held_top(k: float, x: float) -> float:
 	if _top_for != root.size:
 		_top_n = 1 if _top_for == Vector2.ZERO else 3

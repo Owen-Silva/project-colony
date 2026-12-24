@@ -179,9 +179,9 @@ func test_mp_drop_join_gives_a_dead_line_no_time(t) -> void:
 	t.check(r.inside(c) and r.inside(ann) and r.turns(10), "Sam and Ann are in: '%s' '%s'" % [r.ended(c), r.ended(ann)])
 	var sam: Dictionary = r.row("Sam")
 	t.check(r.pump(func(): return int(sam.get("load_ms", 1)) == 0 and int(r.row("Ann").get("load_ms", 1)) == 0, 5000), "their own loads are over")
-	sam.settle_ms = 1   # ... long ago
+	sam.settle_ms = 0   # ... and so are the 30 s after it (1 is not long ago: this test's process is seconds old)
 	var a: Dictionary = r.row("Ann")
-	a.settle_ms = 1
+	a.settle_ms = 0
 	var began := [0]
 	r.h.ls.snapshot_out.connect(func(_s, _u, _x):
 		r.clients.erase(c)   # Sam's game gets no word of it

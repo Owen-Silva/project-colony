@@ -289,8 +289,49 @@ func _reopen(m, desk) -> void:
 	desk.close()                     # (made in this frame, it guessed the scale from the small headless window)
 	m.open_diplomacy()
 
-## join-wait: the "Waiting for Bob..." line over the open desk went, the desk moved up, and a click landed beside its
-## button. An open desk stays; it is placed when it is opened and when the game window changes size.
+## join-wait: what stands over the open desk went, the desk moved, and a click landed beside its button (the two-player
+## test, STORAGE FULL). An open desk stays; it is placed when it is opened and when the game window changes size.
+func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var counts := {"STORAGE FULL": 0, "storm": 0}    # sizes where it changes the place a desk opened now would get
+	for vp: Vector2i in SIZES + [Vector2i(393, 852), Vector2i(320, 640)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m)
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		var logs: int = m.sim.colony.stock[Defs.Res.LOGS]
+		for what: String in counts:
+			var tops := []
+			var was := Rect2()
+			var btn := Vector2.ZERO
+			for on in [true, false, true]:
+				m.sim.storm_t = 0
+				m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on and what == "storm" else Defs.STORM_WARN * 4)
+				m.sim.colony.stock[Defs.Res.LOGS] = logs
+				if on and what == "STORAGE FULL":
+					_fill(m.sim.colony)
+				_settle(m, [desk.root])
+				if tops.is_empty():
+					_reopen(m, desk)
+				for i in 4:
+					desk._process(0.016)
+				_sort(desk.root)
+				if tops.is_empty():
+					was = desk.panel.get_global_rect()
+					btn = desk.close_btn.global_position
+				tops.append(desk._top_px(float(GameTheme.ui_scale), desk.panel.position.x))
+				t.check(desk.panel.get_global_rect() == was and desk.close_btn.global_position == btn,
+					"%s: opened under %s, it is there now: %s; the desk stays at %s (%s)" % [vp, what, on, was, desk.panel.get_global_rect()])
+			counts[what] += int(tops[0] != tops[1])
+		m.sim.colony.stock[Defs.Res.LOGS] = logs
+		desk.close()
+		m.get_parent().queue_free()
+	for what: String in counts:
+		t.check(counts[what] >= 1, "%s changes where a desk opens (%d of 4 sizes)" % [what, counts[what]])
+	GameTheme.ui_scale = keep
+
+## The same for the multiplayer line, whose strip grows when the line has to go under other controls.
 func scene_test_open_desk_stays_when_a_notice_comes_or_goes(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var lower := 0

@@ -1,10 +1,10 @@
 extends SceneTree
-## Lane join-wait: the Diplomacy desk opened under the multiplayer line and after the line has gone, and the yes / no
+## Lane join-wait: the Diplomacy desk opened under the STORAGE FULL banner and after the banner has gone, and the yes / no
 ## question, in the real game at one window size. Uses no name that is new in the lane, so the same file runs on the
-## base commit: the "before" pictures. The line is the session's own label, with words set here (no invite code).
+## base commit: the "before" pictures.
 ## Prints "JW ..." facts and ends with "JW DONE <WxH> shots=N". Run: tools/qa/cloud_join_wait_red.sh
 
-const Session = preload("res://net/session.gd")
+const Defs = preload("res://sim/defs.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 
 var main
@@ -22,10 +22,6 @@ func _initialize() -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	_run.call_deferred()
 
-func _line(sess, words: String) -> void:
-	sess._label.text = words
-	main.hud._place_session_line()
-
 func _run() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -36,25 +32,21 @@ func _run() -> void:
 	main.sim.paused = true
 	if main.hud_survival.help.visible:
 		main.hud_survival.help_close.pressed.emit()
-	var sess = Session.new()
-	root.add_child(sess)
-	sess.set_process(false)
-	main.hud._sess = sess
-	_line(sess, "Waiting for Bob...")
-	await qa.wait(0.5)
+	var stock = main.sim.colony.stock
+	var logs: int = stock[Defs.Res.LOGS]
+	stock[Defs.Res.LOGS] = logs + main.sim.colony.capacity() + 50
+	await qa.wait(1.0)
 	main.open_diplomacy()
 	await qa.wait(1.0)
 	var desk = main.civ_desk
 	var a: Rect2 = desk.close_btn.get_global_rect()
-	await qa.shot("desk_1_line_%d" % size.x)
-	_line(sess, "")
+	await qa.shot("desk_1_full_%d" % size.x)
+	stock[Defs.Res.LOGS] = logs
 	await qa.wait(1.0)
 	var b: Rect2 = desk.close_btn.get_global_rect()
-	await qa.shot("desk_2_line_gone_%d" % size.x)
-	print("JW DESK %dx%d the Close button: %s with the line, %s after it, moved %s" % [size.x, size.y, a, b, b.position - a.position])
+	await qa.shot("desk_2_full_gone_%d" % size.x)
+	print("JW DESK %dx%d the Close button: %s under STORAGE FULL, %s when it has gone, moved %s" % [size.x, size.y, a, b, b.position - a.position])
 	desk.close()
-	main.hud._sess = null
-	sess.queue_free()
 	var c = load("res://ui/mp_confirm.gd").new()
 	root.add_child(c)
 	c.ask("2 players are in this world.", "Quitting saves and closes it for everyone.", "Save & Quit", "Cancel", Callable(), Callable())

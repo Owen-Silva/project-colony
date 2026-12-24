@@ -2,7 +2,7 @@
 # Lane join-wait, cloud only: with a repair taken out its test must FAIL. One fault at a time, each on a clean tree
 # (it breaks this checkout; never commit the result). Then the pictures of tools/qa/join_wait_shots.gd on this commit
 # (shots/after) and on BASE_SHA (shots/before).
-# Judge by "JOIN WAIT RED PROOFS red=10 of 10, script errors 0" and eight "JW DONE" lines, then look at the pictures.
+# Judge by "JOIN WAIT WHOLE 5 of 5 files green", "JOIN WAIT RED PROOFS red=11 of 11, script errors 0" and eight "JW DONE" lines, then look at the pictures.
 # cloudtest --committed --display --fetch-depth 0 --setup "<SGL>" --artifacts "shots/**" -- "BASE_SHA=<sha> bash tools/qa/cloud_join_wait_red.sh"
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
@@ -11,6 +11,12 @@ S=$PWD/shots
 R=$S/red
 mkdir -p "$R" "$S/after" "$S/before"
 bash tools/godot_import.sh "$G" . "$R/import.log" || exit 1
+# First with nothing taken out: a test that is red here proves nothing below.
+for f in test_mp_drop test_net_rejoin test_net_waiting test_ui_left test_mp_quit; do
+	COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$f timeout 900 "$G" --headless --path . -s tests/run_tests.gd >"$R/whole_$f.log" 2>&1
+	grep -aE "^ *FAIL |^  \[" "$R/whole_$f.log" | cut -c1-260 | head -14
+done
+echo "JOIN WAIT WHOLE $(grep -ahE '[0-9]+ passed, 0 failed' "$R"/whole_*.log | wc -l) of 5 files green"
 cat >"$R/cut.py" <<'PY'
 import sys
 CUTS = {
@@ -51,7 +57,7 @@ proof f4 test_mp_drop test_mp_drop_one_answer_for_each_load test_mp_drop_loaded_
 proof f5 test_net_rejoin test_net_rejoin_admin_has_the_limit_too
 proof f6 test_net_waiting test_net_waiting_goes_out_under_a_notice
 proof f6log test_mp_drop test_mp_drop_line_dead_after_a_join
-proof s7 test_ui_left scene_test_open_desk_stays_when_a_notice_comes_or_goes
+proof s7 test_ui_left scene_test_open_desk_stays_when_the_banner_or_the_storm_goes scene_test_open_desk_stays_when_a_notice_comes_or_goes
 proof s8 test_mp_quit scene_test_mp_confirm_buttons_fit_a_finger
 echo "JOIN WAIT RED PROOFS red=$red of $all, script errors $(cat "$R"/*.log | grep -acE 'SCRIPT ERROR|Parse Error|Error calling method')"
 
