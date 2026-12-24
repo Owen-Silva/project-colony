@@ -646,6 +646,43 @@ func scene_test_desk_phone_page_lets_go_of_its_jump(t) -> void:
 		_gone(r[2], keep)
 	GameTheme.ui_scale = keep
 
+## Lane kept-fix: a letter that comes in below what the player is reading stays unread until he scrolls down to it.
+func scene_test_desk_letter_below_the_page_stays_unread(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]:
+		var r := _thread_at(t, size, 14)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var c = r[1]
+		var page: ScrollContainer = c.desk.phone.scroll if size.x < 400 else c.desk.thread_sc
+		t.check(s.letters.unread(0) == 0, "%s: opened: all read (%d unread)" % [size, s.letters.unread(0)])
+		_mail(s, 14)
+		_frames(c)
+		t.check(s.letters.unread(0) == 0, "%s: one that is followed is read (%d unread)" % [size, s.letters.unread(0)])
+		page.scroll_vertical = 0
+		_frames(c)
+		_mail(s, 15)
+		_mail(s, 16)
+		_frames(c, 40)
+		t.check(s.letters.unread(0) == 2 and page.scroll_vertical == 0, "%s: two that come in further down are not (%d unread, at %d)" % [size, s.letters.unread(0), page.scroll_vertical])
+		page.scroll_vertical = 40
+		_frames(c)
+		t.check(s.letters.unread(0) == 2, "%s: nor after a step down that does not reach them (%d unread)" % [size, s.letters.unread(0)])
+		# down to the first of the two: its end stands at the page's end
+		var first: Control = c.desk.view.list.get_child(-2)
+		page.scroll_vertical += ceili(first.get_global_rect().end.y - page.get_global_rect().end.y)
+		_frames(c)
+		t.check(s.letters.unread(0) == 1, "%s: the first one is reached (%d unread)" % [size, s.letters.unread(0)])
+		var n0: int = c.host.sent.size()
+		page.scroll_vertical = 1 << 24
+		_frames(c, 40)
+		var reads: Array = c.host.sent.slice(n0).filter(func(q): return String(q.type) == "letter_read")
+		t.check(s.letters.unread(0) == 0 and reads.size() == 1, "%s: the end is reached: %d unread, %d messages" % [size, s.letters.unread(0), reads.size()])
+		c.ui.detach()
+		_gone(r[2], keep)
+	GameTheme.ui_scale = keep
+
 ## A desk in a window of `size` at player 1's thread with n letters: [sim, client, window], [] = no world.
 static func _thread_at(t, size: Vector2i, n: int) -> Array:
 	TDS.Contract.unbind_net()
