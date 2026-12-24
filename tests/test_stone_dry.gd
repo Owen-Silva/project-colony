@@ -240,7 +240,7 @@ func test_rock_in_the_dark_is_not_told(t) -> void:
 		for x in range(p.x - 40, p.x + 41):
 			var tl: int = s.world.tile(x, y)
 			if (tl == T.ROCK or tl == T.BOULDER) and ex.is_explored(x, y):
-				var cx := posmod(x, Defs.WORLD_W) / ex.CELL
+				var cx: int = posmod(x, Defs.WORLD_W) / ex.CELL
 				var ck: int = ex.chunk_of_cell(cx, y / ex.CELL)
 				ex.masks[ck] = ex.chunk_bits(ck)[0] & ~ex.cell_bit(cx, y / ex.CELL)
 	_steps(s, HOUR + LOOK)
