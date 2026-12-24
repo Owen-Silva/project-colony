@@ -31,6 +31,7 @@ extends "res://sim/econ/econ_module.gd"
 const Defs = preload("res://sim/defs.gd")
 const News = preload("res://sim/econ/news.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 
 # --- tunables (move to defs_econ)
 const CASH_DAYS := 1                 # deficits borrow what falls due; cash above this many days of outlays ...
@@ -153,9 +154,12 @@ func charter_init(inp: Dictionary) -> void:
 	# and buys back what building draws down: the state's own demand for the firms' logs, stone and planks.
 	var ps: Array = inp.get("public_stock", [])
 	if not ps.is_empty():
+		# Lane brick-first: the store sells its spare goods to building families before the charter, so what lies there on
+		# this one day may be little. Of the goods it sold them the office keeps at least what the store itself never sold.
+		var floor_of := _sold_floor()
 		for r in _build_res():
 			if r < ps.size():
-				reserve[r] = maxi(reserve[r], int(ps[r]))
+				reserve[r] = maxi(reserve[r], maxi(int(ps[r]), floor_of[r]))
 	bal_y0 =public_payroll_day() * DE.CHARTER_GOV_DAYS     # the charter grant (econ.charter mints it next)
 
 ## Lane fs-econ-4 (Owen 12-16, "Balanced start + warning"): a citizens town's starting taxes cover the public payroll.
@@ -243,6 +247,17 @@ static func _build_res() -> Array:
 			if int(cost[r]) > 0 and not out.has(r) and r < Defs.RES_IDS.size() and not need.has(String(Defs.RES_IDS[r])):
 				out.append(r)
 	out.sort()
+	return out
+
+## Lane brick-first: DC.store_base of every good a family's home or business costs (the goods the store sells), else 0.
+static func _sold_floor() -> PackedInt64Array:
+	var out := F.zeros(Defs.RES_COUNT)
+	for kinds: Array in [DC.HOME_KINDS, DC.BUSINESS_KINDS]:
+		for kind: String in kinds:
+			var cost: Array = Defs.bdef(kind).cost
+			for r in cost.size():
+				if int(cost[r]) > 0:
+					out[r] = DC.store_base(r)
 	return out
 
 ## Daily cost of every public job at the public wages (mills/day).

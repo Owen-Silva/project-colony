@@ -5,7 +5,8 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
-const Commands = preload("res://sim/commands.gd")
+const Sim = preload("res://sim/sim.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const ToastT = preload("res://tests/test_toast_screens.gd")
@@ -194,3 +195,31 @@ func scene_test_brick_first_card(t) -> void:
 		t.check(box.position.x >= 0.0 and box.end.x <= m.get_viewport().get_visible_rect().size.x + 0.5, "%d: inside the window: %s" % [vp.x, box])
 		t.check(cr.add_why.autowrap_mode != TextServer.AUTOWRAP_OFF and word <= box.size.x and cr.add_why.get_visible_line_count() == cr.add_why.get_line_count(), "%d: every line shows: %d of %d" % [vp.x, cr.add_why.get_visible_line_count(), cr.add_why.get_line_count()])
 		m.get_viewport().queue_free()
+
+# --- The reserve on signing day --------------------------------------------------------------------------------------
+
+func test_brick_first_floor_at_signing(t) -> void:
+	var gov = BrickT._chartered().colony.econ.gov
+	var pub: Array = []
+	pub.resize(Defs.RES_COUNT)
+	pub.fill(0)
+	pub[R.PLANKS] = 250
+	pub[R.IRON] = 7
+	gov.charter_init({"public_stock": pub})
+	for row in [[R.LOGS, DC.store_base(R.LOGS)], [R.STONE, DC.store_base(R.STONE)], [R.CUT_STONE, DC.store_base(R.CUT_STONE)], [R.PLANKS, 250],
+			[R.IRON, 7], [R.BRICKS, 0], [R.STEEL, 0], [R.FOOD, 0], [R.BREAD, 0], [R.CLOTH, 0]]:
+		t.check(int(gov.reserve[row[0]]) == int(row[1]), "%s: keeps %d, wanted %d" % [Defs.RES_NAMES[row[0]], gov.reserve[row[0]], row[1]])
+	gov.charter_init({})
+	t.check(int(gov.reserve[R.LOGS]) == 0, "a town without citizens keeps what it kept: %d" % gov.reserve[R.LOGS])
+
+## An older save keeps the reserve it signed with.
+func test_brick_first_old_save(t) -> void:
+	var s = BrickT._chartered()
+	var gov = s.colony.econ.gov
+	for r in [R.LOGS, R.STONE, R.CUT_STONE]:
+		gov.reserve[r] = 3
+	var s2 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "", "it loads")
+	for r in [R.LOGS, R.STONE, R.CUT_STONE]:
+		t.check(int(s2.colony.econ.gov.reserve[r]) == 3, "%s: %d" % [Defs.RES_NAMES[r], s2.colony.econ.gov.reserve[r]])
+	t.check(s2.state_hash() == s.state_hash(), "the same town")
