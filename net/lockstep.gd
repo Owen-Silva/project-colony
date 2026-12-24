@@ -115,7 +115,7 @@ const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 # Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
 # never depends on who made one first.
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
-	"w:relations"]
+	"w:relations", "w:defences", "w:drops"]
 
 var uni = null                    # SPACE: the whole game, every planet of it; the turns step this
 var sim = null:                   # its home planet; setting it (a lone Sim or a Universe) sets uni too
@@ -1399,6 +1399,10 @@ static func slice_hash(s, nm: String) -> int:
 		"w:relations":                 # pacts, and who fought whom once a fight between players was recorded
 			var rc: PackedInt32Array = s.relations.canonical() if s.relations != null else PackedInt32Array()
 			return hash(rc) if not rc.is_empty() else 0
+		"w:defences":                  # guns, traps and who mans a tower (a sky launcher's next shot at a ship in orbit)
+			return hash(s.defences.canonical()) if s.defences != null and not s.defences.is_empty() else 0
+		"w:drops":                     # soldiers from orbit, and what they robbed
+			return hash(s.drops.canonical()) if s.drops != null and not s.drops.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
@@ -1496,6 +1500,8 @@ func part_name(nm: String) -> String:
 		"w:deals": return "the world (deals between players)"
 		"w:diplo": return "the world (agreements with other civilizations)"
 		"w:relations": return "the world (pacts and fights between players)"
+		"w:defences": return "the world (guns, traps and launchers)"
+		"w:drops": return "the world (soldiers from orbit)"
 		"w:space": return "the ships, what goes on in orbit and who is where"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):

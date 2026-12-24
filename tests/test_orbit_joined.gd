@@ -13,6 +13,8 @@ const Pad = preload("res://sim/space/pad.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Defences = preload("res://sim/army/defences.gd")
+const Combat = preload("res://sim/army/combat.gd")
+const Lockstep = preload("res://net/lockstep.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const R = preload("res://tests/test_space_rest.gd")
@@ -392,6 +394,42 @@ func test_joined_a_peace_made_there_counts(t) -> void:
 	R.Rest.put_to_sleep(g[0], g[1])
 	for bad in [["x"], [8], [0 * 8 + 6], [-1], "x", [1.5]]:
 		t.check(Away.Frame._broken(g[0], func(sp): sp.naps[0][1]["pact"] = bad) != "", "a save with the pacts %s is refused" % [bad])
+
+# --- The network -------------------------------------------------------------------------------------------------------
+
+## Two machines that no longer play the same game must notice it: whatever a fight in orbit brings to a planet is in one of the
+## parts the turns compare, and that part has a name for the players.
+func test_joined_the_network_sees_all_of_it(t) -> void:
+	var g := _over()
+	var s = g[2]
+	t.check([Lockstep.slice_hash(s, "w:defences"), Lockstep.slice_hash(s, "w:drops")] == [0, 0], "no gun and nobody down: nothing to compare")
+	var at := NC._land(s, s.player(0).colony.home, 12)
+	_piece(t, s, 0, Walls.RADAR, at)
+	_piece(t, s, 0, Walls.SKY_LAUNCHER, at + Vector2i(1, 0))
+	var spot := _open_ground(s, 0)
+	var no := Drops.land(s, 1, 0, [Away._squad(1)], spot)
+	s.army.shell_from_above(AD.player_faction(1), spot.x * AD.SUB, spot.y * AD.SUB, s.tick + 50, 1000, 0)
+	t.check(no == "" and s.drops.rows.size() == 1 and s.army.shells_n == 1 and s.defences.t_key.size() == 1 and s.relations.came_on(1, 0),
+		"a launcher, one man down, a shell in the air: '%s'" % no)
+	if s.drops.rows.is_empty() or s.defences.t_key.is_empty() or s.army.shells_n == 0:
+		return
+	s.drops.rows[0]["goods"] = [[Defs.Res.BREAD, 50]]
+	var parts := [
+		["w:defences", "when the launcher shoots next", func(d: int): s.defences.t_ready[0] += d],
+		["w:defences", "its rounds", func(d: int): s.defences.t_ammo[0] += d],
+		["w:drops", "where they came down", func(d: int): s.drops.rows[0].x += d],
+		["w:drops", "what they robbed", func(d: int): s.drops.rows[0].goods[0][1] += d],
+		["w:relations", "who came for whom", func(d: int): s.relations.came += d],
+		["w:army", "whom the shell is meant for", func(d: int): s.army.shells[Combat.SH_U] -= d],
+	]
+	var all: int = s.state_hash()
+	var was := NC._slices(s)
+	for p in parts:
+		p[2].call(1)
+		t.check(s.state_hash() != all and NC._diff(was, NC._slices(s)) == [p[0]], "%s: %s, not %s" % [p[1], NC._diff(was, NC._slices(s)), p[0]])
+		p[2].call(-1)
+		t.check(s.state_hash() == all and NC._diff(was, NC._slices(s)).is_empty(), "%s: put back" % p[1])
+		t.check(Lockstep.new().part_name(p[0]).begins_with("the world ("), "%s has a name: %s" % [p[0], Lockstep.new().part_name(p[0])])
 
 # --- A blockade ------------------------------------------------------------------------------------------------------
 

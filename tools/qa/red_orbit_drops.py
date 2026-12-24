@@ -130,6 +130,8 @@ RULES = [
     ("a shell from orbit hurts everybody he fights", [("sim/army/combat.gd", "if not on or (only >= 0 and AD.is_player(g) and AD.faction_pid(g) != only):", "if not on:", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
     ("the shell forgets whom it was meant for", [("sim/army/combat.gd", "-2 - foe if foe >= 0 else -1, px", "-1, px", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
     ("the ship does not say whom it shoots at", [(ORBIT, "s.tick, SHELL_DMG * 1000, foe)", "s.tick, SHELL_DMG * 1000)", 1)], O, ["orbit_a_shot_belongs_to_its_fight"]),
+    ("the network does not compare the launchers", [("net/lockstep.gd", "hash(s.defences.canonical()) if", "0 if", 1)], J, ["joined_the_network_sees_all_of_it"]),
+    ("the network does not compare who came down", [("net/lockstep.gd", "hash(s.drops.canonical()) if", "0 if", 1)], J, ["joined_the_network_sees_all_of_it"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 
