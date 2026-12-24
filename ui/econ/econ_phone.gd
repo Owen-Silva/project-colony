@@ -190,10 +190,10 @@ static func _card(row: HBoxContainer, caps: Array, line: bool) -> Dictionary:
 
 ## A part without its desktop column's width, on one line, whole.
 static func _loose(k: Control) -> void:
+	_keep(k, "sfh", k.size_flags_horizontal)      # a bar too: cards() sets it for every part
 	if not (k is Label or k is BoxContainer):
 		return
 	_keep(k, "min", k.custom_minimum_size)
-	_keep(k, "sfh", k.size_flags_horizontal)
 	k.custom_minimum_size.x = 0.0
 	if k is Label:
 		var l := k as Label
