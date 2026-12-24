@@ -16,8 +16,6 @@ const WholeRows = preload("res://ui/whole_rows.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080), Vector2i(2560, 1440),
 	Vector2i(1024, 768), Vector2i(393, 852), Vector2i(568, 320)]
-## The one page that lay over the bar in v0.3.0 too, and still does: People in the smallest window (a phone on its side).
-const OVER_BAR := {"people": Vector2i(568, 320)}
 
 var n3 = N3.new()
 
@@ -236,6 +234,35 @@ func _all_in_reach(t, m, e, what: String) -> void:
 		t.check(e.panel.get_global_rect().grow(1.0).encloses(list.get_global_rect()) or e.phone, "%s: the list %s leaves the window" % [what, list.get_global_rect()])
 		_reach(t, m, list, last[list], "%s: %s" % [what, last[list].name])
 
+## Lane edge-032: People on a phone on its side is as tall as the room above the bar; all it says of a family scrolls.
+func scene_test_bar_clear_people_in_a_low_window(t) -> void:
+	var was: int = GameTheme.ui_scale
+	var m = Rig.main_at(t, "barclear_people", SIZES[0], _full_town(t))
+	m.cit_ui.sync()
+	var p = m.cit_ui.people
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(1280, 720), Vector2i(568, 320)]:
+		var low := vp.y == 320
+		m.get_parent().size = vp
+		Rig.settle(m)
+		m.menus.close_all()
+		_open(t, m, "people", str(vp))
+		_still(m, p)
+		print("  people %s: page %s, the family's part %s holds %s" % [vp, p.panel.get_global_rect(), p._side.size, p._side.get_child(0).size])
+		t.check(p.detail.visible and (p._side.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED) == low, "%s: a family shows, and it scrolls only in the low window" % vp)
+		if not low:
+			continue
+		t.check(p._side.size.y >= 120.0 and p.list_box.get_parent().size.y >= 100.0, "%s: room to read: %s, the list %s" % [vp, p._side.size, p.list_box.get_parent().size])
+		for c: Control in p.detail.get_children():
+			if c.visible and c.size.y > 0.0:
+				_reach(t, m, p._side, c, "%s: %s" % [vp, c.name])
+		for id: String in ["notables", "families"]:
+			Rig.press(t, m, p.side_btns[id], "%s: the %s button" % [vp, id])
+			t.check(p.side == id, "%s: %s shows" % [vp, id])
+			_still(m, p)
+			t.check(p.panel.get_global_rect().end.y <= vp.y - GameMenuBar.reserve_px(Vector2(vp)) + 1.0, "%s: %s stays above the bar" % [vp, id])
+	Rig.done(m)
+	GameTheme.ui_scale = was
+
 func scene_test_bar_is_clear_of_the_other_pages(t) -> void:
 	var was: int = GameTheme.ui_scale
 	var m = Rig.main_at(t, "barclear_all", SIZES[0], _full_town(t))
@@ -244,8 +271,6 @@ func scene_test_bar_is_clear_of_the_other_pages(t) -> void:
 		m.get_parent().size = vp
 		Rig.settle(m)
 		for row in [["people", m.cit_ui.people], ["tech", m.tech_screen], ["trade", m.trade_screen], ["army", m.army_screen]]:
-			if OVER_BAR.get(row[0]) == vp:
-				continue
 			_open(t, m, row[0], str(vp))
 			_clear(t, m, row[1], "%s %s" % [vp, row[0]], "economy" if row[0] == "army" else "army")
 		m.overview.open(m.sim)
@@ -266,8 +291,6 @@ func scene_test_bar_every_menu_opens_from_every_other(t) -> void:
 		m.get_parent().size = vp
 		Rig.settle(m)
 		for i in ids.size():
-			if OVER_BAR.get(ids[i]) == vp:
-				continue
 			for step: int in [1, 4]:
 				m.menus.close_all()
 				_open(t, m, ids[i], str(vp))
