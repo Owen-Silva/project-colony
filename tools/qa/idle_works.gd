@@ -21,6 +21,11 @@ extends SceneTree
 ##   CS   companies so far: founded, open, closed by group, and the closed and open ones by kind
 ## --neutral=N (town): the scripted player's first order after the charter goes out N ticks later and nothing else differs,
 ## so two such games show how far equal games drift apart.
+##   YT   (lane young-towns) every day from day 14 to the charter: the public food, what came in and where it went, the
+##        crew and its places, what the charter still misses; YF one public food building; YE who ate public food
+##        YS the open public sites and the goods they lack, rock near home, the public quarries
+## --late=N (town): every order of the scripted player after day 1 goes out N ticks later. --crew=auto: he never touches
+## the crew's places or pay, so the game's own rule sets them. --outpost=1: he follows the stone warning (bricks_town.gd).
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
 const BT = preload("res://tools/qa/bricks_town.gd")
@@ -33,6 +38,7 @@ const Choices = preload("res://sim/citizens/choices.gd")
 const Automation = preload("res://sim/automation.gd")
 const Levels = preload("res://sim/levels.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Charter = preload("res://sim/charter.gd")
 
 const MIN := 1800
 const DAY := 18000
@@ -80,14 +86,63 @@ class Probe extends RefCounted:
 	var co := {}                 # company (firm id) -> its books at the last day end
 	var co_seq := 0              # first cause-log record not read yet
 	var co_founded := 0
-	var tr_row := ""
-	var tr_empty := 0
-	var tr_most := 0
-	var tr_days := 0
-	var tr_owes := 0
 	var co_by := {}              # group -> companies closed
 	var co_kind := {}            # kind -> companies closed
 	var co_lost := 0             # cause-log records that had left the ring before they were read
+
+	var yt := {"food": -1, "in": 0, "last": 0, "made": 0, "pay_day": -1, "paid": 0, "rations": 0, "start": 0, "low": 0, "n": 0}
+	var walks := false           # --walks=1: each failed walk to a quarry's rock is searched again in other ways (lane rock-path)
+	var walk_seen := {}          # quarry id -> [world mark, failed walks under it, printed under it]
+	var walk_n := 0              # lines printed
+	var walk_maps := {}          # quarry id -> maps drawn
+	var walk_sum := {}           # quarry id -> {answer: failed walks}
+	var yt_eat := {}             # family -> its count of public meals at the last day end
+
+	var pit := {}                # lane rock-path: public quarry -> what its mark and crew did (reads only, works on old trees)
+
+	## Every 25 ticks: does a public quarry change its mark (dry) or go from crew to no crew and back?
+	func _pits(c, t: int) -> void:
+		for b in c.buildings:
+			if b.kind != "quarry" or not b.done or int(b.get("own", 0)) != 0:
+				continue
+			var id := int(b.id)
+			var dry := int(b.get("dry", 0))
+			var on := int(b.workers) > 0
+			var way: Array = b.get("noway", [])
+			if not pit.has(id):
+				pit[id] = {"dry": 0, "on": on, "marks": 0, "crews": 0, "said": 0, "tries": 0, "way": -1, "row": "", "day": -1,
+					"idle": 0, "far": 0}
+			var e: Dictionary = pit[id]
+			e.marks += int(dry != e.dry)
+			e.crews += int(on != e.on)
+			if way.is_empty():
+				e.way = -1
+			elif int(way[0]) != e.way:
+				e.said += int(e.way < 0)     # the line is said when the note is made
+				e.tries += int(e.way >= 0)
+				e.way = int(way[0])
+			e.far += int(dry == 3)
+			e.dry = dry
+			e.on = on
+			if t / DAY != e.day:
+				e.day = t / DAY
+				e.row += " %d:%d/%d" % [e.day, dry, int(b.workers)]
+
+	func pits_end() -> void:
+		var ids := pit.keys()
+		ids.sort()
+		var marks := 0
+		var crews := 0
+		var said := 0
+		for id in ids:
+			var e: Dictionary = pit[id]
+			marks += e.marks
+			crews += e.crews
+			said += e.said
+			print("QS seed=%d #%d marks=%d crew_on_off=%d line=%d tries=%d far_days=%.1f day:dry/crew%s" % [sd, id, e.marks, e.crews, e.said,
+				e.tries, float(e.far) * 25 / DAY, e.row])
+		print("QSUM seed=%d charter_day=%.1f stone=%d quarries=%d marks=%d crew_on_off=%d lines=%d" % [sd, float(chart_at) / DAY,
+			int(s.colony.produced[Defs.Res.STONE]), ids.size(), marks, crews, said])
 
 	func _add(d: Dictionary, k: String, n: int) -> void:
 		d[k] = int(d.get(k, 0)) + n
@@ -97,12 +152,16 @@ class Probe extends RefCounted:
 		var c = s.colony
 		if c.cit == null:
 			return
+		if t % 25 == 0:
+			_pits(c, t)
+		if walks:
+			_walks(c, t)
 		if chart_at < 0 and c.cit.chartered:
 			chart_at = t
 			print("CHARTER seed=%d day=%.1f hash=%d" % [sd, float(t) / DAY, s.state_hash()])
-			_signed(c)
 		if made0.is_empty():
 			made0 = Array(c.produced).duplicate()
+		_food_flow(c)
 		var m := t / MIN
 		if m != seen:
 			seen = m
@@ -117,17 +176,6 @@ class Probe extends RefCounted:
 		if t > 0 and t % (every * DAY) == 0:
 			report()
 
-	## Lane brick-first: what the state office will keep of each building good, set on signing day, next to what the public
-	## store holds and what the open public sites still lack at that moment.
-	func _signed(c) -> void:
-		if c.econ == null or c.econ.gov == null:
-			return
-		var o := ""
-		for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS]:
-			o += " %s=%d/%d/%d" % [Defs.RES_NAMES[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r]), int(c.cit_host._site_need(0, r))]
-		c.cit_host._need_tick = -1        # the sum was taken between two steps: the next step counts its own
-		print("SG seed=%d (reserve/public store/open public sites)%s" % [sd, o])
-
 	## One day: the works crew and its places, and the empty places split by who should fill them.
 	func _day(c, day: int) -> void:
 		var now := [split[0], split[1], split[2], split[3], rest_n, snaps]
@@ -140,7 +188,274 @@ class Probe extends RefCounted:
 				sd, day, "charter" if c.cit.chartered else "before", c.population(), o[4], c.cit.crew_ids().size(),
 				c.cit.crew_places(), o[0], o[1], o[2], o[3]])
 		day0 = now
+		_young(c, day)
 		_companies(c, day)
+
+	func _pub_food(c) -> int:
+		var n := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			n += int(c.cit.held(0, int(r)))
+		return n
+
+	## Every tick: the public food's income, and the drop at the sunrise pay.
+	func _food_flow(c) -> void:
+		var g = c.cit.gov
+		var pf := _pub_food(c)
+		if int(yt.food) < 0:
+			yt.food = pf
+			yt.start = pf
+			yt.pay_day = int(g.pay_day)
+		if int(g.pay_day) != int(yt.pay_day):     # a new day: yesterday's rest and today's first
+			yt.pay_day = int(g.pay_day)
+			yt["in"] = int(yt["in"]) + int(g.food_in[1]) - int(yt.last) + int(g.food_in[0])
+			yt.paid = int(yt.paid) + maxi(0, int(yt.food) - pf)
+		else:
+			yt["in"] = int(yt["in"]) + int(g.food_in[0]) - int(yt.last)
+		yt.last = int(g.food_in[0])
+		yt.food = pf
+		yt.n = int(yt.n) + 1
+		if pf < c.cit.crew_ids().size() * int(g.crew_pay) * 2:
+			yt.low = int(yt.low) + 1
+
+	func _young(c, day: int) -> void:
+		var cit = c.cit
+		var g = cit.gov
+		var hh = cit.hh
+		var host = c.cit_host
+		var made := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			made += int(c.produced[int(r)])
+		var rat: int = int(cit._stats.get("rations", 0))
+		var crew := {}
+		for aid in cit.crew_ids():
+			crew[int(cit.household_of(int(aid)))] = true
+		var eat := {"homeless": [0, 0, 0], "crew": [0, 0, 0], "other": [0, 0, 0]}   # families, people, meals
+		var now := {}
+		for hid in hh.ids():
+			now[int(hid)] = int(hh.rations[hid])
+			var d: int = int(hh.rations[hid]) - int(yt_eat.get(int(hid), 0))
+			if d > 0:
+				var e: Array = eat["homeless" if int(hh.home[hid]) == 0 else ("crew" if crew.has(int(hid)) else "other")]
+				e[0] += 1
+				e[1] += int(hh.size_of(hid))
+				e[2] += d
+		yt_eat = now
+		if day >= 14 and not cit.chartered:
+			var free := 0
+			for aid in cit.crew_ids():
+				var a = c.agent(int(aid))
+				if a != null and host._free_crew(a):
+					free += 1
+			var pf: int = int(yt.food)
+			var size: int = cit.crew_ids().size()
+			var pay: int = int(g.crew_pay)
+			var rations: int = rat - int(yt.rations)
+			var inc: int = int(yt["in"])
+			var tm: int = made - int(yt.made)
+			var levy: int = int(g.levy_bp())
+			var farm: int = maxi(0, (inc * 10000 - levy * tm) / maxi(1, 10000 - levy))   # estimate: public hands' part
+			var gap: int = (int(g.crew_slots) + 1) * pay * 3
+			print("YT seed=%d day=%d food=%d->%d in=%d (public_hands~%d levy~%d of %d made) out: paid=%d rations=%d rest=%d | income=%d bill=%d low_ticks=%d/%d | crew=%d slots=%d places=%d set_by_player=%s pay=%d free=%d keep=%d | food_for_one_more: player=%d auto=%d | law rations=%s levy=%d" % [
+				sd, day, int(yt.start), pf, inc, farm, inc - farm, tm, int(yt.paid), rations,
+				int(yt.start) + inc - int(yt.paid) - rations - pf, int(g.food_income()), size * pay, int(yt.low), int(yt.n),
+				size, int(g.crew_slots), int(cit.crew_places()), str(g.crew_set), pay, free, int(host.staff_keep()), gap,
+				(int(g.crew_slots) + 1) * pay * 4, str(g.laws["rations"]), levy])
+			for b in c.buildings:
+				if int(b.get("own", 0)) != 0 or not HostColony.FOOD_KINDS.has(String(b.kind)):
+					continue
+				if not b.done:
+					print("YF seed=%d day=%d %s#%d NOT_BUILT" % [sd, day, b.kind, int(b.id)])
+					continue
+				var out: int = Automation.output_res(c, b)
+				print("YF seed=%d day=%d %s#%d level=%d workers=%d/%d set=%s out=%s can_work=%s pays=%s why=%s" % [sd, day, b.kind,
+					int(b.id), Levels.lv(b), int(b.workers), Levels.crew_max(b), str(host.held.get(int(b.id), "-")),
+					str(Defs.RES_NAMES[out]) if out >= 0 else "none", str(Automation._can_work(c, b)), str(host._food_pays(b)),
+					str(host.pub_staff_why(int(b.id))).replace(" ", "_")])
+			print("YE seed=%d day=%d families,people,meals homeless=%s crew=%s other=%s" % [sd, day, str(eat.homeless).replace(" ", ""),
+				str(eat.crew).replace(" ", ""), str(eat.other).replace(" ", "")])
+			var hall = Charter.hall(c)
+			var labs: Array = []
+			for b in c.buildings:
+				if b.kind == "research_hut" and int(b.get("own", 0)) == 0:
+					labs.append("%d/%d%s" % [int(b.workers), Levels.crew_max(b) if b.done else 0, "" if b.done else "_not_built"])
+			var goods: Array = []
+			for r in [Defs.Res.LOGS, Defs.Res.PLANKS, Defs.Res.CLOTH, Defs.Res.CUT_STONE]:
+				goods.append("%d+%d/%d" % [int(cit.held(0, r)), int(hall.delivered[r]) if hall != null else 0,
+					int(Defs.bdef(Charter.KIND).cost[r])])
+			print("YC seed=%d day=%d civics=%s research=%s:%d labs=%s hall=%s logs,planks,cloth,cut_stone=%s hands=%d sites=%s" % [sd, day,
+				str(c.tech.unlocked("civics")), c.tech.current if c.tech.current != "" else "none",
+				int(c.tech.progress(c.tech.current)) if c.tech.current != "" else 0, str(labs).replace(" ", ""),
+				"none" if hall == null else ("done" if hall.done else "site"), str(goods).replace(" ", ""), size, str(host._public_site_open())])
+			var open_sites: Array = []
+			for b in c.buildings:
+				if b.done or int(b.get("own", 0)) != 0:
+					continue
+				var cost: Array = Defs.bdef(b.kind).cost
+				var lacks := ""
+				for r in cost.size():
+					if int(b.delivered[r]) < int(cost[r]):
+						lacks += "%s%s:%d/%d(public:%d)" % ["" if lacks == "" else ",", Defs.RES_NAMES[r], int(b.delivered[r]), int(cost[r]),
+							int(cit.held(0, r))]
+				open_sites.append("%s#%d[%s]" % [b.kind, int(b.id), lacks if lacks != "" else "nothing"])
+			for id in c._upg:
+				var u = c.building(int(id))
+				if u != null and int(u.get("own", 0)) == 0:
+					open_sites.append("%s#%d^" % [u.kind, int(id)])
+			var rock := [0, 0]           # rock and boulders within 25 and within 50 tiles of the first fire, reachable or not
+			for dy in range(-50, 51):
+				for dx in range(-50, 51):
+					var tt: int = c.world.tile(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+					if tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER:
+						rock[1] += 1
+						if maxi(absi(dx), absi(dy)) <= 25:
+							rock[0] += 1
+			var pits: Array = []
+			for b in c.buildings:
+				if b.kind == "quarry" and b.done and int(b.get("own", 0)) == 0:
+					pits.append("#%d:%d/%d_left=%d%s" % [int(b.id), int(b.workers), Levels.crew_max(b), int(c.gather_tiles("quarry", b.x, b.y)), _left_why(c, b)])
+			print("YS seed=%d day=%d open=%s rock25,50=%s quarries=%s stone=%d told=%s" % [sd, day, str(open_sites).replace(" ", "_"),
+				str(rock).replace(" ", ""), str(pits).replace(" ", ""), int(cit.held(0, Defs.Res.STONE)),
+				str(c.get("rock")).replace(" ", "")])
+		yt.start = int(yt.food)
+		yt["in"] = 0
+		yt.paid = 0
+		yt.low = 0
+		yt.n = 0
+		yt.made = made
+		yt.rations = rat
+		host.forget_tick()       # the answers kept for one tick: the next step counts them itself
+
+	## Why the rock a quarry still counts is not taken: the tests of Colony._find_gather, one count each (the first that
+	## says no), then the tiles a worker would take now. Reads only.
+	func _left_why(c, b: Dictionary) -> String:
+		var o: Vector2i = c.center(b)
+		var r := int(c.def("quarry").radius)
+		var reach: PackedByteArray = c._gather_reach("quarry", b.x, b.y)
+		var skip := {}
+		for e in b.skip:
+			if e[1] > c.tick or e[1] == -c.world_mark():
+				skip[e[0]] = true
+		var n := {"held": 0, "no_path": 0, "built_on": 0, "civ_land": 0, "free": 0}
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				var x := posmod(o.x + dx, Defs.WORLD_W)
+				var y := o.y + dy
+				if reach[(dy + r) * (2 * r + 1) + dx + r] == 0 or not c.def("quarry").gather.has(c.world.tile(x, y)):
+					continue
+				var tk := Defs.tkey(x, y)
+				if c.reserved.has(tk):
+					n.held += 1
+				elif skip.has(tk):
+					n.no_path += 1
+				elif c.world.blocked.has(tk):
+					n.built_on += 1
+				elif c.civs != null and c.civs.owner_at(x, y) >= 0:
+					n.civ_land += 1
+				else:
+					n.free += 1
+		return "(held%d,no_path%d,built_on%d,civ_land%d,free%d)" % [n.held, n.no_path, n.built_on, n.civ_land, n.free]
+
+	## Lane rock-path: is rock that a worker's walk failed to reach really out of reach? Each failed search of this tick
+	## that put a tile on a quarry's skip list is asked again: from the same place, from the quarry's own ring, and with
+	## no area and a far bigger budget. Reads only.
+	func _walks(c, t: int) -> void:
+		if t < 10 * DAY:
+			return
+		if not Pathfind.diag:
+			Pathfind.diag = true
+			Pathfind.fail_log.clear()
+			return
+		if t % DAY == 0 and not walk_sum.is_empty():
+			print("WSUM seed=%d day=%d %s" % [sd, t / DAY, str(walk_sum).replace(" ", "")])
+		if Pathfind.fail_log.is_empty():
+			return
+		var fl: Array = Pathfind.fail_log.duplicate()
+		Pathfind.diag = false
+		var mark: int = c.world_mark()
+		for f in fl:
+			var aim: Vector2i = f[1]
+			var tk := Defs.tkey(aim.x, aim.y)
+			for b in c.buildings:
+				if b.kind == "quarry" and b.done and b.skip.has([tk, -mark]):
+					_walk(c, t, b, f, tk, mark)
+		Pathfind.diag = true
+		Pathfind.fail_log.clear()
+
+	func _walk(c, t: int, b: Dictionary, f: Array, tk: int, mark: int) -> void:
+		var start: Vector2i = f[0]
+		var aim: Vector2i = f[1]
+		var goals: Dictionary = c._tile_goals(Defs.key_tile(tk), false)
+		var ring: Dictionary = c._ring_goals(b)
+		var from_ring := -1
+		for k in ring:
+			var p = Pathfind.find(c.world, Defs.key_tile(int(k)), goals, aim)
+			if p != null and (from_ring < 0 or p.size() < from_ring):
+				from_ring = p.size()
+		var to_ring = Pathfind.find(c.world, start, ring, c.center(b))
+		var why := "ring_no" if from_ring < 0 else ("only_from_here" if to_ring != null else "cut_from_quarry")
+		var id := int(b.id)
+		if not walk_sum.has(id):
+			walk_sum[id] = {}
+		_add(walk_sum[id], why, 1)
+		var e: Array = walk_seen.get(id, [-1, 0, 0])
+		if e[0] != mark:
+			e = [mark, 0, 0]
+		e[1] += 1
+		walk_seen[id] = e
+		if e[2] >= 2 or walk_n >= 160:
+			return
+		e[2] += 1
+		walk_n += 1
+		var again = Pathfind.find(c.world, start, goals, aim)
+		var n_exp := Pathfind.last_expanded
+		var reg := Pathfind._region(start, goals)
+		var joined := Pathfind.connected(c.world, start, goals, true)
+		var big = Pathfind._find_dict(c.world, start, goals, aim, 60000)
+		var big_exp := Pathfind.last_expanded
+		print("WALK seed=%d day=%.2f #%d mark=%d why=%s from=%s tile=%s dist=%d quarry=%s goals=%d again=%s exp=%d region=%s joined=%d big=%s exp=%d to_ring=%s ring_to_tile=%d goal_area=%d start_area=%d start_open=%s" % [
+			sd, float(t) / DAY, id, mark, why, start, aim, Defs.tile_dist(start, aim), c.center(b), goals.size(),
+			"none" if again == null else str(again.size()), n_exp, reg.size, joined, "none" if big == null else str(big.size()), big_exp,
+			"none" if to_ring == null else str(to_ring.size()), from_ring, int(f[4]), int(f[5]), str(c.world.passable(start.x, start.y))])
+		if int(walk_maps.get(id, 0)) < 2:
+			_add_n(walk_maps, id)
+			_map(c, start, aim, b, big if big != null else [])
+
+	func _add_n(d: Dictionary, k: int) -> void:
+		d[k] = int(d.get(k, 0)) + 1
+
+	## S where he stood, X the rock, Q the quarry, # another building, R rock, . open ground, o the long way round (when
+	## one was found), else the terrain's number as a letter (a = 0).
+	func _map(c, start: Vector2i, aim: Vector2i, b: Dictionary, way: Array) -> void:
+		var on := {}
+		for k in way:
+			on[int(k)] = true
+		var o: Vector2i = c.center(b)
+		var half := 45
+		print("WMAP #%d middle %s" % [int(b.id), o])
+		for dy in range(-half, half + 1):
+			var row := ""
+			for dx in range(-half, half + 1):
+				var x := posmod(o.x + dx, Defs.WORLD_W)
+				var y := o.y + dy
+				var tt: int = c.world.tile(x, y)
+				var k := Defs.tkey(x, y)
+				if x == posmod(start.x, Defs.WORLD_W) and y == start.y:
+					row += "S"
+				elif x == posmod(aim.x, Defs.WORLD_W) and y == aim.y:
+					row += "X"
+				elif x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h:
+					row += "Q"
+				elif on.has(k):
+					row += "o"
+				elif c.world.blocked.has(k):
+					row += "#"
+				elif c.world.passable(x, y):
+					row += "."
+				elif tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER:
+					row += "R"
+				else:
+					row += char(97 + tt)
+			print("WMAP ", row)
 
 	## The companies that closed since the last day end, each with its books of that evening; then today's books.
 	func _companies(c, day: int) -> void:
@@ -148,13 +463,6 @@ class Probe extends RefCounted:
 			return
 		var e = c.econ
 		var f = e.firms
-		var cash := int(e.ledger.bal(DE.ACC_GOV))
-		tr_empty = tr_empty + 1 if cash <= 0 else 0
-		tr_most = maxi(tr_most, tr_empty)
-		tr_days += int(cash <= 0)
-		tr_owes += int(e.gov.in_arrears())
-		if day % 20 == 0:
-			tr_row += " d%d=%d/%d" % [day, cash / 1000, int(e.ledger.loan(DE.ACC_GOV)) / 1000]
 		var now: int = e.news.seq()
 		var recs: Array = e.news.since(co_seq)
 		co_lost += maxi(0, now - co_seq - recs.size())
@@ -785,8 +1093,6 @@ class Probe extends RefCounted:
 		print("JN %s people=%d child=%d deaths=%d closed=%d posts=%d filled=%d hires=%d gatherers=%d meals=%d lv3=%d|%d lv4=%d|%d lv5=%d|%d" % [
 			head, c.population(), child, int(c.cit._stats.get("deaths", 0)), closed, posts, filled,
 			int(c.cit._stats.get("hires", 0)), hand, c.food_meals(), mine[0], all[0], mine[1], all[1], mine[2], all[2]])
-		# Lane brick-first: the town's treasury and its debt at the end of every 20th day, and the days it was empty.
-		print("TR %s (treasury/debt)%s empty_days=%d longest=%d days_behind_on_bills=%d" % [head, tr_row, tr_days, tr_most, tr_owes])
 
 	func _wp(c, b: Dictionary, cap: int, row: Array, head: String) -> void:
 		var d := Defs.bdef(b.kind)
@@ -835,14 +1141,27 @@ class Probe extends RefCounted:
 
 class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
-	var shift := 0               # --neutral: ticks each order after the charter waits (the first one alone ended in the same HASH in 11 of 14 towns)
+	var shift := 0               # --neutral: ticks the first order after the charter waits
 	var due := -1
-	var told := false
+	var order_late := 0             # --late: ticks every order after day 1 waits
+	var late_due := -1
+	var hands_free := false      # --crew=auto
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
 
+	func _cit_crew() -> void:
+		if not hands_free:
+			super()
+
+	func _crew4() -> void:
+		if not hands_free:
+			super()
+
 	func _think() -> void:
+		if order_late > 0 and int(s.tick) >= DAY:
+			late_due = int(s.tick) + order_late
+			return
 		if shift > 0 and s.colony.cit != null and s.colony.cit.chartered:
 			due = int(s.tick) + shift
 			return
@@ -854,9 +1173,12 @@ class ProbedTown extends BT.TownPlayer:
 			due = -1
 			var n: int = s.pending_count()
 			super._think()
-			if s.pending_count() > n and not told:
-				told = true
-				print("NEUTRAL orders after the charter %d ticks late, the first at day %.4f" % [shift, float(s.tick) / DAY])
+			if s.pending_count() > n:
+				print("NEUTRAL first order after the charter %d ticks late, at day %.4f" % [shift, float(s.tick) / DAY])
+				shift = 0
+		if late_due >= 0 and int(s.tick) >= late_due:
+			late_due = -1
+			super._think()
 		if probe != null:
 			probe.step()
 
@@ -877,11 +1199,15 @@ func _initialize() -> void:
 		probe = Probe.new()
 		probe.sd = sd
 		probe.every = maxi(1, int(_arg("every", "5")))
+		probe.walks = _arg("walks", "0") == "1"
 	var end := "days"
 	var world = null
 	if mode == "town":
 		var p := ProbedTown.new(sd, Defs.Difficulty.CHILL)
 		p.shift = clampi(int(_arg("neutral", "0")), 0, 200)
+		p.order_late = clampi(int(_arg("late", "0")), 0, 200)
+		p.hands_free = _arg("crew", "") == "auto"
+		p.out_on = _arg("outpost", "0") == "1"
 		world = p.s
 		if probe != null:
 			probe.s = world
@@ -908,6 +1234,8 @@ func _initialize() -> void:
 			world.step()
 			if probe != null:
 				probe.step()
+	if probe != null:
+		probe.pits_end()
 	print("HASH mode=%s seed=%d day=%.1f hash=%d" % [mode, sd, float(world.tick) / DAY, world.state_hash()])
 	print("WORKS mode=%s seed=%d end=%s day=%.1f people=%d real=%ds %s" % [mode, sd, end, float(world.tick) / DAY,
 		world.colony.population(), Time.get_ticks_msec() / 1000, "OK" if end == "days" else "BAD"])

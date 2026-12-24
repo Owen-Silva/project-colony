@@ -1016,8 +1016,8 @@ func bank_places() -> int:
 
 ## Lane v021-crewwage: the public-building jobs of a chartered town (citizens.crew_places adds them to the places
 ## set): every finished public building with workers, at Owen's + / - count (cit_staff; 0 = stopped), else its cap.
-## The same rows the Works crew tab's "Running public buildings" list shows, so the places add up on screen. The
-## treasury pays them (no public-food test after the charter). Integer; per tick cache.
+## A quarry with nothing to cut or no way to its rock (dry) has none. The Works crew tab's "Running public buildings"
+## list shows the same (`places` of pub_staff_rows), so the places add up on screen. The treasury pays them (no public-food test after the charter). Integer; per tick cache.
 func pub_staff_jobs() -> int:
 	var t: int = int(c.tick)
 	if t == _psj_tick:
@@ -1037,6 +1037,7 @@ func pub_staff_jobs() -> int:
 ## Lane v021-crewwage: the public buildings the crew can staff, ascending id: [{id, kind, name, staff, cap, want,
 ## set}] (staff = workers now, want = the count kept: Owen's or the cap, set = Owen set it). Read only (UI).
 ## Lane v021-crewsim: + why = pub_staff_why (the reason a row is under its count; "" when nothing holds it back).
+## Lane rock-path: + places = what pub_staff_jobs counts for it: want, or 0 while a quarry is dry (its count is kept).
 func pub_staff_rows() -> Array:
 	var out: Array = []
 	for b in c.buildings:
@@ -1048,7 +1049,8 @@ func pub_staff_rows() -> Array:
 			continue
 		var bid := int(b.id)
 		out.append({"id": bid, "kind": String(b.kind), "name": Levels.name_of(b), "staff": int(b.workers),
-			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid)})
+			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid),
+			"places": 0 if b.kind == "quarry" and int(b.get("dry", 0)) != 0 else int(held.get(bid, cap))})
 	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
 	return out
 
@@ -1074,6 +1076,8 @@ func pub_staff_why(bid: int) -> String:
 		return "No research chosen: pick one in Research. The crew then staffs it."
 	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
 		return "Nothing left to gather round it."
+	if b.kind == "quarry" and int(b.get("dry", 0)) == c.DRY_FAR:
+		return "The crew cannot get to its rock. Build a quarry closer to the rock."
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return "Its deposit is worked out."
 	if Automation.target_reached(c, b) or pub_stocked(b, 3):
