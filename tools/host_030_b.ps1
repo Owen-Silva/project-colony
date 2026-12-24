@@ -58,7 +58,7 @@ if (@(Kits).Count) { & taskkill.exe /PID $w.P.Id /T /F | Out-Null; Pull-Plug }
 Scene 'Odd folders'
 $i = 0
 foreach ($d in @("OneDrive\Documents\Owen's games & more (new)", 'Desktop\Project Colony [v0.3.0]')) {
-    $i++; $base = Join-Path $env:USERPROFILE $d; $Kit = Join-Path $base 'host'; $Exe = Join-Path $base 'ProjectColony.exe'
+    $i++; $base = Join-Path $env:USERPROFILE $d; $Kit = if ($i -eq 1) { Join-Path $base 'host' } else { Join-Path $env:USERPROFILE 'Desktop\host' }; $Exe = Join-Path $base 'ProjectColony.exe'
     [void][IO.Directory]::CreateDirectory($base); Copy-Item $NewExe (Join-Path $env:TEMP 'pc.exe'); [IO.File]::Copy((Join-Path $env:TEMP 'pc.exe'), $Exe, $true); Get-Kit $Kit
     $env:OneDrive = Join-Path $env:USERPROFILE 'OneDrive'
     [void](Click 'Change Game Or World.cmd' @('1', '') 60); $s = Click 'Status.cmd'; Step 'Status after the set up, before the first start' ($s -match 'NOT RUNNING' -and $s -match 'Starts with Windows' -and $s -notmatch 'Problem') $s
@@ -74,6 +74,8 @@ foreach ($d in @("OneDrive\Documents\Owen's games & more (new)", 'Desktop\Projec
     [void](Bye $null); [void](Click 'Do Not Start With Windows.cmd' @() 60)
 }
 $env:OneDrive = ''
+$Kit = Join-Path $env:USERPROFILE 'Desktop\Project Colony [v0.3.0]\host'; Get-Kit $Kit
+$s = Click 'Start Server.cmd' @((Drag), '1', '') 60; Step 'the host folder in a folder with brackets: it says to rename it' ($s -match 'Rename that folder') $s
 
 Scene 'The disk is full'
 $dp = Join-Path $Out 'dp.in'; Set-Content $dp "create vdisk file=$env:SystemDrive\hostdisk.vhdx maximum=400 type=expandable`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick label=small`r`nassign letter=R" -Encoding ASCII
