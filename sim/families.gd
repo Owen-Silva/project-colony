@@ -495,9 +495,9 @@ func _town_stop(c, pop: int, meals: int) -> Array:
 func at_cap(pop: int) -> bool:
 	return pop + pregnant.size() >= Defs.POP_MAX
 
-## Why no child can come in home `hid`: "" = one can, "home" = no finished home, "food", "room" or "max". The births ask
-## this, and so does the Families card (couples_stopped): one rule. pend = babies on the way there, used = people who
-## sleep there (-1 = ask the colony), town = _town_stop.
+## Why no child can come in home `hid`: "" = one can, "home" = no finished home, "food", "room" = no free bed in the whole
+## town, "full" = none in this home, "max" = POP_MAX. The births ask this, and so does the Families card (couples_stopped):
+## one rule. pend = babies on the way there, used = people who sleep there (-1 = ask the colony), town = _town_stop.
 func birth_stop(c, hid: int, pend: int, used: int, town: Array) -> String:
 	if town[0] == "max":
 		return "max"                              # first: no food and no house helps against it
@@ -509,10 +509,10 @@ func birth_stop(c, hid: int, pend: int, used: int, town: Array) -> String:
 	if town[0] != "":
 		return town[0]
 	if c.cit_host != null and (used if used >= 0 else int(c._slots_used(hid))) + pend >= int(Levels.row(home).get("beds", 0)):
-		return "room"                             # citizens (lane cit1): a free bed in the family's own home
+		return "full"                             # citizens (lane cit1): a free bed in the family's own home
 	return "food" if town[1] else ""
 
-const STOPS := ["home", "room", "max", "food"]    # the order they are named in when as many couples wait for each
+const STOPS := ["home", "room", "full", "max", "food"]    # the order they are named in when as many couples wait for each
 
 ## Lane births (the Families card): the couples who can't have a child now, by reason: {"home": n, "room": n, ...}. A
 ## couple is what the births count: two grown-ups under 84 in one home (with no home: in one family), nobody expecting.
