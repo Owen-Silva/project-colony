@@ -13,6 +13,9 @@ const Rel = preload("res://sim/army/relations.gd")
 
 const MAX_ID := 1 << 40        # = the econ commands' id limit (exact in a JSON double)
 const MAX_KIND := 40           # letters in a building kind
+const MAX_BODY := 999999       # = the highest planet id a save may have
+const ORBIT_SHIPS := 8         # = Orbit.MOST_SHIPS
+const T_ORBIT := "That order makes no sense."   # = Flights.E_BAD
 const MAX_X := 1 << 20         # columns: x may run past the seam, but not by laps nobody walks
 # People in one order. The screen sends whoever is selected (game/selection_layer.gd ids()): at most everyone in the
 # colony. That is Defs.POP_MAX = 200 without citizens, and the biggest town a start makes has about 2,100 people.
@@ -76,6 +79,8 @@ const FIELDS := {
 	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean.
 	"space_rocket": "pad:N on:F", "space_load": "pad:N want:D", "space_unload": "pad:N", "space_launch": "pad:N to:N x:X y:X",
 	"space_land": "ship:N x:X y:X", "space_name": "ship:N name:T",
+	"orbit_go": "ship:N pad:N to:N", "orbit_task": "ships:L task:N foe:N aim:N",   # (their shape: _orbit_ok)
+	"orbit_drop": "ship:N x:X y:X", "orbit_fire": "ship:N x:X y:X", "orbit_lift": "ship:N row:N",
 }
 static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once
 
@@ -140,6 +145,9 @@ static func refusal(cmd: Dictionary) -> String:
 				return "Can't do that: no such town."
 			if not whole(cmd.get("v", 0), -MAX_ID, MAX_ID):
 				return "Can't do that: unknown tax."
+		"orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift":
+			if not _orbit_ok(cmd):
+				return T_ORBIT
 	return "" if _kinds_ok(cmd) else T_BROKEN
 
 ## Is every field that is there of its kind (FIELDS)? Also the tick every command carries.
@@ -261,6 +269,27 @@ static func id_list(v) -> bool:
 		if not whole(e, 0, MAX_ID):
 			return false
 	return true
+
+## The orders for ships in orbit (sim/space/orbit.gd): numbers only, `ships` 1 to 8 different ones.
+static func _orbit_ok(cmd: Dictionary) -> bool:
+	var ship := whole(cmd.get("ship"), 1, MAX_ID)
+	match String(cmd.type):
+		"orbit_go":                 # a ship that is up, or the one on a pad (or, below 0, standing in the open)
+			return whole(cmd.get("to"), 0, MAX_BODY) and ((ship and not cmd.has("pad")) or \
+				(not cmd.has("ship") and whole(cmd.get("pad"), -MAX_ID, MAX_ID) and cmd.pad != 0 and whole(cmd.get("body", 0), 0, MAX_BODY)))
+		"orbit_task":
+			var l = cmd.get("ships")
+			if not l is Array or l.is_empty() or l.size() > ORBIT_SHIPS or not l.all(func(e): return whole(e, 1, MAX_ID)):
+				return false
+			var seen := {}
+			for e in l:
+				seen[int(e)] = true
+			return seen.size() == l.size() and whole(cmd.get("task"), 0, 3) and whole(cmd.get("foe"), -1, Rel.PLAYERS - 1) and whole(cmd.get("aim"), 0, 1)
+		"orbit_drop", "orbit_fire":
+			return ship and whole(cmd.get("x"), -MAX_X, MAX_X) and whole(cmd.get("y"), 0, Defs.WORLD_H - 1)
+		"orbit_lift":
+			return ship and whole(cmd.get("row"), 0, MAX_ID)
+	return false
 
 ## A whole number in lo..hi: an int, or the double JSON makes of one.
 static func whole(v, lo: int, hi: int) -> bool:

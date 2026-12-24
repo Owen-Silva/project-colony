@@ -126,7 +126,10 @@ static func _good(x: int, y: int, at: Dictionary) -> Array:
 		{"type": "held_town", "op": "tax", "sid": 5, "v": 1}, {"type": "space_rocket", "pad": bid, "on": true},
 		{"type": "space_load", "pad": bid, "want": {"hero": true, "people": [aid], "squads": [sq], "goods": [[1, 5]]}},
 		{"type": "space_unload", "pad": bid}, {"type": "space_launch", "pad": bid, "to": 3, "x": x, "y": y},
-		{"type": "space_land", "ship": 1, "x": x, "y": y}, {"type": "space_name", "ship": 1, "name": "Star of the East"}]
+		{"type": "space_land", "ship": 1, "x": x, "y": y}, {"type": "space_name", "ship": 1, "name": "Star of the East"},
+		{"type": "orbit_go", "ship": 1, "to": 0}, {"type": "orbit_go", "pad": bid, "to": 0},
+		{"type": "orbit_task", "ships": [1, 2], "task": 1, "foe": 1, "aim": 0}, {"type": "orbit_drop", "ship": 1, "x": x, "y": y},
+		{"type": "orbit_fire", "ship": 1, "x": x, "y": y}, {"type": "orbit_lift", "ship": 1, "row": 0}]
 	for ty in ["road", "road_remove", "trap", "trap_remove", "wall", "wall_remove"]:
 		var d := box.duplicate()
 		d["type"] = ty

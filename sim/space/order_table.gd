@@ -22,6 +22,7 @@ const TABLE := {
 	"ship_order": TOWN, "unload_at": TOWN, "return_to_base": TOWN, "air_order": TOWN, "ship_board": TOWN,
 	"upgrade": TOWN, "upgrade_cancel": TOWN, "held_town": TOWN,
 	"space_rocket": TOWN, "space_load": TOWN, "space_unload": TOWN, "space_launch": TOWN, "space_land": TOWN, "space_name": TOWN,
+	"orbit_go": TOWN, "orbit_task": TOWN, "orbit_drop": TOWN, "orbit_fire": TOWN, "orbit_lift": TOWN,
 }
 
 ## TOWN / HERO, "" = not a player's order, or one nobody listed: refused from afar.

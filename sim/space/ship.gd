@@ -9,8 +9,14 @@ extends RefCounted
 
 const Galaxy = preload("res://sim/space/galaxy.gd")
 
-enum Ph { LOADING, WAY, WAITING, LANDED, LOST }     # WAITING is worked out from the tick, never stored
-const PH_NAME := ["loading", "on the way", "waiting", "landed", "lost"]
+enum Ph { LOADING, WAY, WAITING, LANDED, LOST, ORBIT }     # WAITING is worked out from the tick, never stored
+const PH_NAME := ["loading", "on the way", "waiting", "landed", "lost", "in orbit"]
+
+enum Kind { TRANSPORT, FIGHTER, PLATFORM }
+const HP_MAX := [5000, 2400, 8000]                  # by kind; a row without "hp" is whole
+const SHOTS := [0, 6, 0]                            # shots at the ground, by kind; "sh" counts the used ones
+## What an ORBIT row (over planet `to`) may carry while it stays there: gone when it leaves or comes down.
+const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go"]
 
 const TRIP_MIN := 2 * 60 * 30                       # 2 minutes at normal speed (Owen: trips take 2 to 4)
 const TRIP_MAX := 4 * 60 * 30
@@ -71,7 +77,7 @@ func launch(id: int, to: int, now: int, ticks: int) -> String:
 	var r := ship(id)
 	if r.is_empty():
 		return E_NO_SHIP
-	var up := phase(r, now) == Ph.WAITING
+	var up := phase(r, now) in [Ph.WAITING, Ph.ORBIT]
 	if int(r.ph) != Ph.LOADING and not up:
 		return E_NOT_LOADING
 	var here := int(r.to if up else r.from)
@@ -82,17 +88,29 @@ func launch(id: int, to: int, now: int, ticks: int) -> String:
 	r.t0 = now
 	r.t1 = now + clampi(ticks, TRIP_MIN, TRIP_MAX)
 	r.ph = Ph.WAY
+	_leave_orbit(r)
 	return ""
 
 ## The landing tile, picked on the way or over the planet; again to change it. (-1, -1) takes it back.
-func choose(id: int, at: Vector2i) -> String:
+## A ship in orbit comes down as soon as it has a tile, when the caller says what tick it is.
+func choose(id: int, at: Vector2i, now := -1) -> String:
 	var r := ship(id)
 	if r.is_empty():
 		return E_NO_SHIP
+	if int(r.ph) == Ph.ORBIT and now >= 0:
+		if at.x < 0:
+			return ""
+		r.ph = Ph.WAY
+		r.t1 = now
+		_leave_orbit(r)
 	if int(r.ph) != Ph.WAY:
 		return E_OVER if int(r.ph) != Ph.LOADING else E_NOT_LEFT
 	r.at = [at.x, at.y] if at.x >= 0 else []
 	return ""
+
+static func _leave_orbit(r: Dictionary) -> void:
+	for k: String in ORBIT_KEYS:
+		r.erase(k)
 
 func spot(r: Dictionary) -> Vector2i:
 	return Vector2i(int(r.at[0]), int(r.at[1])) if (r.at as Array).size() == 2 else Vector2i(-1, -1)

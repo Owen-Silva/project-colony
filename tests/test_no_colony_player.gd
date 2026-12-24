@@ -17,6 +17,7 @@ const Universe = preload("res://sim/space/universe.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Ships = preload("res://sim/space/ship.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const TripCheck = preload("res://tests/test_space_tripcheck.gd")
@@ -240,6 +241,13 @@ static func _space_orders(pad: int, ships: Array, to: int) -> Array:
 		[{"type": "space_load"}, Manifest.E_BAD], [{"type": "space_unload"}, Flights.E_NOTHING], [{"type": "space_launch"}, Flights.E_BAD],
 		[{"type": "space_land"}, Flights.E_BAD], [{"type": "space_name"}, Flights.E_BAD],
 	]
+	for id in ships + [1, 99999]:        # no ship can do any of it yet
+		for cmd in [Commands.orbit_go(0, id, to), Commands.orbit_task(0, [id], 1, 1), Commands.orbit_drop(0, id, 5, 5),
+				Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0)]:
+			out.append([cmd, Orbit.E_LATER])
+	out.append([Commands.orbit_up(0, pad, to), Orbit.E_LATER])
+	for ty in ["orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]:
+		out.append([{"type": ty}, Flights.E_BAD])
 	for want in [null, [], "x", 5, {"hero": 1}, {"goods": [[0, -5]]}, {"goods": [[0]]}, {"goods": 3}, {"people": [1.5]}, {"people": "1"}, {"gold": 1}]:
 		out.append([{"type": "space_load", "pad": pad, "want": want}, Manifest.E_BAD])
 	for body in [77, -3, "x", null]:     # a planet nobody is on
@@ -353,7 +361,7 @@ static func _refused(t, u, pid: int, by, orders: Array, to: int, there: bool, wh
 				if cmd.has("body"):
 					continue
 				cmd["body"] = body
-				if u.asleep(body) and String(cmd.type) in Universe.PAD_ORDERS:
+				if u.asleep(body) and Universe._from_pad(cmd):
 					want = Rest.E_NO_TOWN % u.body_name(body)
 			for id: int in u.ids:
 				u.bodies[id].events.clear()

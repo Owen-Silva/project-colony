@@ -80,6 +80,8 @@ static func _rows() -> Dictionary:
 			"space_rocket": [[7, 12, true], [7, 12, false, 1]],   # SPACE: the pad and the ships
 			"space_load": [[7, 12, {"hero": true, "people": [3, 4], "squads": [0], "goods": [[1, 5]]}], [7, 12, {}]], "space_unload": [[7, 12]],
 			"space_launch": [[7, 12, 3], [7, 12, 3, 50, 90]], "space_land": [[7, 2, 50, 90]], "space_name": [[7, 2, "Star of the East"]],
+			"orbit_go": [[7, 2, 3]], "orbit_up": [[7, 12, 0], [7, -2, 0]], "orbit_task": [[7, [2, 5], 1, 1, 1], [7, [2], 0]],   # ORBIT
+			"orbit_drop": [[7, 2, 50, 90]], "orbit_fire": [[7, 2, 50, 90]], "orbit_lift": [[7, 2, 0]],
 		},
 		CommandsArmy: {
 			"army_order": [[7, [0, 1], "move", 50, 90], [7, [0], "attack", -1, -1, -1, -1, 12]], "army_focus": [[7, [[50, 90], [60, 90]]], [7, []]],
