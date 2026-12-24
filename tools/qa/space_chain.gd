@@ -391,7 +391,7 @@ class ChainPlayer extends S3.S3Player:
 				if on:
 					full[out] = true
 			else:
-				continue             # food and wool: the crew fills these by itself
+				on = true            # food and wool: always. Said once, the stage 3 player may have sent the crew away
 			if not busy4.has(int(b.id)) or bool(busy4[int(b.id)]) != on:
 				busy4[int(b.id)] = on
 				s.enqueue({"type": "cit_staff", "tick": int(s.tick), "id": int(b.id), "n": cap if on else 0})
@@ -482,11 +482,17 @@ class ChainPlayer extends S3.S3Player:
 			n += 1
 		return n
 
+	## Power a kind draws. The oil pump, the refinery, the engine works and the launch pad have no levels: their own row.
+	func _draw4(kind: String, level: int) -> int:
+		if Levels.has_levels(kind):
+			return Levels.power_use(kind, level)
+		return int(Defs.bdef(kind).get("power_use", 0))
+
 	## Power every public machine wants, and what the generators give, those still being built too.
 	func _power4() -> Vector2i:
 		var q := Vector2i.ZERO
 		for b in pubs:
-			q.x += Levels.power_use(b.kind, Levels.lv(b))
+			q.x += _draw4(b.kind, Levels.lv(b))
 			if b.kind == "coal_generator":
 				q.y += Levels.power_gen(b.kind, Levels.lv(b))
 		return q
@@ -520,7 +526,7 @@ class ChainPlayer extends S3.S3Player:
 		if d.has("gather"):
 			return _gather_spot(kind)
 		var near: Vector2i = s.colony.home
-		if Levels.power_use(kind, 1) > 0 or kind == "coal_generator":
+		if _draw4(kind, 1) > 0 or kind == "coal_generator":
 			for b in pubs:
 				if b.kind == "coal_generator":
 					near = Vector2i(b.x, b.y)
@@ -576,7 +582,7 @@ class ChainPlayer extends S3.S3Player:
 			if name == Pad.KIND and not c.tech.unlocked(Pad.TECH):
 				continue
 			var q := _power4()
-			if q.y < q.x + Levels.power_use(_real(name), 1) and name != "coal_generator":
+			if q.y < q.x + _draw4(_real(name), 1) and name != "coal_generator":
 				if _more_power():
 					return
 			var no := _put4(name)
@@ -608,7 +614,7 @@ class ChainPlayer extends S3.S3Player:
 			if b.kind == "power_pole":
 				poles.append(Vector2i(b.x, b.y))
 		for b in pubs:
-			if b.kind != "coal_generator" and Levels.power_use(b.kind, Levels.lv(b)) <= 0:
+			if b.kind != "coal_generator" and _draw4(b.kind, Levels.lv(b)) <= 0:
 				continue
 			var near := Vector2i(-1, -1)
 			var nd := 1 << 30
@@ -690,24 +696,25 @@ class ChainPlayer extends S3.S3Player:
 	func _fly4() -> void:
 		if to >= 0 and u.where(0) == to:
 			return
-		var pads: Array = Pad.of(s, 0)
+		# A loaded ship standing on its pad: he is aboard already.
+		for row in u.ships(0):
+			if int(row.phase) == Universe.Ships.Ph.LOADING and int(row.from) == Universe.HOME:
+				if to < 0 or not _may("launch", MIN):
+					return
+				var no: String = u.why_launch(0, int(row.pad), to)
+				said["launch"] = no
+				if no == "":
+					var at: Vector2i = spots[0]
+					u.send(Universe.HOME, Commands.space_launch(s.tick, int(row.pad), to, at.x, at.y))
+				return
 		if u.where(0) != Universe.HOME:
 			_steer4()
 			return
+		var pads: Array = Pad.of(s, 0)
 		if pads.is_empty() or ms.has("landing"):
 			return
 		var c = s.colony
 		var b: Dictionary = pads[0]
-		for row in u.ships(0):
-			if int(row.pad) == int(b.id) and int(row.from) == Universe.HOME and u.where(0) == Universe.HOME:
-				if to < 0 or not _may("launch", MIN):
-					return
-				var no: String = u.why_launch(0, int(b.id), to)
-				said["launch"] = no
-				if no == "":
-					var at: Vector2i = spots[0]
-					u.send(Universe.HOME, Commands.space_launch(s.tick, int(b.id), to, at.x, at.y))
-				return
 		if Pad.state(b) == Pad.EMPTY:
 			var err: String = Pad.order_error(c, b)
 			said["rocket"] = err
@@ -728,7 +735,7 @@ class ChainPlayer extends S3.S3Player:
 		var c = s.colony
 		var who: Array = []
 		for a in c.agents:
-			if who.size() < SETTLERS and Manifest._people_error(c, who + [int(a.id)], {}) == "":
+			if who.size() < SETTLERS and Manifest.Families.can_work(a) and Manifest._people_error(c, who + [int(a.id)], {}) == "":
 				who.append(int(a.id))
 		var goods: Array = []
 		for e in PACK:
