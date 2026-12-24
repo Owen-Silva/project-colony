@@ -16,6 +16,8 @@ const Inventory = preload("res://ui/inventory.gd")
 const Contract = preload("res://ui/contract.gd")
 const Art = preload("res://game/art/art.gd")
 const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
+const LevelsLadder = preload("res://game/art/levels_ladder.gd")
+const Levels = preload("res://sim/levels.gd")
 const R = Defs.Res
 
 const PLANTS := {"electronics_plant": "electronics", "alloy_foundry": "space_alloys"}
@@ -113,6 +115,7 @@ func test_space_plants_life(t) -> void:
 	for kind: String in PLANTS:
 		var s = PadT._sim()
 		var c = s.colony
+		c.tech.done[PLANTS[kind]] = true
 		var p := PadT._spot(s, 6, 8)
 		PadT._add(s, "warehouse", p.x, p.y + 4)
 		for r in Defs.RES_COUNT:
@@ -150,7 +153,7 @@ func test_space_plants_save_mid_craft(t) -> void:
 		var s = _plant(kind, 12)
 		var busy := func() -> bool:
 			for a in s.colony.agents:
-				if String(a.task.get("t", a.task.get("k", ""))) == "craft" and a.work > 0:
+				if str(a.task.get("k", "")) == "craft" and a.work > 0:
 					return true
 			return false
 		t.check(PadT._run(s, 12000, busy) >= 0, "%s: someone is at work" % kind)
@@ -190,7 +193,9 @@ func scene_test_space_plants_pictures(t) -> void:
 	var at = LevelsAtlas.new(art)
 	for kind: String in PLANTS:
 		var tex := Inventory.icon(kind)
-		t.check(tex != null and tex.get_width() >= 24, "%s: a real picture in the menu: %s" % [kind, tex.get_size() if tex != null else null])
+		var im: Image = LevelsLadder.image_for(LevelsLadder.sprite_name(Levels.look({"kind": kind, "lv": 1}), kind))
+		t.check(im != null and tex != null and tex.get_size() == Vector2(im.get_size()) and tex.get_image().get_data() == im.get_data(),
+			"%s: its own picture in the menu, not the plain box: %s" % [kind, tex.get_size() if tex != null else null])
 		var name: String = at.resolve("works", 1, kind)
 		t.check(art.has(name), "%s: its picture on the map exists: %s" % [kind, name])
 
@@ -210,6 +215,8 @@ func test_space_plants_town_asks(t) -> void:
 	var w: PackedInt64Array = c.econ_works_want()
 	t.check(not w.is_empty() and w[R.GLASS] == 5 and w[R.CONCRETE] >= 10, "a site asks for its own goods: %s" % [w])
 	c.debug_complete(int(b.id))
+	c.stock[R.ELECTRONICS] = 0                       # the sandbox town starts with a full store of everything
+	c.cit.pub[R.ELECTRONICS] = 0
 	w = c.econ_works_want()
 	t.check(w[R.GLASS] == c.PLANT_CRAFTS and w[R.PARTS] >= c.PLANT_CRAFTS, "a standing plant for a small stock: %s" % [w])
 	t.check(e.gov._build_want(e, c, R.GLASS) == c.PLANT_CRAFTS, "the state office wants the glass")
@@ -263,4 +270,7 @@ func test_space_plants_only_the_player(t) -> void:
 	var s = PadT._sim()
 	var c = s.colony
 	var p := PadT._spot(s, 3, 3)
-	t.check(c.econ_place("electronics_plant", Defs.tkey(p.x, p.y), DE.ACC_FIRM, 1) == 0, "a company's plant puts no building on the map")
+	for kind: String in PLANTS:
+		c.tech.done[PLANTS[kind]] = true
+		t.check(c.placement_error(kind, p.x, p.y) == "", "%s: the town may build one here: %s" % [kind, c.placement_error(kind, p.x, p.y)])
+		t.check(c.econ_place(kind, Defs.tkey(p.x, p.y), DE.ACC_FIRM, 1) == 0, "%s: a company's puts no building on the map" % kind)
