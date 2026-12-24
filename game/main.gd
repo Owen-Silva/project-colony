@@ -1163,6 +1163,8 @@ func escape() -> void:
 		stow_hand()
 	elif selection != null and selection.escape():   # lane orders: Stop the selected + clear
 		pass
+	elif hud_survival.away_card.close():   # v0.3.1 away: "While you were away" closes before the pause menu opens
+		pass
 	elif hud_survival.close_help():   # helpfix: the controls card closes before the pause menu opens
 		pass
 	else:

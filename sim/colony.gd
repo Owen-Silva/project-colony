@@ -863,6 +863,19 @@ func hurt(a: Dictionary, dmg: int, cause: String, defer: bool = false) -> bool:
 		_event("A colonist is down (%s). They recover in a shelter." % cause)
 	return false
 
+## v0.3.1 away: people or buildings that came or went, for the "While you were away" book of this town's player
+## (sim/away_book.gd; it counts only while he is offline).
+func note_away(kind: String, n: int = 1, cause: String = "") -> void:
+	var ph = port_host
+	if ph != null and ph.has_method("note_away"):
+		ph.note_away(pid, kind, n, cause)
+
+## Somebody died: the town log's line (before the household forgets them) and the book.
+func note_death(a: Dictionary, cause: String) -> void:
+	note_away("died", 1, cause)
+	if cit_host != null and cit_host.has_method("died"):
+		cit_host.died(a, cause)
+
 func _kill(a: Dictionary, cause: String) -> void:
 	_release(a)
 	if a.b != 0:
@@ -870,6 +883,7 @@ func _kill(a: Dictionary, cause: String) -> void:
 		if b != null:
 			b.workers -= 1
 	agents.erase(a)
+	note_death(a, cause)
 	if cit_host != null:
 		cit_host.removed(a)              # citizens: the household loses a member
 	if families != null: families.on_death(self, a, cause)   # lane families: yearly counts, migrant pull
@@ -1099,6 +1113,7 @@ func ship_migrants(n: int, tile: Vector2i, nc: int = 0, ne: int = 0) -> int:
 		if placed == 0:
 			first = int(a.id)
 		placed += 1
+	note_away("came", placed)
 	if placed > 0:
 		_event("%s arrived by ship." % ("1 person" if placed == 1 else "%d people" % placed))
 	return placed
@@ -1880,6 +1895,7 @@ func set_workers(id: int, n: int) -> void:
 
 func complete(b: Dictionary) -> void:
 	b.done = true
+	if not Defs.is_army_piece(b.kind): note_away("built")
 	_bld_epoch += 1            # fs-perf-2: _refuge's housing list rebuilds
 	_ss_memo = -1              # lane v021-nostore: a store site may have come or gone
 	_cap_memo = -1             # lane perf-city2: storage capacity may change
@@ -2045,6 +2061,7 @@ func _tick_growth() -> void:
 	var before := agents.size()
 	add_colonists(1)
 	if agents.size() > before:
+		note_away("came", agents.size() - before)
 		_event("A new settler has arrived. Population %d." % population())
 
 ## Once a second per finished ranch: breeding (a lamb per BREED_SECONDS per pair, up to the pen

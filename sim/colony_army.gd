@@ -655,6 +655,8 @@ static func on_unit_dead(c, u: int, cause: String = "battle") -> Dictionary:
 
 ## A colonist died as a soldier (household and family counts as colony._kill).
 static func _gone(c, a: Dictionary, cause: String) -> void:
+	if c.has_method("note_death"):
+		c.note_death(a, cause)
 	var ch = c.get("cit_host")
 	if ch != null:
 		ch.removed(a)                  # citizens: the household loses a member (as colony._kill)

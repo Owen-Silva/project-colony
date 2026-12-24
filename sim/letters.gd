@@ -744,6 +744,7 @@ func _stop(sim, c: Dictionary, now: int, by: int, kill: bool) -> bool:
 			var col = sp.colony
 			col.couriers = maxi(0, int(col.couriers) - 1)
 			var a: Dictionary = c.agent
+			col.note_death(a, "battle")
 			if col.cit_host != null:
 				col.cit_host.removed(a)          # the household loses a member (as colony._kill / on_unit_dead)
 			if col.families != null:

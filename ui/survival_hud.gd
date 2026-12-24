@@ -12,6 +12,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/nig
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")   # look-fix 4: the top bar's short numbers ("215k")
 const BoardPanel = preload("res://ui/transport/board_panel.gd")   # v0.2.3 j1: "Waiting at dock" / "Aboard <vessel>"
+const AwayCard = preload("res://ui/away_card.gd")
 const Contract = preload("res://ui/contract.gd")   # MP-UI: MY colony and hero (pid 0 in single player)
 const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the board refusal text a boarding makes stale
 const Sun = preload("res://sim/sun.gd")   # lane sun-l6: the local clock while the real sun is on
@@ -44,6 +45,7 @@ var banner: PanelContainer
 var banner_label: Label
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
+var away_card: PanelContainer     # "While you were away" (ui/away_card.gd)
 var game_over_load: Button        # "Load last save" (not for a guest)
 var game_over_title: Button       # "Back to title"
 var game_over_text: Label         # why, and in a shared world when his people land again
@@ -291,6 +293,8 @@ func _ready() -> void:
 	banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 
 	_build_game_over()
+	away_card = AwayCard.new()
+	root.add_child(away_card)
 	_layout()
 	var mv = get_parent().get("map_view") if get_parent() != null else null
 	if mv is CanvasItem:
@@ -841,6 +845,7 @@ func refresh(sim) -> void:
 		_open_game_over(sim)
 	elif not lost:
 		game_over_panel.visible = false
+	away_card.refresh(sim, lost)
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)
 	_update_breath(sim)
 	clock_bar.queue_redraw()

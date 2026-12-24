@@ -32,6 +32,7 @@ const CitHost = preload("res://sim/citizens/host_colony.gd")   # citizens phase 
 const CmdCheck = preload("res://sim/cmd_check.gd")   # rel-fix-net 2: fields of upgrade / place / pact / district
 const Commands = preload("res://sim/commands.gd")   # MP-CORE: Commands.scope_of (by / scope routing in _apply)
 const Player = preload("res://sim/player.gd")       # MP-CORE (net/MP_CONTRACT.md 1): one player's seat
+const AwayBook = preload("res://sim/away_book.gd")   # v0.3.1: "While you were away"
 const Sun = preload("res://sim/sun.gd")   # lane sun-l1: the real sun (local time of day by longitude; sun_on)
 const Weather = preload("res://sim/weather.gd")   # lane sun-l3: live weather (weather_on)
 const WD = preload("res://sim/weather_defs.gd")
@@ -1314,6 +1315,9 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
 			set_present(pid_on, ty == "player_online")
+			if player(pid_on) != null:      # v0.3.1 away: "While you were away"
+				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
+				else: AwayBook.finish(player(pid_on), tick)
 			if relations != null and player(pid_on) != null:
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
@@ -1362,7 +1366,13 @@ func _relief() -> void:
 	elif colony.relief == 0:
 		colony.relief = tick + Defs.DAY_TICKS
 	elif tick >= colony.relief and not (away(colony.pid) and _foes_in(colony)) and colony.land_again():
+		note_away(colony.pid, "came", colony.agents.size(), "")
 		event("New settlers have landed: your town has people again.", colony.pid)
+
+## Colony.note_away: `kind` of sim/away_book.gd happened in pid's town.
+func note_away(pid: int, kind: String, n: int, cause: String) -> void:
+	if pid >= 0 and pid < players.size():
+		AwayBook.add(players[pid], kind, n, cause)
 
 ## Somebody who fights colony c stands inside its square.
 func _foes_in(c) -> bool:
@@ -3255,6 +3265,8 @@ static func _player_id(p) -> Dictionary:
 	var d := {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
 	if p.lost_at > 0:
 		d["lost_at"] = p.lost_at     # only while his colony is lost (older saves unchanged)
+	if not p.away.is_empty():
+		d["away"] = p.away.duplicate(true)   # only once he was away (older saves unchanged); not in the hash
 	return d
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
@@ -4743,6 +4755,7 @@ static func _load_identity(p, e: Dictionary) -> void:
 	p.color = clampi(int(e.get("color", p.color)), 0, Player.COLORS.size() - 1)
 	p.joined = int(e.get("joined", 0))
 	p.lost_at = int(e.get("lost_at", 0))
+	p.away = AwayBook.from_save(e.get("away"))
 	p.present = bool(e.get("present", true))
 
 ## One pid >= 1 player from its "players" entry (same keys as the top level), as the acting player.

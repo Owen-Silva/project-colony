@@ -1445,6 +1445,20 @@ func added(a: Dictionary, parent_aid: int, arrival: bool = false) -> void:
 	if landed:
 		cit.on_agent_added(int(a.id), parent_aid, arrival)
 
+## The town log's line for a death (colony.note_death, before removed(): the household still knows them). People have no
+## names, except the few who earned one (econ/notables.gd).
+func died(a: Dictionary, cause: String) -> void:
+	var hid: int = cit.household_of(int(a.id))
+	var who := "Somebody"
+	var r: Dictionary = c.econ.notables.of(int(a.id)) if c.econ != null else {}
+	if not r.is_empty():
+		who = c.econ.notables.name_of(r)
+	elif int(a.get("ls", 0)) == Families.CHILD:
+		who = "A child"
+	elif int(a.get("ls", 0)) == Families.ELDER:
+		who = "An elder"
+	cit.log_line("%s%s died (%s)" % [who, " of Family %d" % cit.hh.crest[hid] if hid > 0 else "", cause])
+
 func removed(a: Dictionary) -> void:
 	pins.erase(int(a.id))
 	cit.on_agent_removed(int(a.id))

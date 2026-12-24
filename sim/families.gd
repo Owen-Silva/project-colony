@@ -352,6 +352,7 @@ func accept_migrants(group: Dictionary) -> int:
 		placed += 1
 	migrants_year += placed
 	migrants_total += placed
+	if c.has_method("note_away"): c.note_away("came", placed)
 	if placed > 0:
 		var who := "1 person" if placed == 1 else "%d people" % placed
 		var civ_name := ""
@@ -520,6 +521,7 @@ func _birth(c, p: Array) -> void:
 		c.cit_host.added(kid, int(parent.id))   # citizens (lane cit1): the baby joins the parent's household
 	births_year += 1
 	births_total += 1
+	if c.has_method("note_away"): c.note_away("born")
 	c._event("A child was born. Population %d." % c.population())
 
 ## Start of a game day: roll the year counters, forget old scares, recompute the pull score.
