@@ -8,6 +8,7 @@ const Commands = preload("res://sim/commands.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Books = preload("res://sim/space/books.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
 const AwayCard = preload("res://ui/away_card.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const Z = preload("res://tests/test_space_rest.gd")
@@ -37,6 +38,7 @@ func test_empty_only_home_gets_a_landing_party(t) -> void:
 	var s = u.bodies[to]
 	var c = _town(u, to)
 	var hc = _town(u, 0)
+	t.check(u.home.world.is_home() and not s.world.is_home(), "a world knows if it is the home planet")
 	_empty(u, to)
 	_empty(u, 0)
 	Z._steps(u, 31)
@@ -128,6 +130,22 @@ func test_empty_town_is_settled_again_by_ship(t) -> void:
 		Z._steps(u, 60)
 		t.check(c.agents.size() == 2 and c.relief == 0 and A._said(u.bodies[to], A.LANDED, 0) == 0, "%s: nobody else came with them: %d" % [what, c.agents.size()])
 		Apart._again(t, u, what + ", settled again")
+
+# --- Words ---------------------------------------------------------------------------------------------------------------
+
+func test_empty_words_are_true(t) -> void:
+	t.check(SurvivalHud.ko_text(0) == "" and SurvivalHud.ko_text(60) == "Knocked out: back at base in 2 s", "a knock-out as before: " + SurvivalHud.ko_text(60))
+	t.check(SurvivalHud.ko_text(1, true) == "Knocked out: waiting for new people at home", "nobody left anywhere: " + SurvivalHud.ko_text(1, true))
+	var u = Z._away(true)[0]
+	var s = u.bodies[u.target()]
+	Apart._hard(u)
+	Apart._all_dead(s)
+	Apart._knock_out(s)
+	Z._steps(u, 2)
+	t.check(not SurvivalHud.ko_waits(s, 0), "home lives: he gets up there when the count is over")
+	Apart._all_dead(u.home)
+	Z._steps(u, 2)
+	t.check(SurvivalHud.ko_waits(s, 0), "nobody at home either: he waits")
 
 # --- While you were away -----------------------------------------------------------------------------------------------------
 

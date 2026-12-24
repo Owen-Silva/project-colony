@@ -100,8 +100,9 @@ var land_rules: Dictionary = {}
 ## SPACE: the players who are in the game but whose hero is on another planet or aboard a ship: {pid: true}. The Universe
 ## sets it before every step from its own saved state; never saved or hashed here. Empty in a game without space.
 var afar := {}
-## SPACE, Hard only, set beside `afar`: the players with a living town on another planet: {pid: true}. Such a player is
-## not defeated here; `homeward`: those of them whose knock-out ends this tick (universe.gd takes them to that town).
+## SPACE, Hard only, set beside `afar`: who is not defeated here: {pid: true} = a town of his lives on another planet,
+## {pid: false} = none does, but home (a shared world) gets people again by itself (_relief): he stays down until then.
+## `homeward`: those of them whose knock-out ends this tick (universe.gd takes them to the living town).
 var kept := {}
 var homeward: Array = []
 var _acting := 0
@@ -1561,9 +1562,10 @@ func away_from(pid: int) -> int:
 
 ## A town with nobody left always starts again (v0.3.1 away; the acting player, once a second): one day after the last
 ## one is gone a new landing party comes (Colony.land_again). Nothing is removed. Nobody lands in the middle of an
-## attack on a colony whose player is away, nor in a colony that is lost (Hard with the hero down).
+## attack on a colony whose player is away, nor in a colony that is lost (Hard with the hero down). At home only: to
+## another planet people come by ship, so a town there with nobody left stays empty until its owner sends some.
 func _relief() -> void:
-	if colony.population() > 0 or game_over or (colony.cit_host != null and not colony.cit_host.landed):
+	if colony.population() > 0 or game_over or not world.is_home() or (colony.cit_host != null and not colony.cit_host.landed):
 		colony.relief = 0
 	elif colony.relief == 0:
 		colony.relief = tick + Defs.DAY_TICKS

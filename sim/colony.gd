@@ -696,8 +696,11 @@ func growth_eta() -> int:
 ## spare beds are no room for a settler; round 4 player s11 lost 13 such settlers outside). With bit 4096 too
 ## (round 4b, default s11 Hard: with nobody outside a settler still came to no bed, founded a family that could site
 ## no home, and died in the next storm; then the next one came, 9 times): only while a newcomer bed waits for him.
+## SPACE: a town on another planet with nobody in it gets nobody either: its owner sends people by ship (Sim._relief).
 func growth_rate() -> int:
 	var pop := population()
+	if pop == 0 and not world.is_home():
+		return 0
 	if pop >= Defs.POP_MAX or housing_capacity() <= pop or hunger != 0:
 		return 0
 	if cit != null and (int(cit.idle_mode) & 256) != 0:

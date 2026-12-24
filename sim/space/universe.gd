@@ -256,11 +256,15 @@ func _sync_afar() -> void:
 		bodies[id].kept = {}
 	if not hard or not has_space():
 		return
-	for pid in home.players.size():         # Hard: nobody is defeated while a town of his lives on another planet
+	# Hard: nobody is defeated while a town of his lives on another planet. With none left, home in a shared world still
+	# gets people again (Sim._relief, _lost_pass): a hero down on a planet waits for them (false). Alone it is the end.
+	for pid in home.players.size():
 		var towns: Array = planets_of(pid).filter(func(id): return population(pid, id) > 0)
 		for id: int in ids:
 			if towns.any(func(i): return i != id):
 				bodies[id].kept[pid] = true
+			elif id != HOME and home.players.size() > 1 and home.players[pid].colony != null:
+				bodies[id].kept[pid] = false
 
 ## Hard: his town there is dead, the wait after his knock-out is over, and a town of his lives on another planet: that is
 ## where he gets up. Home first.

@@ -11,7 +11,7 @@ extends RefCounted
 ##   land(reading, books, ticks)  the short part, on the agreed turn -> {"sim", "why", "news"}
 ##   wake(text, books, ticks)     both in one call
 ##
-## A town with a charter is not put in books (refusal() says why): keep it awake.
+## A town with a charter is not put in books (refusal() says why): keep it awake. A town with nobody left stands still.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -29,10 +29,11 @@ const MOOD_FLOOR := 20          # ...never below this: nobody leaves or dies whi
 
 ## Why this planet cannot be put in books yet ("" = it can). Its money moves in the hourly steps of the companies, the
 ## market, the bank and the taxes, and each step depends on the one before: a daily total cannot give back the same
-## coins. Such a town stays awake. If it is put to sleep all the same it is held still: nothing is counted.
+## coins. Such a town stays awake while somebody lives there. If it is put to sleep all the same it is held still:
+## nothing is counted. A town with nobody left is always held still: nobody works, eats or moves in (Sim._relief).
 static func refusal(sim) -> String:
 	for p in sim.players:
-		if p.colony != null and _chartered(p.colony):
+		if p.colony != null and _chartered(p.colony) and int(p.colony.population()) > 0:
 			return "This town has a charter. Its companies, wages and taxes cannot be counted while it sleeps."
 	return ""
 
@@ -73,7 +74,7 @@ static func _open_town(c, rows: Array, last: Dictionary) -> Dictionary:
 	var stock: Array = []
 	for r in Defs.RES_COUNT:
 		stock.append(int(c.stock[r]) * K)
-	var t := {"pid": int(c.pid), "still": 1 if _chartered(c) else 0, "stock": stock, "make": _zeros(), "use": _zeros(),
+	var t := {"pid": int(c.pid), "still": 1 if _chartered(c) or int(c.population()) == 0 else 0, "stock": stock, "make": _zeros(), "use": _zeros(),
 		"cap": int(c.capacity()) * K, "room": int(c.food_room()) * K, "beds": _beds_for(c) * K,
 		"pop": int(c.population()) * K, "pop0": int(c.population()) * K, "eat": 0, "grow": 0, "hungry": 0,
 		"cribs": _cribs(c).size() * K, "born": 0, "kids": 0}

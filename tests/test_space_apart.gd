@@ -243,18 +243,45 @@ func test_apart_hard_a_dead_town_is_not_the_end(t) -> void:
 					"healthy, with his bag: %d, %s" % [h.hero_hp, h.pack])
 		t.check(F._hash(v) == F._hash(u), "the same game after the load")
 
+## Alone: the hero is down and no town of his lives anywhere.
 func test_apart_hard_the_last_town_is_the_end(t) -> void:
-	var g := Z._away(true)
+	var g := _solo()
 	var u = g[0]
-	var s = u.bodies[g[1]]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	F._do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+	F._arrive(u, 1)
+	var s = u.bodies[g[2]]
+	t.check(u.home.players.size() == 1 and u.population(0, g[2]) == 2 and F._here(u, 0) == [g[2]], "setup: alone, with a town of two there")
 	_hard(u)
 	_all_dead(s)
 	_knock_out(s)
 	Z._steps(u, 20)
-	t.check(not s.players[0].defeated, "home still lives")
+	t.check(not s.game_over and s.hero_down > 0, "home still lives")
 	_all_dead(u.home)
 	Z._steps(u, Defs.HERO_RESPAWN_TICKS + 2)
-	t.check(s.players[0].defeated, "home died while he was down: that is the end")
+	t.check(s.game_over, "home died while he was down: that is the end")
+
+## In a shared world home gets people again by itself (another planet does not), so he waits for them and gets up there.
+func test_apart_hard_shared_waits_for_home(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	_hard(u)
+	_all_dead(s)
+	_all_dead(u.home)
+	_knock_out(s)
+	Z._steps(u, Defs.HERO_RESPAWN_TICKS + 40)
+	t.check(not s.players[0].defeated and not u.home.players[0].defeated and s.hero_down > 0 and u.where(0) == to, "he is down and waits: %d" % s.hero_down)
+	t.check(u.home.players[0].colony.relief > 0 and s.players[0].colony.relief == 0, "people are on their way to home, not here")
+	u.home.players[0].colony.relief = u.home.tick + 60      # (a day of waiting, cut short)
+	var v = _again(t, u, "while he waits")
+	for w in [u, v]:
+		Z._steps(w, 120)
+		t.check(w.population(0, 0) > 0 and w.population(0, to) == 0, "home lives again: %d, there %d" % [w.population(0, 0), w.population(0, to)])
+		t.check(F._here(w, 0) == [0] and w.where(0) == 0 and w.home.hero_down == 0 and not w.home.players[0].defeated, "he got up at home: %s" % [F._here(w, 0)])
+	t.check(F._hash(v) == F._hash(u), "the same game after the load")
 
 func test_apart_waiting_ships_are_put_in_order_once(t) -> void:
 	var g := F._game()

@@ -166,6 +166,10 @@ func biome(x: int, y: int) -> int:
 func planet_params() -> Dictionary:
 	return gen.params
 
+## The planet the game began on. Its settings come from the world's own save, so every machine answers the same.
+func is_home() -> bool:
+	return gen.params.is_empty()
+
 func planet_pal() -> PackedByteArray:
 	return gen.planet_pal()
 

@@ -765,11 +765,21 @@ func _process(delta: float) -> void:
 			if banner.visible:
 				_place_banner(false)
 
-## The one knock-out countdown ("" when the hero is up).
-static func ko_text(down_ticks: int) -> String:
+## The one knock-out countdown ("" when the hero is up). `waits`: ko_waits.
+static func ko_text(down_ticks: int, waits := false) -> String:
 	if down_ticks <= 0:
 		return ""
+	if waits:
+		return "Knocked out: waiting for new people at home"
 	return "Knocked out: back at base in %d s" % ceili(down_ticks / float(Defs.TICK_RATE))
+
+## SPACE, Hard: player `me` is down on a planet and nobody lives in any town of his (Sim.kept): he gets up when home has
+## people again.
+static func ko_waits(sim, me: int) -> bool:
+	if sim.kept.get(me, true):
+		return false
+	var p = sim.player(me)
+	return p != null and p.colony != null and p.colony.population() == 0
 
 ## Lane fs-fix-ui (play-1216b R6): a game minute before dark, on a difficulty with night stalkers, a plain warning.
 static func dusk_text(day_time: int, difficulty: int) -> String:
@@ -835,7 +845,7 @@ func refresh(sim) -> void:
 		_shelter_raw = sh
 		_shelter_forms = forms
 		_fit_card()
-	var ko := ko_text(Contract.hero_down(sim))
+	var ko := ko_text(Contract.hero_down(sim), ko_waits(sim, Contract.me(sim)))
 	ko_label.visible = ko != "" and hp_bar.visible
 	if ko != "":
 		ko_label.text = ko
