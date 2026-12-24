@@ -245,7 +245,7 @@ func _term_row(i: int) -> void:
 	var row := EUI.vbox(terms_box, 2)
 	row.name = "Row_%d" % i
 	var h := EUI.hbox(row, 2)
-	var kp := _option(h, "Kind", 105)       # "Duty on goods"
+	var kp := _option(h, "Kind", 101)       # "Duty on goods". The desk is as wide as the row with an amount: 1 art px is left
 	for j in Diplo.KINDS.size():
 		kp.add_item(LABELS[j])
 	kp.set_item_disabled(Diplo.EMBARGO, targets().is_empty())
@@ -253,7 +253,7 @@ func _term_row(i: int) -> void:
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
 		_changed())
-	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 83)     # "They share" is the longest, and its row has no amount; then "They stop"
+	var sp := _option(h, "Side", 95 if k == Diplo.MAP else 79 if k == Diplo.EMBARGO else 78)     # "They share", "They stop", "They take"
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
@@ -265,7 +265,7 @@ func _term_row(i: int) -> void:
 	if not lim.is_empty():
 		for by in [-5, -1, 0, 1, 5]:
 			if by == 0:
-				var n := EUI.cell(h, _amount(k, int(q.n)), 20)
+				var n := EUI.cell(h, _amount(k, int(q.n)), 18)
 				n.name = "N"
 				n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 				continue
@@ -280,6 +280,7 @@ func _term_row(i: int) -> void:
 		var h2 := EUI.hbox(row, 2)      # its own line: beside the amount it would cut the words
 		EUI.cell(h2, "Paid each day in", 96)
 		var rp := _option(h2, "Good", 110)
+		rp.remove_theme_constant_override(&"h_separation")     # its icon stands clear of its words
 		for r in Diplo.PAY:
 			var res := Defs.res_index(r)
 			rp.add_icon_item(Inventory.good_icon(res), LettersView.res_name(res).capitalize())
@@ -288,7 +289,7 @@ func _term_row(i: int) -> void:
 			q.res = Diplo.PAY[j]
 			refresh())
 	elif k == Diplo.MAP:
-		var mp := _option(h, "Often", 83)
+		var mp := _option(h, "Often", 80)
 		mp.add_item("Once")
 		mp.add_item("Every day")
 		mp.select(int(q.n))
@@ -325,6 +326,7 @@ func _option(parent: Control, nm: String, art_w: int) -> OptionButton:
 	o.clip_text = true
 	o.fit_to_longest_item = false
 	o.add_theme_constant_override(&"icon_max_width", int(GameTheme.px(10)))
+	o.add_theme_constant_override(&"h_separation", 0)     # words to arrow: the button's own margin is enough
 	GameTheme.set_font(o, 1)
 	GameTheme.set_min(o, Vector2(art_w, 15))
 	parent.add_child(o)

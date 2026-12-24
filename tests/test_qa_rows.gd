@@ -119,6 +119,8 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 			f.terms = [q]
 			f._build()
 			_see(c)
+			var wide: float = c.desk.panel.get_combined_minimum_size().x
+			t.check(size.x < 640 or wide <= 516.0 * GameTheme.ui_scale, "%s, %s: the desk needs %d px, over the minimap" % [size, Diplo.KINDS[k], wide])
 			var row = c.find("Row_0")
 			for nm in ["Kind", "Side", "Often", "Good"]:
 				var o = row.find_child(nm, true, false) as OptionButton
