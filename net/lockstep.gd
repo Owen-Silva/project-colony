@@ -532,6 +532,8 @@ func _build_bundle() -> String:
 					var dg := diplo_gate(pid_of_slot(s), cmd, u)
 					if not dg.is_empty():
 						keep.append(dg)
+				elif t == "pact" and String(cmd.get("op", "")) == "offer" and deal_bar.is_valid() and bool(deal_bar.call(int(cmd.get("to", -1)))):
+					letter_dropped.emit(pid_of_slot(s), "banned")   # he never comes back to answer it
 				else:
 					keep.append(cmd)
 			elif scope == Commands.WORLD:
@@ -1058,7 +1060,7 @@ func _landing_failed(f: int) -> void:
 		for i in range(_sys.size() - 1, -1, -1):
 			var c: Dictionary = _sys[i]
 			var t := String(c.get("type", ""))
-			if t == "player_join" or t == "player_online" or t == "player_offline":
+			if t == "player_join" or t == "player_online" or t == "player_offline" or t == "player_banned":
 				var p := int(c.get("pid", -1))
 				if p == f:
 					_sys.remove_at(i)

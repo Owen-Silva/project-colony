@@ -64,7 +64,7 @@ static func _rows() -> Dictionary:
 			"deal_decline": [[7, 4]], "deal_withdraw": [[7, 4]],
 			"diplo_offer": [[7, 0, TERMS], [7, 0, TERMS, 3, 1]], "diplo_counter": [[7, 4, TERMS, 3]], "diplo_accept": [[7, 4]],
 			"diplo_decline": [[7, 4]], "diplo_break": [[7, 4], [7, 4, 0]], "diplo_war": [[7, 0]],
-			"player_join": [[7, 1, "Guest", "Eastmarch", 2]], "player_online": [[7, 1]], "player_offline": [[7, 1]],
+			"player_join": [[7, 1, "Guest", "Eastmarch", 2]], "player_online": [[7, 1]], "player_offline": [[7, 1]], "player_banned": [[7, 1]],
 			"player_names": [[7, 1, "Guest", "Eastmarch", 2]],
 			"army_order": ARMY_ORDER, "wall": [[7, 50, 90, 250, 90, "palisade"], [7, 50, 90, 50, 90, 0]], "wall_remove": BOX,
 			"gate_lock": [[7, 50, 90, true]], "trap": BOX, "trap_remove": BOX,

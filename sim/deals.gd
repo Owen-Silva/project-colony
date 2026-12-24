@@ -647,6 +647,17 @@ func _copy(sim, n: int) -> void:
 		if end >= m.keys.size():
 			copies.pop_front()
 
+## The host banned pid: the open offers made to him end, and their senders hear it.
+func banned(sim, pid: int) -> void:
+	var any := false
+	for d in deals.duplicate():
+		if is_open(d) and int(d.parties[1].pid) == pid:
+			any = true
+			_close(d, "lapsed")
+			sim.event("Your offer to %s ended: that player is banned." % _who(sim, pid), int(d.parties[0].pid))
+	if any:
+		_reschedule()
+
 func _close(d: Dictionary, st: String) -> void:
 	d.state = st
 	d.route = ""

@@ -126,6 +126,24 @@ func test_away_old_save_offers_keep_their_time(t) -> void:
 	_host(q, [Commands.player_online(0, 1)])
 	t.check(int(q.deals.deals[-1].until) == q.tick + 700 and q.relations.offer_left(0, 1, q.tick) == 900, "back: the clocks go on")
 
+## An offer to who is only away waits; one to a banned player ends (the host's command), and its sender hears it.
+func test_away_offers_to_a_banned_player_end(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	_host(s, [Commands.player_offline(0, 1)])
+	_steps(s, 5)
+	t.check(Deals.is_open(s.deals.deals[-1]) and s.relations.offer_of(0, 1) != 0, "he is only away and the offers are gone")
+	_host(s, [{"type": "player_banned", "tick": 0, "pid": 1}])
+	t.check(not Deals.is_open(s.deals.deals[-1]), "the trade offer to a banned player still waits")
+	t.check(s.relations.offer_of(0, 1) == 0, "the peace offer to a banned player still waits")
+	t.check(_said(s, "that player is banned", 0) == 2, "its sender heard %d of 2" % _said(s, "that player is banned", 0))
+	_same_after_load(t, s, 40, "after the ban")
+
 # --- 3. Tribute rests while you are away --------------------------------------------------------------------------
 
 ## Two players who know the first civilization, pid 1 with `food` food; [sim, civ id], or [] when there is no such world.

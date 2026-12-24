@@ -1332,6 +1332,11 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
 				deals.presence(pid_on, ty == "player_online", tick)
+		"player_banned":   # v0.3.1 away: nobody is coming back to answer them
+			var pid_b := int(cmd.get("pid", -1))
+			if player(pid_b) != null:
+				if relations != null: relations.banned(self, pid_b)
+				if deals != null: deals.banned(self, pid_b)
 		"player_names":
 			var pl = player(int(cmd.get("pid", -1)))
 			if pl != null:
