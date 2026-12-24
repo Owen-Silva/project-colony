@@ -209,7 +209,7 @@ static func ports(sim, tr, mode: int) -> Array:
 	return out
 
 ## How civ cid's traders can come by `mode` (ship or plane) to my port `port_id`:
-## {st: FINDING / OK / BAD, rec (a routes[] record), rc (Trade.route_reason_text)}.
+## {st: FINDING / OK / BAD, rec (a routes[] record), rc (Trade.route_reason_text)}; again: the last answer, asked anew.
 func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 	var rec := {"mode": mode, "port": port_id, "pts": [], "force": true, "bad": 0}
 	if mode == DT.M_PLANE:
@@ -239,7 +239,7 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 		_run_map = map
 		searches += 1
 	if not got.is_empty():
-		return {"st": BAD, "rec": rec, "rc": rc}           # the last answer stands while the new search runs
+		return {"st": BAD, "rec": rec, "rc": rc, "again": true}   # the last answer stands while the new search runs
 	return {"st": FINDING, "rec": rec, "rc": 0}
 
 ## One step of the search. True = it finished in this call.

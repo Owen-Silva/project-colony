@@ -129,6 +129,7 @@ var _title_gap: Control
 var _civ_ids: Array = []
 var ways := TradeWay.new()               # reach-3: the search for ship routes (one at a time, a little each frame)
 var _asked := {}                         # civ id -> {mode, rec, had, seq, until}: pressed, not answered yet
+var _want := {}                          # civ id -> [mode, port]: another harbour picked for the way in use, its way not known yet
 var _said := {}                          # civ id -> [text, until]: why the sim refused the last press
 var _port_of := {}                       # [civ id, mode] -> the port picked in the list
 var _for_sim := 0                        # instance ids the caches belong to
@@ -311,7 +312,9 @@ func refresh(p_sim) -> void:
 		_dip_ver = dv
 		_civ_tick = t
 	var found: bool = ways.step()
-	if _answers(tr) or found:
+	var hit := _answers(tr)
+	hit = _send_wanted(tr) or hit            # before the cards: their questions start the next search
+	if hit or found:
 		for p in _parts:
 			_fill_way(p_sim, p)
 	var ds: Array = tr.deals
@@ -394,6 +397,7 @@ func _on_way(cid: int, mode: int) -> void:
 	if tr == null or _asked.has(cid):
 		return
 	_said.erase(cid)
+	_want.erase(cid)
 	if mode == DT.M_FOOT:
 		if tr.routes.has(cid):
 			_ask(tr, cid, {"mode": mode}, Trade.cmd_route(cid, DT.M_FOOT))
@@ -411,13 +415,57 @@ func _ask(tr, cid: int, rec: Dictionary, cmd: Dictionary) -> void:
 	_asked[cid] = {"mode": int(rec.mode), "rec": rec, "had": tr.routes.get(cid), "seq": int(tr.route_seq) + _asked.size(), "until": Time.get_ticks_msec() + ASK_MS}
 	command.emit(cmd)
 
-## A harbour (airport) picked in the list: used at once when that way is in use, else kept for the next press.
+## A harbour (airport) picked in the list: used when that way is in use (or asked for), as soon as the way to it is
+## known; else kept for the next press.
 func _on_way_port(i: int, cid: int, mode: int, o: OptionButton) -> void:
 	_port_of[[cid, mode]] = o.get_item_id(i)
+	_want.erase(cid)
 	var tr = Contract.trade(sim) if sim != null else null
-	if tr != null and tr.routes.has(cid) and int(tr.routes[cid].mode) == mode:
-		_on_way(cid, mode)
+	if tr != null and (int(_asked[cid].mode) if _asked.has(cid) else int(tr.routes.get(cid, {}).get("mode", DT.M_FOOT))) == mode:
+		_said.erase(cid)
+		_want[cid] = [mode, o.get_item_id(i)]
+		_send_wanted(tr)
 	_fill_way_of(cid)
+
+## Sends every picked change whose way is known now, and forgets the ones that make no sense any more. True = a card
+## needs filling again.
+func _send_wanted(tr) -> bool:
+	var hit := false
+	var ids := _want.keys()
+	ids.sort()
+	for cid: int in ids:
+		if _asked.has(cid):
+			continue                         # the last press first
+		var mode := int(_want[cid][0])
+		var port := int(_want[cid][1])
+		var cur: Dictionary = tr.routes.get(cid, {})
+		if cur.is_empty() or int(cur.mode) != mode or int(cur.port) == port or _way_port(tr, cid, mode) != port:
+			_want.erase(cid)
+			hit = true
+			continue
+		var w: Dictionary = ways.way(sim, tr, cid, mode, port)
+		if int(w.st) == TradeWay.FINDING or bool(w.get("again", false)):
+			continue
+		_want.erase(cid)
+		hit = true
+		if int(w.st) == TradeWay.OK:
+			_ask(tr, cid, w.rec, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
+		else:                                # the list goes back to the one in use
+			_port_of.erase([cid, mode])
+			_said[cid] = ["No way to %s: %s." % [LinesPanel.port_label(sim, port), Trade.route_reason_text(int(w.rc), mode)],
+				Time.get_ticks_msec() + SAID_MS]
+	return hit
+
+## The screen was closed right after a pick: the search goes on, the change is still sent.
+func _process(_dt: float) -> void:
+	if _open or _want.is_empty() or sim == null:
+		return
+	var tr = Contract.trade(sim)
+	if tr == null or sim.get_instance_id() != _for_sim or tr.get_instance_id() != _for_trade:
+		_want = {}                           # another world
+		return
+	ways.step()
+	_send_wanted(tr)
 
 func _on_defaults() -> void:
 	command.emit(Trade.cmd_reset())
@@ -439,6 +487,7 @@ func _reset_caches() -> void:
 	ways.clear()
 	_asked = {}
 	_said = {}
+	_want = {}
 	_port_of = {}
 	_c_have = _blank()                   # (packed arrays are values: each one is replaced, not resized in a loop)
 	_c_raw = _blank()
@@ -740,7 +789,8 @@ func _fill_way(s, p: Dictionary) -> void:
 		if eta != 1 << 30:
 			times.append("%s %s" % [String(WAY_NAMES[m]).to_lower(), LinesPanel.eta_text(eta)])
 		if finding:
-			notes.append("Looking for a way by ship...")
+			notes.append("Looking for a way by ship..." if not _want.has(cid) else
+				"Looking for a way to %s..." % LinesPanel.port_label(s, int(_want[cid][1])))
 	var cur: Dictionary = tr.routes.get(cid, {})
 	if not cur.is_empty():
 		var rc := int(tr.route_check(s, cid, cur))

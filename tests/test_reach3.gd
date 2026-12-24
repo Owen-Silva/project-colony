@@ -235,9 +235,10 @@ func scene_test_two_harbours(t) -> void:
 	t.check(int(g.tr.routes[g.cid].port) == o.get_item_id(0), "the nearest one is used")
 	o.select(1)
 	o.item_selected.emit(1)
+	t.check(g.sent.size() == 1 and _note(g).contains("Looking for a way to %s..." % LinesPanel.port_label(s, o.get_item_id(1))),
+		"its way is looked for first, and the card says so (%s)" % _note(g))
 	_frames(g, 6)
-	if g.sent.size() < 2:                 # its way had to be looked for first: press again
-		_press(t, g, DT.M_SHIP)
+	t.check(g.sent.size() == 2 and int(g.sent[1].port) == o.get_item_id(1), "found: sent by itself, once (%d)" % g.sent.size())
 	s.apply_due()
 	_frames(g, 2)
 	t.check(g.sent.size() == 2 and int(g.tr.routes[g.cid].port) == o.get_item_id(1) and o.selected == 1, "the other harbour is used (%d sent)" % g.sent.size())
@@ -249,6 +250,47 @@ func scene_test_two_harbours(t) -> void:
 	t.check(_note(g).contains("By ship does not work now: ") and _note(g).contains("They come by land."), "the card says so (%s)" % _note(g))
 	t.check(not (_part(g).ways[DT.M_SHIP] as Button).disabled, "my other harbour can still be used")
 	_close(t, g)
+
+## Lane reach-fix: a pick is sent once its way is known, unless the player changed his mind before that.
+func scene_test_picked_away_again(t) -> void:
+	for k in 4:
+		var g := _open(t, 2)
+		_frames(g, 6)
+		var s = g.s
+		var o: OptionButton = _part(g).ports[DT.M_SHIP]
+		var near := o.get_item_id(0)
+		var other := o.get_item_id(1)
+		_press(t, g, DT.M_SHIP)
+		if k < 3:
+			s.apply_due()
+			_frames(g, 1)
+		o.select(1)
+		o.item_selected.emit(1)
+		match k:
+			0:                                    # back to the one in use
+				o.select(0)
+				o.item_selected.emit(0)
+				_frames(g, 8)
+				t.check(g.sent.size() == 1 and g.scr._want.is_empty() and not _note(g).contains("Looking"), "back again: nothing is sent (%d, %s)" % [g.sent.size(), _note(g)])
+			1:                                    # by land instead
+				_press(t, g, DT.M_FOOT)
+				s.apply_due()
+				_frames(g, 8)
+				t.check(g.sent.size() == 2 and int(g.sent[1].mode) == DT.M_FOOT and not g.tr.routes.has(g.cid), "by land: only that is sent (%d)" % g.sent.size())
+			2:                                    # the screen closed at once
+				g.scr.close()
+				for i in 6:
+					g.scr._process(0.0)
+				t.check(g.sent.size() == 2 and int(g.sent[1].port) == other, "closed: still sent (%d)" % g.sent.size())
+			3:                                    # picked while the first press waits for the sim
+				_frames(g, 8)
+				t.check(g.sent.size() == 1 and int(g.sent[0].port) == near, "the first press first (%d)" % g.sent.size())
+				s.apply_due()
+				_frames(g, 8)
+				s.apply_due()
+				_frames(g, 1)
+				t.check(g.sent.size() == 2 and int(g.tr.routes[g.cid].port) == other, "then the pick (%d)" % g.sent.size())
+		_close(t, g)
 
 func scene_test_by_plane(t) -> void:
 	var g := _open(t, 0)
