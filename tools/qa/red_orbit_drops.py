@@ -127,9 +127,9 @@ RULES = [
     ("a peace made there does not stop orders", [(ORBIT, " or _peace_there(u, id, pid, foe):", ":", 1)], J, ["joined_a_peace_made_there_counts"]),
     ("a planet falls asleep and forgets its peace", [(REST, '"pact": _pacts(u, s)}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
     ("a save forgets a sleeping planet's peace", [(REST, '"pact": _ints(e[1].get("pact", []))}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a shell from orbit hurts everybody he fights", [("sim/army/combat.gd", "if not on or (only >= 0 and AD.is_player(g) and AD.faction_pid(g) != only):", "if not on:", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who"]),
-    ("the shell forgets whom it was meant for", [("sim/army/combat.gd", "-2 - foe if foe >= 0 else -1, px", "-1, px", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who"]),
-    ("the ship does not say whom it shoots at", [(ORBIT, "s.tick, SHELL_DMG * 1000, foe)", "s.tick, SHELL_DMG * 1000)", 1)], O, ["orbit_a_shot_belongs"]),
+    ("a shell from orbit hurts everybody he fights", [("sim/army/combat.gd", "if not on or (only >= 0 and AD.is_player(g) and AD.faction_pid(g) != only):", "if not on:", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
+    ("the shell forgets whom it was meant for", [("sim/army/combat.gd", "-2 - foe if foe >= 0 else -1, px", "-1, px", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
+    ("the ship does not say whom it shoots at", [(ORBIT, "s.tick, SHELL_DMG * 1000, foe)", "s.tick, SHELL_DMG * 1000)", 1)], O, ["orbit_a_shot_belongs_to_its_fight"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 
