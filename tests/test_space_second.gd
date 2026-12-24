@@ -168,15 +168,17 @@ func test_second_people_by_ship_are_not_daily_growth(t) -> void:
 	t.check(why[0] == "" and u.population(0, g[1]) == 4, "setup: they came down there (%s): %d" % [why[0], u.population(0, g[1])])
 	t.check(int(town.grow) == 0, "two came by ship once, not two every day: %d" % (int(town.grow) / Books.K))
 
-## A town of families, where only the public share of the goods may leave, on a world that is not the home planet.
-static func _family_town():
+## A town of families, where only the public share of the goods may leave, on a world that is not the home planet. `sleeps` =
+## it is written down and read back, which needs a world as it is made.
+static func _family_town(sleeps := false):
 	var was: bool = Sim.citizens_new_worlds
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	s.new_game(4242)
 	Sim.citizens_new_worlds = was
 	s.step()                                # its families land
-	s.world.gen.params = {"stand_in": 1}    # World.is_home() asks only whether there are any
+	if not sleeps:
+		s.world.gen.params = {"stand_in": 1}    # World.is_home() asks only whether there are any
 	return s
 
 static func _moved(c, r: int) -> int:
@@ -303,13 +305,12 @@ func test_second_towns_go_home_without_a_town_of_the_host(t) -> void:
 ## The days stored in a town follow the calendar, also when that was set back while the planet slept.
 func test_second_no_pay_day_in_the_future(t) -> void:
 	for back in [0, 3]:
-		var g := Z._away()
-		var u = g[0]
-		var to: int = g[1]
+		var u = F._game()[0]
+		var to: int = u.target()
+		u.add_body(to, _family_town(true))
+		u.join_in(to)
 		var cit = u.bodies[to].players[0].colony.cit
-		if cit == null:
-			t.check(false, "setup: a town of citizens")
-			return
+		t.check(cit != null and cit.gov != null, "setup: a town of citizens")
 		u.home.day += 5
 		u.bodies[to].day = u.home.day
 		cit.gov.pay_day = u.home.day
