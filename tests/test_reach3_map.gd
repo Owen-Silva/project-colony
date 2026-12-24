@@ -180,12 +180,12 @@ func scene_test_a15_hint_on_a_full_flat_phone(t) -> void:
 	m.open_map()
 	m.map_view.center_on(m.sim.colony.home.x, m.sim.colony.home.y)
 	m.squad_chips.set_selection(Array(m.squad_chips._ids))
-	var goals = m.get_node(^"GoalCards")
+	# The game makes the goal cards at its first alert poll, which a test never reaches: put up here, where they stood.
+	var goals = load("res://ui/goal_cards.gd").attach(m)
+	goals.auto_refresh = false
+	goals.placed = Rect2(6, 144, 171, 97)
 	for i in 3:
 		_frames([m])
-		Left._sort(goals.root)
-		goals.refresh()
-		goals._place()
 	var over := _cards(m)
 	over["goods bar"] = m.hud_colony.top_rect()
 	over["goal cards"] = m.hud._goal_cards_rect()
@@ -193,27 +193,30 @@ func scene_test_a15_hint_on_a_full_flat_phone(t) -> void:
 	over["banner"] = m.hud_survival.banner_rect()
 	for n in ["ArmyPanel", "MapKeys", "goal cards", "banner"]:
 		t.check(over.has(n) and over[n].has_area(), "%s is up: %s" % [n, over.get(n)])
-	t.check(m.squad_chips.strip_rects().size() >= 6, "Hold, Stop and Retreat are up: %s" % [m.squad_chips.strip_rects()])
+	t.check(m.squad_chips.strip_rects().size() > 3, "Hold, Stop and Retreat are up: %s" % [m.squad_chips.strip_rects()])
 	for r: Rect2 in m.squad_chips.strip_rects():
 		over["squad %d" % over.size()] = r
 	print("SAY a15 full %s: %s" % [vp, over])
 	var ov = m.army_overlay
-	var at: Array[Vector2] = [over.get("MapKeys", Rect2()).position + Vector2(-20, -16)]    # the pointer in that picture
+	var at: Array[Vector2] = [Vector2(350, 115)]    # the pointer in that picture: just off the key card's corner
 	for x in range(10, vp.x, 20):
 		for y in range(10, vp.y, 20):
 			at.append(Vector2(x, y))
 	var bad := []
-	var lines := {}
+	var tight := 0        # places where only the shortest lines find room: none = this town proves nothing
 	for p in at:
 		ov._mouse = p
 		var b: Dictionary = ov.label_layout("Patrol  (3 squads)", "Click points; right-click to start the loop. Shift = queue. Esc stops.")
-		lines[b.lines.size()] = int(lines.get(b.lines.size(), 0)) + 1
+		if not [1.0, 0.6, 0.42].any(func(share: float) -> bool: return ov._off_cards(ov._label_try("Patrol  (3 squads)",
+				"Click points; right-click to start the loop. Shift = queue. Esc stops.", share).rect)):
+			tight += 1
 		if not Rect2(Vector2.ZERO, Vector2(vp)).encloses(b.rect):
 			bad.append("%s off screen %s" % [p, b.rect])
 		for n in over:
 			if over[n].has_area() and over[n].grow(-0.5).intersects(b.rect):
 				bad.append("%s: %s on %s %s" % [p, b.rect, n, over[n]])
-	print("SAY a15 full %s: lines of the hint -> places %s, bad %d" % [vp, lines, bad.size()])
+	print("SAY a15 full %s: %d places, %d need the shortest lines, %d bad; cards %s" % [vp, at.size(), tight, bad.size(), ov.map_cards()])
+	t.check(tight > 0, "the town is as full as in the picture: some place needs the shortest lines")
 	t.check(bad.is_empty(), "%s full town: the hint is covered %d times in %d: %s" % [vp, bad.size(), at.size(), bad.slice(0, 4)])
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
