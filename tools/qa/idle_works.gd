@@ -80,6 +80,11 @@ class Probe extends RefCounted:
 	var co := {}                 # company (firm id) -> its books at the last day end
 	var co_seq := 0              # first cause-log record not read yet
 	var co_founded := 0
+	var tr_row := ""
+	var tr_empty := 0
+	var tr_most := 0
+	var tr_days := 0
+	var tr_owes := 0
 	var co_by := {}              # group -> companies closed
 	var co_kind := {}            # kind -> companies closed
 	var co_lost := 0             # cause-log records that had left the ring before they were read
@@ -119,8 +124,8 @@ class Probe extends RefCounted:
 			return
 		var o := ""
 		for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS]:
-			o += " %s=%d/%d/%d" % [Defs.RES_NAMES[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r]), int(c.cit._site_need(0, r))]
-		c.cit._need_tick = -1        # the sum was taken between two steps: the next step counts its own
+			o += " %s=%d/%d/%d" % [Defs.RES_NAMES[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r]), int(c.cit_host._site_need(0, r))]
+		c.cit_host._need_tick = -1        # the sum was taken between two steps: the next step counts its own
 		print("RS seed=%d (reserve/public store/open public sites)%s" % [sd, o])
 
 	## One day: the works crew and its places, and the empty places split by who should fill them.
@@ -143,6 +148,13 @@ class Probe extends RefCounted:
 			return
 		var e = c.econ
 		var f = e.firms
+		var cash := int(e.ledger.bal(DE.ACC_GOV))
+		tr_empty = tr_empty + 1 if cash <= 0 else 0
+		tr_most = maxi(tr_most, tr_empty)
+		tr_days += int(cash <= 0)
+		tr_owes += int(e.gov.in_arrears())
+		if day % 20 == 0:
+			tr_row += " d%d=%d/%d" % [day, cash / 1000, int(e.ledger.loan(DE.ACC_GOV)) / 1000]
 		var now: int = e.news.seq()
 		var recs: Array = e.news.since(co_seq)
 		co_lost += maxi(0, now - co_seq - recs.size())
@@ -773,6 +785,8 @@ class Probe extends RefCounted:
 		print("JN %s people=%d child=%d deaths=%d closed=%d posts=%d filled=%d hires=%d gatherers=%d meals=%d lv3=%d|%d lv4=%d|%d lv5=%d|%d" % [
 			head, c.population(), child, int(c.cit._stats.get("deaths", 0)), closed, posts, filled,
 			int(c.cit._stats.get("hires", 0)), hand, c.food_meals(), mine[0], all[0], mine[1], all[1], mine[2], all[2]])
+		# Lane brick-first: the town's treasury and its debt at the end of every 20th day, and the days it was empty.
+		print("TR %s (treasury/debt)%s empty_days=%d longest=%d days_behind_on_bills=%d" % [head, tr_row, tr_days, tr_most, tr_owes])
 
 	func _wp(c, b: Dictionary, cap: int, row: Array, head: String) -> void:
 		var d := Defs.bdef(b.kind)
