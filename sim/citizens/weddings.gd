@@ -7,6 +7,7 @@
 ## child of a full family home (three or more grown-ups in it: the youngest), when there is a home to go to.
 ## Order, lowest household ids first inside each: one with a home and one without; two with homes; two without.
 ## A pair keeps the bigger home; the other becomes a public home. A pair without one takes a free public home.
+## Brothers and sisters, or a parent and his child, never pair (births-fix, citizens.kin): the next one does instead.
 ## At most one wedding a day for every 20 people begun, and as many moves into free homes.
 ##
 ## Integers only, no dice, no state of its own: everything it changes is in the households and buildings already.
@@ -35,30 +36,52 @@ static func _day(c) -> Array:
 	var homeless: int = sorts[5]
 	var limit: int = (int(sorts[4]) + PER - 1) / PER
 	var said := PackedStringArray()
-	var fam: PackedInt32Array = _todays(c, big)
+	var fam: PackedInt32Array = _todays(c, big).duplicate()
 	var fi := 0                              # of those, looked at so far (their people are read only when one is needed)
 	# 1. One with a home and one without: a single household first, then a grown child of a full home.
 	var a := _next(c, with_home, 0)
 	var b := _next(c, without, 0)
+	# Whoever is passed over as a relative takes the place of the one chosen, and is asked again for the next pair.
+	var over := PackedInt32Array()           # with a home, and only relatives to marry so far
 	while a < with_home.size() and said.size() < limit:
 		var h: int = with_home[a]
-		if b < without.size():
-			said.append(_wed(c, h, without[b]))
+		var x: int = hh.members[h][0]
+		var j := _other(c, without, b, x)
+		if j < without.size():
+			var h2: int = without[j]
+			without[j] = without[b]
+			said.append(_wed(c, h, h2))
 			homeless -= 1
 			b = _next(c, without, b + 1)
 		else:
 			fi = _next_full(c, fam, fi)
-			if fi >= fam.size():
+			j = _other_full(c, fam, fi, x)
+			if j < fam.size():
+				var kid: int = _grown_child(c, fam[j])
+				fam[j] = fam[fi]
+				said.append(_wed_child(c, h, kid))
+				fi += 1
+			elif b < without.size() or fi < fam.size():
+				over.append(h)
+			else:
 				break
-			said.append(_wed_child(c, h, _grown_child(c, fam[fi])))
-			fi += 1
 		a = _next(c, with_home, a + 1)
+	if not over.is_empty():
+		over.append_array(with_home.slice(a))
+		with_home = over
+		a = 0
 	# 2. Two with homes.
 	while a < with_home.size() and said.size() < limit:
 		var a2 := _next(c, with_home, a + 1)
 		if a2 >= with_home.size():
 			break
-		said.append(_wed(c, with_home[a], with_home[a2]))
+		var j := _other(c, with_home, a2, hh.members[with_home[a]][0])
+		if j >= with_home.size():
+			a = a2                           # the others are all relatives of this one
+			continue
+		var h2: int = with_home[j]
+		with_home[j] = with_home[a2]
+		said.append(_wed(c, with_home[a], h2))
 		a = _next(c, with_home, a2 + 1)
 	# 3. Two without.
 	var seek := PackedInt32Array()           # households that take a free home now
@@ -66,8 +89,14 @@ static func _day(c) -> Array:
 		var b2 := _next(c, without, b + 1)
 		if b2 >= without.size():
 			break
-		seek.append(mini(without[b], without[b2]))
-		said.append(_wed(c, without[b], without[b2]))
+		var j := _other(c, without, b2, hh.members[without[b]][0])
+		if j >= without.size():
+			b = b2
+			continue
+		var h2: int = without[j]
+		without[j] = without[b2]
+		seek.append(mini(without[b], h2))
+		said.append(_wed(c, without[b], h2))
 		b = _next(c, without, b2 + 1)
 	# Free homes: the new pairs, then the pairs already without one, then grown children of full homes.
 	if limit > 0 and not (seek.is_empty() and bare.is_empty() and fi >= fam.size()):
@@ -108,15 +137,21 @@ static func _day(c) -> Array:
 			var rough := 0                   # how many of them slept in public beds
 			# a single without a home, or the next grown child, comes along: the pair starts together
 			if said.size() < limit:
-				if b < without.size():
-					said.append(_wed(c, nh, without[b]))
-					nh = mini(nh, without[b])
+				var j := _other(c, without, b, kid)
+				if j < without.size():
+					var h2: int = without[j]
+					without[j] = without[b]
+					said.append(_wed(c, nh, h2))
+					nh = mini(nh, h2)
 					b = _next(c, without, b + 1)
 					rough = 1
 				else:
 					fi = _next_full(c, fam, fi)
-					if fi < fam.size():
-						said.append(_wed_child(c, nh, _grown_child(c, fam[fi])))
+					j = _other_full(c, fam, fi, kid)
+					if j < fam.size():
+						var kid2: int = _grown_child(c, fam[j])
+						fam[j] = fam[fi]
+						said.append(_wed_child(c, nh, kid2))
 						fi += 1
 			_take(c, free, nh, rough)
 			moved += 1
@@ -157,6 +192,18 @@ static func _sort_out(hh) -> Array:
 ## The next one-person household from i on whose person can marry (life stage 0); list.size() = none.
 static func _next(c, list: PackedInt32Array, i: int) -> int:
 	return i if i >= list.size() else int(c.host.cit_next_able(c.hh.members, list, i))
+
+## From list[i] on, a one-person household that _next gives: the first whose person is no relative of x; list.size() = none.
+static func _other(c, list: PackedInt32Array, i: int, x: int) -> int:
+	while i < list.size() and c.kin(x, c.hh.members[list[i]][0]):
+		i = _next(c, list, i + 1)
+	return i
+
+## The same for the grown children of full homes (_next_full).
+static func _other_full(c, list: PackedInt32Array, i: int, x: int) -> int:
+	while i < list.size() and c.kin(x, _grown_child(c, list[i])):
+		i = _next_full(c, list, i + 1)
+	return i
 
 ## The homes looked at for a grown child today: all of them, or LOOK of them from a place that moves on every day.
 static func _todays(c, big: PackedInt32Array) -> PackedInt32Array:
@@ -225,7 +272,8 @@ static func _wed_child(c, h: int, aid: int) -> String:
 	return text
 
 ## The youngest grown-up of h when its home is full, three or more grown-ups live there and that one can marry, else 0.
-## Equal ages: the last to come.
+## Equal ages: the last to come. births-fix: only grown-ups who are here count (with a grown child away at war the two
+## left are the couple), and never the mother or father of somebody in the home.
 static func _grown_child(c, h: int) -> int:
 	var m: PackedInt32Array = c.hh.members[h]
 	var n: int = m.size()
@@ -234,14 +282,20 @@ static func _grown_child(c, h: int) -> int:
 		return 0
 	var kids := 0
 	for i in range(n - 1, -1, -1):           # children come last: most homes are answered after a few of them
-		if int(c.host.cit_ls(m[i])) == 1:
+		if absi(int(c.host.cit_ls(m[i]))) == 1:   # (-1: away)
 			kids += 1
 			if n - kids < 3:
 				return 0
 	var best := 0
 	var born := 0
+	var parents := {}
+	for aid in m:
+		var par: int = c.host.cit_par(aid)
+		if par != 0:
+			parents[par & c.PAR_MASK] = true
+			parents[par >> c.PAR_BITS] = true
 	for i in range(n - 1, -1, -1):
-		if int(c.host.cit_ls(m[i])) == 1:
+		if absi(int(c.host.cit_ls(m[i]))) == 1 or parents.has(m[i]):
 			continue
 		var t: int = int(c.host.cit_born(m[i]))
 		if best == 0 or t > born:

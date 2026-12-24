@@ -140,6 +140,9 @@ cit_set_job(aid: int, job: int, target: int) -> void   # DefsCit.Job: NONE / BUI
 cit_set_gov(aid: int, on: bool) -> void  # works crew flag (a.gov)
 cit_set_home(aid: int, bid: int) -> void # a.sh (0 = none)
 cit_set_hh(aid: int, hid: int) -> void   # a.hh (the facade owns household membership; the host never sets it)
+cit_par(aid: int) -> int                 # births-fix: a person's two parents in one number (a.par, citizens._set_parents);
+                                         # 0 = unknown. Also answers for people who are away
+cit_set_par(aid: int, n: int) -> void    # once, at birth
 cit_place(kind: String, x: int, y: int, owner: int) -> int   # place a site owned by `owner`; returns its id, 0 = refused
 cit_set_owner(bid: int, owner: int) -> void
 cit_news(text: String) -> void           # a toast / news line (view only, never hashed)

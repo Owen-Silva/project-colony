@@ -353,3 +353,139 @@ func test_paid_home_changes_hands(t) -> void:
 	s._apply(Commands.upgrade_cancel(s.tick, p[2]))
 	t.check(not b.has("up"), "and can be cancelled the normal way")
 	t.check(led.bal(DE.ACC_GOV) == gov, "no money moved: %d, before %d" % [led.bal(DE.ACC_GOV), gov])
+
+# --- 3. Brothers and sisters, a parent and his child, and somebody's husband or wife never marry ----------------------
+
+## A town with one couple and two children of theirs, grown up and each on their own. [host, cit, first, second].
+func _two_of_a_family(fams: Array) -> Array:
+	var p: Array = WedTest.new()._town(fams)
+	var mum: int = p[1].hh.members[p[1].hh.ids()[0]][0]
+	var k1: int = p[0].add_agent(0, mum)
+	var k2: int = p[0].add_agent(0, mum)
+	p[1].leave_family(k1)
+	p[1].leave_family(k2)
+	return [p[0], p[1], k1, k2]
+
+func _weds(cit) -> int:
+	return int(cit.stats().get("weddings", 0))
+
+func test_brothers_and_sisters_never_wed(t) -> void:
+	var w = WedTest.new()
+	for homes in [[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]]:       # who of the three has a home
+		var p := _two_of_a_family([[2, 0, 0]])
+		var host = p[0]
+		var cit = p[1]
+		for i in 2:
+			if homes[i] == 1:
+				w._home(host, cit, "shelter", cit.household_of(p[2 + i]))
+		Weddings.day(cit)
+		t.check(_weds(cit) == 0, "homes %s: two children of one family do not marry (%d weddings)" % [homes, _weds(cit)])
+		var other: int = host.add_agent(0, 0)
+		if homes[2] == 1:
+			w._home(host, cit, "shelter", cit.household_of(other))
+		Weddings.day(cit)
+		t.check(_weds(cit) == 1 and cit.household_of(p[2]) == cit.household_of(other) and cit.household_of(p[3]) != cit.household_of(other),
+			"homes %s: the first one marries the stranger" % [homes])
+		t.check(w._sound(host, cit) == "", "households sound: %s" % w._sound(host, cit))
+
+func test_no_grown_child_for_its_brother(t) -> void:
+	var w = WedTest.new()
+	for strangers in [false, true]:
+		var p := _two_of_a_family([[2, 0, 0], [4, 0, 0]] if strangers else [[2, 0, 0]])
+		var host = p[0]
+		var cit = p[1]
+		var ids: PackedInt32Array = cit.hh.ids().duplicate()
+		var mum: int = cit.hh.members[ids[0]][0]
+		var hid: int = cit.household_of(p[3])                # the second one is back home, a third one lives there too
+		cit.move_member(p[3], hid, ids[0])
+		cit._dissolve(hid, ids[0], true)
+		host.add_agent(0, mum)
+		w._home(host, cit, "shelter", ids[0])
+		if strangers:
+			w._home(host, cit, "shelter", ids[1])
+		var h1: int = cit.household_of(p[2])
+		w._home(host, cit, "house", h1)
+		Weddings.day(cit)
+		if strangers:
+			t.check(_weds(cit) == 1 and cit.hh.size_of(ids[0]) == 4 and cit.hh.size_of(ids[1]) == 3 and cit.hh.size_of(h1) == 2,
+				"the other full home's grown child marries him (%s)" % [w._sizes(cit)])
+		else:
+			t.check(_weds(cit) == 0 and cit.hh.size_of(ids[0]) == 4, "nobody marries a brother out of a full home (%s)" % [w._sizes(cit)])
+
+func test_parent_and_child_never_wed(t) -> void:
+	for chartered in [true, false]:
+		var p: Array = WedTest.new()._town([[1, 0, 0]])
+		var host = p[0]
+		var cit = p[1]
+		cit.chartered = chartered
+		var h: int = cit.hh.ids()[0]
+		var mum: int = cit.hh.members[h][0]
+		var kid: int = host.add_agent(0, mum)
+		cit.leave_family(kid)
+		var go := func() -> void:
+			if chartered:
+				Weddings.day(cit)
+			else:
+				cit._pair(h)
+		go.call()
+		t.check(_weds(cit) == 0, "charter %s: a mother and her own child do not marry" % chartered)
+		var other: int = host.add_agent(0, 0)
+		go.call()
+		t.check(_weds(cit) == 1 and cit.household_of(mum) == cit.household_of(other), "charter %s: she marries the stranger" % chartered)
+
+func test_no_wife_leaves_her_husband(t) -> void:
+	var w = WedTest.new()
+	# a couple born in the town, a grown son away at war, a small child; a single with a house
+	var p: Array = w._town([[2, 0, 0], [1, 0, 0]])
+	var ids: PackedInt32Array = p[1].hh.ids().duplicate()
+	var two: PackedInt32Array = p[1].hh.members[ids[0]].duplicate()
+	p[0].cit_agent(two[0])["born"] = 50
+	p[0].cit_agent(two[1])["born"] = 40
+	var son: int = p[0].add_agent(0, two[0])
+	p[0].add_agent(1, two[0])
+	w._home(p[0], p[1], "shelter", ids[0])
+	w._home(p[0], p[1], "house", ids[1])
+	p[0]._aidx.erase(son)
+	Weddings.day(p[1])
+	t.check(_weds(p[1]) == 0 and p[1].household_of(two[0]) == ids[0] and p[1].household_of(two[1]) == ids[0],
+		"their son is away: the two stay together (%s)" % [w._sizes(p[1])])
+	# three grown-ups and a baby of the first two, who are the youngest: the third one leaves
+	var q: Array = w._town([[3, 0, 0], [1, 0, 0]])
+	ids = q[1].hh.ids().duplicate()
+	var three: PackedInt32Array = q[1].hh.members[ids[0]].duplicate()
+	for i in 3:
+		q[0].cit_agent(three[i])["born"] = 50 - i
+	q[0].add_agent(1, three[0])
+	w._home(q[0], q[1], "shelter", ids[0])
+	w._home(q[0], q[1], "house", ids[1])
+	Weddings.day(q[1])
+	t.check(_weds(q[1]) == 1 and q[1].household_of(three[0]) == ids[0] and q[1].household_of(three[1]) == ids[0] and q[1].household_of(three[2]) == ids[1],
+		"the parents of the baby stay, the third one marries (%s)" % [w._sizes(q[1])])
+
+func test_parents_are_saved_once(t) -> void:
+	var p: Array = GrowTest.new()._real()
+	var s = p[0]
+	var c = s.colony
+	var m: PackedInt32Array = c.cit.hh.members[p[1]].duplicate()
+	var kids: Array = []
+	for i in 2:
+		var a: Dictionary = c._new_agent(c.home)
+		a["ls"] = 1
+		c.agents.append(a)
+		c.cit_host.added(a, m[i])                    # one born to each of the two: the same parents all the same
+		kids.append(a)
+	var n: int = int(kids[0].get("par", 0))
+	t.check(n > 0 and int(kids[1].get("par", 0)) == n, "both have the same number: %d, %d" % [n, int(kids[1].get("par", 0))])
+	var known := 0
+	for a in c.agents:
+		known += int(a.has("par"))
+	t.check(known == 2, "nobody else has one (%d)" % known)
+	var text := JSON.stringify(s.to_dict())
+	t.check(text.count("\"par\":") == 2, "in the save once for each: %d" % text.count("\"par\":"))
+	var again = Sim.new()
+	again.from_dict(JSON.parse_string(text))
+	t.check(again.state_hash() == s.state_hash(), "a loaded town has the same hash")
+	t.check(int(again.colony.agent(int(kids[0].id)).get("par", 0)) == n, "and the same number")
+	var before: int = s.state_hash()
+	kids[1]["par"] = n + 1
+	t.check(s.state_hash() != before, "the number is part of the hash")

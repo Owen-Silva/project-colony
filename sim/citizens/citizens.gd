@@ -13,6 +13,8 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 const Households = preload("res://sim/citizens/households.gd")
 const Choices = preload("res://sim/citizens/choices.gd")
 const Weddings = preload("res://sim/citizens/weddings.gd")   # lane births
+const PAR_BITS := 26                  # births-fix: a person's two parents in one number (_set_parents)
+const PAR_MASK := (1 << PAR_BITS) - 1
 const HomeGrowth = preload("res://sim/citizens/home_growth.gd")   # lane births
 const Gov = preload("res://sim/citizens/gov.gd")
 const Planner = preload("res://sim/citizens/planner.gd")
@@ -780,12 +782,43 @@ func _join(aid: int, hid: int) -> void:
 func household_of(aid: int) -> int:
 	return _hh_of[aid] if aid > 0 and aid < _hh_of.size() else 0
 
+## births-fix: a baby born to household hid keeps who its parents are, in one whole number: the two lowest member ids in
+## it, without children and without anybody whose own parents live there too. People who came from outside have none.
+func _set_parents(kid: int, hid: int) -> void:
+	var m: PackedInt32Array = hh.members[hid]
+	var p1 := 0
+	for aid in m:
+		if aid == kid or aid > PAR_MASK or host.cit_ls(aid) == 1:
+			continue
+		var par: int = host.cit_par(aid)
+		if par != 0 and (m.has(par & PAR_MASK) or m.has(par >> PAR_BITS)):
+			continue
+		if p1 != 0:
+			host.cit_set_par(kid, (aid << PAR_BITS) + p1)
+			return
+		p1 = aid
+	if p1 != 0:
+		host.cit_set_par(kid, p1)
+
+## births-fix: brothers and sisters, or a parent and his own child: never a pair. Nothing known (0) = strangers.
+func kin(x: int, y: int) -> bool:
+	var a: int = host.cit_par(x)
+	var b: int = host.cit_par(y)
+	if a == 0 and b == 0:
+		return false
+	var a1 := a & PAR_MASK
+	var a2 := a >> PAR_BITS
+	var b1 := b & PAR_MASK
+	var b2 := b >> PAR_BITS
+	return a1 == y or a2 == y or b1 == x or b2 == x \
+		or (a1 != 0 and (a1 == b1 or a1 == b2)) or (a2 != 0 and (a2 == b1 or a2 == b2))
+
 ## Two single adults of different households pair up (lowest ids first): the higher household joins the lower.
 func _pair(hid: int) -> void:
 	if not _single_adult(hid):
 		return
 	for h2 in hh.ids():
-		if h2 != hid and _single_adult(h2):
+		if h2 != hid and _single_adult(h2) and not kin(hh.members[hid][0], hh.members[h2][0]):
 			var keep: int = mini(hid, h2)
 			var gone: int = maxi(hid, h2)
 			var gm: PackedInt32Array = hh.members[gone]
@@ -1475,6 +1508,7 @@ func on_agent_added(aid: int, parent_aid: int, arrival: bool = false) -> void:
 			if jobs_on:
 				jobs.seed_arrival(self, aid, int(host.cit_day()))
 		else:
+			_set_parents(aid, hid)
 			log_line("A baby was born to Family %d" % hh.crest[hid])
 			count_stat("births")
 	else:

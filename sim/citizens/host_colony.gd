@@ -285,6 +285,7 @@ var _eng: Dictionary:
 	get: return _eng2[Look.on]
 	set(v): _eng2[Look.on] = v
 var _aidx := {}                    # derived (lane v021-citperf): agent id -> its last index in c.agents (never saved)
+var _away_par = null               # derived (births-fix, cit_par): parents of the people away, read once in a walk
 var _apass := 0                    # derived (births-fix, cit_pass): 1 = inside a walk, 2 = and _aidx holds everybody
 
 ## Sim.from_dict's one call (lane cit-bal): saved citizens come back; the off marker stays off; no key at all = an old
@@ -2248,6 +2249,7 @@ func _agent(aid: int) -> Variant:            # Variant: an untyped return is inf
 ## home growth). Soldiers and couriers stay members of their family, and each question about one searched the whole list.
 func cit_pass(on: bool) -> void:
 	_apass = 1 if on else 0
+	_away_par = null
 
 ## Lane births (weddings.gd): what the daily wedding walk reads, without a record per person or building.
 func cit_ls(aid: int) -> int:
@@ -2293,6 +2295,39 @@ func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
 func cit_born(aid: int) -> int:
 	var a = _agent(aid)
 	return int(a.get("born", 0)) if a != null else 0
+
+## births-fix: a person's two parents in one number (citizens._set_parents), 0 = unknown: came from outside, or an old
+## save. It is in the colonist's own record, so it is saved and hashed with it, and goes along when he is away.
+func cit_par(aid: int) -> int:
+	var a = _agent(aid)
+	if a != null:
+		return int(a.get("par", 0))
+	if _apass == 0 or _away_par == null:
+		_away_par = _read_away()
+	return int(_away_par.get(aid, 0))
+
+func cit_set_par(aid: int, n: int) -> void:
+	var a = _agent(aid)
+	if a != null:
+		a["par"] = n
+
+## {id: parents} of the soldiers, gun crews and couriers who have some.
+func _read_away() -> Dictionary:
+	var out := {}
+	if c.mil != null:
+		for u in c.mil.sol:
+			var r: Array = c.mil.sol[u]
+			_note_par(out, r[c.mil.R_AGENT])
+			for a in c.mil._crew_of(r):
+				_note_par(out, a)
+	if sim != null and sim.letters != null:
+		for k in sim.letters.couriers:
+			_note_par(out, k.agent)
+	return out
+
+static func _note_par(out: Dictionary, a: Dictionary) -> void:
+	if int(a.get("par", 0)) != 0:
+		out[int(a.id)] = int(a.par)
 
 ## Beds of a finished building at its level (0 = none, or still a site).
 func cit_home_beds(bid: int) -> int:
