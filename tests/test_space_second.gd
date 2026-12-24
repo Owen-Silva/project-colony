@@ -1,0 +1,320 @@
+extends RefCounted
+## Lane space-join, what a second reader of the joined version found: the long absence of a player whose planet slept, a
+## town destroyed on another planet, goods carried away and what a sleeping town uses, the number of a save with ships,
+## host commands for a player with no town, stored days after a long sleep, and who came while you were away.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Relations = preload("res://sim/army/relations.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const Books = preload("res://sim/space/books.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Sleep = preload("res://game/sleep.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const Z = preload("res://tests/test_space_rest.gd")
+const Apart = preload("res://tests/test_space_apart.gd")
+const Trips = preload("res://tests/test_space_trips.gd")
+const Empty = preload("res://tests/test_space_empty.gd")
+const Held = preload("res://tests/test_held_towns.gd")
+const A = preload("res://tests/test_away.gd")
+
+const DAY := Defs.DAY_TICKS
+const GRACE := Relations.OFFLINE_GRACE_TICKS
+const WOOD := Defs.Res.WOOD
+
+# --- 1: a long absence is not a new one when a planet wakes ----------------------------------------------------------------
+
+## His planet town sleeps, he left `gone` ticks ago, and now the planet wakes. -> [universe, that planet's sim]
+static func _woken_without_him(gone: int) -> Array:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	Rest.put_to_sleep(u, to)
+	Empty._offline(u)
+	u.home.relations.cols[Relations.K_OFF_SINCE] = u.home.tick - gone
+	Rest.wake(u, to)
+	return [u, u.bodies[to]]
+
+func test_second_gone_for_long_is_sheltered_at_once(t) -> void:
+	var g := _woken_without_him(GRACE + 5000)
+	var u = g[0]
+	var s = g[1]
+	t.check(u.home.away(0), "setup: home shelters him")
+	t.check(s.away(0) and s.relations.shielded(0, s.tick) and s.raids.colony_offline_reduced(0, s.tick),
+		"the planet does too, at once: %s, raids %s" % [s.away(0), s.raids.colony_offline_reduced(0, s.tick)])
+	var v = Apart._again(t, u, "woken without him")
+	for w in [u, v]:
+		Z._steps(w, 5)
+	t.check(F._hash(v) == F._hash(u), "the same game after the load")
+
+func test_second_gone_for_a_moment_waits_the_rest(t) -> void:
+	var g := _woken_without_him(4000)
+	var s = g[1]
+	t.check(not g[0].home.away(0) and not s.away(0) and not s.raids.colony_offline_reduced(0, s.tick), "4000 ticks: no shelter yet")
+	t.check(s.away_from(0) - s.tick == GRACE - 4000, "%d ticks to go, not %d" % [GRACE - 4000, s.away_from(0) - s.tick])
+
+# --- 2: Hard, a town destroyed on another planet -------------------------------------------------------------------------------
+
+## Players 0 and 1 have a town each on the planet, Hard, war is on; player 0's soldiers bring down the last of Sam's
+## houses. -> [universe, planet, Sam's old colony]
+static func _sam_falls(t) -> Array:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	Apart._sam_lands(t, u, to)
+	Apart._hard(u)
+	s.relations.pvp_setting = true
+	s.relations.armed_at = 0
+	s.relations.cols[Relations.K_N + Relations.K_PROT_UNTIL] = 0
+	Trips._build(s, 1, "campfire")
+	var c = s.players[1].colony
+	c.stock.fill(0)
+	c.stock[WOOD] = 200
+	for b in c.buildings.duplicate():
+		if b.kind != "crate":
+			s._rel_siege_fall(0, s.players[1], b)
+	t.check(s.relations.eliminated(1) and s.relations.killer(1) == 0, "setup: Sam's town there has fallen")
+	return [u, to, c]
+
+func test_second_a_destroyed_planet_town_stays_gone(t) -> void:
+	var g := _sam_falls(t)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	var before: int = s.players[0].colony.stock_total()
+	var homes: int = u.population(1, 0)
+	s._rel_restarts()
+	t.check(s.players[1].colony == null and u.population(1, to) == -1, "nobody founds it again for free: %d people" % u.population(1, to))
+	t.check(s.players[0].colony.stock_total() > before, "the winner has his loot: %d, had %d" % [s.players[0].colony.stock_total(), before])
+	t.check(A._said(s, "from the fallen colony of", 0) == 1 and A._said(s, "Your people make a fresh start", 1) == 0, "the news is true")
+	t.check(A._said(s, "People from a ship can found a new one", 1) == 1, "and Sam reads what he can do")
+	t.check(s.relations.cols[Relations.K_N + Relations.K_ON] == 0 and not s.players[1].defeated, "no town, no defeat that stays")
+	t.check(u.population(1, 0) == homes and homes > 0, "home is not touched: %d" % u.population(1, 0))
+	var v = Apart._again(t, u, "a town less")
+	for w in [u, v]:
+		Z._steps(w, 60)
+		t.check(w.population(1, to) == -1, "still nobody: %d" % w.population(1, to))
+	t.check(F._hash(v) == F._hash(u), "the same game after the load")
+	Apart._sam_lands(t, u, to)
+	t.check(s.players[1].colony != null and s.relations.protected(1, s.tick), "by ship he founds a new one, with its protection")
+	Apart._again(t, u, "founded again")
+
+func test_second_a_lost_planet_town_does_not_land_again(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	Apart._hard(u)
+	Apart._all_dead(u.bodies[to])
+	Apart._all_dead(u.home)
+	for s in [u.bodies[to], u.home]:
+		s.players[0].defeated = true
+		s.players[0].lost_at = s.tick - DAY - 5
+	var there = u.bodies[to].players[0].colony
+	var here = u.home.players[0].colony
+	u.bodies[to]._lost_pass()
+	u.home._lost_pass()
+	t.check(u.bodies[to].players[0].colony == there and u.population(0, to) == 0, "the planet: the dead town stays: %d people" % u.population(0, to))
+	t.check(u.home.players[0].colony != here and u.population(0, 0) > 0, "home: his people landed again: %d" % u.population(0, 0))
+	Z._steps(u, 60)
+	t.check(not u.bodies[to].players[0].defeated, "home lives again, so he is not lost over there either")
+
+# --- 3: goods carried away are not what a town uses -----------------------------------------------------------------------------
+
+## Two sunrises with `what` between them. -> what the town of player 0 uses, brings in and grows by in a day, times K
+static func _a_day(u, s, what: Callable) -> Dictionary:
+	var d = Books.Diary.new()
+	s.day_time = 0
+	d.note(s)
+	what.call()
+	s.day += 1
+	d.note(s)
+	return Books._town_of(Books.open(s, d), 0)
+
+func test_second_carried_goods_are_not_daily_use(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	var c = s.players[0].colony
+	c.stock[WOOD] += 60
+	if c.cit != null:
+		c.cit.deposit(0, WOOD, 60)
+	var said := {}
+	for e in [["a ship", func(): Manifest.lift(s, 0, {"goods": [[WOOD, 10]]}, {})], ["thieves", func(): c.stock_take(WOOD, 10)],
+			["a sale", func(): c.hand_out(WOOD, 10) if c.has_method("hand_out") else c.withdraw(WOOD, 10)]]:
+		var had: int = c.stock[WOOD]
+		var town := _a_day(u, s, e[1])
+		said[e[0]] = town.use[WOOD]
+		t.check(c.stock[WOOD] == had - 10 and int(town.use[WOOD]) == 0, "%s took 10 (%d left): %d a day" % [e[0], c.stock[WOOD], int(town.use[WOOD]) / Books.K])
+	var used := _a_day(u, s, func(): c.stock[WOOD] -= 10)
+	t.check(int(used.use[WOOD]) == 10 * Books.K, "ten burnt at home are used: %d" % (int(used.use[WOOD]) / Books.K))
+	var both := _a_day(u, s, func(): c.stock[WOOD] -= 10; c.deposit_goods(WOOD, 10))
+	t.check(int(both.use[WOOD]) == 10 * Books.K, "and ten brought in do not hide them: %d" % (int(both.use[WOOD]) / Books.K))
+
+func test_second_people_by_ship_are_not_daily_growth(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	var load_ := {}
+	t.check(Manifest.lift(u.home, 0, {"people": Apart._crew(u, 0, 2)}, load_) == "" and load_.people.size() == 2, "setup: two aboard")
+	var at: Vector2i = u.good_spots(g[1], 0)[0]
+	var why := [""]
+	var town := _a_day(u, s, func(): why[0] = Manifest.put(s, 0, load_, at))
+	t.check(why[0] == "" and u.population(0, g[1]) == 4, "setup: they came down there (%s): %d" % [why[0], u.population(0, g[1])])
+	t.check(int(town.grow) == 0, "two came by ship once, not two every day: %d" % (int(town.grow) / Books.K))
+
+## What was carried since the last sunrise is in the save, whoever looks first.
+func test_second_carried_goods_are_saved(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var to: int = g[1]
+	var s = u.bodies[to]
+	Z._steps(u, 3)
+	s.players[0].colony.deposit_goods(WOOD, 7)
+	var v = Apart._again(t, u, "goods came in since sunrise")
+	for w in [u, v]:
+		w.bodies[to].players[0].colony.stock_take(WOOD, 5)
+		Z._steps(w, 3)
+	t.check(F._hash(v) == F._hash(u), "the same game after the load")
+	var d = Books.Diary.new()
+	d.from_save({"day": 3, "rows": {"0": [[3, 2] + Defs.zeros() + Defs.zeros() + [0]]}})
+	t.check(d.rows(0).size() == 1 and not d.to_save().has("out"), "a diary from before this rule is read as it was")
+
+# --- 4: the number of a save ------------------------------------------------------------------------------------------------------
+
+func _numbered(t, u, what: String) -> void:
+	var sp: bool = u.to_dict().has("space")
+	var v: int = SaveSystem.save_version_for(u)
+	t.check((v == SaveSystem.SPACE_SAVE_VERSION) == sp, "%s: save version %d, space in it: %s" % [what, v, sp])
+
+func test_second_every_save_with_space_says_so(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	var to: int = g[2]
+	_numbered(t, u, "nobody has left")
+	t.check(not u.to_dict().has("space"), "setup: an old save as ever")
+	u.send(0, Commands.space_load(0, g[1], {"hero": true}))
+	_numbered(t, u, "the first order waits")
+	u = F._game()[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+	_numbered(t, u, "aboard")
+	var at: Vector2i = u.good_spots(to, 0)[0]
+	F._do(u, Commands.space_launch(0, g[1], to, at.x, at.y))
+	t.check(not u.has_away() and u.to_dict().has("space"), "setup: the first ship is on its way")
+	_numbered(t, u, "in flight")
+	F._arrive(u, 1)
+	_numbered(t, u, "landed")
+	g = Z._away()
+	Rest.put_to_sleep(g[0], g[1])
+	t.check(not g[0].has_away() and g[0].to_dict().has("space"), "setup: the last planet sleeps")
+	_numbered(t, g[0], "asleep")
+
+# --- 5: commands of the host -------------------------------------------------------------------------------------------------------
+
+## The world's own commands run as player 0, who may have no town here: every one of them must still do its work.
+func test_second_host_commands_need_no_town(t) -> void:
+	var missing: Array = Commands.SCOPE.keys().filter(func(ty): return Commands.SCOPE[ty] != Commands.PLAYER and not ty in Sim.NO_COLONY_OK)
+	t.check(missing.is_empty(), "these do nothing when player 0 has no town: %s" % [missing])
+
+func test_second_towns_go_home_without_a_town_of_the_host(t) -> void:
+	var w := Held._fallen(t, 1)
+	var s = w[0]
+	if s == null:
+		return
+	Held._do(s, "keep", w[2])
+	s.add_player("Bob", "", 1)
+	s.held_towns.rows[w[2]].pid = 1
+	s.players[1].present = false
+	s._enter_player(s.players[1])
+	s.players[0].colony = null
+	s._apply({"type": "towns_home", "tick": 0, "pid": 1, "by": -1})
+	t.check(not s.held_towns.has_state(), "Bob is banned: the town he held goes home")
+
+# --- 6: stored days ------------------------------------------------------------------------------------------------------------------
+
+## The days stored in a town follow the calendar, also when that was set back while the planet slept.
+func test_second_no_pay_day_in_the_future(t) -> void:
+	for back in [0, 3]:
+		var g := Z._away()
+		var u = g[0]
+		var to: int = g[1]
+		var cit = u.bodies[to].players[0].colony.cit
+		if cit == null:
+			t.check(false, "setup: a town of citizens")
+			return
+		u.home.day += 5
+		u.bodies[to].day = u.home.day
+		cit.gov.pay_day = u.home.day
+		Rest.put_to_sleep(u, to)
+		u.naps[to].since -= 3 * DAY              # three days went by, and the calendar was set back by `back` of them
+		u.home.day += 3 - back
+		var today: int = u.home.day
+		Rest.wake(u, to)
+		var s = u.bodies[to]
+		t.check(s.day == today and s.players[0].colony.cit.gov.pay_day == today,
+			"set back by %d: today is %d, the last pay day %d" % [back, s.day, s.players[0].colony.cit.gov.pay_day])
+
+# --- 7, 8: while you were away ------------------------------------------------------------------------------------------------------
+
+## The planet slept through the end of his absence, he went again, and it woke without him. The old story is not told.
+func test_second_an_old_absence_is_not_told_again(t) -> void:
+	var g := Empty._slept_through()
+	var u = g[0]
+	var to: int = g[1]
+	Empty._offline(u)
+	Z._steps(u, 5)
+	Rest.wake(u, to)
+	var p = u.bodies[to].players[0]
+	t.check(p.away.has("t0") and not p.away.has("t1") and (p.away.died as Dictionary).is_empty(), "a new absence, with nothing in it yet: %s" % [p.away])
+	Empty._online(u)
+	t.check(p.away.is_empty(), "he was gone for a moment: nothing to tell, %s" % [p.away])
+
+func test_second_settlers_from_a_ship_came(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	var load_ := {}
+	t.check(Manifest.lift(u.home, 0, {"people": Apart._crew(u, 0, 2)}, load_) == "", "setup: two aboard")
+	var at: Vector2i = u.good_spots(g[1], 0)[0]
+	Empty._offline(u)
+	var why := Manifest.put(s, 0, load_, at)
+	t.check(why == "" and u.population(0, g[1]) == 4, "setup: they came down (%s): %d" % [why, u.population(0, g[1])])
+	t.check(int(s.players[0].away.get("came", 0)) == 2, "moved in while he was away: %s" % [s.players[0].away])
+
+# --- 9: a visitor without a town at night ----------------------------------------------------------------------------------------------
+
+func test_second_a_visitor_cannot_sleep(t) -> void:
+	var g := Apart._solo()
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true}))
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	F._do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+	F._arrive(u, 1)
+	var s = u.bodies[g[2]]
+	s.day_time = Defs.NIGHT_START
+	t.check(s.colony == null and s.players[0].present and s.is_night(), "setup: a visitor at night")
+	t.check(Sleep.sleep_hint(s) == "You have no town on this planet, so you can't sleep here.", "why not: " + Sleep.sleep_hint(s))
+
+# --- 10: who is where, every tick ------------------------------------------------------------------------------------------------------
+
+## Six players, five planets asleep. Printed for whoever reads the log; how long it takes is no check.
+func test_second_who_is_where_costs(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	for n in ["Ann", "Ben", "Cat", "Dan"]:
+		u.home.add_player(n, "", 2)
+	Z._steps(u, 2)
+	Rest.put_to_sleep(u, g[1])
+	for i in 4:
+		u.naps[100 + i] = u.naps[g[1]].duplicate(true)
+	for hard in [false, true]:
+		if hard:
+			Apart._hard(u)
+		u._sync_afar()
+		var t0 := Time.get_ticks_usec()
+		for i in 5000:
+			u._sync_afar()
+		print("AFAR players=%d asleep=%d awake=%d hard=%s ns_per_tick=%d" % [u.home.players.size(), u.naps.size(), u.ids.size(), hard, (Time.get_ticks_usec() - t0) / 5])
+	t.check(u.home.players.size() == 6 and u.naps.size() == 5 and u.home.kept.get(0, false), "six players, five planets asleep, and he has a town there")
