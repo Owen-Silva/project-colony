@@ -5,6 +5,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
+const Levels = preload("res://sim/levels.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 
@@ -21,13 +22,13 @@ func test_crew_refill_each_day(t) -> void:
 	_food(s, 0)
 	_sunrise(s)
 	t.check(cit.crew_ids().size() == n0, "no public food: nobody new is hired (crew %d, was %d)" % [cit.crew_ids().size(), n0])
-	_food(s, _need(n0, n0 + 1))
+	_food(s, _need(n0 + 1))
 	_sunrise(s)
 	t.check(cit.crew_ids().size() == n0 + 1, "food for one more: one is hired (crew %d, was %d)" % [cit.crew_ids().size(), n0])
-	_food(s, _need(n0 + 1, n0 + 2))
+	_food(s, _need(n0 + 2))
 	_sunrise(s)
 	t.check(cit.crew_ids().size() == n0 + 2, "food for two: the last open place is taken (crew %d, was %d)" % [cit.crew_ids().size(), n0])
-	_food(s, _need(n0 + 2, n0 + 3))
+	_food(s, _need(n0 + 3))
 	_sunrise(s)
 	t.check(cit.crew_ids().size() == n0 + 2, "every place taken: nobody more (crew %d of %d)" % [cit.crew_ids().size(), n0 + 2])
 
@@ -55,38 +56,54 @@ func test_crew_refill_no_pay(t) -> void:
 	t.check(_idle(s) > 0, "no pay, 5 places, %d idle" % _idle(s))
 	t.check(cit.crew_ids().is_empty(), "no pay: nobody is hired (crew %d)" % cit.crew_ids().size())
 
-## Fire staff (cit_staff 0) at a public building: the crew grows by one at the next sunrise, and nobody goes back there.
+## Fire staff (cit_staff 0) at every public building: the crew grows at the next sunrise and nobody goes back to work
+## there. Then the player gives the places back and people do go, so it was his 0 that kept them away.
 func test_crew_refill_keeps_fired_building_empty(t) -> void:
 	var s = PayT._town_signed()
-	var c = s.colony
-	var cit = c.cit
+	var cit = s.colony.cit
 	_places(cit, cit.crew_ids().size() + 1, PAY)
-	_food(s, _need(cit.crew_ids().size(), int(cit.gov.crew_slots)))
+	_food(s, 5000)
 	_sunrise(s)
-	var b = null
 	for i in 600:
-		s.step()
-		for x in c.buildings:
-			if x.done and int(x.get("own", 0)) == 0 and not x.has("eo") and int(x.workers) > 0:
-				b = x
-				break
-		if b != null:
+		if _at_work(s) > 0:
 			break
-	t.check(b != null, "a public building has crew at work")
-	if b == null:
-		return
-	var why: String = CitT._send_why(s, {"type": "cit_staff", "id": int(b.id), "n": 0})
-	t.check(why == "" and int(b.workers) == 0, "Fire staff empties the %s (%d left, '%s')" % [b.kind, int(b.workers), why])
+		s.step()
+	t.check(_at_work(s) > 0, "crew at work at public buildings (%d)" % _at_work(s))
+	var ids := _staffed(s)
+	for id in ids:
+		CitT._send_why(s, {"type": "cit_staff", "id": id, "n": 0})
+	t.check(_at_work(s) == 0, "Fire staff empties all %d of them (%d left)" % [ids.size(), _at_work(s)])
 	var n1: int = cit.crew_ids().size()
 	_places(cit, n1 + 1, PAY)
-	_food(s, _need(n1, n1 + 1))
+	_food(s, 5000)
 	_sunrise(s)
-	t.check(cit.crew_ids().size() == n1 + 1, "the open place is taken at sunrise (crew %d, was %d)" % [cit.crew_ids().size(), n1])
+	t.check(cit.crew_ids().size() > n1, "the open place is taken at sunrise (crew %d, was %d)" % [cit.crew_ids().size(), n1])
 	var most := 0
 	for i in 600:                  # four staffing passes
 		s.step()
-		most = maxi(most, int(b.workers))
-	t.check(most == 0, "nobody goes back to the %s (%d at most)" % [b.kind, most])
+		most = maxi(most, _at_work(s))
+	t.check(most == 0, "nobody goes back while the player's count is 0 (%d at most)" % most)
+	for id in ids:
+		CitT._send_why(s, {"type": "cit_staff", "id": id, "n": 99})
+	for i in 600:
+		if _at_work(s) > 0:
+			break
+		s.step()
+	t.check(_at_work(s) > 0, "the places given back: people go (%d)" % _at_work(s))
+
+## The finished public buildings that take staff.
+static func _staffed(s) -> Array:
+	var out := []
+	for b in s.colony.buildings:
+		if b.done and int(b.get("own", 0)) == 0 and not b.has("eo") and Levels.crew_max(b) > 0:
+			out.append(int(b.id))
+	return out
+
+static func _at_work(s) -> int:
+	var n := 0
+	for id in _staffed(s):
+		n += int(s.colony.building(id).workers)
+	return n
 
 static func _idle(s) -> int:
 	return s.colony.cit_host.cit_idle_adults().size()
@@ -100,9 +117,10 @@ static func _empty(cit) -> void:
 	for aid in Array(cit.crew_ids()):
 		cit.set_job(int(aid), DC.Job.NONE, 0)
 
-## Public food for one day's pay of `now` people and then two days of pay for `want`, and 3 meals over.
-static func _need(now: int, want: int) -> int:
-	return now * PAY + want * PAY * 2 + 3
+## Public food for two days of pay for `want` people, and 3 meals over (less than one more person needs). After the
+## charter the meals paid go straight back to the public store (citizens.transfer), so a day's pay takes nothing here.
+static func _need(want: int) -> int:
+	return want * PAY * 2 + 3
 
 ## The public store holds n meals of the first good people eat, and no other food.
 static func _food(s, n: int) -> void:
