@@ -242,17 +242,23 @@ static func _down(u, r: Dictionary) -> Array:
 	var l: Dictionary = r.load
 	if _people(l):
 		return _stuck("people are aboard")
-	if not l.is_empty():
-		return _stuck("storage is full") if u.tick - int(r.t0) > 2 * STEP else ["Unloading", CALM, []]
 	if _lost(u, here):
 		return _stuck("nothing can start there")
 	var s = u.bodies.get(here)
+	var rt: Dictionary = r.route
+	if not l.is_empty() and s == null:           # nobody tried yet, or it was full when the planet was last awake (_call)
+		if _flights().cap_error(u, pid, here, false) != "":
+			return _stuck("too many planets are busy")
+		if int(rt.w) == 0 and (int(rt.nx) == 0 or int(u.naps[here].wake) >= 0):
+			return ["Unloading", CALM, []]
+		return _stuck("storage is full, it looks again in a day")
+	if not l.is_empty():
+		return _stuck("storage is full") if u.tick - int(r.t0) > 2 * STEP else ["Unloading", CALM, []]
 	if s != null and int(r.get("fuel", 0)) == 0:
 		var t := _tank(s, pid, int(r.get("pad", 0)))
 		if not t.is_empty():
 			return t
 	var home: bool = here == u.HOME
-	var rt: Dictionary = r.route
 	if home and int(rt.days) > 0 and int(rt.left) >= 0:
 		var left: int = int(rt.left) + int(rt.days) * Defs.DAY_TICKS - u.tick
 		if left > 0:

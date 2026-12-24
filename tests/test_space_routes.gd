@@ -718,6 +718,53 @@ func test_routes_a_planet_asleep(t) -> void:
 	RestTest._steps(got[1], 1)
 	t.check(F._hash(got[1]) == F._hash(u), "the same on a machine that joined")
 
+## Goods aboard and the planet asleep under it: storage is only called full after somebody looked.
+func test_routes_full_storage_on_a_planet_asleep(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	_look(u, id)
+	_fill(u, to)
+	_land(u, id)
+	_look(u, id, 3)
+	t.check(int(r.from) == to and _line(u, id) == "Waiting: storage is full", _line(u, id))
+	_sleep(u, to)
+	t.check(u.asleep(to) and not r.load.is_empty(), "asleep, still loaded: %s" % [r])
+	if not u.asleep(to):
+		return
+	t.check(_line(u, id) == "Waiting: storage is full, it looks again in a day", "it was full when he looked: %s" % _line(u, id))
+	# The route is set anew: nobody has tried since.
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]])))
+	t.check(_line(u, id) == "Unloading", "not tried yet: %s" % _line(u, id))
+	u.naps[to].books = u.naps[to].books.duplicate(true)
+	RestTest._steps(u, Routes.STEP + Routes.CALL + 2)
+	t.check(u.bodies.has(to), "it calls the planet")
+	if not u.bodies.has(to):
+		return
+	for i in 2 * Routes.STEP:
+		_fill(u, to)
+		u.step()
+	t.check(_line(u, id) == "Waiting: storage is full", "tried, and full: %s" % _line(u, id))
+	_sleep(u, to)
+	t.check(u.asleep(to) and _line(u, id) == "Waiting: storage is full, it looks again in a day", "and it says when it looks again: %s" % _line(u, id))
+	t.check(r.load.goods.size() == 1, "its goods wait aboard: %s" % [r.load])
+
+static func _fill(u, id: int) -> void:
+	while u.bodies[id].player(0).colony.deposit_goods(R.STONE, 50) > 0:
+		pass
+
+## The real clock until planet `id` sleeps, its storage full all the time.
+static func _sleep(u, id: int) -> void:
+	for i in Rest.SOON + Rest.STAY + 600:
+		if u.asleep(id):
+			return
+		_fill(u, id)
+		u.step()
+
 ## A planet that can't be read never wakes: no ship leaves for it, one that is on its way waits above and says so.
 func test_routes_a_planet_that_never_wakes(t) -> void:
 	var g := _two()
