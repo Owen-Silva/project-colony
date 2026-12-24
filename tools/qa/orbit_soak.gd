@@ -12,6 +12,7 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -32,6 +33,7 @@ var to := -1                       # the planet with a town of player 0, a launc
 var places: Array = []             # the four planets
 var wrong: Array = []
 var did := {}                      # order -> how often it was allowed
+var nos := {}                      # "order: why not" -> how often
 var given := 0                     # ships given
 var lost := 0
 var seen := {"warnings": 0, "fights": 0, "falls": 0, "marks": 0, "landed": 0, "asleep": 0, "joins": 0, "loads": 0, "hits": 0}
@@ -151,6 +153,8 @@ func _end(t0: int) -> bool:
 		print("SOAK END ticks=%d players=%d planets=%d did=%s seen=%s given=%d lost=%d hash=%s sec=%d" % [w.tick, w.home.players.size(), places.size(),
 			did, seen, given, lost, F._hash(w).md5_text().left(16), (Time.get_ticks_msec() - t0) / 1000])
 		n.dispose()
+	for k in nos:
+		print("SOAK NO %d x %s" % [nos[k], k])
 	print("SOAK GATE %s" % ("OK" if wrong.is_empty() else "BAD %s" % "; ".join(wrong)))
 	return wrong.is_empty()
 
@@ -209,19 +213,43 @@ func _orders(gone: int) -> void:
 			cmd = Commands.orbit_task(0, here, Orbit.Task.RUN)
 		elif dice < 78:
 			what = "drop"
+			r = _one(mine, r, Ships.Kind.TRANSPORT)
 			cmd = Commands.orbit_drop(0, int(r.id), spot.x, spot.y)
 		elif dice < 90:
 			what = "fire"
+			r = _one(mine, r, Ships.Kind.FIGHTER)
 			body = int(r.to)
+			spot = _by_men(u, body, pid, spot)
 			cmd = Commands.orbit_fire(0, int(r.id), spot.x, spot.y)
 		else:
 			what = "lift"
+			r = _one(mine, r, Ships.Kind.TRANSPORT)
 			cmd = Commands.orbit_lift(0, int(r.id), _row(u, int(r.to), pid))
-		if u.orbit_why(pid, cmd.duplicate(true)) == "":
+		var no: String = u.orbit_why(pid, cmd.duplicate(true))
+		if no != "":
+			nos["%s: %s" % [what, no]] = int(nos.get("%s: %s" % [what, no], 0)) + 1
+		if no == "":
 			did[what] = int(did.get(what, 0)) + 1
 		elif rng.randi() % 4 > 0:
 			continue                                             # and some that are refused, for they too go everywhere
 		(n.host if pid == 0 else n.cls[pid]).uni.send(body, cmd)
+
+## A ship of his of that kind over the same planet as `r`, else `r` itself.
+func _one(mine: Array, r: Dictionary, kind: int) -> Dictionary:
+	var some: Array = mine.filter(func(q): return int(q.to) == int(r.to) and int(q.kind) == kind)
+	return r if some.is_empty() else some[rng.randi() % some.size()]
+
+## A place a few tiles from a soldier of his on planet `id`: from there he can point out what to shoot at.
+func _by_men(u, id: int, pid: int, other: Vector2i) -> Vector2i:
+	var s = u.bodies.get(id)
+	if s == null or s.army == null:
+		return other
+	var A = s.army
+	var f := AD.player_faction(pid)
+	for i in A.n:
+		if A.faction[i] == f and A.state[i] != AD.St.FREE and A.state[i] != AD.St.DOWNED:
+			return Vector2i(posmod(A.x[i] / Defs.SUB + rng.randi() % 13 - 6, Defs.WORLD_W), A.y[i] / Defs.SUB + rng.randi() % 9 - 4)
+	return other
 
 ## Somewhere soldiers can come down on planet `id`.
 func _spot(u, id: int, pid: int) -> Vector2i:
