@@ -268,6 +268,7 @@ func scene_test_card_closes(t) -> void:
 		var card = m.hud_survival.away_card
 		Rig.settle(m)
 		t.check(card.is_visible_in_tree(), "%s: the card is up" % how)
+		t.check(not m.hud.status_label.visible, "%s: the speed badge lies over the card" % how)
 		if how == "button":
 			Rig.press(t, m, card.close_btn, "Close")
 		else:
@@ -278,4 +279,5 @@ func scene_test_card_closes(t) -> void:
 		Rig.steps(m, 60)
 		Rig.frames(m, 3)
 		t.check(not card.visible, "%s: it came back" % how)
+		t.check(m.hud.status_label.visible, "%s: the speed badge is gone for good" % how)
 		Rig.done(m)

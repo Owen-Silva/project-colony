@@ -22,6 +22,10 @@ class Errs extends Logger:
 
 class Friends extends "res://tools/mp_ui_shots.gd".FakeSession:
 	var sys_lines: Array = []
+	var ls := Ls.new()      # the players list reads the world from here
+
+class Ls extends RefCounted:
+	var sim
 
 const FULL := {"born": 12, "came": 14, "built": 23, "tech": 5,
 	"died": {"battle": 4, "cold": 2, "hunger": 31, "night stalker": 3, "old age": 11, "storm": 1}, "lost": 7, "walls": 12, "posts": 1, "goods": 640}
@@ -97,7 +101,6 @@ func _process(d: float) -> bool:
 		_t = 0.0
 	elif _step == 5 and _t > 1.5:
 		var pp = PlayersPanel.shared(main.hud)
-		# (a colony that is protected while away is at peace already: only the alliance is on offer)
 		var b: Button = pp.buttons.get("pact_offer_%d_1" % Rel.PACT_PEACE, pp.buttons.get("pact_offer_%d_1" % Rel.PACT_ALLY))
 		if b == null:
 			print("AWAY SHOTS no offer button among %s" % [pp.buttons.keys()])
@@ -131,6 +134,7 @@ func _friend_away() -> void:
 	main.me_flag = "0"
 	main._attach(s)
 	var f := Friends.new()
+	f.ls.sim = s
 	f.list = [Mp._p(0, s.players[0].name, "Riverfolk", true, true, true), Mp._p(1, "Mia", "Stonehold", false)]
 	main.hud.bind_session(f)
 	if main.letters_ui == null:
