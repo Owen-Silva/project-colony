@@ -43,10 +43,17 @@ Step 'a second world on the same PC: told why it can not run' ($s -match 'can no
 $Kit = $one; $Id = $first; $s = Bye $w; Step 'the first server never noticed' ($s -match 'The world is saved') $s
 
 Scene 'The port is taken by another program'
-$l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41730); $l.Start()
-$w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w 'Trying again' 90); $s = Screen $w; $l.Stop()
+# (held by a program of its own: every program this script starts would inherit its open port, and hold it on)
+$l = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -Command "$l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41730); $l.Start(); Start-Sleep 900"'
+for ($i = 0; $i -lt 60 -and -not (Get-NetTCPConnection -LocalPort 41730 -State Listen -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+$w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w 'Trying again' 90); $s = Screen $w; Kill-It $l.Id
 Step 'it says so' ($s -match 'can not start' -and $s -match '41730') $s
 Step 'and comes up by itself when the port is free' (Wait-Screen $w $Up 90) (Screen $w); [void](Bye $w)
+$l = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile -Command "$l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 41730); $l.Start(); Start-Sleep 900"'
+for ($i = 0; $i -lt 60 -and -not (Get-NetTCPConnection -LocalPort 41730 -State Listen -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
+$w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w 'Trying again' 90); $s = Bye $null; Start-Sleep 2; Kill-It $l.Id
+Step 'Stop Server while it keeps trying ends that window too' (@(Kits).Count -eq 0) "$s`n$(Screen $w)"
+if (@(Kits).Count) { & taskkill.exe /PID $w.P.Id /T /F | Out-Null; Pull-Plug }
 
 Scene 'Odd folders'
 $i = 0
@@ -80,8 +87,8 @@ $good = Save-Time; Note "last good save $good, tick $(Num $left 'tick'), $(Files
 $k = 0; foreach ($keep in 1048576, 65536, 4096, 0, 0, 0) { $free = (New-Object IO.DriveInfo 'R').AvailableFreeSpace; if ($free -gt $keep) { $k++; & fsutil.exe file createnew "R:\fill$k.bin" ($free - $keep) | Out-Null } }
 Step 'the disk is full now' ((New-Object IO.DriveInfo 'R').AvailableFreeSpace -lt 100000) "free: $((New-Object IO.DriveInfo 'R').AvailableFreeSpace) bytes"
 $ana = Friend 1; [void](Wait-Friend $ana '^FRIEND in' 90); Start-Sleep 60; $left2 = Leave $ana; Start-Sleep 12
-Step 'the Start Server window tells the host' ((Screen $w) -match 'disk') (Screen $w); Note 'the server log ends:'; Show (Server-Log) 5
-$s = Click 'Status.cmd'; Step 'Status tells it too' ($s -match 'disk') $s
+Step 'the Start Server window tells the host' ((Screen $w) -match 'almost full') (Screen $w); Note 'the server log ends:'; Show (Server-Log) 5
+$s = Click 'Status.cmd'; Step 'Status tells it too' ($s -match 'almost full') $s
 $s = Bye $w; $now = Save-Time
 Step 'Stop Server does not say the world is saved when it is not' ($s -notmatch 'The world is saved' -or $now -gt $good) $s
 Show (Screen $w) 4; Note "world.json is from $now; $(Files (World-Dir))"

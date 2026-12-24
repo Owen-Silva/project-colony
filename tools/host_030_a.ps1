@@ -104,7 +104,11 @@ Stop-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue; Start-Schedule
 Step 'the plug is pulled right after the start: it still comes back' (Wait-Log $Up ($u + 2) 240) (Get-Content (Join-Path $Kit 'logs\host.log') -Tail 5 | Out-String)
 $o = Join-Path $Out 'plain_status.txt'
 [void](Run runas.exe @('/trustlevel:0x20000', ('cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File {0} -Status > {1} 2>&1' -f (Join-Path $Kit 'colony-host.ps1'), $o)))
-Start-Sleep 12; Note 'Status without administrator rights:'; Show (Text $o)
+Start-Sleep 12; $s = Text $o; Step 'Status without administrator rights' ($s -match 'RUNNING since \d{4}-') $s
+$o = Join-Path $Out 'plain_stop.txt'
+[void](Run runas.exe @('/trustlevel:0x20000', ('cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File {0} -Stop > {1} 2>&1' -f (Join-Path $Kit 'colony-host.ps1'), $o)))
+for ($i = 0; $i -lt 80 -and (Text $o) -notmatch 'Stopped|NOT saved|Problem|after a minute'; $i++) { Start-Sleep 1 }
+$s = Text $o; Step 'Stop Server without administrator rights' ($s -match 'The world is saved' -and @(Servers).Count -eq 0) $s
 [void](Click 'Stop Server.cmd' @() 90)
 $s = Click 'Do Not Start With Windows.cmd' @() 90; Step 'Do Not Start With Windows' (-not (Get-ScheduledTask -TaskName $Task -ErrorAction SilentlyContinue)) $s
 
@@ -112,8 +116,12 @@ Scene 'The address friends join through'
 Add-Content (Join-Path $env:SystemRoot 'System32\drivers\etc\hosts') "`r`n127.0.0.1 play.example.org`r`n127.0.0.1 other.example.org`r`n"
 $s = Click 'Change Game Or World.cmd' @((Drag), '1', 'https://Play.Example.org/') 60; Step 'Change Game Or World takes the address' ($s -match 'Saved') $s
 $w = Open-Cmd 'Start Server.cmd'; [void](Wait-Screen $w $Up 120)
-$ana = Friend 1 '' @('--host=play.example.org'); Step 'a friend joins through that address' (Wait-Friend $ana '^FRIEND in' 60) (Last $ana '^FRIEND'); [void](Leave $ana)
-$x = Friend 1 '' @('--host=other.example.org', '--once'); [void](Wait-Friend $x '^FRIEND ended' 60); Step 'through another address she reads why not' ((Last $x '^FRIEND ended') -match 'does not know the address') (Last $x '^FRIEND ended'); [void](Leave $x)
+# (like the tunnel: the names answer on the usual port, 80 here, and what comes in there goes on to the server)
+Stop-Service W3SVC -Force -ErrorAction SilentlyContinue
+Show (Run netsh.exe @('interface', 'portproxy', 'add', 'v4tov4', 'listenaddress=127.0.0.1', 'listenport=80', 'connectaddress=127.0.0.1', 'connectport=41730')) 3; Start-Sleep 2
+$ana = Friend 1 '' @('--host=play.example.org', '--port=80'); Step 'a friend joins through that address' (Wait-Friend $ana '^FRIEND in' 60) (Last $ana '^FRIEND'); [void](Leave $ana)
+$x = Friend 1 '' @('--host=play.example.org', '--once'); [void](Wait-Friend $x '^FRIEND ended' 60); Step 'with a port the host did not type she reads why not' ((Last $x '^FRIEND ended') -match 'does not know the address') (Last $x '^FRIEND ended'); [void](Leave $x)
+$x = Friend 1 '' @('--host=other.example.org', '--port=80', '--once'); [void](Wait-Friend $x '^FRIEND ended' 60); Step 'through another address she reads why not' ((Last $x '^FRIEND ended') -match 'does not know the address') (Last $x '^FRIEND ended'); [void](Leave $x)
 $own = Friend 0; Step 'the person at the host PC still joins straight' (Wait-Friend $own '^FRIEND in' 60) (Last $own '^FRIEND in'); [void](Leave $own)
 [void](Click 'Stop Server.cmd' @() 90); [void]$w.P.WaitForExit(20000)
 

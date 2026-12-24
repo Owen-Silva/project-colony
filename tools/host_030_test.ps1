@@ -107,11 +107,12 @@ function Num([string]$line, [string]$key) { if ($line -match "$key=(-?\d+)") { r
 # "0:12:abcdef12" of one colony in a towns= list
 function Town([string]$line, [long]$of) { if ($line -match 'towns=(\S+)') { foreach ($t in $Matches[1].Split(',')) { if ($t.StartsWith("${of}:")) { return $t } } } return "no colony $of" }
 function Last-Tick($f) { if ((Last $f '^FRIEND tick \d') -match 'tick (\d+)') { return [long]$Matches[1] } return -1 }
-# Two players' hashes at the ticks both have
+# Two players' hashes at the ticks both have, since each came in last (after a restart the world goes on from an older tick)
+function Since-In($f) { $r = @(); foreach ($l in Lines-Of $f '^FRIEND (in|cp)') { if ($l -match '^FRIEND in') { $r = @() } else { $r += $l } }; return $r }
 function Same-World($a, $b) {
     $h = @{}; $both = 0; $bad = 0; $to = 0
-    foreach ($l in Lines-Of $a '^FRIEND cp') { $h[(Num $l 'tick')] = (Num $l ' h') }
-    foreach ($l in Lines-Of $b '^FRIEND cp') { $t = Num $l 'tick'; if ($h.ContainsKey($t)) { $both++; $to = $t; if ($h[$t] -ne (Num $l ' h')) { $bad++ } } }
+    foreach ($l in Since-In $a) { $h[(Num $l 'tick')] = (Num $l ' h') }
+    foreach ($l in Since-In $b) { $t = Num $l 'tick'; if ($h.ContainsKey($t)) { $both++; $to = $t; if ($h[$t] -ne (Num $l ' h')) { $bad++ } } }
     $bad += (Lines-Of $a 'DESYNC|RESYNCED').Count + (Lines-Of $b 'DESYNC|RESYNCED').Count
     return @{ Ok = ($both -gt 0 -and $bad -eq 0); Text = "same hash at $both ticks (newest $to), different or desync $bad" }
 }
