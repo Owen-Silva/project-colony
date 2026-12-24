@@ -16,6 +16,14 @@ var ul := UL.new()
 func _view_of(vp: Vector2i) -> Rect2:
 	return Rect2(Vector2.ZERO, Vector2(vp))
 
+## The game with its goal cards made (the first look at the alerts makes them) and the help card closed.
+func _game(t, vp: Vector2i):
+	var m = ul._main_at(t, vp)
+	m.hud_survival.close_help()
+	m.get_node("Alerts").poll()
+	t.check(m.get_node_or_null("GoalCards") != null, "%s: the goal cards are made" % vp)
+	return m
+
 ## Settled at this window's own text size, with the crew bar and the goal cards laid out too.
 func _calm(m) -> void:
 	var more: Array = [m.get_node("GoalCards").root, m.command.ui.get_child(0) if m.command.ui.get_child_count() > 0 else m.hud.root]
@@ -23,7 +31,8 @@ func _calm(m) -> void:
 		ul._settle(m, more, true)
 		m.command._place_sig = []
 		m.command._sync_ui()
-	m._process(0.016)
+	for i in 2:
+		m._process(0.016)
 
 # ---- item 1 ----
 
@@ -51,8 +60,7 @@ func _bar(t, m, vp: Vector2i, bar: Dictionary, what: String) -> void:
 func scene_test_phone_hud_small_map_gives_way_to_the_bars(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SMALL + WIDE:
-		var m = ul._main_at(t, vp)
-		m.hud_survival.close_help()
+		var m = _game(t, vp)
 		var why: String = Sandbox.charter(m.sim)
 		t.check(why == "", "%s: chartered (%s)" % [vp, why])
 		_calm(m)
@@ -98,9 +106,7 @@ func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void
 	var keep: int = GameTheme.ui_scale
 	var seen := 0
 	for vp: Vector2i in SMALL + WIDE:
-		var m = ul._main_at(t, vp)
-		m.hud_survival.close_help()
-		m.get_node("Alerts").poll()
+		var m = _game(t, vp)
 		var goals = m.get_node("GoalCards")
 		_calm(m)
 		goals.refresh()
@@ -138,8 +144,7 @@ func scene_test_phone_hud_first_steps_stay_on_the_screen_beside_build(t) -> void
 func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SMALL + WIDE:
-		var m = ul._main_at(t, vp)
-		m.hud_survival.close_help()
+		var m = _game(t, vp)
 		_calm(m)
 		ul._squads(t, m)
 		for step in ["squads", "one picked", "none"]:
@@ -190,8 +195,7 @@ func scene_test_phone_hud_news_covers_no_words_on_a_full_page(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var stood := 0
 	for vp: Vector2i in SMALL + WIDE:
-		var m = ul._main_at(t, vp)
-		m.hud_survival.close_help()
+		var m = _game(t, vp)
 		ul._squads(t, m)
 		_calm(m)
 		for pg: Array in _pages(m):
