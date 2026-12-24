@@ -83,6 +83,26 @@ func test_orbit_view_alarm_words(t) -> void:
 	r.rest = 900
 	t.check(OrbitView.alarm_text(r, "Mara", "Verdane", 0) == "", "over: no alarm")
 
+## The rules on the screen are the sim's: its own numbers, what a lost ship takes with it, and when nobody can fight.
+func scene_test_orbit_view_rules(t) -> void:
+	_with(t, "orbit_rules/", func(t_, g):
+		var o = g.o
+		var warn := "%d-minute warning" % (Orbit.WARN / 1800)
+		_press(t_, o, "OrbitHelp")
+		var words := _all_text(o.root)
+		t_.check(words.contains("gets a " + warn) and words.contains("for %d minutes at most" % (Orbit.ATTACK_MAX / 1800)), "the times: %s" % words)
+		t_.check(words.contains("It has %d shots." % Ships.SHOTS[Ships.Kind.FIGHTER]), "the shots")
+		t_.check(words.contains("You need at least one fighter for that. Other ships can only help."), "no fight without a fighter")
+		t_.check(words.contains("Nobody can attack a player who is not in the game."), "nobody is attacked while he is away")
+		t_.check(words.contains("Your hero always comes home.") and not words.contains("everybody"), "the hero is never lost")
+		o.close()
+		g.m.space_ui.open_orbit(g.to)
+		_btn(t_, o, "OrbitAttack").mouse_entered.emit()
+		t_.check(o.hint.text.contains(warn), "the line below: %s" % o.hint.text)
+		_press(t_, o, "OrbitAttack")
+		var body: String = g.m.mp_confirm.body_label.text
+		t_.check(body.contains(warn) and body.contains("its soldiers and goods are gone") and body.contains("Your hero always comes home."), "the question: %s" % body))
+
 func scene_test_orbit_view_opens_everywhere(t) -> void:
 	_with(t, "orbit_open/", func(t_, g):
 		var ui = g.m.space_ui
@@ -112,7 +132,7 @@ func scene_test_orbit_view_orders(t) -> void:
 			_press(t_, o, w[0])
 			var ask = g.m.mp_confirm
 			t_.check(g.sent.is_empty() and ask.is_open(), "%s asks first" % w[0])
-			t_.check(String(ask.title_label.text).contains("Kai") and String(ask.body_label.text).contains("3-minute warning"), "with his name and the warning: %s" % ask.body_label.text)
+			t_.check(String(ask.title_label.text).contains("Kai") and String(ask.body_label.text).contains("%d-minute warning" % (Orbit.WARN / 1800)), "with his name and the warning: %s" % ask.body_label.text)
 			ask.yes_btn.pressed.emit()
 			_same(t_, g.sent, Commands.orbit_task(0, both, w[1], 1, 0), w[0])
 		_press(t_, o, "AimTransports")
