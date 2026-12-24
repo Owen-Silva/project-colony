@@ -198,6 +198,8 @@ static func garrison_in(army, defences, u: int, tx: int, ty: int, fac: int) -> S
 		return "that soldier cannot climb in now"
 	if int(army.wet[u]) != 0:
 		return "that soldier is swimming"
+	if army.ships.riding.has(u):   # aboard he is off the map (no tile count): he would be in the tower and in the cargo
+		return "that soldier is on a ship"
 	if defences.garrison_tower(u) >= 0:
 		return "already in a tower"
 	var w = defences.walls
