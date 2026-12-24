@@ -16,6 +16,7 @@ CUTS = {
 	"home": ("scene_test_space_home_from_a_pad", "ui/pad_panel.gd", "not always and not bool(f.on)", "not always"),
 	"unload": ("scene_test_space_unload_on_the_pad", "game/space_ui.gd", "main._enqueue_ui_command(Commands.space_unload(main.sim.tick, pad))", "pass"),
 	"squads": ("scene_test_space_squad_goes_along", "ui/load_screen.gd", 'want["squads"] = plan.squads.duplicate()', "pass"),
+	"hero": ("scene_test_space_squad_goes_along", "ui/load_screen.gd", "if not aboard_now and at != _uni.id_of(_sim):", "if false:"),
 	"hints": ("scene_test_space_hints_once", "game/space_ui.gd", 'cf.set_value("hints", key, true)', "pass"),
 	"words": ("test_space_refusals_say_what_to_do", "sim/space/manifest.gd", '"You are not on this planet. Fly there first, or leave your hero off."', '"You are not on this planet."'),
 	"place": ("scene_test_space_change_place", "game/space_ui.gd", "if int(r.phase) == 1:", "if false:"),

@@ -432,6 +432,21 @@ func _men(s, pid: int) -> int:
 				n += int(c.mil.sol.has(unit))
 	return n
 
+## The line over the hero's button is true wherever he is, and a grey button has its reason in it.
+func _hero_words(t, ls, u, s, to: int) -> void:
+	var here: int = u.where(0)
+	var hero = s.player(0).hero
+	t.check(ls.hero_lbl.text == "Your hero stays here." and not ls.hero_btn.disabled, "he is in town: '%s'" % ls.hero_lbl.text)
+	for c in [[to, 0, "Your hero is on %s." % u.body_name(to)], [-99, 0, "Your hero is on a ship."], [here, 50, "Your hero is knocked out."]]:
+		u.set_where(0, c[0])
+		hero.down = c[1]
+		ls.refresh(u, s)
+		t.check(ls.hero_lbl.text == c[2] and ls.hero_btn.disabled, "'%s' wanted, it says '%s'" % [c[2], ls.hero_lbl.text])
+	u.set_where(0, here)
+	hero.down = 0
+	ls.refresh(u, s)
+	t.check(ls.hero_lbl.text == "Your hero stays here." and not ls.hero_btn.disabled, "and back again: '%s'" % ls.hero_lbl.text)
+
 func _squads(t, m, s, pad: int) -> void:
 	var u = m.uni
 	var ls = m.space_ui.load_screen
@@ -454,6 +469,7 @@ func _squads(t, m, s, pad: int) -> void:
 	t.check(w.lbl.text == "Squad %d: 9 soldiers" % (nine + 1) and ls.men_lbl.text == "4 of 12", "seats: '%s' / '%s'" % [w.lbl.text, ls.men_lbl.text])
 	t.check(w.btn.disabled and w.why.is_visible_in_tree() and w.why.text == ls.Manifest.E_SOLDIERS % 12, "13 are too many, said at the row: '%s'" % w.why.text)
 	t.check(Census.diff(was, Fly._count(u)).is_empty(), "nothing moved yet")
+	_hero_words(t, ls, u, s, to)
 	if not _press(t, m, "HeroGoes") or not _press(t, m, "CrewPlus") or not _press(t, m, "CrewPlus") or not _press(t, m, "LoadShip"):
 		return
 	u.step()

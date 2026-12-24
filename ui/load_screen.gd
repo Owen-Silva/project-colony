@@ -514,6 +514,15 @@ func hero_why() -> String:
 		return Manifest.E_HERO
 	return Manifest.E_DOWN if int(p.hero.down) > 0 else ""
 
+## Who is not here can't stay here: where he is instead (as game/planet_view.gd hero_line says it), or that he is down.
+func _hero_line(aboard_now: bool) -> String:
+	if plan.hero:
+		return "Your hero goes along."
+	var at: int = _uni.where(_me)
+	if not aboard_now and at != _uni.id_of(_sim):
+		return "Your hero is on %s." % _uni.body_name(at) if at >= 0 else "Your hero is on a ship."
+	return "Your hero is knocked out." if hero_why() == Manifest.E_DOWN else "Your hero stays here."
+
 ## Ids of the grown colonists the sim lets go, one always staying behind to run the town.
 func _who_can(c) -> Array:
 	var out: Array = []
@@ -607,7 +616,7 @@ func refresh(uni, sim) -> void:
 	var hw := hero_why()
 	if hw != "" and not on.hero and plan.hero:
 		plan.hero = false
-	_text(hero_lbl, "Your hero goes along." if plan.hero else "Your hero stays here.")
+	_text(hero_lbl, _hero_line(on.hero))
 	_text(hero_btn, "Stay here" if plan.hero else "Go along")
 	_off(hero_btn, "" if plan.hero or on.hero else hw)
 	var top := _crew_max(on)
