@@ -131,6 +131,12 @@ func _init() -> void:
 	# simp-b 5a: "People", the top bar's word and number (EUI.people_count: people_parts[0] with jobs on, else population)
 	for k in ["People", "Working"] + JOBS_ROWS + ["Idle", "Resting", "Asleep", "Children", "Beds", "Sheltered", "Downed"]:
 		values[k] = _kv(people, k)
+	# lane births: the card's title and its first row were the same word; now the row is the title, which gives its height to
+	# the second line of Beds (the left column is as tall as a 720p screen can show)
+	(people.get_child(0) as Control).visible = false
+	var people_k := (values["People"] as Label).get_parent().get_child(0) as Label
+	people_k.add_theme_color_override("font_color", AMBER)
+	people_k.modulate = Color.WHITE
 	for k in ["Resting", "Asleep", "Children"]:                 # shown with citizens on (refresh)
 		(values[k] as Label).get_parent().visible = false
 	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
