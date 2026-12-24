@@ -111,7 +111,7 @@ func build(main, events = null) -> String:
 	return build_ctx(ctx)
 
 ## Everything the sections read, pulled off main once. Tests make this by hand; every key but sim is optional.
-## {sim, me, mode, version, events (Events), stage5 (bool), cam (Vector2i), half (Vector2i, tiles), zoom,
+## {sim, me, mode, version, events (Events), cam (Vector2i), half (Vector2i, tiles), zoom,
 ##  selected_id, selected (Array of agent ids), hover (Vector2i or null), toast, toast_on}
 static func context(main, events = null) -> Dictionary:
 	if main == null or not is_instance_valid(main):
@@ -127,10 +127,6 @@ static func context(main, events = null) -> Dictionary:
 		if net is Object and Contract.session() == net:
 			me = Contract.me_pid()     # MY pid from the bound session (a server's admin client plays colony 0)
 	var ctx := {"sim": sim, "me": me, "mode": mode, "events": events}
-	var menus = main.get("menus")
-	if menus != null and menus.has_method("slot_of") and menus.has_method("is_unlocked"):
-		var i: int = menus.slot_of("army")
-		ctx["stage5"] = i >= 0 and bool(menus.is_unlocked(i))
 	var vp = main.get_viewport() if main.has_method("get_viewport") else null
 	var cam = main.get("camera")
 	if vp != null and cam != null and main.has_method("screen_to_tile"):
@@ -199,7 +195,7 @@ func header(ctx: Dictionary) -> Dictionary:
 		"night" if night else "day", sky,
 		"PAUSED" if sim.paused else "Speed %dx" % int(sim.speed),
 		_pick(Defs.DIFFICULTY_NAMES, int(sim.difficulty))])
-	lines.append("Stage %d (inferred)%s." % [_stage(c, ctx), ", citizens (self-running families) on" if UiApi.on(sim) and Contract.me(sim) == me else ""])
+	lines.append("Stage %d (inferred)%s." % [_stage(c), ", citizens (self-running families) on" if UiApi.on(sim) and Contract.me(sim) == me else ""])
 	if MeView.is_mp(sim):
 		lines.append("I am %s." % _q(MeView.label(sim, me)))
 	return {"lines": lines, "prio": 0}
@@ -754,11 +750,15 @@ static func _goods(arr, what: String) -> String:
 	return ("%s %s. " % [what, ", ".join(g)]) if not g.is_empty() else ""
 
 ## Stage, inferred (no field): 1 at start, 2 once the colony has more than its landing basics, 3 with any tech done,
-## 4 once the town charter is signed, 5 once the Army menu is open.
-static func _stage(c, ctx: Dictionary) -> int:
-	if bool(ctx.get("stage5", false)):
-		return 5
+## 4 once the town charter is signed, 5 once a chartered town has a finished barracks or soldiers. Read from the colony
+## only (lane first-hour: it was "the Army menu is open", which is always so, and every world began at stage 5).
+static func _stage(c) -> int:
 	if Charter.chartered(c):
+		if c.get("mil") != null:
+			return 5
+		for b in c.buildings:
+			if b.kind == "barracks" and b.done:
+				return 5
 		return 4
 	if c != null and c.get("tech") != null and not (c.tech.done as Dictionary).is_empty():
 		return 3

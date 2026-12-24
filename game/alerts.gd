@@ -3,7 +3,7 @@ extends Node
 ## maybe even a sound too"). A toast (the HUD's) plus a short recorded chime (game/audio/chimes.gd, UI bus) when:
 ##   research  a tech is researched
 ##   building  a construction site is finished
-##   milestone a locked menu opens (town charter -> Economy, first civ met -> Trade, stage 5 -> Army) or the
+##   milestone a locked menu opens (town charter -> Economy, first civ met -> Trade) or the
 ##             population passes a mark (10, 25, 50, ...)
 ##   trade     a caravan swap is done
 ## View-only: a Timer polls sim state 4x a second and diffs it against a baseline (no per-frame work, no sim
@@ -31,7 +31,6 @@ const PRIORITY := ["milestone", "research", "trade", "building"]   # which chime
 const MENU_TEXT := {
 	"economy": "Town chartered: the Economy menu is open (6)",
 	"trade": "Trade is open: press 7",
-	"army": "Stage 5 reached: the Army menu is open (8)",
 }
 
 var main                                      # game/main.gd: sim, hud, settings, menus, title, playing
@@ -60,7 +59,7 @@ var _warm_task := -1                          # WorkerThreadPool task loading th
 ## qa-1210 stage-up: the HUD's notice card ("Stage 3 reached" + what it opened), from the game's own unlock data
 ## (menus, stage 3 building kinds, research now open, econ roles of that stage): never a hand-typed list. It is not
 ## a toast: `last_toast` / `fired` stay the done alerts'; the milestone chime only when this poll played none.
-var stage := 0                                # my colony's stage at the last poll (WorldSnapshot._stage)
+var stage := 0                                # the highest stage my colony had since the last prime (WorldSnapshot._stage)
 var stage_ups := 0                            # stage-up notices raised
 var last_stage_text := ""                     # "Stage N reached: <what's new>"
 var last_stage_line := ""                     # the what's-new line alone
@@ -152,30 +151,20 @@ func prime() -> void:
 			_menu_open.append(main.menus.is_unlocked(i))
 	_pop_best = c.population()
 	_goals_done = MeView.player(s, me).goals.done.size()
-	stage = _stage_now(c)
+	stage = WorldSnapshot._stage(c)
 	_unl = _unlocks(c)
 
 # --- Stage-up (qa-1210) ----------------------------------------------------------------------------------------------
 
-func _stage_now(c) -> int:
-	var ctx := {}
-	if "menus" in main and main.menus != null and main.menus.has_method("slot_of"):
-		var i: int = main.menus.slot_of("army")
-		ctx["stage5"] = i >= 0 and bool(main.menus.is_unlocked(i))
-	return WorldSnapshot._stage(c, ctx)
-
-## The new stage (0 = none). Sandbox has no stages to reach; a drop (should not happen) only moves the baseline.
+## The new stage (0 = none). Sandbox has no stages to reach. A drop (the last home burns, the last soldier falls) keeps
+## the highest stage, so getting back to it does not tell it twice.
 func _stage_check(c) -> int:
 	if _sandbox:
 		return 0
-	var n := _stage_now(c)
-	if n == stage:
+	var n: int = WorldSnapshot._stage(c)
+	if n <= stage:
 		return 0
-	var was := stage
 	stage = n
-	if n < was:
-		_unl = _unlocks(c)
-		return 0
 	var now := _unlocks(c)
 	last_stage_text = "Stage %d reached" % n
 	last_stage_line = whats_new(_unl, now, n)

@@ -7,6 +7,7 @@ const OptionsPanel = preload("res://ui/options_panel.gd")
 const Chimes = preload("res://game/audio/chimes.gd")
 const Alerts = preload("res://game/alerts.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 func test_chimes_are_recorded(t) -> void:
 	var t0 := Time.get_ticks_usec()
@@ -251,7 +252,7 @@ func scene_test_alerts_quiet_on_load_and_milestones(t) -> void:
 	var f0: int = a.fired
 	a.poll()
 	t.check(a.fired == f0 + 1 and a.last_toast == "Tech unlocked (5)" and a.last_kind == "milestone", "menu unlock: %s" % a.last_toast)
-	t.check(a.MENU_TEXT.has("trade") and a.MENU_TEXT.has("economy") and a.MENU_TEXT.has("army"), "milestone texts")
+	t.check(a.MENU_TEXT.has("trade") and a.MENU_TEXT.has("economy"), "milestone texts")
 	m.settings.alerts["milestone"] = false
 	a._menu_open[4] = false
 	a._last_sound_ms = -1000000
@@ -270,3 +271,56 @@ func scene_test_alerts_quiet_on_load_and_milestones(t) -> void:
 		tr.deals.pop_back()
 		tr.trades -= 1
 	m.queue_free()
+
+## Lane first-hour: "Stage N reached" comes up once for each stage, from the colony itself (the Army menu is always open:
+## read as stage 5 it put every world at the last stage from the start and no card ever came). A drop and a regain, and a
+## loaded world, tell nothing again.
+func scene_test_stage_cards_come_once(t) -> void:
+	var m = _new_main(t)
+	var a = _alerts(m)
+	if a == null:
+		t.check(false, "alerts node missing")
+		m.queue_free()
+		return
+	var c = m.sim.colony
+	a.poll()
+	t.check(a.stage == 1 and a.stage_ups == 0, "a new world is at stage %d with %d cards" % [a.stage, a.stage_ups])
+	var home := _site(m)
+	home.done = true
+	_two_polls(a)
+	t.check(a.stage == 2 and a.stage_ups == 1 and a.last_stage_text.begins_with("Stage 2 reached"), "first home: %d cards, %s" % [a.stage_ups, a.last_stage_text])
+	t.check(m.hud.notice_box != null, "the HUD has its notice card")
+	home.done = false          # the home is lost, then there is one again
+	_two_polls(a)
+	home.done = true
+	_two_polls(a)
+	t.check(a.stage_ups == 1, "a stage told twice (%d cards)" % a.stage_ups)
+	c.tech.done[_untried_tech(m)] = true
+	_two_polls(a)
+	t.check(a.stage == 3 and a.stage_ups == 2, "first research: stage %d, %d cards" % [a.stage, a.stage_ups])
+	var bar := _site(m, "barracks")
+	t.check(not bar.is_empty(), "a barracks site stands")
+	if not bar.is_empty():
+		bar.done = true
+		_two_polls(a)
+		t.check(a.stage == 3 and a.stage_ups == 2, "a barracks before the charter skips no stage (%d)" % a.stage)
+		bar.done = false
+	t.check(Sandbox.charter(m.sim) == "", "the town charter is signed")
+	_two_polls(a)
+	t.check(a.stage == 4 and a.stage_ups == 3 and a.last_stage_text.begins_with("Stage 4 reached"), "the charter: %d cards, %s" % [a.stage_ups, a.last_stage_text])
+	if not bar.is_empty():
+		bar.done = true
+		_two_polls(a)
+		t.check(a.stage == 5 and a.stage_ups == 4, "the first barracks: stage %d, %d cards" % [a.stage, a.stage_ups])
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(m.save_dir))
+	m.quick_save()
+	var cards: int = a.stage_ups
+	m.load_game(m.quick_path)
+	_two_polls(a)
+	t.check(a.stage_ups == cards and a.stage >= 4, "a loaded world told %d old stages again (stage %d)" % [a.stage_ups - cards, a.stage])
+	m.queue_free()
+
+static func _two_polls(a) -> void:
+	a._last_sound_ms = -1000000
+	a.poll()
+	a.poll()
