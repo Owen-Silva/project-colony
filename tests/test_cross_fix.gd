@@ -142,3 +142,23 @@ func test_cross_raising_the_home_is_work(t) -> void:
 	t.check(c.cit_host.cit_jobless_adults().has(aid), "nothing to do: on the list of idle people")
 	a.task = {"k": "build", "s": "go", "b": int(w[2]), "up": true}
 	t.check(not c.cit_host.cit_jobless_adults().has(aid), "building at the family's home: not idle")
+
+# --- the town store (citizens, the market day) ---
+
+func test_cross_store_leaves_an_inherited_site_its_stone(t) -> void:
+	var ss = load("res://tests/test_store_sells.gd").new()
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	var h: int = cit.household_ids()[0]
+	var first: int = ss._site(host, cit, h, "forager")
+	var p: Vector2i = host.free_spot("forager", ss.HostStub.CENTER)
+	var second: int = host.cit_place("forager", p.x, p.y, h)
+	cit._set_owner(second, h)
+	host.cit_building(second)["need_res"][STONE] = 55
+	ss._put(host, cit, h, STONE, 60)
+	t.check(first > 0 and second > 0 and cit._sites_need(h, STONE) >= 55, "two sites, the second needs 55 stone (%d)" % cit._sites_need(h, STONE))
+	var err: String = ss._market(cit)
+	t.check(err == "", "the ledger holds: %s" % err)
+	t.check(cit.held(h, STONE) >= 55, "the 55 stone stay with the family (%d)" % cit.held(h, STONE))
+	t.check(cit.held(h, STONE) < 60, "what is over still pays (%d)" % cit.held(h, STONE))
