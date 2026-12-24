@@ -801,7 +801,7 @@ func _admit(id: int, kh: String, h: Dictionary, old: String) -> void:
 				why = WRONG_CODE
 			elif ls.host_next_pid() + _count("naming") >= MAX_COLONIES:
 				why = "This world has %d colonies" % MAX_COLONIES
-	if why == "" and not (server and pid == 0):   # (never the admin of a server)
+	if why == "":   # (the admin of a server too: everyone waits for his joins as well)
 		why = _join_wait(kh, Time.get_ticks_msec())
 	if why != "":
 		_refuse(id, why)
