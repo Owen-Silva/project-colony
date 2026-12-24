@@ -532,7 +532,7 @@ func _send_wanted(tr) -> bool:
 			if pressed and ways.mode_now(sim, tr, cid) == mode and int(cur.port) == port and bool(cur.force):
 				continue                     # in use already
 			_ask(tr, cid, w.rec, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
-		else:                                # the list goes back to the one in use
+		elif int(w.st) != TradeWay.OFF:      # the list goes back to the one in use (stopped by hand: the card says so)
 			_port_of.erase([cid, mode])
 			_said[cid] = ["No way to %s: %s." % [LinesPanel.port_label(sim, port), Trade.route_reason_text(int(w.rc), mode)],
 				Time.get_ticks_msec() + SAID_MS]
