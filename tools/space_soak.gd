@@ -465,7 +465,7 @@ func _gift(s, pid: int) -> bool:
 		_put(c, "coal_generator", p.x + 4 + (i % 2) * 2, p.y + 7 + (i / 2) * 2)["fuel"] = 2000000000
 	ShipRig._grow(s, pid, 14)
 	for w in KEEP:
-		c.stock[w[0]] = int(w[1])
+		c.deposit_goods(int(w[0]), maxi(0, int(w[1]) - int(c.stock[w[0]])))   # by the books of the citizens too
 	pad["rk"] = {"s": Pad.STEPS.size(), "n": 0}
 	c.set_workers(int(pad.id), 4)
 	return true
