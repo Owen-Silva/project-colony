@@ -60,6 +60,9 @@ function Find-Worlds {
     return @($list | Sort-Object When -Descending)
 }
 
+# (Start-Process reads a [ in the folder it starts in as a pattern, as in "Project Colony [v0.3.0]")
+function Game-Folder($c) { return [Management.Automation.WildcardPattern]::Escape((Split-Path -Parent $c.exe)) }
+
 function Pick([string]$title, $items, [scriptblock]$show) {
     $items = @($items)      # (a list of one arrives as the thing itself, and that has no Count)
     Write-Host ''
@@ -107,6 +110,8 @@ function Set-Address($c, [bool]$again) {
 }
 
 function Get-Setup([bool]$again) {
+    # (Windows PowerShell can not write a program's log to such a path, however it is spelled)
+    if ($Here -match '[\[\]]') { throw "This host folder has a [ or ] in its path, and Windows can not run the server from there: $Here. Rename that folder or move this one, for example to C:\ColonyServer." }
     $c = Read-Config
     if ($null -eq $c) { $c = [pscustomobject]@{ exe = ''; world = ''; port = 41730 } }
     if ($Exe) { $c.exe = $Exe }
@@ -258,7 +263,7 @@ function Start-Host {
                 else { Say 'Tip: no join address is set, so the server can not check that a join was meant for this server. Friends can still join. To set it, run Change Game Or World.cmd.' }
                 if ($c.oldKeys) { $opts += "--old-keys=$($c.oldKeys)" }
                 $p = Start-Process -FilePath $c.exe -ArgumentList $opts `
-                    -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
+                    -WorkingDirectory (Game-Folder $c) -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden -PassThru
                 [void]$p.Handle     # (without this Windows PowerShell forgets the exit code)
                 $told = $false
                 $n = 0
@@ -375,7 +380,7 @@ function Restore-Backup {
     }
     $log = Join-Path $LogDir 'restore.log'
     $p = Start-Process -FilePath $c.exe -ArgumentList @('--headless', '--', '--server', ('"{0}"' -f $c.world), "--restore=$name") `
-        -WorkingDirectory (Split-Path -Parent $c.exe) -RedirectStandardOutput $log -RedirectStandardError ($log -replace '\.log$', '.err.log') -WindowStyle Hidden -PassThru
+        -WorkingDirectory (Game-Folder $c) -RedirectStandardOutput $log -RedirectStandardError ($log -replace '\.log$', '.err.log') -WindowStyle Hidden -PassThru
     [void]$p.Handle
     $p.WaitForExit()
     if ($p.ExitCode -eq 0 -and (Last-Line $log 'COLONY SERVER RESTORED') -match 'backup=(\S+) kept=(\S+)') {

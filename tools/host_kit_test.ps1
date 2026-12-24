@@ -110,15 +110,20 @@ $n = Lines $up; $h = Start-Kit; [void]$h.Handle; [void](Wait-Lines $up ($n + 1) 
 $r = Kit @('-Status'); Check 'an almost full disk: Status and the window say so, once' ($r.Out -match 'almost full: \d+ MB left' -and (Lines 'almost full') -eq 1) $r.Out
 [void](Kit @('-Stop')); [void]$h.WaitForExit(15000); [IO.File]::WriteAllText($Ps, $src)
 
-# A folder with brackets in its name, as in "Project Colony [v0.3.0]" (PowerShell reads those as a pattern), in OneDrive.
-$ps1 = $Ps; $log1 = $HostLog; $one = Join-Path $Repo 'Drive'; $odd = Join-Path $one "Tom's [v0.3.0]"; [void][IO.Directory]::CreateDirectory($odd)
-$Ps = Join-Path $odd 'colony-host.ps1'; [IO.File]::Copy($ps1, $Ps); $env:OneDrive = $one
-$h = Start-Kit; [void]$h.Handle; $t = ''
-for ($i = 0; $i -lt 120 -and $t -notmatch $up; $i++) { Start-Sleep 1; $t = [string](Get-Content -LiteralPath (Join-Path $odd 'logs\host.log') -Raw -ErrorAction SilentlyContinue) }
-Check 'a host folder with brackets in its name works' ($t -match $up) $t
+# The game in a folder with brackets in its name, as in "Project Colony [v0.3.0]" (PowerShell reads those as a pattern),
+# and the host folder in OneDrive.
+$ps1 = $Ps; $log1 = $HostLog; $exe1 = $Exe; $one = Join-Path $Repo 'Drive'; $odd = Join-Path $one "Tom's host & more"; [void][IO.Directory]::CreateDirectory($odd)
+$game = Join-Path $env:TEMP 'Project Colony [v0.3.0]'; & cmd.exe /c mklink /J "$game" "$Repo" | Out-Null; $Exe = Join-Path $game 'ProjectColony.exe'
+$Ps = Join-Path $odd 'colony-host.ps1'; [IO.File]::Copy($ps1, $Ps); $HostLog = Join-Path $odd 'logs\host.log'; $env:OneDrive = $one
+$h = Start-Kit; [void]$h.Handle; $came = Wait-Lines $up 1 120; $t = [string](Get-Content -LiteralPath $HostLog -Raw -ErrorAction SilentlyContinue)
+Check 'the game in a folder with brackets in its name works' $came $t
 Check 'inside OneDrive it says to move it' ($t -match 'inside OneDrive') $t
 $env:OneDrive = ''; $r = Kit @('-Status'); Check 'status there' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Invite code: \S+') $r.Out
 $r = Kit @('-Stop'); Check 'stop there' ($r.Code -eq 0 -and $r.Out -match 'The world is saved' -and $h.WaitForExit(15000)) $r.Out
+$r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'restore there' ($r.Code -eq 0 -and $r.Out -match 'Restored \d{4}-') $r.Out
+# The host folder itself in one: the server can not start from there, and it says what to do.
+$odd = Join-Path $Repo 'Kit [new]'; [void][IO.Directory]::CreateDirectory($odd); $Ps = Join-Path $odd 'colony-host.ps1'; [IO.File]::Copy($ps1, $Ps); $Exe = $exe1
+$r = Kit @('-Unattended', '-Exe', $Exe, '-World', $World, '-Port', '41796'); Check 'a host folder with brackets in its name: it says to rename it' ($r.Code -eq 1 -and $r.Out -match 'Rename that folder') $r.Out
 $Ps = $ps1; $HostLog = $log1
 Get-Content $HostLog | ForEach-Object { Write-Host "  | $_" }
 if ($script:fail) { Write-Host "HOST KIT BAD pass=$($script:pass) fail=$($script:fail)"; exit 1 }
