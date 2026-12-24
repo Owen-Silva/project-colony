@@ -257,9 +257,14 @@ func _reachable(sim, cid: int, pid: int) -> bool:
 	var m: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
 	return l >= 0 and (m == l or Landing.by_sea(c.tech, l, m))
 
-## The player is there and no shield (new colony, offline, coming back) covers the town.
+## For a new attack: the player is there and no shield (new colony, offline, coming back) covers the town.
 static func _open(sim, pid: int) -> bool:
 	return _colony(sim, pid) != null and sim.player(pid).present and not sim.raids.colony_shielded(pid, sim.tick)
+
+## For a host that marches or is there already (away-fix 10): only the shield itself sends it home. A player who drops out
+## is still in it until his five minutes are over, or pulling the plug would end any siege.
+static func _on(sim, pid: int) -> bool:
+	return _colony(sim, pid) != null and not sim.raids.colony_shielded(pid, sim.tick)
 
 ## Bandits came less than a day ago: one trouble at a time.
 static func _raided(sim, pid: int) -> bool:
@@ -550,7 +555,7 @@ func _step_march(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	elif c.short > 0:
 		why = "The soldiers of %s have turned back: their people are going hungry."
 	elif t >= int(r.arrive_tick):
-		if _open(sim, int(r.pid)):
+		if _on(sim, int(r.pid)):
 			_arrive(sim, r, t)
 			return
 		why = "The soldiers of %s have turned back."
@@ -707,7 +712,7 @@ func _step_here(sim, r: Dictionary, c, over: bool, t: int) -> void:
 	var lx: int = army.x[lead] / AD.SUB
 	var ly: int = army.y[lead] / AD.SUB
 	if int(r.state) == St.HERE:
-		var shut: bool = not _open(sim, pid)     # (at once when he leaves, as on the march)
+		var shut: bool = not _on(sim, pid)
 		var work := int(r.aim) > Aim.RAID
 		var near := not work and _dist(lx, ly, int(r.tx), int(r.ty)) <= Raids.LOOT_REACH_TILES
 		var ready: bool = work and not over and not shut and siege.here(sim, self, r, Vector2i(lx, ly), standing)

@@ -185,9 +185,17 @@ func test_siege_hold_rules(t) -> void:
 	t.check(not siege.posts.has(key), "a soldier of his stops the clock")
 	s.army.kill(u)
 	t.check(not _passes(s, r, at, 60) and not w[2].has("held"), "from the start again")
+	siege.posts.clear()
 	s.players[0].present = false
-	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "offline: they go")
+	s.raids.set_presence(0, false, s.tick)
+	_passes(s, r, at, 30)
+	t.check(siege.posts.get(key, []) == [cid, 0, 900], "away-fix 10: a dropped line stops nothing: %s" % siege.posts)
+	s.raids.past_grace(0, s.tick)
+	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "offline past the five minutes: they go")
+	s.raids.set_presence(0, true, s.tick)
+	s.raids.cols[Raids.K_BACK_UNTIL] = -1
 	s.players[0].present = true
+	siege.posts.clear()
 	var was: int = s.raids.cols[Raids.K_PROT_FROM]
 	s.raids.cols[Raids.K_PROT_FROM] = s.tick
 	t.check(s.civ_war.siege.here(s, s.civ_war, r, at, 10) and not w[2].has("held"), "a new colony is left alone")

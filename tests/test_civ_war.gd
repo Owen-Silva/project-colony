@@ -442,3 +442,32 @@ func test_war_shield_spares_what_is_his(t) -> void:
 		while s.tick < from + 31:
 			s.step()
 		t.check(_state(s, w[1]) == (St.LEAVE if shield else St.HERE), "shield %s: state %d after a second" % [shield, _state(s, w[1])])
+
+## away-fix 10: pulling the plug ends no attack. Inside the five minutes a host arrives and stays as for anybody else; once
+## the real shield is up it goes, on the march as at the town.
+func test_war_quick_leave_stops_nothing(t) -> void:
+	for past in [false, true]:
+		var w := _here(t)
+		var s = w[0]
+		if s == null or _state(s, w[1]) != St.HERE:
+			return
+		s.players[0].present = false
+		s.raids.set_presence(0, false, s.tick)
+		if past:
+			s.raids.past_grace(0, s.tick)
+		var from: int = s.tick
+		while s.tick < from + 31:
+			s.step()
+		t.check(_state(s, w[1]) == (St.LEAVE if past else St.HERE), "at the town, past the grace %s: state %d" % [past, _state(s, w[1])])
+		w = _world(t)
+		s = w[0]
+		_anger(s, w[1])
+		t.check(_go(t, s, s.tick + 12 * DAY, w[1], St.MARCH), "on the road (state %d)" % _state(s, w[1]))
+		var r: Dictionary = s.civ_war.rows[w[1]]
+		s.tick = int(r.arrive_tick)
+		s.players[0].present = false
+		s.raids.set_presence(0, false, s.tick)
+		if past:
+			s.raids.past_grace(0, s.tick)
+		s.civ_war._step_march(s, r, s.civs.life.civ[w[1]], false, s.tick)
+		t.check((int(r.state) == St.HERE) == (not past), "arriving, past the grace %s: state %d" % [past, r.state])
