@@ -121,6 +121,12 @@ func test_empty_town_is_settled_again_by_ship(t) -> void:
 		F._do(u, Commands.space_launch(0, pad, to, at.x, at.y))
 		var id: int = int(u.fleet.rows.back().id)
 		t.check(crew.size() == 2 and int(u.fleet.ship(id).to) == to, "%s: setup: a ship with %d people is on its way" % [what, crew.size()])
+		if asleep:                              # the way is long: the planet wakes a minute before the ship is there
+			u.fleet.ship(id).t1 = u.tick + Rest.SOON + 3
+			Z._steps(u, 1)
+			t.check(u.asleep(to), "setup: the ship is far away, the town sleeps on")
+			Z._steps(u, 3)
+			t.check(u.bodies.has(to) and u.population(0, to) == 0, "asleep: it wakes for the ship, still empty: %d" % u.population(0, to))
 		F._arrive(u, id)
 		t.check(u.bodies.has(to) and u.population(0, to) == 2, "%s: two people live there again: %d" % [what, u.population(0, to)])
 		if not u.bodies.has(to):
@@ -208,7 +214,7 @@ func test_empty_away_an_old_absence_is_not_told_as_the_last(t) -> void:
 	var g := _slept_through()
 	var u = g[0]
 	var to: int = g[1]
-	u.naps[to].since -= DAY                 # (it has slept a day longer)
+	u.home.tick += DAY                      # (it has slept a day longer: not "since" back, no game starts before tick 0)
 	_offline(u)
 	u.home.players[0].away.t0 -= DAY * 3 / 4   # (three quarters of a day)
 	_online(u)
