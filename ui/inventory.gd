@@ -41,6 +41,7 @@ const TILE := Vector2(96, 82)    # catalog tile (screen px at ui_scale 2; min wi
 const HEADING := Color("#5e3424")
 const SEP := "  |  "             # ASCII separator: the pixel font has no middle dot (it drew as tofu)
 const MARGIN := Vector2(8, 10)   # art px kept clear around the panel (8 at the sides: room for 7 category blocks)
+const HEAD_ART := 600.0          # nits-3: a window narrower than this (art px) wraps the header's hint lines
 const MAX_ART := Vector2(720, 400)   # panel cap in art px (ultra-wide screens)
 const SCROLLBAR_W := 8           # catalog scrollbar width in art px (the theme art is 8 px wide)
 const BLOCK_GAP := 8             # art px between category blocks side by side (tiles in a block: 4)
@@ -110,6 +111,7 @@ var _hint: Label                 # header line 1 with citizens off: how to place
 var _cit_note: Label             # the header's citizens note (hidden with citizens off: the header keeps its size)
 var _cit_key: Control            # lane pub-priv: the Public / Family chip key beside the title (made on first citizens on)
 var _cit_tags := {}              # id -> its tile's crest chip (family-built kinds; made on first citizens on)
+var _head_gap: Control           # nits-3: hidden in a narrow window, where the hint lines take its room and wrap
 var _head: HBoxContainer         # the header row (title, key, hint column)
 var _tip_cit: Label              # tooltip: who builds the kind (citizens on only)
 
@@ -156,6 +158,7 @@ func _init() -> void:
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
+	_head_gap = gap
 	var hint_col := VBoxContainer.new()        # the hint, and under it the citizens note (two 1x lines = the title's height)
 	GameTheme.set_sep(hint_col, 0)
 	top.add_child(hint_col)
@@ -281,6 +284,11 @@ func fit_to(vp: Vector2) -> void:
 	root.offset_bottom = -reserve_art * k        # the menu bar stays visible + clickable below the picker
 	var art := (vp / float(k) - Vector2(0, reserve_art) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
 	panel.custom_minimum_size = (art * k).floor()
+	var thin := vp.x >= 320.0 and vp.x / float(k) < HEAD_ART
+	_head_gap.visible = not thin
+	(_hint.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+	for l: Label in [_hint, more_note, _cit_note]:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
 	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
 	catalog_box.add_theme_constant_override("h_separation", BLOCK_GAP * k)
 	catalog_box.add_theme_constant_override("v_separation", 6 * k)
@@ -653,6 +661,11 @@ func _pack_blocks(cw: float, k: int) -> void:
 			seen[w] = true
 			o.append([w, _flow_rows(ws, w)])
 		if o.is_empty():                       # tiny screen: the narrowest shape (it may still overflow)
+			# nits-3: Defence alone was 778 px across at 1024x768 and pushed the stock column off the window
+			for cap in range(mini(mini(n, 5), maxi(2, ceili(n / 2.0))) - 1, 0, -1):
+				if narrow <= cw:
+					break
+				narrow = minf(narrow, _tight_width(ws, _cap_width(ws, cap)))
 			o.append([narrow, _flow_rows(ws, narrow)])
 		opts.append(o)
 	var pick: Array = []

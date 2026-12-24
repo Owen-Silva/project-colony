@@ -257,6 +257,8 @@ func _term_row(i: int) -> void:
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
+	sp.clip_text = false                 # nits-3: as wide as its longest words ("You share" lost its last letter)
+	sp.fit_to_longest_item = true
 	sp.disabled = sp.item_count < 2
 	sp.item_selected.connect(func(j):
 		q.s = j

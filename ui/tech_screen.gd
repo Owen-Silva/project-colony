@@ -21,6 +21,7 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const P = preload("res://game/art/palette.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Civics text in a citizens world
@@ -87,6 +88,10 @@ var stage_row: HBoxContainer         # v0.2.4 LV-D: one tab per stage that has n
 var stage_tabs := {}                 # stage -> Button ("StageTab<N>")
 var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is open, in plain words
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
+var _view_art := INF                 # nits-3: art px the tree may take across (INF: the window is wide enough)
+var _view_k := 0.0                   # nits-3: the UI scale the three rows were last wrapped at
+var _top_row: HBoxContainer          # nits-3: title, "Esc to close"
+var _bottom_row: HBoxContainer       # nits-3: the hint, Stop, Clear queue
 var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
 var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
@@ -120,6 +125,7 @@ func _init() -> void:
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
+	_top_row = top
 	col.add_child(top)
 	title = Label.new()
 	title.text = "Research"
@@ -183,6 +189,7 @@ func _init() -> void:
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(detail, Vector2(0, 18))
 	var bottom := HBoxContainer.new()
+	_bottom_row = bottom
 	GameTheme.set_sep(bottom, 4)
 	col.add_child(bottom)
 	var hint := _label(bottom, "Click: research   Shift-click: queue / unqueue")
@@ -638,6 +645,7 @@ func _fit() -> void:
 		return
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
+	_fit_width(vp)
 	var reserve := GameMenuBar.reserve_px(vp)
 	# fs-tech: the sideways bar's room is part of the tree's own height (an empty strip under the last row), not extra
 	# scroll height. Godot shows the side bar only when the tree is taller than the WHOLE scroll (the sideways bar's
@@ -672,6 +680,32 @@ func _fit() -> void:
 			h = snapped
 	tree_scroll.custom_minimum_size.y = h
 	_pad.custom_minimum_size.y = pad
+
+## nits-3: a window narrower than VIEW_COLS cards (1024x768 is 512 art px across) shows fewer columns: the tree already
+## scrolls sideways. The stage note wraps there. A stub window (tests) counts as wide.
+func _fit_width(vp: Vector2) -> void:
+	var k := float(GameTheme.ui_scale)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var frame := (sb.get_minimum_size().x if sb != null else 0.0) / k
+	var room := floorf(vp.x / float(GameTheme.scale_for(vp)) - 2.0 * FIT_MARGIN - frame - Inventory.SCROLLBAR_W - BAR_ROOM)
+	var most := VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x
+	var now := room if vp.x >= 320.0 and room < most else INF
+	if now != _view_art:
+		_view_art = now
+		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
+		_rescale()
+	_fit_rows((now + Inventory.SCROLLBAR_W + BAR_ROOM) * k if now < INF else INF, k)
+
+## nits-3: the title, stage and hint rows go on to a second line where `room` (px) is too narrow for one. A row that fits
+## stays as it is.
+func _fit_rows(room: float, k: float) -> void:
+	for row: HBoxContainer in [_top_row, stage_row, _bottom_row]:
+		if room == INF or k != _view_k:
+			if EconPhone.touched(row):
+				EconPhone.restore(row)
+		if room < INF and (EconPhone.touched(row) or row.get_combined_minimum_size().x > room):
+			EconPhone.settle(row, room)
+	_view_k = k
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
@@ -784,7 +818,7 @@ func _rescale() -> void:
 	wires.size = sz * k
 	grid.size = sz * k
 	# v0.2.1: the view is VIEW_COLS columns wide at most; the rest of the tree scrolls sideways under a themed bar
-	var shown := minf(sz.x, VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x)
+	var shown := minf(minf(sz.x, VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x), _view_art)
 	tree_scroll.custom_minimum_size.x = (shown + Inventory.SCROLLBAR_W + BAR_ROOM) * k
 	_hbar_h = (Inventory.SCROLLBAR_W + BAR_ROOM) * k if shown < sz.x else 0.0
 	detail.custom_minimum_size.x = shown * k

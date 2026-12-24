@@ -182,6 +182,9 @@ func _safe_rect(view: Vector2) -> Rect2:
 		var card = main.hud_survival.get("_card") if main.hud_survival != null else null
 		if card is Control and card.is_visible_in_tree():
 			top = maxf(top, (card as Control).get_global_rect().end.y)
+		var crew := crew_rect()
+		if crew.has_area() and crew.end.y < view.y * 0.5:
+			top = maxf(top, crew.end.y)
 		var hp = main.hud_survival.get("hp_bar") if main.hud_survival != null else null
 		if hp is Control and hp.is_visible_in_tree():
 			bottom = minf(bottom, (hp as Control).get_global_rect().position.y)
@@ -206,6 +209,15 @@ func recent_rect() -> Rect2:
 	var rb = mb.get("recent_box") if mb != null else null
 	if rb is Control and (rb as Control).is_visible_in_tree():
 		return (rb as Control).get_global_rect()
+	return Rect2()
+
+## nits-3: the crew bar of command mode (game/command_mode.gd card). In a narrow window it stands on a line of its own
+## under the clock card, where it lay over a pin's name.
+func crew_rect() -> Rect2:
+	var cm = main.get("command")
+	var card = cm.get("card") if cm != null else null
+	if card is Control and (card as Control).is_visible_in_tree():
+		return (card as Control).get_global_rect()
 	return Rect2()
 
 func _minimap_rect() -> Rect2:

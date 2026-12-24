@@ -16,7 +16,19 @@ const GameTheme = preload("res://ui/game_theme.gd")
 const TAP_ART := 20
 const META := &"econ_phone"
 
-## Reflow `c` (and its subtree) to fit `w` screen px across. Returns how many nodes it changed this call.
+## nits-3: how wide (art px) a page made for `page` art px across may be in window `vp` with `margin` art px left clear
+## on each side, or 0 where the page fits as it is (the desktop layout). A stub window (tests) counts as wide.
+static func narrow(vp: Vector2, page: float, margin: float = 4.0) -> float:
+	var art := vp.x / float(GameTheme.scale_for(vp))
+	return floorf(art - 2.0 * margin) if vp.x >= 320.0 and art < page + 2.0 * margin else 0.0
+
+## fit() again until nothing changes: a part that wrapped can let its row fit, or make a neighbour need it.
+static func settle(c: Control, w: float) -> void:
+	for _pass in 4:
+		if fit(c, w) == 0:
+			return
+
+## Reflow `c` to fit `w` screen px across. Returns how many nodes it changed this call.
 static func fit(c: Control, w: float) -> int:
 	if c == null:
 		return 0                         # hidden parts too: a detail box the page shows later must already fit
