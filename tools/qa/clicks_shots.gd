@@ -110,6 +110,9 @@ func _world() -> void:
 	var s = main.sim
 	var c = main.my_colony()
 	c.add_colonists(14)
+	for i in Defs.RES_COUNT:
+		c.stock[i] = 5000
+	_river(c)   # first: it has to lie close to the hero and clear of the bars at the bottom of a small window
 	_storage = Rig.built(_t, main, "storage")
 	_shelter = Rig.built(_t, main, "shelter")
 	var b := _spot(c, Barracks.KIND)
@@ -130,9 +133,8 @@ func _world() -> void:
 		s.apply_due()
 		_t.check(c.walls.kind_at(p.x, p.y) >= 0, "the %s was not built at %s" % [kind, p])
 		_at[kind] = p
-	_river(c)
 	for i in Defs.RES_COUNT:
-		c.stock[i] = 20   # Rig.built's 5000 of each would hang the STORAGE FULL banner over every picture
+		c.stock[i] = 10   # more of each would hang the STORAGE FULL banner over the pictures (and over the storage)
 	print("CLK world storage %d shelter %d pieces %s barracks %d" % [_storage, _shelter, _at, bid])
 
 ## A soldier of mine within `d` tiles of (x, y).
@@ -150,8 +152,11 @@ func _apart(p: Vector2i) -> bool:
 			return false
 	return true
 
+## Room for the barracks, 9 tiles or more from home: his soldiers wait beside it, away from the pieces.
 func _spot(c, kind: String) -> Vector2i:
 	for off: Vector2i in Colony._rings(20):
+		if maxi(absi(off.x), absi(off.y)) < 9:
+			continue
 		var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
 		if c.placement_error(kind, p.x, p.y) == "":
 			return p
@@ -203,7 +208,7 @@ func _river(c) -> void:
 	var w = main.sim.world
 	var h: Vector2i = main.my_hero_tile()
 	var free := func(x: int, y: int) -> bool:
-		if y == h.y or Defs.tile_dist(h, Vector2i(Defs.wrap_x(x + 2), y)) > 3:
+		if y == h.y or y > h.y + 2 or Defs.tile_dist(h, Vector2i(Defs.wrap_x(x + 2), y)) > 3:
 			return false
 		for i in 5:
 			var q := Vector2i(Defs.wrap_x(x + i), y)
