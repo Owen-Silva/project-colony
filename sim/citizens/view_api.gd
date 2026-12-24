@@ -101,8 +101,8 @@ static func site_wait(sim, bid: int) -> String:
 	if c == null:
 		return "Under construction"
 	var lacks: Array = c.site_lacks(bid)
-	if lacks.is_empty():
-		return "Under construction, all goods found"
+	if lacks.is_empty():      # after the charter "found" counts the open town store, not only what the family holds
+		return "Under construction: the goods are in the town store or on the way" if c.chartered else "Under construction, all goods found"
 	var parts := PackedStringArray()
 	var in_store := true
 	for e in lacks:
@@ -110,8 +110,11 @@ static func site_wait(sim, bid: int) -> String:
 		if int(c.pub[int(e[0])]) < int(e[1]):
 			in_store = false
 	var head := "Waits for " + " and ".join(parts) + ". "
-	if c.chartered:
+	var own: int = int(c.host.cit_building(bid).get("own", 0))
+	if c.chartered or own <= 0:
 		return head + "Make or buy more for the town store."
+	if not c.hh.is_alive(own):      # nobody is left to buy for it; the open store feeds every site
+		return head + "Its family is gone: with a town charter the town store can finish it."
 	if in_store:
 		return head + "The town store has them: sign the town charter to open it to families."
 	return head + "The family must make them or buy them on market day."

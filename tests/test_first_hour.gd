@@ -133,8 +133,48 @@ func test_waiting_family_site_says_what_helps(t) -> void:
 		"-" if b == null else str(b.delivered[PLANKS]), ViewApi.site_wait(s, bid)])
 	t.check(b != null and bool(b.done), "the advice helps: the family's house is finished after the charter")
 
+## Lead's review C1 + C2: a site's words stay true after the charter (the goods may still lie in the town store) and when
+## the family that owned it is gone (nobody is told to make or buy anything for a family that is no more).
+func test_site_words_after_the_charter_and_for_a_gone_family(t) -> void:
+	var s = _world(31)
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	s.step()
+	var c = s.colony
+	Sandbox.enable(s, false)
+	c.instant_build = false
+	var hid: int = int(c.cit.household_ids()[0])
+	var bid := 0
+	for off: Vector2i in c._rings(24):
+		if s.placement_error("house", c.home.x + off.x, c.home.y + off.y) == "":
+			bid = int(c.cit_host.cit_place("house", posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y, hid))
+			break
+	t.check(bid > 0, "a family's house site stands")
+	if bid <= 0:
+		return
+	_set_public(c, PLANKS, 0)
+	for r in Defs.RES_COUNT:
+		c.cit.transfer(hid, 0, r, c.cit.held(hid, r))
+	_set_public(c, PLANKS, 0)
+	t.check(ViewApi.site_wait(s, bid).contains("The family must"), "a living family is told what to do: %s" % ViewApi.site_wait(s, bid))
+	var b = c.building(bid)
+	b["own"] = 987654          # no such family any more
+	var gone: String = ViewApi.site_wait(s, bid)
+	t.check(gone.contains("Its family is gone") and not gone.contains("must"), "a gone family is told nothing: %s" % gone)
+	b["own"] = hid
+	c.cit.chartered = true
+	for r in Defs.RES_COUNT:
+		_set_public(c, r, maxi(int(c.cit.pub[r]), 500))
+	var said: String = ViewApi.site_wait(s, bid)
+	t.check(said.contains("in the town store or on the way"), "all goods in the open store: %s" % said)
+	_set_public(c, PLANKS, 0)
+	said = ViewApi.site_wait(s, bid)
+	t.check(said.contains("Make or buy more for the town store"), "the open store is short: %s" % said)
+
 static func _set_public(c, r: int, n: int) -> void:
 	var d: int = n - int(c.cit.pub[r])
 	if d > 0:
 		c.cit.deposit(0, r, d)
+		c.stock[r] += d
+	elif d < 0:
+		c.cit.take(0, r, -d)
 		c.stock[r] += d
