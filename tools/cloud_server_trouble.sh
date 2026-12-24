@@ -7,6 +7,10 @@
 #   freeze5  Ben's game freezes 5 s                      freeze30  Ben's game freezes 30 s
 #   twin     a second person called Ann joins            old    a friend whose game is still v0.2.10
 #   newer    this version's game joins a v0.2.10 server  crowd  Eve joins an aged world over the bad line again
+# First, on a small server of their own (a world has room for 6 colonies):
+#   loadjoin   Dot's game stands still for 13 s right after it said "loaded", just joined
+#   loadother  Gus's does the same when somebody else (Fay) joins: both must stay in, same colony, no new world
+# JUST=load plays only those two (about 8 minutes).
 # The world is played at speed 3 for AGE minutes first, so it is not an empty one.
 # cloudtest --committed --timeout 75 --artifacts "tro_out/**" -- "bash tools/cloud_server_trouble.sh"
 # Judge by "SERVER TROUBLE OK ..." (else SERVER TROUBLE BAD).
@@ -60,6 +64,21 @@ friend() {   # log name, tree, profile, args...
 }
 sig() { sudo kill "-$1" "${PID[$2]}"; }
 VIA=""
+W=$(world "$HERE" Loads); [ -n "$W" ] || { echo "SERVER TROUBLE BAD no world"; exit 1; }
+srv "$HERE" "$W" 41797 server-load; [ -n "$CODE" ] || { tail -5 "$O/server-load.log"; echo "SERVER TROUBLE BAD no server"; exit 1; }
+S1=$SRV
+scene loadjoin
+friend Owner-load "$HERE" 1 --name=Owner --port=41797 --until=$(( $(now) + 215 )) --speed=1
+sleep 10
+friend Dot "$HERE" 9 --name=Dot --civ=Dotland --port=41797 --until=$(( $(now) + 70 )) --freeze=13 --freeze_load=1
+sleep 75
+scene loadother
+friend Gus "$HERE" 10 --name=Gus --civ=Gusland --port=41797 --until=$(( $(now) + 105 )) --freeze=13 --freeze_load=2
+sleep 40
+friend Fay "$HERE" 11 --name=Fay --civ=Fayland --port=41797 --until=$(( $(now) + 60 ))
+sleep 75
+if [ "${JUST:-}" != load ]; then
+sudo kill "${PID[Owner-load]}"; unset "PID[Owner-load]"; kill $S1; wait $S1; sed -i "s/$CODE/<code>/g" "$O"/*.log
 W=$(world "$HERE" Trouble); [ -n "$W" ] || { echo "SERVER TROUBLE BAD no world"; exit 1; }
 srv "$HERE" "$W" $P server; [ -n "$CODE" ] || { tail -5 "$O/server.log"; echo "SERVER TROUBLE BAD no server"; exit 1; }
 S1=$SRV
@@ -94,6 +113,7 @@ scene newer
 W2=$(world "$OT" OldServer); srv "$OT" "$W2" 41796 server-old
 friend New "$HERE" 8 --name=New --civ=Newland --port=41796 --until=$(( $(now) + 30 ))
 sleep 35; kill $SRV
+fi
 scene end
 UP=no; kill -0 $S1 2>/dev/null && UP=yes
 # end it the owner's way: the stop file

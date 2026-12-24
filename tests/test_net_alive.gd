@@ -57,6 +57,7 @@ func test_net_alive_slow_player_stays(t) -> void:
 	t.check(r.inside(c) and r.turns(30), "Sam is in")
 	r.pump(func(): return int(r.row("Sam").get("load_ms", 1)) == 0, 20000)
 	t.check(int(r.row("Sam").get("load_ms", 1)) == 0, "his load is over")
+	r.row("Sam")["settle_ms"] = 0   # ... long ago: the short limit is what this test is about (v031-settle)
 	r.clients.erase(c)          # Sam's game now runs only when the test lets it: 300 ms apart
 	for i in 12:
 		r.wait(300)
