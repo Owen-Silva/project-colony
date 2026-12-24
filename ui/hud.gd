@@ -1063,6 +1063,11 @@ func _fit_toast_width(view_w: float, k: float) -> void:
 			# width now and re-ask its height.
 			_toast_label.size = Vector2(w, _toast_label.size.y)
 			_toast_label.update_minimum_size()
+		else:
+			# v032-join: back on one line after a narrower try: the box asks for the same size as before, so nothing
+			# sorts the row again, and the label kept the narrow width with its words hanging out on the left.
+			_toast_label.update_minimum_size()
+			_toast_label.size = Vector2.ZERO        # = as big as its words
 
 ## The toast label's wrap width in screen px: 0 = one line (it fits: text + the bubble's padding within the view less
 ## a 4 art px margin each side), else the widest the text may be so the bubble fits on screen.
