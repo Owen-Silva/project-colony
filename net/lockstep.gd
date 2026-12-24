@@ -351,12 +351,12 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 		return []
 	var out: Array = []
 	var over := 0
-	var deep := 0
+	var unfit := 0
 	for c in cmds:
 		if typeof(c) != TYPE_DICTIONARY or not (c.get("type") is String):
 			continue                             # (a type that is no text would stop _build_bundle half way)
-		if _too_deep(c):
-			deep += 1
+		if _unfit(c):
+			unfit += 1
 			continue
 		if credit > 0:
 			credit -= 1
@@ -366,12 +366,13 @@ func _allowed(slot: int, cmds: Array, bytes := 0) -> Array:
 	_cmd_credit[slot] = [credit, turn, room - bytes]
 	if over > 0:
 		input_refused.emit(slot, "%d commands over the limit" % over)
-	if deep > 0:
-		input_refused.emit(slot, "%d commands nested too deep" % deep)
+	if unfit > 0:
+		input_refused.emit(slot, "%d commands nested too deep or with a broken number" % unfit)
 	return out
 
-## A command with more than CMD_DEPTH_MAX dictionaries and lists inside each other (itself the first). Level by level, no recursion.
-static func _too_deep(cmd: Dictionary) -> bool:
+## A command a bundle could not carry to every machine: more than CMD_DEPTH_MAX dictionaries and lists inside each other
+## (itself the first), or a number that is not finite anywhere in it (1e999 in a message). Level by level, no recursion.
+static func _unfit(cmd: Dictionary) -> bool:
 	var level: Array = [cmd]
 	for i in CMD_DEPTH_MAX:
 		var below: Array = []
@@ -379,6 +380,8 @@ static func _too_deep(cmd: Dictionary) -> bool:
 			for v in (e.values() if e is Dictionary else e):
 				if v is Dictionary or v is Array:
 					below.append(v)
+				elif v is float and not is_finite(v):
+					return true
 		if below.is_empty():
 			return false
 		level = below
@@ -489,6 +492,8 @@ func _build_bundle() -> String:
 			elif scope == Commands.WORLD:
 				if s == me or _at_once(cmd):
 					sys.append(cmd)          # the host's own (admin), or one anyone may make: resume, slow down
+				elif _malformed(cmd):        # v030-last: nobody is asked about a broken cheat
+					letter_dropped.emit(pid_of_slot(s), "bad")
 				else:
 					request.emit(s, pid_of_slot(s), cmd)
 			# SYS or unknown from a player: dropped (only the host writes the roster)

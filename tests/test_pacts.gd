@@ -755,11 +755,11 @@ func test_pacts_messages(t) -> void:
 	s.step()
 	_open(s)
 	for row in [
-			[0, "offer", "peace", "You offered Sam peace.", "Alex offers you peace. Answer on the Diplomacy desk (L)."],
+			[0, "offer", "peace", "You offered Sam peace.", "Alex offers you peace. Answer within a day (L)."],
 			[0, "withdraw", "peace", "You took back your offer of peace to Sam.", "Alex took back the offer of peace."],
-			[0, "offer", "ally", "You offered Sam an alliance.", "Alex offers you an alliance. Answer on the Diplomacy desk (L)."],
+			[0, "offer", "ally", "You offered Sam an alliance.", "Alex offers you an alliance. Answer within a day (L)."],
 			[1, "decline", "ally", "Sam turned down your offer of an alliance.", "You turned down an alliance with Alex."],
-			[1, "offer", "ally", "Sam offers you an alliance. Answer on the Diplomacy desk (L).", "You offered Alex an alliance."],
+			[1, "offer", "ally", "Sam offers you an alliance. Answer within a day (L).", "You offered Alex an alliance."],
 			[0, "accept", "ally", "Alex and Sam are now allies.", "Alex and Sam are now allies."],
 			[1, "break", "ally", "Sam broke the alliance with Alex. It ends in 1 day.", "Sam broke the alliance with Alex. It ends in 1 day."],
 			[0, "accept", "peace", "Can't do that: there is no such offer.", ""]]:
