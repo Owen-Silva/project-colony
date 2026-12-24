@@ -598,6 +598,8 @@ static func _drift(k: int, i: int) -> Vector2:
 	return _seed(k, i) * Vector2(1.5, 1.7) + Vector2(0, -2)
 
 static func _seed(k: int, i: int) -> Vector2:
+	if k == 1 and i == 0:
+		return Vector2(-0.36, -0.10) * Vector2(BOX[k])   # the fighter is flat: at the corner of its box there is no hull
 	return [Vector2(-0.30, -0.28), Vector2(0.30, -0.22), Vector2(0.02, 0.04), Vector2(-0.24, 0.32), Vector2(0.30, 0.28)][i] * Vector2(BOX[k])
 
 ## Piece i of the broken hull (the part of it nearest to seed i), burnt, with a hot edge where it tore; the canvas is
