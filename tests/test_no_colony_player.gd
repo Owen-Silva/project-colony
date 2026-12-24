@@ -241,10 +241,10 @@ static func _space_orders(pad: int, ships: Array, to: int) -> Array:
 		[{"type": "space_load"}, Manifest.E_BAD], [{"type": "space_unload"}, Flights.E_NOTHING], [{"type": "space_launch"}, Flights.E_BAD],
 		[{"type": "space_land"}, Flights.E_BAD], [{"type": "space_name"}, Flights.E_BAD],
 	]
-	for id in ships + [1, 99999]:        # no ship can do any of it yet
+	for id in ships + [99999]:           # not his, or not there
 		for cmd in [Commands.orbit_go(0, id, to), Commands.orbit_task(0, [id], 1, 1), Commands.orbit_drop(0, id, 5, 5),
 				Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0)]:
-			out.append([cmd, Orbit.E_LATER])
+			out.append([cmd, Orbit.E_NOT_YOURS if id in ships else Ships.E_NO_SHIP])
 	out.append([Commands.orbit_up(0, pad, to), Orbit.E_LATER])
 	for ty in ["orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]:
 		out.append([{"type": ty}, Flights.E_BAD])

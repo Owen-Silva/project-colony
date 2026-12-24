@@ -191,16 +191,17 @@ func test_orbit_order_shapes(t) -> void:
 			Commands.orbit_drop(0, 1, 5, -1), Commands.orbit_fire(0, 1, 5, Defs.WORLD_H), Commands.orbit_lift(0, 1, -1)]:
 		t.check(CmdCheck.refusal(c) == Orbit.Flights.E_BAD, "refused: %s" % [c])
 
-## Every order comes to orbit.gd, is refused there with one sentence, and changes nothing.
-func test_orbit_orders_do_nothing_yet(t) -> void:
+## Every order comes to orbit.gd; one that can't be done is refused there with one sentence, and changes nothing.
+func test_orbit_orders_are_refused_with_one_line(t) -> void:
 	var g := R._away(true)
 	var u = g[0]
 	var to: int = g[1]
 	var id := int(_up(u, 0, to).id)
 	var was := F._hash(u)
-	for c: Dictionary in [Commands.orbit_go(0, id, 0), Commands.orbit_up(0, 4, to), Commands.orbit_task(0, [id], 1, 1), Commands.orbit_drop(0, id, 5, 5),
-			Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0)]:
-		t.check(u.orbit_why(0, c) == Orbit.E_LATER, "the screen shows why: %s" % c.type)
+	for e: Array in [[Commands.orbit_go(0, id, to), Ships.E_SAME], [Commands.orbit_up(0, 4, to), Orbit.E_LATER], [Commands.orbit_task(0, [id], 1, 1), Orbit.E_NO_GUNS],
+			[Commands.orbit_drop(0, id, 5, 5), Orbit.E_NO_MEN], [Commands.orbit_fire(0, id, 5, 5), Orbit.E_WRONG], [Commands.orbit_lift(0, id, 0), Orbit.E_NONE_DOWN]]:
+		var c: Dictionary = e[0]
+		t.check(u.orbit_why(0, c) == e[1], "the screen shows why: %s '%s'" % [c.type, u.orbit_why(0, c)])
 		for s in u.bodies.values():
 			s.events.clear()
 			s.event_to.clear()
@@ -208,7 +209,7 @@ func test_orbit_orders_do_nothing_yet(t) -> void:
 		var said := []
 		for s in u.bodies.values():
 			said.append_array(s.events)
-		t.check(said == [Orbit.E_LATER] and F._hash(u) == was, "%s: told %s" % [c.type, said])
+		t.check(said == [e[1]] and F._hash(u) == was, "%s: told %s" % [c.type, said])
 
 func test_orbit_what_the_screen_asks(t) -> void:
 	var g := R._away(true)
