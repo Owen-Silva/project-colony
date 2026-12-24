@@ -126,6 +126,24 @@ func scene_test_orbit_view_opens_everywhere(t) -> void:
 		_press(t_, g.o, "OrbitClose")
 		t_.check(not ui.is_open(), "X closes the map too"))
 
+## The orbit lies over the space map: Esc and right-click are not the map's then.
+func scene_test_orbit_view_esc_leaves_the_map(t) -> void:
+	_with(t, "orbit_esc/", func(t_, g):
+		var ui = g.m.space_ui
+		ui.escape()
+		ui.open_map()
+		ui.open_orbit(g.to)
+		var esc := InputEventKey.new()
+		esc.keycode = KEY_ESCAPE
+		esc.pressed = true
+		ui.space_map._input(esc)
+		ui.space_map._input(esc)
+		t_.check(ui.space_map.is_open() and g.o.is_open(), "the map under the orbit stays")
+		t_.check(ui.escape() and not g.o.is_open() and ui.space_map.is_open(), "Esc closes the orbit first")
+		ui.space_map._input(esc)
+		ui.space_map._input(esc)
+		t_.check(not ui.space_map.is_open(), "then the map"))
+
 func scene_test_orbit_view_orders(t) -> void:
 	_with(t, "orbit_orders/", func(t_, g):
 		var o = g.o

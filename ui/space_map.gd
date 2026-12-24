@@ -754,9 +754,12 @@ func _hover(id: int) -> void:
 
 # ---------------------------------------------------------------- input
 
+## Set by who puts another screen over the map (game/space_ui.gd): () -> is one there now? Then the keys are its own.
+var covered := Callable()
+
 ## Esc and right-click work anywhere on the screen, so they are taken before the buttons and the map see them.
 func _input(event: InputEvent) -> void:
-	if not _open:
+	if not _open or (covered.is_valid() and covered.call()):
 		return
 	var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 	var right: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT

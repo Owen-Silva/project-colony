@@ -134,6 +134,7 @@ func _add_orbit() -> void:
 		orbit.close()
 		space_map.close())
 	space_map.orbit_pressed.connect(open_orbit)
+	space_map.covered = orbit.is_open
 	flight.blocked_fn = _blockade
 	flight.back_pressed.connect(_turn_back)
 	flight.run_pressed.connect(func(id: int): orbit.run(id))
