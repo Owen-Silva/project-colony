@@ -158,6 +158,18 @@ func step_desk() -> void:
 		moved = maxi(moved, absi(int(calm[i][1]) - int(now[i][1])))
 	row("news leaves the desk's rows in place", moved <= 1, "rows moved %d px" % moved)
 	info("news", "box %s desk %s" % [rect(main.hud.toast_box), desk.panel.get_global_rect()])
+	if desk.civs.offer_btn.is_visible_in_tree():
+		desk.civs.offer_btn.pressed.emit()
+		await settle()
+		var pr: Rect2 = desk.panel.get_global_rect()
+		var past := []
+		for n in desk.panel.find_children("*", "Label", true, false) + desk.panel.find_children("*", "Button", true, false):
+			var r := rect(n)
+			if r.has_area() and (r.position.x < pr.position.x or r.end.x > pr.end.x + 0.5):
+				past.append([n.text.left(20), r])
+		row("the agreement form is inside the desk", past.is_empty() and pr.end.x <= size.x, "desk %s, past it %s" % [pr, past.slice(0, 3)])
+		info("news over the form", rect(main.hud.toast_box))
+		await shot("a14_desk_form")
 	storm(false)
 	await qa.wait(1.0)
 	desk.close_btn.pressed.emit()
@@ -328,6 +340,7 @@ func step_stone() -> void:
 	c.rock = {"low": 1, "none": 1}
 	c.stock[Defs.Res.LOGS] = 100
 	c.tech.done["logistics"] = true
+	main.mouse_override = Vector2(4, 4)
 	await qa.tap(KEY_1)
 	await settle()
 	var dock = main.build_mode.dock
@@ -352,8 +365,8 @@ func step_card() -> void:
 	var b: Dictionary = c._new_building("coal_generator", posmod(c.home.x + 6, Defs.WORLD_W), c.home.y)
 	c._add_building(b)
 	c.debug_complete(int(b.id))
-	main.selected_id = int(b.id)
-	main.hud_colony.refresh(s, main.selected_id)
+	main.mouse_override = Vector2(4, 4)               # no person's tip over the card
+	main.select_building(int(b.id))
 	await settle()
 	var hp: Rect2 = rect(main.hud_survival.hp_bar)
 	var card: Rect2 = rect(main.hud_colony.panel)
