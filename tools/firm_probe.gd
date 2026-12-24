@@ -3,6 +3,7 @@ extends SceneTree
 ## seeds). Read only: it steps the town and prints. Days --at (default 3,9,12,18,24,30,36), space separated key=value:
 ##   FIRM = one company that is not a home   TOWN = the town   and as they happen:
 ##   FOOD = what the people need, buy and have to eat, and per meal good what is made, bought, on offer and its price
+##   MATS = homes open and being built, sites by what they wait for, and what is made, bought and asked of building materials
 ##   SCAN = the quarterly upgrade check, how many companies each rule refused (homes counted apart)
 ##   UP = an upgrade began / done / dropped   BANK = a bankruptcy, its cause and the company the day before
 ##   godot --headless --path . -s tools/firm_probe.gd -- --seed=1 --bp=0 --days=36 [--families=60]
@@ -63,6 +64,7 @@ func _initialize() -> void:
 		if d in AT or d == int(cfg.days):
 			_town(c, e, d)
 			print("FOOD seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _food(c, e)])
+			print("MATS seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _mats(e)])
 			for f in int(e.firms.n):
 				if _maker(e, f):
 					print("FIRM seed=%d bp=%d day=%d %s" % [cfg.seed, cfg.bp, d, _firm(c, e, f)])
@@ -260,3 +262,51 @@ func _food(c, e) -> String:
 			m.supply_ema[g], m.sales_ema[g], m.dem_cat[g * DE.CAT_COUNT + DE.CAT_HOUSEHOLD], m.supply(g), m.prices[g], vc]
 	return "need=%d affordable=%d bought=%d home_gap=%d town_store=%d%s" % [need, money / maxi(1, cheap), bought,
 		int(pan.pantry_gap()) if pan != null else -1, stock, t]
+
+## Homes: companies that let, their beds, homes begun and not open. Sites (homes, others): all, those short of a material,
+## done %. Then per building material: companies, posts filled/posts, made, bought and asked for a day (averages), units the
+## sites still miss, on offer, price, short bp.
+func _mats(e) -> String:
+	var m = e.market
+	var fm = e.firms
+	var hs: int = fm._house_si()
+	var homes := 0
+	var beds := 0
+	var begun := 0
+	for f in int(fm.n):
+		if int(fm.kind[f]) == hs and int(fm.status[f]) == DE.FS_ACTIVE:
+			homes += 1
+			beds += fm.beds_at(int(fm.level[f]))
+		elif int(fm.kind[f]) == hs and int(fm.status[f]) == DE.FS_BUILDING:
+			begun += 1
+	var n := [0, 0]
+	var wait := [0, 0]
+	var done := [0, 0]
+	var miss := {}
+	for p in e.construction.projects:
+		if not e.construction._live(p):
+			continue
+		var i := 0 if String(p.kind) == "housing" else 1
+		n[i] += 1
+		done[i] += int(p.done_mh) / 10 / maxi(1, int(p.work_h))
+		var lacks := false
+		for mt in p.mats:
+			var left: int = maxi(0, int(mt[1]) - int(mt[2]))
+			miss[int(mt[0])] = int(miss.get(int(mt[0]), 0)) + left
+			lacks = lacks or left > 0
+		wait[i] += int(lacks)
+	var t := "homes=%d beds=%d begun=%d vacant_bp=%d home_sites=%d short=%d done=%d%% other_sites=%d short=%d done=%d%%" % [homes, beds, begun,
+		e.indicator(DE.Ind.HOUSING_VAC_BP), n[0], wait[0], done[0] / maxi(1, n[0]), n[1], wait[1], done[1] / maxi(1, n[1])]
+	for id: String in ["planks", "cut_stone", "bricks"]:
+		var g := DE.good(id)
+		var k := 0
+		var at := 0
+		var posts := 0
+		for f in int(fm.n):
+			if int(fm.status[f]) == DE.FS_ACTIVE and int(fm.s_g[fm.kind[f]]) == g:
+				k += 1
+				at += fm._staff(f)
+				posts += fm.jobs_at(int(fm.kind[f]), int(fm.level[f]))
+		t += " %s=[firms:%d,staff:%d/%d,made:%d,sold:%d,asked:%d,missing:%d,offer:%d,price:%d,short:%d]" % [id, k, at, posts, m.supply_ema[g],
+			m.sales_ema[g], m.dem_cat[g * DE.CAT_COUNT + DE.CAT_CONSTRUCTION], int(miss.get(g, 0)), m.supply(g), m.prices[g], m.short_bp[g]]
+	return t
