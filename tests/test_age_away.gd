@@ -53,6 +53,11 @@ static func _towns(t) -> Array:
 		if maxi(absi(off.x), absi(off.y)) >= 2 and c.placement_error("stone_house", c.home.x + off.x, c.home.y + off.y) == "":
 			hid = c.place("stone_house", c.home.x + off.x, c.home.y + off.y)
 			break
+	while c.agents.size() < 7:                     # a town starts with five
+		var one: Dictionary = c._new_agent(c.home)
+		c.agents.append(one)
+		if c.cit_host != null:
+			c.cit_host.added(one, int(c.agents[0].id))
 	t.check(hid > 0 and c.agents.size() >= 7, "a house and seven people, got house %d, %d people" % [hid, c.agents.size()])
 	if hid <= 0 or c.agents.size() < 7:
 		return []
