@@ -148,13 +148,13 @@ static func _tiles(sim, at: Vector2i, n: int) -> Array:
 ## How much of his full health, in percent, the foe's anti-air guns take off each man on the way down. None while either
 ## of the two is out of the game, or where the foe may not hurt him.
 static func _shot_at(sim, pid: int, foe: int, at: Vector2i) -> int:
-	if foe == pid or sim.defences == null or not sim.defences.has_method("fall_guns") or not sim.online(pid) or not sim.online(foe):
+	if foe == pid or sim.defences == null or not sim.online(pid) or not sim.online(foe):
 		return 0
 	var rel = sim.relations
 	if not rel.pvp_on() or rel.notice_left(sim.tick) > 0 or rel.pact_of(pid, foe) != 0 or rel.shielded(pid, sim.tick) or rel.shielded(foe, sim.tick) \
 			or (sim.player(pid).colony != null and rel.protected(pid, sim.tick)):
 		return 0
-	return GUN_PCT * clampi(int(sim.defences.fall_guns(foe, at.x, at.y, sim.tick)), 0, GUNS)
+	return GUN_PCT * clampi(sim.defences.fall_guns(foe, at.x, at.y, sim.tick), 0, GUNS)
 
 ## The squad after `pct` of everyone's full health was shot off. The guns on the way down kill nobody.
 static func _wounded(s: Dictionary, pct: int) -> Dictionary:

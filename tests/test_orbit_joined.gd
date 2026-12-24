@@ -8,6 +8,7 @@ const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Walls = preload("res://sim/army/walls.gd")
@@ -131,3 +132,33 @@ func test_joined_launcher_shoots_at_the_attacker(t) -> void:
 			"shot %d: %d health left, %d rounds of %d" % [n, Orbit.health(r), s.defences.turret_ammo(gun.x, gun.y), full])
 		R._steps(u, Defences.G_CD[Defences.GUN_SKY] - Orbit.ROUND)
 		t.check(s.defences.turret_ammo(gun.x, gun.y) == full - n, "then it loads for 10 seconds")
+
+## Dropped by the order a player gives: each anti-air gun of the player they attack takes 10 percent of everyone's full health
+## on the way down and spends one round. Without guns they land unhurt, on the very tile.
+func test_joined_guns_shoot_at_who_comes_down(t) -> void:
+	for guns in [0, 2]:
+		var g := Away._war(true)
+		var u = g[0]
+		var to: int = g[1]
+		var s = u.bodies[to]
+		var spot := _open_ground(s, 0)
+		var at: Array = range(guns).map(func(i): return _piece(t, s, 0, Walls.AA_GUN, spot + Vector2i(4, i)))
+		var rounds: Array = at.map(func(q): return s.defences.turret_ammo(q.x, q.y))
+		var r := Away._laden(Away._ship(u, 1, to, TRANSPORT, ATTACK, 0))
+		var was: Array = r.load.squads[0].men.map(func(m): return int(m.unit.hp))
+		var full: int = int(AD.UNITS[int(r.load.squads[0].men[0].unit.kind)].hp) * AD.MILLI
+		Away._attack(u, to, 1, 0)
+		var drop := Commands.orbit_drop(0, int(r.id), spot.x, spot.y)
+		t.check(u.orbit_why(1, drop) == "", "they may come down there: '%s'" % u.orbit_why(1, drop))
+		F._do(u, drop, 1)
+		R._steps(u, Orbit.FALL)
+		t.check(s.drops.rows.size() == 1 and Manifest.soldiers_in(r.load) == 0, "%d guns: they are down: %s" % [guns, s.drops.rows.size()])
+		if s.drops.rows.is_empty():
+			continue
+		var row: Dictionary = s.drops.rows[0]
+		var men: Array = row.men.keys()
+		men.sort()
+		t.check([int(row.x), int(row.y), int(row.foe)] == [spot.x, spot.y, 0] and men.size() == was.size(), "where he said, all of them")
+		t.check(men.map(func(m: int): return int(s.army.hp[m])) == was.map(func(h: int): return h - full * Drops.GUN_PCT * guns / 100),
+			"%d guns: health %s of %s" % [guns, men.map(func(m: int): return int(s.army.hp[m])), was])
+		t.check(at.map(func(q): return s.defences.turret_ammo(q.x, q.y)) == rounds.map(func(n: int): return n - 1), "one round each")

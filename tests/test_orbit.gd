@@ -432,7 +432,7 @@ func test_orbit_soldiers_on_their_way_down(t) -> void:
 	Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
 	Away._attack(u, to, 1, 0)
 	r.merge({"task": ATTACK, "foe": 0}, true)
-	t.check(u.orbit_why(1, drop) == Drops.error(u.bodies[to], 1, 40, 20), "then the ground decides: '%s'" % u.orbit_why(1, drop))
+	t.check(u.orbit_why(1, drop) == Drops.error(u.bodies[to], 1, 40, 20, 0), "then the ground decides: '%s'" % u.orbit_why(1, drop))
 	u.orbit.falls.append({"ship": int(r.id), "body": to, "x": 40, "y": 20, "t": u.tick + Orbit.FALL})
 	t.check(u.orbit_why(1, drop) == Orbit.E_FALLING and u.orbit_why(1, Commands.orbit_go(0, int(r.id), 0)) == Orbit.E_FALLING, "one at a time, and the ship waits for them")
 	t.check(_task(u, 1, [r], STAND) == Orbit.E_FALLING, "whatever it is told")

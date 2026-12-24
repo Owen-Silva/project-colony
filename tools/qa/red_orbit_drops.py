@@ -17,6 +17,7 @@ RULES = [
     ("one on its way down may come back up", [(ORBIT, '(r.has("stay") or r.has("down"))', 'r.has("stay")', 1)], J, ["joined_one_count_of_eight"]),
     ("one told to come has its place", [(ORBIT, "int(r.ph) == Ships.Ph.ORBIT and int(r.get(\"go\", r.to)) == to", "int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to", 1)], J, ["joined_one_count_of_eight"]),
     ("the launchers stay silent", [(ORBIT, "for i in s.defences.sky_shots(pid, s.tick):", "for i in 0:", 1)], J, ["joined_launcher_shoots_at_the_attacker"]),
+    ("the guns on the way down stay silent", [(DROPS, "clampi(sim.defences.fall_guns(foe, at.x, at.y, sim.tick), 0, GUNS)", "0", 1)], J, ["joined_guns_shoot_at_who_comes_down"]),
     ("a landing order is a way out of the attack", [(FLIGHTS, "\t\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\t\tu.orbit.leaves(u, r)\n", "", 1)],
         "test_orbit", ["orbit_landing_is_no_way_out"]),
     ("the way down and back up wipes who was attacked", [("sim/space/ship.gd", 'if not (hunted and k == "fled"):', "if true:", 1)],

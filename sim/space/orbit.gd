@@ -794,7 +794,7 @@ static func _why_drop(u, pid: int, cmd: Dictionary) -> String:
 		return E_NO_MEN
 	if _attack_of(u, r).is_empty():
 		return E_NO_ATTACK
-	return Drops.error(u.bodies[int(r.to)], pid, int(cmd.x), int(cmd.y))
+	return Drops.error(u.bodies[int(r.to)], pid, int(cmd.x), int(cmd.y), int(r.foe))
 
 static func _why_fire(u, pid: int, cmd: Dictionary) -> String:
 	var no := _why_ship(u, pid, int(cmd.ship), Ships.Kind.FIGHTER)
