@@ -180,6 +180,7 @@ func scene_test_orbit_view_spots(t) -> void:
 			_press(t_, g.o, w[0])
 			t_.check(p.is_open(), "%s opens the ground" % w[0])
 			if p.is_open():
+				t_.check(p._side.visible or p.ground.size_flags_horizontal & Control.SIZE_SHRINK_CENTER != 0, "%s: with no list the ground is in the middle" % w[0])
 				p.done.call(Vector2i(41, 22))
 				p.close()
 			_same(t_, g.sent, {"type": w[1], "ship": w[2], "x": 41, "y": 22}, w[0])
@@ -363,4 +364,5 @@ func scene_test_orbit_view_picker_as_before(t) -> void:
 		ui.pick_place(g.to, g.ship)
 		t_.check(ui.picker.title.text == "Pick a place to land on %s" % g.u.body_name(g.to) and ui.picker.ok_btn.text == "Land here", "its words")
 		t_.check(not ui.picker.done.is_valid(), "it sends through chosen")
+		t_.check(ui.picker.ground.size_flags_horizontal == Control.SIZE_FILL, "the ground beside its list")
 		ui.picker.close())

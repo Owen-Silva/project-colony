@@ -233,6 +233,7 @@ func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> vo
 	done = what.get("done", Callable())
 	_good = String(what.get("good", GOOD))
 	_side.visible = not what.get("no_list", false)
+	ground.size_flags_horizontal = Control.SIZE_FILL if _side.visible else Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER
 	title.text = String(what.get("title", "Pick a place to land on %s" % String(what.planet)))
 	ok_btn.text = String(what.get("ok", "Land here" if _ship > 0 else "Choose this place"))
 	_make_rows()
