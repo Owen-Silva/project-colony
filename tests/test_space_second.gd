@@ -11,6 +11,9 @@ const Relations = preload("res://sim/army/relations.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const Books = preload("res://sim/space/books.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
+const Cargo = preload("res://sim/transport/cargo.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const Deals = preload("res://sim/deals.gd")
 const Sleep = preload("res://game/sleep.gd")
 const F = preload("res://tests/test_space_flights.gd")
 const Z = preload("res://tests/test_space_rest.gd")
@@ -164,6 +167,47 @@ func test_second_people_by_ship_are_not_daily_growth(t) -> void:
 	var town := _a_day(u, s, func(): why[0] = Manifest.put(s, 0, load_, at))
 	t.check(why[0] == "" and u.population(0, g[1]) == 4, "setup: they came down there (%s): %d" % [why[0], u.population(0, g[1])])
 	t.check(int(town.grow) == 0, "two came by ship once, not two every day: %d" % (int(town.grow) / Books.K))
+
+## A town of families, where only the public share of the goods may leave, on a world that is not the home planet.
+static func _family_town():
+	var was: bool = Sim.citizens_new_worlds
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = was
+	s.step()                                # its families land
+	s.world.gen.params = {"stand_in": 1}    # World.is_home() asks only whether there are any
+	return s
+
+static func _moved(c, r: int) -> int:
+	var m = c.get("moved")
+	return 0 if m == null else int(m.get(r, 0))
+
+## What could not be paid was never carried away, however often a line tries.
+func test_second_a_payment_that_fails_moves_nothing(t) -> void:
+	var stone := Defs.Res.STONE
+	var fuel := Defs.Res.FUEL
+	var s = _family_town()
+	var c = s.players[0].colony
+	for r in [PLANKS, stone, fuel]:
+		c.stock[r] += 5
+		c.cit.deposit(0, r, 5)
+	c.stock[stone] += 6
+	c.cit.hh.add_claim(c.cit.household_ids()[0], stone, 6)
+	var had: Array = c.stock.duplicate()
+	var want: int = c.cit.public_stock(stone) + 3
+	t.check(not s.world.is_home() and Cargo.stock_free(c, stone) >= want and c.cit.check_ledger() == "", "setup: %d stones, %d asked, %d public: '%s'" % [
+		Cargo.stock_free(c, stone), want, c.cit.public_stock(stone), c.cit.check_ledger()])
+	for i in 3:
+		t.check(not Cargo.pay(s, 0, [[PLANKS, 2], [stone, want]], 1), "the families' stones do not leave")
+	t.check(c.stock == had and c.cit.check_ledger() == "", "all is back in stock and public: '%s'" % c.cit.check_ledger())
+	t.check(_moved(c, PLANKS) == 0 and _moved(c, stone) == 0, "nothing was carried away: %d planks, %d stones" % [_moved(c, PLANKS), _moved(c, stone)])
+	if s.transport == null:
+		s.transport = Transport.new()
+	Deals.new()._go(s, 0, {"d": {"parties": [{"pid": 0}, {"pid": 0}]}, "legs": [{"fuel": 2}, {"fuel": 1000000}]})
+	t.check(c.stock == had and s.transport.burned == 0 and c.cit.check_ledger() == "", "the plane that never leaves: its fuel is public again: '%s'" % c.cit.check_ledger())
+	t.check(_moved(c, fuel) == 0, "and was not carried away: %d" % _moved(c, fuel))
+	t.check(Cargo.pay(s, 0, [[PLANKS, 2]], 1) and _moved(c, PLANKS) == 2, "what is paid is: %d" % _moved(c, PLANKS))
 
 ## What was carried since the last sunrise is in the save, whoever looks first.
 func test_second_carried_goods_are_saved(t) -> void:

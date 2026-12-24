@@ -130,8 +130,13 @@ static func pay(sim, pid: int, cost: Array, times: int) -> bool:
 		got.append([int(e[0]), g])
 		if g < want:                    # citizens: only the public share may leave; undo everything
 			for b in got:
-				c.stock[int(b[0])] += int(b[1])
-				if c.get("cit") != null:
-					c.cit.redeposit(0, int(b[0]), int(b[1]))
+				give_back(c, int(b[0]), int(b[1]))
 			return false
 	return true
+
+## Goods hand_out() took for a payment that fails after all: back in stock, public again, and never carried away.
+static func give_back(c, r: int, n: int) -> void:
+	c.stock[r] += n
+	if c.get("cit") != null:
+		c.cit.redeposit(0, r, n)
+	c.note_moved(r, -n)

@@ -618,7 +618,7 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 	if not _pay(sim, p, pl.legs[1]):
 		var f := int((pl.legs[0] as Dictionary).get("fuel", 0))
 		if f > 0:                             # the other plane never leaves: its fuel goes back
-			sim.player(o).colony.stock[Defs.Res.FUEL] += f
+			Cargo.give_back(sim.player(o).colony, Defs.Res.FUEL, f)
 			sim.transport.burned -= f
 		sim.event(Letters.fuel_text(int(pl.legs[1].fuel), Letters.fuel_have(sim.player(p).colony)), p)
 		return

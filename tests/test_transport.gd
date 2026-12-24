@@ -71,6 +71,8 @@ class FakeColony:
 		return got
 	func hand_out(r: int, n: int) -> int:
 		return withdraw(r, n)
+	func note_moved(_r: int, _n: int) -> void:
+		pass
 
 class FakePlayer:
 	extends RefCounted
