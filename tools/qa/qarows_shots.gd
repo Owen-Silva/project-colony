@@ -92,6 +92,8 @@ func _hud() -> void:
 			main.hud.place_banner(box)
 			var r: Rect2 = box.get_global_rect()
 			ok("army_%s_on_screen" % w[0], view().grow(0.5).encloses(r), "%s in %s" % [r, view()])
+			var goals: Rect2 = main.hud._goal_cards_rect()
+			ok("army_%s_off_goals" % w[0], view().size.x < 1280 or not r.intersects(goals), "%s over the goal cards %s" % [r, goals])
 			await shot("army_%s" % w[0])
 		box.visible = false
 	c.mil = null

@@ -1314,9 +1314,17 @@ func place_banner(box: Control) -> void:
 		and not menu_open()
 	if box.visible:
 		if box.has_method("fit"):
-			box.fit(_view().x)
+			box.fit(_banner_room())
 		_place_notice(box)
 
+## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
+## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.
+func _banner_room() -> float:
+	var w := _view().x
+	var strip := w - 2.0 * _goal_cards_rect().end.x
+	return strip if strip >= GameTheme.px(BANNER_ART) and strip < w else w
+
+const BANNER_ART := 200
 func army_banner_rect() -> Rect2:
 	return army_banner.get_global_rect() if army_banner != null and army_banner.is_visible_in_tree() else Rect2()
 

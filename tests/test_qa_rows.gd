@@ -281,6 +281,7 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for size: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
 		var m = Help.new()._main_at(t, size)
+		m.get_node("GoalCards").placed = Rect2()
 		var box = m.hud.army_banner
 		for x in box.col.get_children():
 			box.col.remove_child(x)
@@ -296,6 +297,20 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 		t.check(r.encloses(words.get_global_rect()) and r.encloses((box.col.get_child(0).get_node("Show") as Control).get_global_rect()),
 			"%s: words %s and button inside the card %s" % [size, words.get_global_rect(), r])
 		t.check((words.get_line_count() > 1) == (size.x == 320), "%s: %d lines" % [size, words.get_line_count()])
+		if size.x == 1280:                  # beside the goal cards, never over their buttons
+			var goals := Rect2(12, 120, 336, 552)
+			m.get_node("GoalCards").placed = goals
+			for i in 3:
+				m.hud.place_banner(box)
+				_lay(box)
+			r = box.get_global_rect()
+			t.check(not r.intersects(goals), "the card %s keeps off the goal cards %s" % [r, goals])
+			t.check(words.get_line_count() == 2 and r.encloses(words.get_global_rect()), "%d lines at %s in %s" % [words.get_line_count(), words.get_global_rect(), r])
+			m.get_node("GoalCards").placed = Rect2()
+			for i in 3:
+				m.hud.place_banner(box)
+				_lay(box)
+			t.check(words.get_line_count() == 1, "no goal cards: one line again (%d)" % words.get_line_count())
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
