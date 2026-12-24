@@ -302,6 +302,7 @@ static func _person(sim, c, a: Dictionary) -> Dictionary:
 ## The town lets go of a colonist that is out of colony.agents already.
 static func _leave(sim, c, a: Dictionary) -> void:
 	var id := int(a.id)
+	c._beds_tick = -1                       # (his bed is free this very tick)
 	var o = c.orders
 	if o != null:
 		if o.has(id):
@@ -576,6 +577,7 @@ static func _arrive(sim, c, e: Dictionary, tile: Vector2i, fam: Dictionary) -> D
 	a.merge((e.a as Dictionary).duplicate(true), true)
 	a.born = int(sim.tick) - int(e.age)
 	c.agents.append(a)
+	c._beds_tick = -1
 	var id := int(a.id)
 	if c.cit_host != null:
 		var f := int(e.fam)
@@ -613,6 +615,7 @@ static func _put_squad(sim, c, pid: int, s: Dictionary, tiles: Array, i: int, fa
 		var a := _arrive(sim, c, v.who, tiles[i % tiles.size()], fam)
 		i += 1
 		c.agents.erase(a)                      # a soldier keeps its household but is no worker
+		c._beds_tick = -1
 		var u: int = A.spawn(int(v.unit.kind), AD.player_faction(pid), int(a.x), int(a.y), sq)
 		for f in UNIT_ROWS:
 			var col: PackedInt32Array = A.get(f)

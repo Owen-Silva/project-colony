@@ -13,6 +13,7 @@ const Pad = preload("res://sim/space/pad.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
+const Look = preload("res://sim/look.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -347,3 +348,26 @@ func test_flights_goods_wait_for_room(t) -> void:
 		_do(m, Commands.space_unload(0, -id), 0, to)
 		t.check(m.bodies[to].player(0).colony.stock[Defs.Res.BREAD] == 45 and m.ship(id).get("goods", []) == [], "now all of it: %s" % [m.ship(id)])
 	t.check(_hash(w) == _hash(u), "alike after a load")
+
+## Beds are counted once a tick (Colony._slots_used). In a pause the count is stale when somebody boards: his bed has to be
+## free at once, as it is in a copy that was just loaded.
+func test_flights_a_bed_is_free_at_once(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var c = u.home.player(0).colony
+	var ids := _people(u, 1)
+	var bed: int = g[1]                     # (the count goes by a building's id, whichever building it is)
+	c.agent(ids[0]).sh = bed
+	c._beds_tick = -1
+	t.check(_beds(c, bed) == [1, 1], "he sleeps there: %s" % [_beds(c, bed)])
+	_do(u, Commands.space_load(0, g[1], {"people": ids}))
+	t.check(c.agent(ids[0]) == null and _beds(c, bed) == [0, 0], "aboard, his bed is free: %s" % [_beds(c, bed)])
+
+## What a step and a panel are told now.
+static func _beds(c, id: int) -> Array:
+	var out: Array = []
+	for on in [Look.STEP, Look.LOOK]:
+		Look.on = on
+		out.append(int(c._slots_used(id)))
+	Look.on = Look.LOOK
+	return out
