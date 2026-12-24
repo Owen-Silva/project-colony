@@ -738,6 +738,40 @@ func scene_test_orbit_view_no_pointing_on_a_phone(t) -> void:
 		v.free()
 	OrbitView.GT.ui_scale = before
 
+## It does not click either, and a phone has no wheel and no Esc: the lowest line of the travel map and of the landing window.
+func scene_test_orbit_view_tap_on_a_phone(t) -> void:
+	var before: int = OrbitView.GT.ui_scale
+	for w in [[1280, "Click: "], [393, "Tap: "], [320, "Tap: "]]:
+		var v := SubViewport.new()
+		v.size = Vector2i(w[0], 720)
+		t.root.add_child(v)
+		var p := LandingPicker.new()
+		var m := SpaceMap.new()
+		v.add_child(p)
+		v.add_child(m)
+		m.open(preload("res://sim/space/galaxy.gd").new(777, 100), {"systems": {}, "bodies": {}}, "Tessa")
+		for said: String in [p._tip.text, m.hint.text]:
+			t.check(said.begins_with(w[1]) and (w[1] != "Tap: " or not (said.contains("Wheel") or said.contains("Esc") or said.contains("lick"))),
+				"a window of %d says '%s'" % [w[0], said])
+		v.free()
+	OrbitView.GT.ui_scale = before
+
+## Two ships over one planet had a "Show orbit" each, and the picked planet one more: there is one for each planet.
+func scene_test_orbit_view_map_one_button_a_planet(t) -> void:
+	_with(t, "orbit_map_one/", func(t_, g):
+		var sm = g.m.space_ui.space_map
+		g.m.space_ui.open_map()
+		var some: Array = []
+		for at: int in [g.to, -1]:
+			sm.select(at)
+			some = sm.panel.find_children("*", "Button", true, false).filter(func(b): return b.text == "Show orbit" and b.is_visible_in_tree())
+			t_.check(some.size() == 1 and (some[0] == sm.orbit_btn) == (at == g.to), "%d buttons with planet %d picked" % [some.size(), at])
+		var went: Array = []
+		sm.ship_pressed.connect(func(id): went.append(id))
+		some[0].pressed.emit()
+		t_.check(went.size() == 1 and went[0] in [g.ship, g.fighter] and g.o.root.visible, "with none picked it is a ship's, and opens the orbit: %s" % [went])
+		sm.close())
+
 ## A card like "Stage 3 reached" comes while the alarm is up: it lay on it and on its button.
 func scene_test_orbit_view_banner_and_card(t) -> void:
 	_with(t, "orbit_card/", func(t_, g):
