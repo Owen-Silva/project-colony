@@ -12,6 +12,8 @@ const WorldLock = preload("res://game/world_lock.gd")
 const WorldMp = preload("res://net/world_mp.gd")
 const Backup = preload("res://game/server_backup.gd")
 const Commands = preload("res://sim/commands.gd")
+const Limits = preload("res://tests/test_v031_limits.gd")
+const Session = preload("res://net/session.gd")
 const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
 const R = Defs.Res
@@ -221,3 +223,26 @@ func test_small_rules_power_station_without_fuel(t) -> void:
 		a.task = {"k": "craft", "s": "go", "b": id}
 		Industry.arrive_craft(c, a)
 		t.check(a.task.get("k", "") != "craft", "level %d: on his way there as it got the level: he turns to something else" % lv)
+
+# ------------------------------------------------------------------------------------------------ Allow, too late
+
+## The host presses Allow or Deny on a request that has just run out, or that is answered already: nothing happens and he
+## is told so. (A command without a player is the host's own and always runs.)
+func test_small_rules_allow_too_late(t) -> void:
+	for how in ["ran out", "answered"]:
+		for op in ["grant", "deny"]:
+			var h = Limits._host([1])
+			var ran: Array = h.ls._sys   # what would run in the next bundle
+			var cmd := Commands.set_paused(1, true)
+			h._on_request(2, 1, cmd)
+			t.check(h.world_requests().size() == 1, "%s, %s: a request waits" % [how, op])
+			if how == "answered":
+				t.check(h.call(op, cmd, 1) == "" and ran.size() == (1 if op == "grant" else 0), "%s, %s: the first answer counts" % [how, op])
+			else:
+				for k in h._asks:
+					h._asks[k].until = 0
+			ran.clear()
+			var why: String = h.call(op, cmd, 1)
+			t.check(why == Session.ASK_GONE and ran.is_empty(), "%s, %s: nothing runs and it is said ('%s', %d ran)" % [how, op, why, ran.size()])
+			t.check(h.grant(cmd) == "" and ran.size() == 1, "%s, %s: the host's own command runs" % [how, op])
+			h.free()
