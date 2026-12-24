@@ -511,6 +511,7 @@ func _tell_all(cmd: Dictionary) -> void:
 		Orbit.left_game(self, pid)
 	if ty == "towns_home":
 		Rest.towns_home(self, pid)
+		Orbit.removed(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:

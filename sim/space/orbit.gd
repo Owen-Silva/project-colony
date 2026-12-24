@@ -241,6 +241,24 @@ static func left_game(u, pid: int) -> void:
 		if pid in [int(r.by), int(r.foe)] and int(r.off) == 0 and int(r.rest) == 0:
 			_pause(u, r, pid)
 
+## Player `pid` is out of the game for good (removed or banned; universe.gd _tell_all): whatever names him goes, soldiers on
+## their way down are aboard again, and the ships that were busy with him stand by.
+static func removed(u, pid: int) -> void:
+	if pid <= 0:
+		return                                      # the host's own towns stay, as in Rest.towns_home
+	var busy := func(e: Dictionary) -> bool: return pid in [int(e.by), int(e.foe)]
+	u.orbit.marks = u.orbit.marks.filter(func(m): return not busy.call(m))
+	for s: Dictionary in u.fleet.rows:
+		if int(s.pid) == pid or int(s.get("foe", -1)) == pid:
+			u.orbit.falls = u.orbit.falls.filter(func(f): return int(f.ship) != int(s.id))
+			if s.has("task"):
+				_stand(u, s)
+	for r: Dictionary in u.orbit.rows.filter(busy):
+		if int(r.rest) == 0:
+			_close(u, r, false)
+		else:
+			u.orbit.rows.erase(r)
+
 ## "10 minutes", "8:20 minutes" or "30 seconds".
 static func _span(ticks: int) -> String:
 	var s := ticks / 30
