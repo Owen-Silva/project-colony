@@ -1,7 +1,7 @@
 extends RefCounted
 ## v0.2.2 transport core (lane v022-tr-core): ports (dock / harbour / airport), lines, vessels (barge / cargo ship /
 ## cargo plane / passenger plane), outpost buffers, migrant ships, ship letters and the firms seam. Frozen call list:
-## sim/transport/API.md. Letters pattern: the object is null until the first port, an empty one is neither saved nor
+## sim/transport/API.md. Letters pattern: the object is null until the first port, one that never gave an id out is neither saved nor
 ## hashed, and step() runs only when tick >= next_due (it touches only the vessels that are due).
 ## Integers only; vessels move analytically (Vessel.sub_of / pos_of from t0 + their own leg polyline), so a save holds
 ## everything needed to put them back exactly.
@@ -48,9 +48,11 @@ func _init() -> void:
 	else:
 		water = Lines.LegWater.new()
 
+## An id once given out is state too: with the last port gone a loaded game would hand the same ids out again, another
+## id than on the machine that played on, and an old trade route would take the new harbour over.
 func has_state() -> bool:
-	return not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() or not arrivals.is_empty() \
-		or not freight.is_empty()
+	return next_id > 1 or not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() \
+		or not arrivals.is_empty() or not freight.is_empty()
 
 # ---------------------------------------------------------------------------------------------------- helpers
 
