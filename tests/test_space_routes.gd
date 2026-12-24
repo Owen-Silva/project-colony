@@ -24,7 +24,9 @@ const R = Defs.Res
 ## the ships do the same as then, the hashed world holds more: rk.own on a pad away from home, no rk.q on a pad whose route
 ## was stopped (Routes._loud), and universe.gd's `left` list (120e59f8d). Without these three it is the old number again,
 ## on Linux and on Windows (runs 20261224-043157-ef39b2 and 20261224-043236-3bda18).
-const DIGEST := 4615698106215799
+## Then 4615698106215799 until 608067f25 (v0.3.1: a quick reconnect does not take the hero home out of a fight): player 1's
+## hero stands elsewhere, nothing else in the world differs. Without it the old number again (20261224-114240-a3a13c, -114308-a5e3ae).
+const DIGEST := 17216515310303533
 const PLAYERS := 3
 const TRIPS := 200
 
