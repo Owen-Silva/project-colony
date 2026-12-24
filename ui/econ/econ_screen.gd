@@ -49,7 +49,7 @@ const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD 
 const POLL_S := 0.25
 ## v023-econphone: a window narrower than the desktop panel (+ this margin each side, art px) gets the phone layout
 ## (393x852 and 320x568 run at ui_scale 1: 393 / 320 art px across). Every desktop size (1280x720, 1366x768,
-## 1920x1080, 1024x600 ...) is at least 640 art px across and keeps the fixed PANEL_ART panel exactly as before.
+## 1920x1080, 1024x600 ...) is at least 640 art px across and keeps PANEL_ART's width; its height gives way to the menu bar (ABOVE_BAR_W).
 const PHONE_MARGIN := 4.0
 const ABOVE_BAR_W := 1024.0        # screen px: from this width the window ends above the menu bar (lane edge-032)
 ## "Not running yet" text per page (EconSource.LAYERS: the layer is not in this build yet).

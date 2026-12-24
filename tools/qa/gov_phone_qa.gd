@@ -232,7 +232,22 @@ func people() -> void:
 	if small:
 		say("people foot cut", Look.cut(p.log_label.get_parent()).filter(func(x): return String(x).contains("market")))
 	await one("people", p.panel, null)
+	var side: ScrollContainer = p.panel.find_child("SideScroll", true, false)   # lane edge-032: the family's part, at its end
+	if side != null and side.get_v_scroll_bar().visible:
+		side.scroll_vertical = 100000
+		await qa.frames(4)
+		await one("people_end", p.panel, null)
 	p.close()
+
+## The Diplomacy desk, for its Close button (lane edge-032).
+func desk() -> void:
+	main.open_diplomacy()
+	await qa.wait(0.6)
+	if main.civ_desk == null or not main.civ_desk.is_open():
+		print("GPHONE note: %s the Diplomacy desk did not open" % tag)
+		return
+	await one("diplomacy", main.civ_desk.panel, null)
+	main.civ_desk.close()
 
 ## The map with a building's panel open and places right at its edge.
 func map_names() -> void:
@@ -258,6 +273,7 @@ func _run() -> void:
 	await exchange()
 	await players()
 	await people()
+	await desk()
 	await map_names()
 	print("GPHONE SUMMARY res=%s pre=%s vp=%s pages=%d said=%d errors=%d shots=%d" % [tag, pre, vp(), pages, said, errs.count, nshot])
 	quit(0)
