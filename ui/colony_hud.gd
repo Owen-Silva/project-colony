@@ -1057,8 +1057,10 @@ const STONE_USERS := ["mason"]
 
 ## Who used up the stone (qa-1223 row 23: it stood at a red 0 for half an hour and nothing said why). The sim counts what
 ## each good's one maker made (Colony.produced), and a recipe never changes, so the stone that went in is exact. What
-## building sites and roads took is not counted anywhere: the last line only names them. "" = no workshop used any.
+## building sites and roads took is not counted anywhere: the last line only names them. Open sites that wait for stone
+## now come first, by name (roads and walls are paid when they are placed, so they never wait). "" = nobody used or needs any.
 static func stone_text(c) -> String:
+	var wait := SurvivalHud.waiting_text(c, Defs.Res.STONE)
 	var out := ""
 	for k: String in STONE_USERS:
 		var d: Dictionary = Defs.bdef(k)
@@ -1066,7 +1068,9 @@ static func stone_text(c) -> String:
 		var made := int(c.produced[int(rc.out)])
 		if made > 0:
 			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * int(rc.in_n) / int(rc.out_n), Defs.amount(made, int(rc.out))]
-	return "" if out == "" else out + "Building and roads use stone too."
+	if out != "":
+		out += "Building, roads and walls use stone too."
+	return wait + ("\n" if wait != "" and out != "" else "") + out
 
 static func _warn(l: Label, on: bool) -> void:
 	if l.has_theme_color_override("font_color") == on:

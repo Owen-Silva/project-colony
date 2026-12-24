@@ -1161,6 +1161,22 @@ static func sites_waiting(c, r: int) -> int:
 			n += 1
 	return n
 
+## "3 sites wait for it: mill, stone house." (the sites sites_waiting counts; three names at most, each once). "" = none.
+static func waiting_text(c, r: int) -> String:
+	var n := sites_waiting(c, r)
+	if n == 0:
+		return ""
+	var names: Array = []
+	for b in c.buildings:
+		if b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cost: Array = Defs.cost_of(b)
+		var nm := String(Defs.bdef(String(b.kind)).name).to_lower()
+		if r < cost.size() and int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]) and not names.has(nm):
+			names.append(nm)
+	return "%s for %s: %s." % ["1 site waits" if n == 1 else "%d sites wait" % n, "it" if r == Defs.Res.STONE else "them",
+		", ".join(names) if names.size() <= 3 else ", ".join(names.slice(0, 3)) + " and more"]
+
 ## The basic good to speak about: food with none left at all, else stone, logs or planks at 0 with sites waiting.
 static func short_good(c) -> int:
 	if c.sandbox or c.agents.is_empty():
