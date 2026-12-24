@@ -115,7 +115,9 @@ func test_net_fields_good_still_run(t) -> void:
 	s.enqueue({"type": "place", "tick": s.tick, "kind": "storage", "x": float(h.x + 12), "y": float(h.y - 14)})
 	s.apply_due()
 	t.check(c.buildings.size() == n + 1, "place runs: %s" % [s.events])
-	t.check(CmdCheck.refusal({"type": "move", "dx": "x"}) == "", "other commands are not judged here")
+	t.check(CmdCheck.refusal({"type": "move", "dx": 1.0}) == "", "a good step passes")
+	# (orders-hard S1: every command's fields are judged now; before, a text here went on to the handler)
+	t.check(CmdCheck.refusal({"type": "move", "dx": "x"}) != "", "a step that is a text does not")
 
 func test_net_fields_note_reaches_sender(t) -> void:
 	var sim = TL.FakeSim.new()
