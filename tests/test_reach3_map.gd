@@ -25,8 +25,8 @@ func _frames(rig: Array) -> void:
 		Left._sort(m.map_view)
 		Left._sort(m.army_overlay)
 
-func _open(t, mc, vp: Vector2i) -> Array:
-	var rig: Array = mc._rig(t, 2)
+func _open(t, mc, vp: Vector2i, squads := 2) -> Array:
+	var rig: Array = mc._rig(t, squads)
 	rig[2].size = vp
 	_frames(rig)
 	return rig
@@ -126,7 +126,7 @@ func scene_test_a15_hint_lies_on_no_card(t) -> void:
 	for vp: Vector2i in NARROW + [Vector2i(568, 320)] + WIDE:
 		for open: bool in [false, true]:
 			var mc = MC.new()
-			var rig := _open(t, mc, vp)
+			var rig := _open(t, mc, vp, 3)    # three rows: the ARMY list reaches lower (pictures 4)
 			var m = rig[0]
 			var keys: Button = m.map_view._keys_btn
 			if open:

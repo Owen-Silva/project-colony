@@ -19,7 +19,7 @@ run() {
 	echo "== $2: PARSE OK"
 	for s in $SIZES; do
 		capped "$S/$2/$s.log" 420 xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path "$1" --rendering-driver opengl3 --resolution $s \
-			-s $X --no-title --seed=424242 -- --size=$s --out="$S/$2/$s"
+			-s $X --no-title --seed=424242 -- --size=$s --out="$S/$2/$s" --only="${ONLY:-}"
 		echo "== $2 $s errors=$(grep -acE 'SCRIPT ERROR|Parse Error|Error calling method' "$S/$2/$s.log")"
 		grep -aE "^LU |SCRIPT ERROR" "$S/$2/$s.log" | grep -v "LU ROW ok" | cut -c1-300 | sort | uniq -c | sort -rn | head -60
 	done
