@@ -260,6 +260,8 @@ var _ss_memo := -1               # lane v021-nostore (derived, never saved): 1/0
 var _bver := 0
 var _fires_key2 := PackedInt64Array([-1, -1])   # campfire_tiles(): the _bld_key() each answer was made for
 var _fires2 := [[], []]
+var _quar_key := -1             # _quarries(): the _bld_key() the list was made for
+var _quar: Array = []
 var _ib_key2 := PackedInt64Array([-1, -1])
 var _ib2: Array = [[], []]
 static var cache_verify := false # tests only: every kept answer is also worked out afresh and compared
@@ -3116,9 +3118,8 @@ func _op_free() -> bool:
 	if op_count() == 0:
 		return false
 	var has := {}
-	for b in buildings:
-		if b.kind == "quarry":
-			has[claim_op(b)] = true
+	for b in _quarries():
+		has[claim_op(b)] = true
 	for e in Outp.claims_of(self):
 		if e.done and not has.has(int(e.bid)):
 			return true
@@ -3129,8 +3130,8 @@ func _op_free() -> bool:
 ## once an hour (one placement check while the place it knows is still good).
 func _tick_rock() -> void:
 	var sec := tick / 30
-	for b in buildings:
-		if b.kind == "quarry" and (int(b.id) + sec) % 25 == 0 and b.done and not b.has("eo") and not b.has("held") \
+	for b in _quarries():
+		if (int(b.id) + sec) % 25 == 0 and b.done and not b.has("eo") and not b.has("held") \
 				and (cit_host == null or int(b.get("own", 0)) == 0):
 			if _gather_tiles_at(b) > 0:
 				b.erase("dry")
@@ -3160,6 +3161,17 @@ func _tick_rock() -> void:
 	if rock.has("none") and not rock.has("told"):
 		rock["told"] = 1
 		_event("No place for another quarry is left near home. " + _rock_way_line())
+
+## The town's quarries, id order, kept until the building list changes (a big town has hundreds of other buildings).
+func _quarries() -> Array:
+	var key := _bld_key()
+	if _quar_key != key:
+		_quar_key = key
+		_quar = []
+		for b in buildings:
+			if b.kind == "quarry":
+				_quar.append(b)
+	return _quar
 
 ## Is there a place for a quarry at home? Notes the answer once the town's rock runs low (never in a sandbox).
 func _rock_home() -> bool:
