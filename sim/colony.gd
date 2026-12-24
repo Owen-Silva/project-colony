@@ -3188,6 +3188,7 @@ const LOOK_OUT := 2          # a look for explored rock an outpost could stand a
 const LOOK_COUNT_B := 51     # tiles a side of the block one tick counts
 const LOOK_PLACE_B := 16     # places a side of the block one tick tries
 const LOOK_TRIES := 6        # full placement checks a tick
+const OUT_STONE := ROCK_LOW / 4   # stone one quarry must find farther out: less than a quarry's worth isn't worth an outpost
 const OUT_R := 176           # tiles from home the look farther out goes (a multiple of LOOK_PLACE_B)
 const OUT_WARM := 240        # ticks in which the ground on the way to a place it found is made ready, a chunk a tick
 
@@ -3411,8 +3412,8 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
-## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with twice the
-## rock a quarry needs, and a place found gives where it is instead of -1.
+## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
+## OUT_STONE in rock tiles in one quarry's range, and a place found gives where it is instead of -1.
 func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
@@ -3423,7 +3424,7 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var q := int(def("quarry").radius)
 	var d := 2 * q + 1
 	var w := LOOK_PLACE_B + d - 1
-	var need := Defs.GATHER_MIN_TILES * (1 if ex == null else 2)
+	var need: int = Defs.GATHER_MIN_TILES if ex == null else OUT_STONE / int(Defs.GATHER[Defs.Terrain.ROCK][1])
 	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from, ex)
 	if int(f[1]) < need:
 		return [next, none]
