@@ -62,6 +62,7 @@ var status: Label
 var hint: Label
 var title: Label
 var sub: Label
+var _top: PanelContainer
 var body := -1
 var uni = null
 var me := 0
@@ -329,6 +330,7 @@ func _tells(b: Button) -> void:
 
 func _make_head() -> void:
 	var p := _panel(_col, "OrbitTop")
+	_top = p
 	var h := HBoxContainer.new()
 	GT.set_sep(h, 6)
 	p.add_child(h)
@@ -446,7 +448,16 @@ func _fit() -> void:
 		p.size_flags_horizontal = Control.SIZE_FILL if wide else Control.SIZE_EXPAND_FILL
 	for b in root.find_children("*", "BaseButton", true, false):
 		_size(b)
+	_head(root.get_viewport().get_visible_rect().size.x)
 	sky.queue_redraw()
+
+## The planet's name in large letters, or in small ones where they would push the X out of a window `px` wide.
+func _head(px: float) -> void:
+	var rest := _top.get_combined_minimum_size().x - title.get_combined_minimum_size().x + 8.0 * GT.ui_scale
+	var large := title.get_theme_font(&"font").get_string_size(title.text, HORIZONTAL_ALIGNMENT_LEFT, -1, GT.PixelFont.size_for(GT.ui_scale, 2)).x
+	var k := 2 if rest + large <= px else 1
+	if int(title.get_meta(&"gt_fs")) != k:
+		GT.set_font(title, k)
 
 func _show_help(on: bool) -> void:
 	_help.visible = on
@@ -598,6 +609,7 @@ func refresh() -> void:
 	var other := -1 if row.is_empty() else (int(row.foe) if int(row.by) == me else int(row.by))
 	_write(status, status_text(row, me, _name(other) if other >= 0 else "", uni.tick))
 	_write(sub, _sub_text(row, _name(other) if other >= 0 else ""))
+	_head(root.get_viewport().get_visible_rect().size.x)
 	_fill_mine()
 	_fill_extras()
 	_fill_tabs(foes)

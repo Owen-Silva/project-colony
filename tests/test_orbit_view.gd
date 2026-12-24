@@ -407,6 +407,23 @@ func scene_test_orbit_view_flight_on_a_phone(t) -> void:
 			f._shape(false)
 			t_.check(f._panel.get_combined_minimum_size().x / k == wide and f._panel.size_flags_horizontal == Control.SIZE_SHRINK_CENTER, "a wide window: as it was"))
 
+## A long planet name pushed the X out of a window of 320: there the name is written in small letters.
+func scene_test_orbit_view_head_on_a_phone(t) -> void:
+	_with(t, "orbit_head/", func(t_, g):
+		var o = g.o
+		var k := float(OrbitView.GT.ui_scale)
+		o.sub.visible = false                             # as in a narrow window
+		for b in o._top.find_children("*", "BaseButton", true, false):
+			OrbitView.GT.set_min(b, Vector2(28, 28))
+		for name: String in ["Over Rugi I", "Over Sosh Krismem I", "Over Brash Drikhor VIII b"]:
+			o.title.text = name
+			o._head(320.0 * k)
+			var w: float = o._top.get_combined_minimum_size().x / k
+			t_.check(w <= 312.0, "%s: %s px wide in a window of 320" % [name, w])
+			t_.check(int(o.title.get_meta(&"gt_fs")) == (2 if name == "Over Rugi I" else 1), "%s: large letters only where they fit" % name)
+		o._head(640.0 * k)
+		t_.check(int(o.title.get_meta(&"gt_fs")) == 2, "a wide window: large letters"))
+
 ## Short news ("Saved") stands where the banner stands: the banner lay on it.
 func scene_test_orbit_view_banner_and_news(t) -> void:
 	_with(t, "orbit_news/", func(t_, g):
