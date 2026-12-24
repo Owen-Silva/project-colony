@@ -265,3 +265,35 @@ func test_a_family_never_buys_its_own_offer_back(t) -> void:
 		t.check(int(cit.stats().get("store_sold", 0)) == stone, "stone %d: the store sold %d logs for it" % [stone, int(cit.stats().get("store_sold", 0))])
 		t.check(cit.held(h, LOGS) == 4 + stone and cit.held(h, STONE) == 0, "stone %d: its own 4 logs and what the stone bought (%d)" % [stone, cit.held(h, LOGS)])
 		t.check(cit.check_ledger() == "", "stone %d: the ledger holds: %s" % [stone, cit.check_ledger()])
+
+# === A wedding while loads are on their way home ================================================================
+
+func test_a_load_on_its_way_home_goes_to_the_new_family(t) -> void:
+	for wed in [true, false]:
+		var s = _world()
+		var c = s.colony
+		var cit = c.cit
+		var two := _families(s, 2)
+		var gone: int = two[0]
+		var heir: int = two[1] if wed else 0
+		var a = c.agents[0]
+		var g = c.agents[1]
+		var o = c.agents[2]
+		for x in [a, g, o]:
+			c._release(x)
+			x.carry = -1
+			x.amt = 0
+			x.co = 0
+		a.carry = STONE
+		a.amt = 6
+		a.co = gone
+		a.cl = 1
+		g.task = {"k": "gather", "s": "go", "b": 0, "t": -5, "co": gone}
+		o.task = {"k": "gather", "s": "go", "b": 0, "t": -6, "co": -7}       # a bounty: nobody's family
+		cit._dissolve(gone, heir)
+		t.check(int(a.co) == heir and int(g.task.co) == heir, "wed %s: the load and the errand are %d's (%d, %d)" % [wed, heir, int(a.co), int(g.task.co)])
+		t.check(int(o.task.co) == -7 and int(o.co) == 0, "wed %s: a bounty stays one" % wed)
+		var had: int = cit.held(heir, STONE)
+		var put: int = c.deposit(STONE, 6, a)
+		t.check(put == 6 and cit.held(heir, STONE) == had + 6, "wed %s: brought home it is credited to them (%d)" % [wed, cit.held(heir, STONE) - had])
+		t.check(cit.check_ledger() == "", "wed %s: the ledger holds: %s" % [wed, cit.check_ledger()])

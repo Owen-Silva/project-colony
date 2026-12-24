@@ -1028,6 +1028,7 @@ func _dissolve(hid: int, heir: int) -> void:
 						break
 				if heir > 0:
 					break
+	host.cit_heir(hid, heir)       # lane store-fix: loads on their way home are the heir's too (0 = the town's)
 	for r in RES:
 		var n: int = hh.claim(hid, r)
 		if n != 0:

@@ -324,7 +324,8 @@ filter (`site.own == a.hh`, or `site.own == 0 and a.gov == 1`); landing party fr
 - The landing party arrives on the first step (the difficulty command is in by then). Player placement stays allowed
   for every kind and is public (Owen: "state-owned"). `sim/defs.gd` is unchanged (party and supplies in defs_cit.gd).
 - Carried goods hold an owner (`a.co`): set at every pickup (stock: the destination's owner pays via `take`; a building
-  basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage.
+  basket or a ground pile: its building's `own`; a b-0 gather: the task's `co`), credited by `deposit` in storage. When a
+  household ends, `a.co` and the task's `co` go to its heir (`cit_heir`; 0 = the public, never a dead number).
 - Levy once (lane cit1b): a load also holds `a.cl` (1 = it came out of its owner's claim at a stock pickup, 0 = new
   goods). Storage credits it through `colony._credit_load`: `cl` 1 -> `redeposit(owner, r, n)` (no levy), else
   `deposit`. A delivery released when its building goes (`_release_all_for`) is credited to the owner the same way.

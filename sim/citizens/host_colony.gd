@@ -2581,5 +2581,14 @@ func cit_set_owner(bid: int, owner: int) -> void:
 	if b != null:
 		b["own"] = owner
 
+## Lane store-fix: household hid ended. What its people carry, and what they are still out to fetch for it, is its
+## heir's (0 = the town's); else the number of a family that is no more took the load, and nobody was credited.
+func cit_heir(hid: int, heir: int) -> void:
+	for a in c.agents:
+		if int(a.get("co", 0)) == hid:
+			a["co"] = heir
+		if a.task.has("co") and int(a.task.co) == hid:
+			a.task["co"] = heir
+
 func cit_news(text: String) -> void:
 	c._event(text)
