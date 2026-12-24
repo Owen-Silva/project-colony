@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Lane idle-works: why workplaces stand empty while people have no work (tools/qa/idle_works.gd), in the released game
 # (BASE, "old") and in this tree ("new"). Measures only.
+# A side may end in a number: "old1" is the old game whose scripted player gives the first order after the charter one
+# tick late, and nothing else; old against old1 shows how far two equal games drift apart.
 #   SEEDS="1 2 3 4" MODE=town DAYS=40 bash tools/qa/cloud_idle_works.sh
 # First a short pair with the probe off and on: the HASH must be the same, or the probe changes the town.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "works_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_idle_works.sh"
@@ -17,7 +19,7 @@ SEEDS=${SEEDS:-1 2 3 4}
 OUT=$PWD/works_out
 mkdir -p "$OUT"
 bash tools/godot_import.sh "$G" . "$OUT/import_new.log" || { echo "WORKS GATE BAD import"; exit 1; }
-case " $SIDES " in *" old "*)
+case " $SIDES " in *" old"*)
 	rm -rf /tmp/worksbase
 	git worktree add -q /tmp/worksbase "$BASE" || { echo "WORKS GATE BAD no base"; exit 1; }
 	cp tools/qa/bricks_town.gd tools/qa/idle_works.gd /tmp/worksbase/tools/qa/
@@ -25,15 +27,17 @@ case " $SIDES " in *" old "*)
 esac
 one() {   # side seed probe days log
 	local d=.
-	[ "$1" = old ] && d=/tmp/worksbase
-	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL"
+	local late=${1#old}
+	case $1 in old*) d=/tmp/worksbase ;; *) late=${1#new} ;; esac
+	capped "$OUT/$5.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/idle_works.gd -- --mode="$MODE" --seed="$2" --probe="$3" --days="$4" --wall="$WALL" --neutral="${late:-0}"
 }
 errs() { grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$1"; }
 bad=0
 first=${SEEDS%% *}
-for side in $SIDES; do for p in 0 1; do one "$side" "$first" $p "$PAIR_DAYS" "pair_${side}_$p" & done; done
+PAIRS=""; for side in $SIDES; do case $side in old|new) PAIRS="$PAIRS $side" ;; esac; done
+for side in $PAIRS; do for p in 0 1; do one "$side" "$first" $p "$PAIR_DAYS" "pair_${side}_$p" & done; done
 wait
-for side in $SIDES; do
+for side in $PAIRS; do
 	a=$(grep -a "^HASH " "$OUT/pair_${side}_0.log"); b=$(grep -a "^HASH " "$OUT/pair_${side}_1.log")
 	echo "PAIR $side off[$a] on[$b] $([ -n "$a" ] && [ "$a" = "$b" ] && echo SAME || echo DIFFERENT) errors=$(errs "$OUT/pair_${side}_0.log")/$(errs "$OUT/pair_${side}_1.log")"
 	[ -n "$a" ] && [ "$a" = "$b" ] || bad=1
@@ -48,7 +52,7 @@ wait
 for s in $SEEDS; do for side in $SIDES; do
 	f=$OUT/${side}_$s.log
 	echo "$side $(grep -a "^WORKS " "$f") errors=$(errs "$f")"
-	grep -aE "^(CHARTER|TOT) " "$f" | sed "s/^/$side /"
+	grep -aE "^(CHARTER|TOT|NEUTRAL|VAL|HASH) " "$f" | sed "s/^/$side /"
 	[ "$(errs "$f")" = 0 ] && grep -aqE "^WORKS .* OK$" "$f" || bad=1
 done; done
 echo "WORKS GATE $([ $bad = 0 ] && echo OK || echo BAD)"

@@ -11,7 +11,11 @@ extends SceneTree
 ##   DY   every day: the works crew and its places, the empty places split by who should fill them
 ##   CR   (with ST) what the free crew does while a public site is open, and what the open sites wait for
 ##   ST   one public site or level up finished: its days from placing to done
+##   BV   (with ST) a building finished, or finished one level more, after the charter: its goods at base value (DC.BASE_VP)
+##   VAL  since the charter: value built in per owner, value made by the town (BASE_VP) and by companies (DE.base_prices)
 ##   JX   some people without work, one by one       EC   the economy's people and posts (after the charter)
+## --neutral=N (town): the scripted player's first order after the charter goes out N ticks later and nothing else differs,
+## so two such games show how far equal games drift apart.
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
 
 const BT = preload("res://tools/qa/bricks_town.gd")
@@ -58,6 +62,14 @@ class Probe extends RefCounted:
 	var open_at := {}            # open public site ("id" or "id^level") -> [tick first seen, samples, samples short of a good]
 	var st_n := 0
 	var st_ticks := 0
+	var bval := {}               # building id -> value of its goods at the last look (0 while it is not finished)
+	var built := {}              # owner -> value finished since the charter
+	var built_n := {}            # owner -> how many
+	var built_r: Array = Defs.zeros()   # goods built into finished public buildings since the charter
+	var made_c: Array = []       # c.produced at the charter
+	var prod_was := {}           # company serial -> prod_d at the last look
+	var firm_v := [0, 0]         # value companies made since the charter: [family workplaces, all others]
+	var prices := DE.base_prices()
 	var day0 := [0, 0, 0, 0, 0, 0]   # split, people without work and snapshots at the last DY line
 
 	func _add(d: Dictionary, k: String, n: int) -> void:
@@ -79,6 +91,7 @@ class Probe extends RefCounted:
 			_sample(c)
 		if t % 300 == 0:
 			_crew(c, t)
+			_value(c, t)
 		if SNAPS.has(t % DAY):
 			_snap(c)
 		if t > 0 and t % DAY == 0:
@@ -175,6 +188,78 @@ class Probe extends RefCounted:
 			_add(cr, "do_" + w, 1)
 		_add(cr, "at_once_%s" % ("0" if busy == 0 else ("1-3" if busy <= 3 else ("4-6" if busy <= 6 else ("7-12" if busy <= 12 else "13+")))), 1)
 		cr["max_busy"] = maxi(int(cr.get("max_busy", 0)), busy)
+
+	func _worth(cost: Array) -> int:
+		var v := 0
+		for r in mini(cost.size(), DC.BASE_VP.size()):
+			v += int(cost[r]) * int(DC.BASE_VP[r])
+		return v
+
+	## What was built and made since the charter, counted by value and not by number.
+	func _value(c, t: int) -> void:
+		var on: bool = c.cit.chartered
+		if on and made_c.is_empty():
+			made_c = Array(c.produced).duplicate()
+		for b in c.buildings:
+			var id := int(b.id)
+			var cost: Array = Levels.cost_of(b) if b.done else []
+			var v := _worth(cost)
+			var was := int(bval.get(id, 0))
+			bval[id] = maxi(v, was)
+			if v <= was or not on:
+				continue
+			var who := _own_name(b)
+			if who == "company" and int(b.eo) == 0:
+				who = "state"
+			_add(built, who, v - was)
+			_add(built_n, who, 1)
+			if who == "public":
+				var step: Array = cost if was == 0 else Levels.step_cost(String(b.kind), Levels.lv(b))
+				for r in mini(step.size(), built_r.size()):
+					built_r[r] += int(step[r])
+			print("BV seed=%d day=%.2f owner=%s site=%s#%d lv=%d value=%d" % [sd, float(t) / DAY, who, b.kind, id, Levels.lv(b), v - was])
+		if not on or c.econ == null or not c.econ.chartered():
+			return
+		var f = c.econ.firms
+		var fam := {}
+		for row in c.econ.handover_firms():
+			fam[int(row[1])] = true
+		for fid in f.n:
+			var key := int(f.serial[fid])
+			var u := int(f.prod_d[fid])
+			var was := int(prod_was.get(key, 0))
+			prod_was[key] = u
+			firm_v[0 if fam.has(fid) else 1] += (u - was if u >= was else u) * int(prices[int(f.s_g[int(f.kind[fid])])])
+
+	func _val_line(c, head: String) -> void:
+		if made_c.is_empty():
+			return
+		var o := ""
+		for who in ["public", "state", "family", "company"]:
+			o += " built_%s=%d n_%s=%d" % [who, int(built.get(who, 0)), who, int(built_n.get(who, 0))]
+		var made: Array = []
+		for r in made_c.size():
+			made.append(int(c.produced[r]) - int(made_c[r]))
+		var in_open := 0             # goods lying in public sites that are not finished
+		var stands := [0, 0]         # value and levels of all finished public buildings
+		var all := [0, 0]
+		for b in c.buildings:
+			var pub := _own_name(b) == "public"
+			if b.done:
+				all[0] += _worth(Levels.cost_of(b))
+				all[1] += Levels.lv(b)
+				if pub:
+					stands[0] += _worth(Levels.cost_of(b))
+					stands[1] += Levels.lv(b)
+			if pub and (not b.done or b.has("up")):
+				in_open += _worth(b.delivered if not b.done else b.up_dl)
+		print("VAL %s people=%d%s in_open=%d made=%d firms_family=%d firms_other=%d stand_public=%d lv_public=%d stand_all=%d lv_all=%d" % [
+			head, c.population(), o, in_open, _worth(made), firm_v[0], firm_v[1], stands[0], stands[1], all[0], all[1]])
+		var x := ""
+		for r in made.size():
+			if int(made[r]) != 0 or int(built_r[r]) != 0:
+				x += " %s=%d/%d/%d" % [String(Defs.RES_NAMES[r]).replace(" ", "_"), int(made[r]), int(built_r[r]), int(c.stock[r])]
+		print("VR %s made/built_public/store%s" % [head, x])
 
 	func _sample(c) -> void:
 		for b in c.buildings:
@@ -514,6 +599,7 @@ class Probe extends RefCounted:
 			last += " companies=%d ever=%d family_rows=%d family_open=%d" % [open, int(f.next_serial),
 				c.econ.cit_hand.get("rows", []).size(), c.econ.handover_firms().size()]
 		print("SUM %s %s" % [head, last])
+		_val_line(c, head)
 		made0 = Array(c.produced).duplicate()
 		at.clear()
 		why.clear()
@@ -576,12 +662,27 @@ class Probe extends RefCounted:
 
 class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
+	var shift := 0               # --neutral: ticks the first order after the charter waits
+	var due := -1
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
 
+	func _think() -> void:
+		if shift > 0 and s.colony.cit != null and s.colony.cit.chartered:
+			due = int(s.tick) + shift
+			return
+		super()
+
 	func _hear() -> void:         # once after each step
 		super()
+		if due >= 0 and int(s.tick) >= due:
+			due = -1
+			var n: int = s.pending_count()
+			super._think()
+			if s.pending_count() > n:
+				print("NEUTRAL first order after the charter %d ticks late, at day %.4f" % [shift, float(s.tick) / DAY])
+				shift = 0
 		if probe != null:
 			probe.step()
 
@@ -606,6 +707,7 @@ func _initialize() -> void:
 	var world = null
 	if mode == "town":
 		var p := ProbedTown.new(sd, Defs.Difficulty.CHILL)
+		p.shift = clampi(int(_arg("neutral", "0")), 0, 200)
 		world = p.s
 		if probe != null:
 			probe.s = world
