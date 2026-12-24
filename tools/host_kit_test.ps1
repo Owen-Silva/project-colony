@@ -37,6 +37,7 @@ $r = Kit @('-Unattended'); Check 'a second start leaves the first alone' ($r.Cod
 $r = Kit @('-Restore', '-Backup', 'latest', '-Unattended'); Check 'no restore while it runs' ($r.Code -eq 1 -and $r.Out -match 'Stop it first') $r.Out
 $old = (Server).Id; Stop-Process -Id $old -Force; $t = Get-Date
 Check 'a killed server comes back' ((Wait-Lines $up 2 120) -and (Server).Id -ne $old) ''
+Check 'and the window says what happened, what it does and what is lost' ((Lines 'stopped unexpectedly \(code -?\d+\)\. Starting it again in \d+ seconds; up to about 3 minutes') -eq 1) ''
 Write-Host ("HOSTKIT back after {0:n0} s" -f ((Get-Date) - $t).TotalSeconds)
 $r = Kit @('-Stop'); Check 'stop saves and stops' ($r.Code -eq 0 -and $r.Out -match 'The world is saved' -and -not (Server)) $r.Out
 Check 'and the window that kept it running ends (0)' ($h.WaitForExit(15000) -and $h.ExitCode -eq 0) "exit $($h.ExitCode)"
@@ -59,11 +60,11 @@ Check 'then starts by itself' (Wait-Lines $up 3 90) ''
 $r = Kit @('-Stop'); Check 'stopped again' ($r.Code -eq 0 -and $h.WaitForExit(15000)) $r.Out
 
 # Lane net-key: the server's own address and the old keys switch.
-Check 'no address set: it says so' ((Lines 'No address is set') -ge 1) ''
+Check 'no address set: it says so' ((Lines 'no join address is set') -ge 1 -and (Lines 'Friends can still join') -ge 1) ''
 $r = Kit @('-Setup', '-Unattended', '-Address', 'not an address'); Check 'a wrong address is refused' ($r.Code -eq 1 -and $r.Out -match 'That is not an address') $r.Out
 $r = Kit @('-Setup', '-Unattended', '-Address', 'wss://Play.Example.org/, b.example.org', '-OldKeys', 'off'); Check 'address and old keys are saved' ($r.Code -eq 0 -and $r.Out -match 'Saved') $r.Out
 $r = Kit @('-Status'); Check 'status shows the address' ($r.Out -match 'Address: play\.example\.org,b\.example\.org') $r.Out
-$no = Lines 'No address is set'
+$no = Lines 'no join address is set'
 
 # Start with Windows: the task, run as at boot (S4U: nobody signed in, no window).
 $r = Kit @('-AtBoot', '-Unattended'); $task = Get-ScheduledTask -TaskName 'Project Colony Server' -ErrorAction SilentlyContinue
@@ -74,7 +75,7 @@ if ($task) {
     Check 'the task starts the server' (Wait-Lines $up 4 120) (Get-Content $HostLog -Tail 5 | Out-String)
     $mp = Get-Content (Join-Path $env:APPDATA "Godot\app_userdata\Project Colony\worlds\$World\mp.json") -Raw
     $cmd = (Get-CimInstance Win32_Process -Filter "Name='ProjectColony.exe'" | Select-Object -First 1).CommandLine
-    Check 'the server got both' ($cmd -match '--address=play\.example\.org,b\.example\.org' -and $cmd -match '--old-keys=off' -and $mp -match '"old_off": *true' -and (Lines 'No address is set') -eq $no) "$cmd"
+    Check 'the server got both' ($cmd -match '--address=play\.example\.org,b\.example\.org' -and $cmd -match '--old-keys=off' -and $mp -match '"old_off": *true' -and (Lines 'no join address is set') -eq $no) "$cmd"
     $r = Kit @('-Status'); Check 'status sees it' ($r.Out -match 'RUNNING since' -and $r.Out -match 'Starts with Windows: yes') $r.Out
     if (Server) { Stop-Process -Id (Server).Id -Force }
     Check 'the task brings a killed server back' (Wait-Lines $up 5 120) ''
