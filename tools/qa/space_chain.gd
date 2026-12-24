@@ -175,7 +175,7 @@ class ChainPlayer extends S3.S3Player:
 				_marks()
 				if ms.has(until):
 					return "done"
-				if s.colony.population() <= 0:
+				if t > 0 and s.colony.population() <= 0:     # the landing party comes ashore on the first step
 					return "dead"
 				if out_bytes > LOG_MAX:
 					return "log"
