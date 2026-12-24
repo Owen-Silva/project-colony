@@ -18,6 +18,7 @@ const ArmsMarket = preload("res://sim/army/arms_market.gd")
 const TestMarket = preload("res://tests/test_arms_market.gd")
 const Barracks = preload("res://sim/army/barracks.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Trade = preload("res://sim/trade.gd")
 
 # --- Contracts ----------------------------------------------------------------------------------------------------
 
@@ -387,7 +388,7 @@ func test_quick_hands_wait_half_a_second_at_most(t) -> void:
 	var all: Array = range(1, 201)
 	var ways: Array = []
 	for i in 3:
-		ways.append({"type": "trade", "tick": 0, "op": "route", "cid": 1, "mode": 1, "port": i, "pts": [[5, 900], [40, 900]], "force": false})
+		ways.append(Trade.cmd_route(0, 1, 9001 + i, [[5, 900], [40, 900]]))
 	var army: Array = [Commands.wall(0, 5, 900, 205, 900, 0)]
 	for i in 5:
 		army.append(Commands.army_order(0, [0, 1, 2, 3], "move", 20 + i, 900))
