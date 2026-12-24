@@ -28,6 +28,8 @@ const RUN := Orbit.Task.RUN
 ## Stands in for the ground's defences until lane O4's sky launchers are in: `n` of them, one shot each in ten seconds.
 class Guns extends RefCounted:
 	var n := 0
+	func set_army(_army) -> void:                   # the planet lets go of it at the end
+		pass
 	func sky_shots(_pid: int, now: int) -> int:
 		return n if now % 300 == 0 else 0
 
@@ -174,8 +176,7 @@ func test_orbit_lost_ship(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	_even(u)
-	for i in 3:
-		Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	var theirs := [0, 1, 2].map(func(_i): return Away._ship(u, 1, to, FIGHTER, ATTACK, 0))
 	var b := Away._laden(Away._ship(u, 0, to, TRANSPORT))
 	b["hp"] = 80
 	u.orbit.falls.append({"ship": int(b.id), "body": to, "x": 5, "y": 5, "t": u.tick + 9000})
@@ -185,9 +186,9 @@ func test_orbit_lost_ship(t) -> void:
 	t.check(_said(u, "lost a ship over") >= 1, "everybody hears of it")
 	var c := Away._ship(u, 0, to, FIGHTER)
 	c["hp"] = 1
-	u.fleet.rows[0]["hp"] = 1
+	theirs[0]["hp"] = 1
 	_ticks(u, Orbit.ROUND)
-	t.check(u.fleet.ship(int(c.id)).is_empty() and u.fleet.rows.size() == 2, "both shots count when two ships fall at once: %s" % [u.fleet.rows])
+	t.check(u.fleet.ship(int(c.id)).is_empty() and Away._up_there(u, 1)[0] == 2 and _hp(u, theirs[0]) == 0, "both shots count when two ships fall at once: %s" % [u.fleet.rows])
 
 func test_orbit_who_is_shot_at(t) -> void:
 	var g := Away._war(true)
