@@ -656,6 +656,142 @@ static func _rocket(down: bool) -> Image:
 	return im
 
 ## A tongue of fire hanging from row y0: a dark red rim, orange, and the KEYED hot middle that shines at night.
+# --- Fighter and platform ---------------------------------------------------------------------------------
+
+const CRAFT := {"fighter": Vector2i(66, 111), "platform": Vector2i(140, 95)}   # the foot is the last row, the middle the origin
+
+## The two small ships as they stand on the pad: the pieces and colours of the little pictures on the orbit screen
+## (ui/orbit_art.gd), drawn as finely as the rocket.
+static func craft(n: String) -> Image:
+	return _fighter() if n == "fighter" else _platform()
+
+## Nose up on two finned legs, as it takes off: engines free over the table, a gun on each wing, the cabin's long window.
+static func _fighter() -> Image:
+	var im := Px.img(CRAFT.fighter.x, CRAFT.fighter.y)
+	var cx := im.get_width() / 2
+	var fy := im.get_height() - 1
+	for s: int in [-1, 1]:
+		var lit: bool = s < 0
+		var teal := 2 if lit else 1
+		var w := B._lay(im)
+		_poly(w, [cx + s * 7, fy - 68, cx + s * 27, fy - 36, cx + s * 27, fy - 22, cx + s * 7, fy - 24], P.CLOTH_TEAL[teal])
+		_poly(w, [cx + s * 7, fy - 38, cx + s * 27, fy - 30, cx + s * 27, fy - 22, cx + s * 7, fy - 24], P.CLOTH_TEAL[teal - 1])
+		for k in 2:
+			Px.line(w, cx + s * 8, fy - 65 + k, cx + s * 26, fy - 36 + k, P.CLOTH_TEAL[teal + 1])
+		_poly(w, [cx + s * 15, fy - 52, cx + s * 20, fy - 45, cx + s * 20, fy - 23, cx + s * 15, fy - 23], WHITE5[teal + 1])
+		B._stamp(im, w)
+		var barrel := B._lay(im)
+		_lathe(barrel, cx + s * 27.5, fy - 62, _tube(1.6, 16), [[0, P.SLATE], [2, STEEL]], 1.0)
+		B._stamp(im, barrel)
+		var gun := B._lay(im)
+		_lathe(gun, cx + s * 27.5, fy - 48, _capsule(3.6, 5, 26), [[0, P.BRASS], [5, WHITE5], [20, P.ROOF], [25, WHITE5]], 1.5)
+		B._stamp(im, gun)
+	for s: int in [-1, 1]:
+		var k := 3 if s < 0 else 2
+		var fin := B._lay(im)
+		_poly(fin, [cx + s * 6, fy - 34, cx + s * 14, fy - 24, cx + s * 21, fy - 10, cx + s * 22, fy - 3, cx + s * 14, fy - 3,
+			cx + s * 12, fy - 9, cx + s * 6, fy - 12], P.ROOF[k])
+		_poly(fin, [cx + s * 6, fy - 28, cx + s * 11, fy - 18, cx + s * 13, fy - 9, cx + s * 6, fy - 12], P.ROOF[k - 1])
+		Px.line(fin, cx + s * 14, fy - 24, cx + s * 21, fy - 10, P.ROOF[k + 1])
+		B._stamp(im, fin)
+		var shoe := B._lay(im)
+		B._box(shoe, cx - 24 if s < 0 else cx + 13, fy - 4, 11, 4, STEEL[4], STEEL[3], STEEL[1])
+		B._stamp(im, shoe)
+	for s: int in [-1, 1]:
+		var e := B._lay(im)
+		_lathe(e, cx + s * 6, fy - 18, _flare(3.5, 6.0, 10), [[0, P.SLATE], [4, STEEL], [6, P.SLATE], [8, STEEL]], 2.0)
+		B._stamp(im, e)
+	var half: Array = []
+	for i in 92:
+		if i < 46:
+			var t := (i + 0.6) / 46.0
+			half.append(11.5 * pow(1.0 - (1.0 - t) * (1.0 - t), 0.72))
+		else:
+			var u := (i - 46) / 46.0
+			half.append(11.5 + 0.9 * sin(PI * u) - maxf(0.0, (u - 0.8) / 0.2))
+	var body := B._lay(im)
+	_lathe(body, cx, fy - 108, half, [[0, P.ROOF], [19, P.BRASS], [22, WHITE5], [59, P.CLOTH_TEAL], [63, WHITE5],
+		[79, P.ROOF], [85, STEEL]], 2.6)
+	B._stamp(im, body)
+	var rim := B._lay(im)
+	Px.ellipse(rim, cx, fy - 66, 6.5, 14.0, P.BRASS[2])
+	Px.ellipse(rim, cx - 0.6, fy - 66.6, 5.8, 13.0, P.BRASS[3])
+	B._stamp(im, rim)
+	Px.ellipse(im, cx, fy - 66, 5.0, 12.0, P.INK_SOFT)
+	Px.ellipse(im, cx, fy - 66, 4.4, 11.4, P.GLASS[1])
+	Px.ellipse(im, cx - 0.8, fy - 68, 3.4, 8.8, P.GLASS[2])
+	Px.ellipse(im, cx - 1.4, fy - 70.5, 2.0, 5.0, P.GLASS[4])
+	Px.rect(im, cx - 3, fy - 74, 1, 5, P.GLASS[5])
+	Px.rect(im, cx - 4, fy - 62, 8, 1, P.INK_SOFT)     # the pilot's lamps, on at night
+	Px.rect(im, cx - 3, fy - 59, 6, 2, P.LIT)
+	Px.rect(im, cx - 2, fy - 57, 4, 1, P.LIT)
+	Px.rect(im, cx - 3, fy - 59, 3, 1, P.LIT_HI)
+	_mark(im, cx, fy - 31)
+	for y in range(fy - 84, fy - 24, 11):
+		Px.put(im, cx - 9, y, WHITE5[1])
+		Px.put(im, cx + 9, y, WHITE5[1])
+	B._outline(im, P.INK)
+	return im
+
+## A round house on two feet with a gun turret on its roof and a sun panel on an arm at each side.
+static func _platform() -> Image:
+	var im := Px.img(CRAFT.platform.x, CRAFT.platform.y)
+	var cx := im.get_width() / 2
+	var fy := im.get_height() - 1
+	for s: int in [-1, 1]:
+		var arm := B._lay(im)
+		B._box(arm, cx - 44 if s < 0 else cx + 30, fy - 51, 14, 4, STEEL[4], STEEL[3], STEEL[1])
+		B._stamp(im, arm)
+		var p := B._lay(im)
+		var x0 := cx - 68 if s < 0 else cx + 43
+		B._box(p, x0, fy - 70, 25, 42, STEEL[4], STEEL[3], STEEL[1])
+		for i in 8:
+			var x := x0 + 2 + i % 2 * 11
+			var y := fy - 68 + i / 2 * 10
+			Px.rect(p, x, y, 10, 8, P.SOLAR[1])
+			Px.rect(p, x, y, 10, 1, P.SOLAR[2])
+			Px.rect(p, x + 4, y, 1, 8, P.SOLAR[0])
+			Px.rect(p, x, y + 4, 10, 1, P.SOLAR[0])
+			_poly(p, [x + 1, y + 1, x + 4, y + 1, x + 1, y + 4], P.GLASS[3])
+		B._stamp(im, p)
+	for s: int in [-1, 1]:
+		var k := 2 if s < 0 else 1
+		var leg := B._lay(im)
+		_poly(leg, [cx + s * 16, fy - 20, cx + s * 24, fy - 20, cx + s * 31, fy - 4, cx + s * 25, fy - 4], STEEL[k])
+		Px.line(leg, cx + s * 24, fy - 19, cx + s * 30, fy - 5, STEEL[k + 1])
+		B._stamp(im, leg)
+		var shoe := B._lay(im)
+		B._box(shoe, cx - 35 if s < 0 else cx + 22, fy - 5, 13, 5, STEEL[4], STEEL[3], STEEL[1])
+		B._stamp(im, shoe)
+	var e := B._lay(im)
+	_lathe(e, cx, fy - 18, _flare(7.0, 11.0, 10), [[0, P.SLATE], [4, STEEL], [6, P.SLATE], [8, STEEL]], 2.5)
+	B._stamp(im, e)
+	var neck := B._lay(im)
+	_lathe(neck, cx, fy - 68, _tube(9.0, 12), [[0, P.SLATE]], 2.0)
+	B._stamp(im, neck)
+	var turret := B._lay(im)
+	_lathe(turret, cx - 2, fy - 91, _capsule(15.0, 13, 9), [[0, WHITE5], [8, P.CLOTH_TEAL], [11, WHITE5], [17, P.BRASS]], 3.0)
+	B._stamp(im, turret)
+	for q: Array in [[8, 83, 12, 11, STEEL, 2], [20, 81, 24, 6, STEEL, 3], [44, 83, 7, 10, P.BRASS, 3]]:     # the gun, to the right
+		var g := B._lay(im)
+		B._box(g, cx + q[0], fy - q[1], q[2], q[3], q[4][4], q[4][q[5]], q[4][1])
+		B._stamp(im, g)
+	var half: Array = []
+	for i in 46:
+		if i < 6:
+			half.append(23.0 + 7.0 * sqrt((i + 0.5) / 6.0))
+		else:
+			half.append(30.0 - 10.0 * pow(maxf(0.0, (i - 35) / 10.0), 1.4))
+	var body := B._lay(im)
+	_lathe(body, cx, fy - 60, half, [[0, WHITE5], [8, P.CLOTH_TEAL], [11, P.SLATE], [25, P.BRASS], [27, WHITE5], [33, P.ROOF],
+		[38, STEEL]], 4.0)
+	B._stamp(im, body)
+	for q: Array in [[-20, 41.0, 3.0], [-7, 39.5, 3.4], [7, 39.5, 3.4], [20, 41.0, 3.0]]:
+		_port(im, cx + q[0], fy - q[1], q[2])
+	Px.rect(im, cx - 3, fy - 93, 2, 3, P.BEACON)
+	B._outline(im, P.INK)
+	return im
+
 static func _tongue(im: Image, cx: float, y0: int, w: float, ln: int, i: int, seed: int) -> void:
 	for j in ln:
 		var t := (j + 0.5) / float(ln)
@@ -1038,8 +1174,8 @@ static func _arms() -> Image:
 ## Where the two hoses end on each ship and the cold vapour leaves it on its right and its left, px from its foot.
 const HOSES := {
 	"pad.fuel": [Vector2i(-16, -60), Vector2i(30, -40), Vector2i(38, -78), Vector2i(-38, -46)],
-	"pad.fuel.fighter": [Vector2i(-9, -30), Vector2i(19, -38), Vector2i(20, -52), Vector2i(-13, -22)],
-	"pad.fuel.platform": [Vector2i(-26, -40), Vector2i(26, -12), Vector2i(34, -38), Vector2i(-34, -34)],
+	"pad.fuel.fighter": [Vector2i(-8, -44), Vector2i(8, -30), Vector2i(14, -48), Vector2i(-14, -26)],
+	"pad.fuel.platform": [Vector2i(-22, -53), Vector2i(23, -25), Vector2i(32, -44), Vector2i(-32, -30)],
 }
 
 ## Fuelling, over the ship: two hoses, cold vapour rolling off the tanks, a red lamp that blinks.

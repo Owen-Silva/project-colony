@@ -9,14 +9,13 @@ const SpaceArt = preload("res://game/art/space_art.gd")
 const KeyMask = preload("res://game/key_mask.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Defs = preload("res://sim/defs.gd")
-const OrbitArt = preload("res://ui/orbit_art.gd")
 
 const STAGES := ["pad.b1", "pad.b2", "pad.b3", "pad"]      # the building site in three steps, then the finished pad
 const NOSE_ROW := 10                                       # the rocket picture's rows from nose to feet
 const FOOT_ROW := 214
 const SHOES := 60                                          # px right of the rocket's middle its lowest shadow reaches
 ## A ship on the pad by its kind (Ships.Kind): its picture, the rows from nose to feet, how far right its shadow starts.
-const SHIPS := [["rocket", NOSE_ROW, FOOT_ROW, SHOES], ["fighter", 0, 88, 22], ["platform", 0, 80, 68]]
+const SHIPS := [["rocket", NOSE_ROW, FOOT_ROW, SHOES], ["fighter", 0, 111, 33], ["platform", 0, 95, 70]]
 const FUEL := ["pad.fuel", "pad.fuel.fighter", "pad.fuel.platform"]    # its hoses: they end on that ship
 
 static var _made := {}            # name -> {"im": Image, "o": origin, "st": key mask stamps}: written by the worker
@@ -90,14 +89,10 @@ static func _draw_all() -> void:
 		_draw_craft(out, SHIPS[k][0])
 	_made = out
 
-## Fighter and platform: their own pictures from the orbit screen, four times as big. "<name>" stands on a pad,
-## "<name>.down" in the open or flies: only the place their lit windows count from differs.
+## Fighter and platform. "<name>" stands on a pad, "<name>.down" in the open or flies: only the place their lit windows
+## count from differs.
 static func _draw_craft(out: Dictionary, n: String) -> void:
-	var im := OrbitArt._map_image(OrbitArt._inks(), n + ".own")
-	im = im.get_region(im.get_used_rect())
-	if n == "fighter":
-		im.rotate_90(COUNTERCLOCKWISE)                       # nose up: it stands on its tail
-	im = _twice(_twice(im))
+	var im := SpaceArt.craft(n)
 	var o := Vector2i(im.get_width() / 2, im.get_height())
 	var sh := Image.create_empty(o.x * 2 + o.y * 3 / 10 + 12, o.y + o.y / 10 + 12, false, Image.FORMAT_RGBA8)
 	SpaceArt._sh_solid(sh, im, o, 1, 0.34, 9.0, 6)
@@ -109,25 +104,6 @@ static func _draw_craft(out: Dictionary, n: String) -> void:
 	out[n + ".down"] = {"im": im, "o": o, "st": alone}
 	for s: String in [n, n + ".down"]:
 		out[s + ".shadow"] = {"im": sh, "o": o, "st": {}}
-
-## A picture twice as big with its slanting edges kept clean (Scale2x): no new colours, so lit windows stay lit.
-static func _twice(im: Image) -> Image:
-	var w := im.get_width()
-	var h := im.get_height()
-	var out := Image.create_empty(w * 2, h * 2, false, Image.FORMAT_RGBA8)
-	for y in h:
-		for x in w:
-			var c := im.get_pixel(x, y)
-			var up := im.get_pixel(x, maxi(y - 1, 0))
-			var dn := im.get_pixel(x, mini(y + 1, h - 1))
-			var le := im.get_pixel(maxi(x - 1, 0), y)
-			var ri := im.get_pixel(mini(x + 1, w - 1), y)
-			var edge := up != dn and le != ri
-			out.set_pixel(x * 2, y * 2, le if edge and le == up else c)
-			out.set_pixel(x * 2 + 1, y * 2, ri if edge and ri == up else c)
-			out.set_pixel(x * 2, y * 2 + 1, le if edge and le == dn else c)
-			out.set_pixel(x * 2 + 1, y * 2 + 1, ri if edge and ri == dn else c)
-	return out
 
 static func _sprite(n: String, at := Vector2.ZERO) -> Sprite2D:
 	var s := Sprite2D.new()
