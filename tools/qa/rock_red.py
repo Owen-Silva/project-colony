@@ -10,6 +10,7 @@ RED = {
 	"never_tries": (C, "\t\t\t\t\t_try_rock(b)\n", "\t\t\t\t\tpass\n", "test_rock_path_one_try_a_day_and_one_line"),
 	"open_ground_unseen": (C, "var more := open > int(e[1])", "var more := false", "test_rock_path_river_opens"),
 	"try_not_searched": (C, "goals, spots[day % spots.size()]) == null:", "goals, spots[day % spots.size()]) == null and false:", "test_rock_path_river_opens"),
+	"far_stone_fills_it": (C, "tick if _town_quarry(b) else 1 << 60", "1 << 60", "test_rock_path_stone_out_of_reach_does_not_fill_it"),
 	"note_never_ends": (C, 'pit.erase("noway")', "pass", "test_rock_path_river_opens"),
 	"every_gatherer": (C, 'return b.kind == "quarry" and b.done', "return b.done", "test_rock_path_only_the_towns_quarries"),
 	"family_quarry": (C, 'and (cit_host == null or int(b.get("own", 0)) == 0)\n\n## The tiles', "and true\n\n## The tiles", "test_rock_path_only_the_towns_quarries"),

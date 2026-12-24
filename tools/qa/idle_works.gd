@@ -418,13 +418,19 @@ class Probe extends RefCounted:
 					Defs.key_tile(int(a.task.t)) if a.task.get("k", "") == "gather" and a.task.has("t") else "-", a.task.get("to", "-")])
 
 	## Every 25 ticks count what each crew member is at; every 6 hours a row per quarry with crew, and what the town hall
-	## and the sawmill lack and where stone lies. Reads only: no path search and none of the calls that keep an answer.
+	## and the sawmill lack and where stone lies. Reads only: its path searches keep nothing and are not logged.
 	func _idle_pits(c, t: int) -> void:
 		if t < 12 * DAY:
 			return
 		_idle_state(c, t)
 		if t % 25 != 0:
 			return
+		var dg: bool = Pathfind.diag
+		Pathfind.diag = false
+		_idle_rows(c, t)
+		Pathfind.diag = dg
+
+	func _idle_rows(c, t: int) -> void:
 		var row: bool = t % (DAY / 4) == 0
 		var st := Defs.Res.STONE
 		var stone_out := {}
@@ -450,6 +456,23 @@ class Probe extends RefCounted:
 						"job": int(a.get("job", 0)), "gov": int(a.get("gov", 0)), "pf": int(a.get("pf", 0)), "path": a.path.size() if a.get("path") != null else -1,
 						"to_store": _way(c, a, c._nearest_storage(a)), "to_quarry": _way(c, a, b)})
 			if row and (int(b.workers) > 0 or not who.is_empty()):
+				var piles: Array = []        # its stone on the ground: tile, units, promised, ticks nobody tries it, a crew member's way
+				var one = null
+				for a in c.agents:
+					if int(a.b) == id:
+						one = a
+				for tk in c.ground.by_owner.get(id, {}):
+					var p: Array = c.ground.get_pile(tk)
+					var at := Defs.key_tile(tk)
+					var w := "-"
+					if one != null and piles.size() < 4:
+						w = str(Pathfind.find(c.world, c._agent_tile(one), c._tile_goals(at, true), at) != null)
+					piles.append([at, int(p[1]), int(p[2]), maxi(0, int(p[5]) - t), w])
+				var from: Array = []         # who carries from it now
+				for a in c.agents:
+					if a.task.get("k", "") == "haul" and (int(a.task.get("from", 0)) == id or int(c.ground.get_pile(int(a.task.g))[3] if a.task.has("g") and c.ground.get_pile(int(a.task.g)) != null else 0) == id):
+						from.append(int(a.id))
+				print("IDLEG seed=%d day=%.2f #%d ground_free=%d piles[tile,n,promised,skip,way]=%s carried_by=%s" % [sd, float(t) / DAY, id, c.ground.owned_free(id), piles, from])
 				var fill := {}
 				for r in Defs.RES_COUNT:
 					if int(b.out[r]) > 0 or int(b.out_res[r]) > 0:

@@ -46,7 +46,7 @@ red() {   # name test
 }
 if [ "${REDS:-1}" = 1 ]; then
 	n=0
-	while read -r name t; do n=$((n + 1)); slot; red "$name" "$t" & done < <(python3 tools/qa/rock_red.py list | tr -d '\r')
+	while read -r name t; do n=$((n + 1)); slot; red "$name" "$t" & done < <(python3 tools/qa/rock_red.py list | tr -d '\r' | grep -E "^(${ONLY:-.*}) ")
 	wait
 	r=$(find "$OUT" -name 'red_*.ok' | wc -l)
 	echo "RED PROOFS red=$r of $n"

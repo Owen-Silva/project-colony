@@ -239,6 +239,32 @@ func test_rock_path_river_opens(t) -> void:
 	Dry._steps(s, HOUR)
 	t.check(_dry(b) == FAR and Dry._count(s, LINE) == 1, "cut off once more after real work: said once more (%d)" % Dry._count(s, LINE))
 
+## Lane rock-idle-probe: the crew's own stone lies behind the river, as much as the quarry holds. Nobody can fetch it, so
+## it must not count as a full quarry: the crew looks for rock, finds no way, and the quarry is marked.
+func test_rock_path_stone_out_of_reach_does_not_fill_it(t) -> void:
+	var d := _river_town(t)
+	var s = d.s
+	var c = d.c
+	var b = d.b
+	var far: Vector2i = d.ford[1] + Vector2i(3, 0)
+	var gk: int = c.ground.drop(c, R.STONE, 14, far, int(b.id))
+	t.check(c.ground.owned_free(int(b.id)) == 14 and 14 >= c.Levels.out_cap(b), "setup: its stone on the far bank would fill it")
+	c.set_workers(d.q, 2)
+	t.check(int(b.workers) == 2 and b.skip.is_empty(), "setup: a crew, and no rock tried yet")
+	var tried := 0
+	var skipped := false
+	for i in 24:
+		if _dry(b) == 0:
+			Dry._steps(s, HOUR / 2)
+			tried = maxi(tried, b.skip.size())
+			var p = c.ground.get_pile(gk)
+			skipped = skipped or (p != null and int(p[5]) > s.tick)
+	t.check(skipped, "setup: somebody tried to fetch it and found no way")
+	t.check(c.ground.owned_free(int(b.id)) == 14, "setup: it still lies there")
+	t.check(tried > 0, "the crew looks for rock (%d tiles tried)" % tried)
+	t.check(_dry(b) == FAR and int(b.workers) == 0, "the quarry is marked and the crew goes free: dry=%d crew=%d" % [_dry(b), int(b.workers)])
+	t.check(Dry._count(s, LINE) == 1, "said: %s" % Dry._said(s))
+
 # --- 3: what stays as it was ---
 
 func test_rock_path_used_up_keeps_its_own_line(t) -> void:

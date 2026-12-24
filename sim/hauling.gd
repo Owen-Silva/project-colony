@@ -139,10 +139,12 @@ func drain_dirty() -> Array:
 	return out
 
 ## Units of a building's piles nobody has promised to carry (its "output" lying on the ground).
-func owned_free(bid: int) -> int:
+## rock-idle: `now` = the tick: without piles a hauler found no way to a short while ago (SKIP).
+func owned_free(bid: int, now: int = 1 << 60) -> int:
 	var n := 0
 	for tk in by_owner.get(bid, {}):
-		n += free_units(tk)
+		if int(get_pile(tk)[SKIP]) <= now:
+			n += free_units(tk)
 	return n
 
 # --- Changing ----------------------------------------------------------------------------------------------

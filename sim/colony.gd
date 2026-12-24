@@ -2576,7 +2576,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 	var d := def(b.kind)
 	if Industry.worker_pre(self, a, b):     # stage 3: fires, production targets
 		return
-	var on_ground: int = ground.owned_free(b.id) if ground.by_owner.has(b.id) else 0   # lane hauling
+	# rock-idle: stone nobody can walk to does not fill the town's quarry: its crew waited beside free rock for good, and
+	# with no walk to rock there was no mark either.
+	var on_ground: int = ground.owned_free(b.id, tick if _town_quarry(b) else 1 << 60) if ground.by_owner.has(b.id) else 0   # lane hauling
 	if _avail_out_total(b) + on_ground >= Levels.out_cap(b):
 		if not _haul_out(a, b, 1):
 			var gk: int = ground.find_haul(self, a, b.id) if on_ground > 0 else -1   # carry our own piles in
