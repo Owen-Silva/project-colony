@@ -327,6 +327,22 @@ func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
 		t.check(out.is_empty(), "%s Overview: nothing past the sides: %s" % [vp, out.slice(0, 5)])
 		t.check(view.encloses(ov.panel.get_global_rect()), "%s Overview: the panel %s is on screen" % [vp, ov.panel.get_global_rect()])
 		t.check(ov._bld_grid.columns == 4, "%s Overview: the Buildings table keeps its four columns" % vp)
+		# nits-2b: a number that moves and still fits builds nothing again; a name too long for the phone does
+		var fits: int = ov.phone_fits
+		var cell: Node = ov._bld_grid.get_child(0)
+		for i in 10:
+			m.sim.colony.stock[0] += 1
+			ov.refresh(m.sim)
+			help._sort(ov.root)
+		t.check(ov.phone_fits == fits, "%s Overview: ten refreshes worked the layout out %d times more" % [vp, ov.phone_fits - fits])
+		t.check(ov._bld_grid.get_child(0) == cell, "%s Overview: the Buildings table was made again with the same numbers" % vp)
+		ov._fill_buildings({"buildings": [{"kind": "a very long name of a building that no phone has room for on one line", "done": false}]})
+		for i in 3:
+			ov._fit()
+			help._sort(ov.root)
+		t.check(ov.phone_fits > fits, "%s Overview: a name too long for the phone is laid out again" % vp)
+		out = _past_sides(ov.panel, vp.x, [])
+		t.check(out.is_empty(), "%s Overview, long name: nothing past the sides: %s" % [vp, out.slice(0, 5)])
 		ov.close()
 		var gov = m.cit_ui.gov
 		gov.open()

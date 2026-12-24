@@ -62,6 +62,9 @@ var _fit_key := ""
 var _top: HBoxContainer          # the title row
 var phone := false
 var _phone_watched := false
+var phone_fits := 0              # tests: how often the phone layout was worked out
+var _stock_cols := 2             # nits-2b: the stock grid's columns _set_compact asked for
+var _bld_sig := ""              # nits-2b: the numbers the Buildings table shows now
 var _open := false
 var _stock_box: VBoxContainer     # the Stock card's column (the citizens key goes under its head)
 var _stock_grid: GridContainer    # v0.2.1: the Stock card's grid (2 wide, 3 wide past 16 goods shown)
@@ -375,9 +378,10 @@ func _set_compact(on: bool, wide: int = 3) -> void:
 	if _stock_grid == null:
 		return
 	var cols := wide if on else 2
-	if _stock_grid.columns == cols:
+	if _stock_cols == cols:                # nits-2b: what was asked for: a phone may show fewer, and they stay
 		return
-	var was_on := _stock_grid.columns > 2
+	var was_on := _stock_cols > 2
+	_stock_cols = cols
 	_stock_grid.columns = cols
 	_stock_grid.add_theme_constant_override("h_separation", 10 if cols > 3 else 16)   # 4 wide: tighter, same card width
 	if was_on == on:
@@ -407,13 +411,18 @@ static func building_counts(colony) -> Dictionary:
 
 # --- Internals ---------------------------------------------------------------------------------
 
+## nits-2b: refresh() calls this for every frame the screen is open; the table is made again only when a number in it moved.
 func _fill_buildings(colony) -> void:
+	var counts := building_counts(colony)
+	var sig := str(counts)
+	if sig == _bld_sig and _bld_grid.get_child_count() > 0:
+		return
+	_bld_sig = sig
 	for ch in _bld_grid.get_children():
 		_bld_grid.remove_child(ch)
 		ch.queue_free()
 	for h in ["Building", "Built", "Sites", "Workers"]:
 		_label(_bld_grid, h, 15).add_theme_color_override("font_color", AMBER)
-	var counts := building_counts(colony)
 	var order: Array = ["crate"] + Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3
 	for k in counts:
 		if not order.has(k):
@@ -446,9 +455,12 @@ func _fit() -> void:
 	if small != phone:
 		_set_phone(small)
 	if phone:
+		var at := "phone|%s|%s|%s" % [vp, k, reserve]
+		if _fit_key == at + _phone_over(width):
+			return
 		root.offset_bottom = -reserve
 		panel.custom_minimum_size = Vector2(vp.x, vp.y - reserve) - Vector2.ONE * 2.0 * FIT_MARGIN * k
-		_fit_phone(width, k)
+		_fit_key = at + _phone_over(width) if _fit_phone(width, k) else ""
 		return
 	_tighten(vp, width)
 	var want := _cards.get_combined_minimum_size()
@@ -487,16 +499,31 @@ func _set_phone(on: bool) -> void:
 		panel.custom_minimum_size = Vector2.ZERO
 		for n: Control in [_top, clock_label, _cards, footer]:
 			EconPhone.restore(n)
+		_stock_grid.columns = _stock_cols
 
-func _fit_phone(width: float, k: float) -> void:
+## True once a round changed nothing more.
+func _fit_phone(width: float, k: float) -> bool:
+	phone_fits += 1
 	body.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	bld_pad.add_theme_constant_override("margin_right", 0)
 	for n: Control in [_top, clock_label, footer]:
 		EconPhone.fit(n, width)
+	var still := false
 	for i in 4:
 		if EconPhone.fit(_cards, width - body.get_v_scroll_bar().get_combined_minimum_size().x) == 0:
+			still = true
 			break
 	WholeRows.note(_cards)
+	return still
+
+## nits-2b: how far each part of the phone layout reaches past the side (0 = it fits). The layout is worked out again only
+## when this changes: a new number that still fits costs nothing.
+func _phone_over(width: float) -> String:
+	var out := ""
+	for n: Control in [_top, clock_label, footer, _cards]:
+		var room := width - (body.get_v_scroll_bar().get_combined_minimum_size().x if n == _cards else 0.0)
+		out += "|%.1f" % maxf(n.get_combined_minimum_size().x - room - 0.5, 0.0)
+	return out
 
 ## look-fix: the Buildings card's last column stays on screen. When the cards are wider than the window, the stock grid
 ## first drops the blank family cells, then goes from 4 wide to 3. Starts over for a new window size, never flips back
