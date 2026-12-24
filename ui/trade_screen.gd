@@ -21,6 +21,9 @@ extends CanvasLayer
 ## of one kind within GROUP_DAYS are one line (its tooltip lists them) and civ lines take at most half the rows while
 ## trade has news to fill the rest (news_lines). A line about a civ with a mark on the map opens the map there.
 ## View only: nothing here is saved, hashed or sent.
+## The way (reach-3): each civ's card has By land / By ship / By plane. The marked one is the way the sim uses now
+## (Trade.mode_for), a grey one cannot be used and the lines below say why, in the sim's own words (Trade.route_check
+## through ui/transport/trade_way.gd). A press sends Trade.cmd_route; the mark moves when the sim has answered.
 ## Citizens (lane pub-priv-stock, a world with sim.colony.cit): the depot holds public goods and families' goods and
 ## traders only ever get the public share (sim/trade.gd sells through Colony.withdraw). So Have is the public share, in
 ## the brass Public colour (game/art/own_marks.gd), the Have head's tooltip says so, and each row's tooltip names the
@@ -44,6 +47,9 @@ const HAVE_PUBLIC_TIP := "Public goods: the government's, what traders can take.
 const CivWords = preload("res://ui/diplo/civ_words.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const TradeWay = preload("res://ui/transport/trade_way.gd")      # reach-3: how a civ's traders can come here
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")  # reach-3: the times and port names of the boat lines
 
 signal command(cmd: Dictionary)
 signal agreements(cid: int)              # civs-c2: "Agreements" on a civ's card (game/main.gd opens the Diplomacy desk there)
@@ -68,6 +74,10 @@ const NEWS_ROWS := 12                    # news lines kept on the tab (the scrol
 const GROUP_DAYS := 7                    # lane civ-news: one civ's events of one kind this close together are one line
 const TIP_EVENTS := 6                    # ... and its tooltip lists at most this many of them
 const ELSEWHERE := "another land"        # ... and how a civ I have not met is named
+const WAYS := [DT.M_FOOT, DT.M_SHIP, DT.M_PLANE]
+const WAY_NAMES := {DT.M_FOOT: "By land", DT.M_SHIP: "By ship", DT.M_PLANE: "By plane"}
+const ASK_MS := 3000                     # a pressed way shows as asked this long at most
+const SAID_MS := 12000                   # ... and the sim's refusal this long
 const NUM_GAP := 0                       # QA V-10: a blank after the Have number (+ one more row separation: 4 art px to the - button)
 const LEVER_PAD := 2                     # art px kept clear inside the Your goods frame (right of Buy, under the last row)
 
@@ -117,6 +127,10 @@ var _lever_pad: MarginContainer          # round the goods tables: holds the scr
 var _sub: Label
 var _title_gap: Control
 var _civ_ids: Array = []
+var ways := TradeWay.new()               # reach-3: the search for ship routes (one at a time, a little each frame)
+var _asked := {}                         # civ id -> {mode, port, seq, until}: pressed, not answered yet
+var _said := {}                          # civ id -> [text, until]: why the sim refused the last press
+var _port_of := {}                       # [civ id, mode] -> the port picked in the list
 var _for_sim := 0                        # instance ids the caches belong to
 var _for_trade := 0
 var _ver := -1
@@ -296,6 +310,10 @@ func refresh(p_sim) -> void:
 		_ver = int(tr.version)
 		_dip_ver = dv
 		_civ_tick = t
+	var found: bool = ways.step()
+	if _answers(tr) or found:
+		for p in _parts:
+			_fill_way(p_sim, p)
 	var ds: Array = tr.deals
 	if ds.size() != _deal_n or tr.met.size() != _news_met or (not ds.is_empty() and not is_same(ds.back(), _deal_last)):
 		_build_deal_rows(p_sim)
@@ -370,6 +388,36 @@ func _on_buy(r: int) -> void:
 	(levers[r].buy as Button).set_pressed_no_signal(on)
 	command.emit(Trade.cmd_policy(r, null, null, not on))
 
+## By land / By ship / By plane on civ cid's card. The buttons keep showing the sim's state until it answers.
+func _on_way(cid: int, mode: int) -> void:
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr == null or _asked.has(cid):
+		return
+	_said.erase(cid)
+	if mode == DT.M_FOOT:
+		if tr.routes.has(cid):
+			_ask(tr, cid, mode, 0, Trade.cmd_route(cid, DT.M_FOOT))
+	else:
+		var port := _way_port(tr, cid, mode)
+		var w: Dictionary = ways.way(sim, tr, cid, mode, port)
+		var cur: Dictionary = tr.routes.get(cid, {})
+		var same: bool = not cur.is_empty() and int(cur.port) == port and bool(cur.force) and int(tr.mode_for(sim, cid)) == mode
+		if int(w.st) == TradeWay.OK and not same:
+			_ask(tr, cid, mode, port, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
+	_fill_way_of(cid)
+
+func _ask(tr, cid: int, mode: int, port: int, cmd: Dictionary) -> void:
+	_asked[cid] = {"mode": mode, "port": port, "seq": int(tr.route_seq) + _asked.size(), "until": Time.get_ticks_msec() + ASK_MS}
+	command.emit(cmd)
+
+## A harbour (airport) picked in the list: used at once when that way is in use, else kept for the next press.
+func _on_way_port(i: int, cid: int, mode: int, o: OptionButton) -> void:
+	_port_of[[cid, mode]] = o.get_item_id(i)
+	var tr = Contract.trade(sim) if sim != null else null
+	if tr != null and tr.routes.has(cid) and int(tr.routes[cid].mode) == mode:
+		_on_way(cid, mode)
+	_fill_way_of(cid)
+
 func _on_defaults() -> void:
 	command.emit(Trade.cmd_reset())
 
@@ -387,6 +435,10 @@ func _reset_caches() -> void:
 	_news_met = -1
 	_news_civ = [-1, null, -1, -1]
 	_civ_ids = [null]                    # never equal to a real id list: the cards are rebuilt
+	ways.clear()
+	_asked = {}
+	_said = {}
+	_port_of = {}
 	_c_have = _blank()                   # (packed arrays are values: each one is replaced, not resized in a loop)
 	_c_raw = _blank()
 	_c_keep = _blank()
@@ -497,6 +549,8 @@ func _build_civ_cards(ids: Array) -> void:
 	civ_cards.clear()
 	for p in _parts:
 		_small.erase(p.deal)
+		for m in WAYS:
+			_small.erase(p.ways[m])
 	_parts.clear()
 	_civ_ids = ids.duplicate()
 	for cid in ids:
@@ -517,6 +571,7 @@ func _build_civ_cards(ids: Array) -> void:
 		tag.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 		var mood := _wrap(v, "")
 		var where := _wrap(v, "", DIM)
+		var way := _build_way(v, int(cid))
 		var prices := _wrap(v, "")
 		prices.name = "Prices"
 		var o := _icon_line(v, "Offers")
@@ -526,8 +581,10 @@ func _build_civ_cards(ids: Array) -> void:
 		deal.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		deal.pressed.connect(func(): agreements.emit(int(cid)))
 		civ_cards.append(card)
-		_parts.append({"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where, "prices": prices, "deal": deal,
-			"offers": o[1], "wants": w[1], "orow": o[0], "wrow": w[0], "o": null, "w": null})
+		var part := {"id": int(cid), "name": nm, "tag": tag, "mood": mood, "where": where, "prices": prices, "deal": deal,
+			"offers": o[1], "wants": w[1], "orow": o[0], "wrow": w[0], "o": null, "w": null}
+		part.merge(way)
+		_parts.append(part)
 	var n := ids.size()
 	civ_head.text = "Civilizations met (%d)" % n if n > 0 else "Civilizations"
 	empty_label.visible = n == 0
@@ -557,6 +614,152 @@ func _fill_civ_cards(s) -> void:
 		if alive:
 			_set_icons(p, "o", p.offers, d.get("offers", []), "nothing")
 			_set_icons(p, "w", p.wants, d.get("wants", []), "nothing")
+		_fill_way(s, p)
+
+# --- By land / By ship / By plane (reach-3) ----------------------------------------------------
+
+func _build_way(v: Control, cid: int) -> Dictionary:
+	var f := HFlowContainer.new()
+	f.name = "Ways"
+	v.add_child(f)
+	_flows = _flows.filter(func(x): return is_instance_valid(x))
+	_flows.append(f)
+	_flow_sep(f)
+	var bs := {}
+	for m in WAYS:
+		var b := _small_button(f, WAY_NAMES[m], Vector2.ZERO)
+		b.name = ["Land", "", "Ship", "Plane"][m]
+		b.toggle_mode = true
+		b.pressed.connect(_on_way.bind(cid, m))
+		bs[m] = b
+	var picks := {}
+	for m in [DT.M_SHIP, DT.M_PLANE]:
+		var o := OptionButton.new()
+		o.name = "ShipPort" if m == DT.M_SHIP else "PlanePort"
+		o.focus_mode = Control.FOCUS_NONE
+		o.clip_text = true
+		o.fit_to_longest_item = false
+		o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		o.visible = false
+		GameTheme.set_font(o, 1)
+		o.item_selected.connect(_on_way_port.bind(cid, m, o))
+		v.add_child(o)
+		picks[m] = o
+	var times := _wrap(v, "", DIM)
+	times.name = "WayTimes"
+	var note := _wrap(v, "", DIM)
+	note.name = "WayNote"
+	return {"ways": bs, "wrow_ways": f, "ports": picks, "port_ids": {}, "times": times, "note": note}
+
+## The port a way uses: the one picked, else the one the route in use has, else the nearest. 0 = I have none.
+func _way_port(tr, cid: int, mode: int) -> int:
+	var ids: Array = TradeWay.ports(sim, tr, mode).map(func(x): return x[1])
+	var want := int(_port_of.get([cid, mode], 0))
+	if ids.has(want):
+		return want
+	var cur: Dictionary = tr.routes.get(cid, {})
+	if not cur.is_empty() and int(cur.mode) == mode and ids.has(int(cur.port)):
+		return int(cur.port)
+	return int(ids[0]) if not ids.is_empty() else 0
+
+## Did the sim answer a press, or is an answer (or a refusal's text) over? True = the cards need filling again.
+func _answers(tr) -> bool:
+	var now := Time.get_ticks_msec()
+	var hit := false
+	for cid in _asked.keys():
+		var a: Dictionary = _asked[cid]
+		if int(tr.route_seq) > int(a.seq):
+			if int(tr.last_reason) != 0:
+				_said[cid] = ["%s: %s." % [WAY_NAMES[int(a.mode)], Trade.route_reason_text(int(tr.last_reason), int(a.mode))], now + SAID_MS]
+		elif now < int(a.until):
+			continue
+		_asked.erase(cid)
+		hit = true
+	for cid in _said.keys():
+		if now >= int(_said[cid][1]):
+			_said.erase(cid)
+			hit = true
+	return hit
+
+func _fill_way_of(cid: int) -> void:
+	for p in _parts:
+		if int(p.id) == cid:
+			_fill_way(sim, p)
+
+func _fill_way(s, p: Dictionary) -> void:
+	var tr = Contract.trade(s)
+	var cid := int(p.id)
+	var c = s.civs.life.civ.get(cid) if s.civs != null and s.civs.life != null else null
+	var alive: bool = c != null and bool(c.alive)
+	for k in ["wrow_ways", "times", "note"]:
+		(p[k] as Control).visible = alive
+	if not alive:
+		for m in p.ports:
+			(p.ports[m] as Control).visible = false
+		return
+	var now := int(tr.mode_for(s, cid))
+	var ask: Dictionary = _asked.get(cid, {})
+	var times: Array = []
+	var notes: Array = []
+	var why := {}                        # mode -> why it cannot be used
+	for m in WAYS:
+		var eta := 1 << 30
+		var finding := false
+		if m == DT.M_FOOT:
+			if tr.land_ok(cid):
+				eta = tr.eta_of(s, cid, m)
+			else:
+				why[m] = tr.far_text(cid)
+		else:
+			_fill_ports(s, tr, p, m)
+			var w: Dictionary = ways.way(s, tr, cid, m, _way_port(tr, cid, m))
+			finding = int(w.st) == TradeWay.FINDING
+			if int(w.st) == TradeWay.OK:
+				eta = tr.route_eta(s, cid, w.rec)
+			elif not finding:
+				why[m] = Trade.route_reason_text(int(w.rc), m)
+		var b: Button = p.ways[m]
+		b.disabled = eta == 1 << 30 or not ask.is_empty()
+		_set_toggle(b, now == m)
+		b.tooltip_text = "%s: %s." % [WAY_NAMES[m], why[m]] if why.has(m) else ""
+		if eta != 1 << 30:
+			times.append("%s %s" % [String(WAY_NAMES[m]).to_lower(), LinesPanel.eta_text(eta)])
+		if finding:
+			notes.append("Looking for a way by ship...")
+	var cur: Dictionary = tr.routes.get(cid, {})
+	if not cur.is_empty():
+		var rc := int(tr.route_check(s, cid, cur))
+		if rc != 0:
+			var how: String = WAY_NAMES[int(cur.mode)]
+			notes.push_front("%s does not work now: %s. %s" % [how, Trade.route_reason_text(rc, int(cur.mode)),
+				"They come by land." if tr.land_ok(cid) else "Nobody can come."])
+			if String(why.get(int(cur.mode), "")) == Trade.route_reason_text(rc, int(cur.mode)):
+				why.erase(int(cur.mode))
+	for m in WAYS:
+		if why.has(m):
+			notes.append("%s: %s." % [WAY_NAMES[m], why[m]])
+	if not ask.is_empty():
+		notes.push_front("Asking for trade %s..." % String(WAY_NAMES[int(ask.mode)]).to_lower())
+	elif _said.has(cid) and not notes.has(_said[cid][0]):
+		notes.push_front(_said[cid][0])
+	(p.times as Label).text = "One way: %s." % ", ".join(times)
+	(p.times as Label).visible = not times.is_empty()
+	(p.note as Label).text = "\n".join(notes)
+	(p.note as Label).visible = not notes.is_empty()
+
+## The list of my harbours (airports), nearest first; only shown when there is a choice.
+func _fill_ports(s, tr, p: Dictionary, mode: int) -> void:
+	var o: OptionButton = p.ports[mode]
+	var list: Array = TradeWay.ports(s, tr, mode)
+	o.visible = list.size() > 1
+	if p.port_ids.get(mode) != list:
+		p.port_ids[mode] = list
+		o.clear()
+		for x in list:
+			o.add_item("%s (%d tiles away)" % [LinesPanel.port_label(s, int(x[1])), int(x[0])], int(x[1]))
+	var i := o.get_item_index(_way_port(tr, int(p.id), mode))
+	if i >= 0 and i != o.selected:
+		o.select(i)
 
 ## Icons for `list` (resource indices) in `flow`, rebuilt only when the list changed.
 func _set_icons(p: Dictionary, key: String, flow: Control, list: Array, none: String) -> void:
@@ -1239,8 +1442,13 @@ func _restyle(scale: int = -1) -> void:
 			var b: Button = L[k]
 			if b.button_pressed:
 				b.icon = _check
+	for p in _parts:
+		for m in WAYS:
+			if (p.ways[m] as Button).button_pressed:
+				(p.ways[m] as Button).icon = _check
 	for f in _flows:
-		_flow_sep(f)
+		if is_instance_valid(f):
+			_flow_sep(f)
 
 func _flow_sep(f: Control) -> void:
 	f.add_theme_constant_override(&"h_separation", GameTheme.ui_scale)

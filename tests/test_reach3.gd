@@ -1,0 +1,330 @@
+extends RefCounted
+## Lane reach-3: the three ways a civilization's traders can come (Trade screen: By land / By ship / By plane). The
+## buttons are pressed in a real Sim, and what the card says is compared with what the sim holds: the mark with
+## Trade.mode_for, the times with Trade.eta_of, each grey reason with the sim's own refusal of the same command.
+## And the search for a ship's route (ui/transport/trade_way.gd) in real worlds: every route it finds passes the
+## sim's check with the real water, and no step holds a frame up.
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Trade = preload("res://sim/trade.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Lines = preload("res://sim/transport/lines.gd")
+const DT = preload("res://sim/transport/defs_transport.gd")
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")
+const TradeWay = preload("res://ui/transport/trade_way.gd")
+const TradeScreen = preload("res://ui/trade_screen.gd")
+const Sea = preload("res://tests/test_trade_sea.gd")
+
+const BID2 := 9002
+
+## A search that takes two steps and answers with a straight route (the water is open in these tests).
+class FakeJob:
+	extends RefCounted
+	var pts: Array = []
+	var reason := 0
+	var _left := 2
+	var _a: Vector2i
+	var _b: Vector2i
+	func _init(a: Vector2i, b: Vector2i) -> void:
+		_a = Sea._wrap(a + Vector2i(10, 0))
+		_b = b
+	func step(_budget: int) -> bool:
+		_left -= 1
+		if _left <= 0:
+			pts = [_a, _b]
+		return _left <= 0
+
+## {s, tr, cid, scr, sent}: a world where I have met the nearest civ, and the Trade screen open on it. Commands
+## reach the sim's queue; they are answered at s.apply_due().
+static func _open(t, harbours: int, meet := true) -> Dictionary:
+	var s = Sea._game()
+	var cid := Sea._near(s)
+	if meet:
+		s.trade.meet(s, cid, "explored")
+	if harbours > 0:
+		Sea._port(s)
+	if harbours > 1:
+		var at := Sea._wrap(s.colony.home + Vector2i(-40, 0))
+		s.transport.add_port(s, s.trade.pid, DT.P_HARBOUR, BID2, at, at)
+	var scr = TradeScreen.new()
+	scr.sim = s
+	scr.ways.job_fn = func(_w, a, b): return FakeJob.new(a, b)
+	t.root.add_child(scr)
+	var sent: Array = []
+	scr.command.connect(func(c): sent.append(c); s.enqueue(c))
+	scr.open(s)
+	return {"s": s, "tr": s.trade, "cid": cid, "scr": scr, "sent": sent}
+
+static func _close(t, g: Dictionary) -> void:
+	t.root.remove_child(g.scr)
+	g.scr.queue_free()
+
+static func _part(g: Dictionary) -> Dictionary:
+	for p in g.scr._parts:
+		if int(p.id) == int(g.cid):
+			return p
+	return {}
+
+static func _note(g: Dictionary) -> String:
+	var l: Label = _part(g).note
+	return l.text if l.is_visible_in_tree() else ""
+
+static func _marked(g: Dictionary) -> Array:
+	var out: Array = []
+	for m in _part(g).ways:
+		if (_part(g).ways[m] as Button).button_pressed:
+			out.append(m)
+	return out
+
+static func _frames(g: Dictionary, n: int) -> void:
+	for i in n:
+		g.scr.refresh(g.s)
+
+## A real click: the engine flips a toggle first, then emits `pressed`.
+static func _press(t, g: Dictionary, m: int) -> void:
+	var b: Button = _part(g).ways[m]
+	t.check(b.is_visible_in_tree() and not b.disabled, "%s can be pressed" % b.text)
+	b.button_pressed = not b.button_pressed
+	b.pressed.emit()
+
+## The reason in the sim's own refusal event for this command.
+static func _refusal(g: Dictionary, cmd: Dictionary) -> String:
+	var s = g.s
+	s.events.clear()
+	s.enqueue(cmd)
+	s.apply_due()
+	for e in s.events:
+		var x := String(e.text) if e is Dictionary else String(e)
+		var i := x.find(" refused: ")
+		if x.begins_with("Trade route to") and i > 0:
+			return x.substr(i + 10).trim_suffix(".")
+	return ""
+
+func scene_test_ways_grey_with_the_sims_reason(t) -> void:
+	var g := _open(t, 0)
+	_frames(g, 3)
+	var p := _part(g)
+	t.check(_marked(g) == [DT.M_FOOT], "no route: by land is marked (%s)" % [_marked(g)])
+	for m in [DT.M_SHIP, DT.M_PLANE]:
+		var b: Button = p.ways[m]
+		var why := _refusal(g, Trade.cmd_route(g.cid, m, 0, [], true))
+		t.check(why != "", "the sim refuses %s" % b.text)
+		t.check(b.disabled, "%s is grey" % b.text)
+		t.check(_note(g).contains("%s: %s." % [b.text, why]), "%s says the sim's reason \"%s\" (%s)" % [b.text, why, _note(g)])
+		t.check(b.tooltip_text == "%s: %s." % [b.text, why], "... and its tooltip too (%s)" % b.tooltip_text)
+	t.check(not (p.ports[DT.M_SHIP] as Control).visible, "no harbour: no list")
+	# too far to walk
+	var d0: int = g.tr._dist[g.cid]
+	g.tr._dist[g.cid] = Trade.CARAVAN_RANGE + 200
+	g.tr.version += 1
+	_frames(g, 1)
+	t.check((p.ways[DT.M_FOOT] as Button).disabled and _marked(g) == [], "too far to walk: by land is grey, nothing is marked")
+	t.check(_note(g).to_lower().contains(g.tr.far_text(g.cid)), "... and says so (%s)" % _note(g))
+	g.tr._dist[g.cid] = d0
+	_close(t, g)
+
+func scene_test_ship_pressed_then_land(t) -> void:
+	var g := _open(t, 1)
+	var s = g.s
+	var tr = g.tr
+	var p := _part(g)
+	var ship: Button = p.ways[DT.M_SHIP]
+	g.scr.ways.clear()
+	g.scr._fill_way(s, p)
+	t.check(ship.disabled and _note(g).contains("Looking for a way by ship"), "the way is still being looked for (%s)" % _note(g))
+	_frames(g, 3)
+	t.check(not ship.disabled and not _note(g).contains("Looking"), "found: By ship can be pressed (%s)" % _note(g))
+	t.check(_marked(g) == [DT.M_FOOT] and g.sent.is_empty(), "nothing is sent or marked by itself")
+	_press(t, g, DT.M_SHIP)
+	t.check(g.sent.size() == 1, "one command (%d)" % g.sent.size())
+	if g.sent.is_empty():
+		return
+	var c: Dictionary = g.sent[0]
+	var port: int = s.transport.ports_of(tr.pid)[0].id
+	t.check(c.type == "trade" and c.op == "route" and int(c.mode) == DT.M_SHIP and int(c.port) == port and bool(c.force),
+		"by ship, my harbour, and by ship only (%s)" % [c])
+	t.check(_marked(g) == [DT.M_FOOT] and _note(g).contains("Asking for trade by ship"), "asked: the mark waits for the sim (%s)" % _note(g))
+	t.check(ship.disabled, "no second press while waiting")
+	s.apply_due()
+	_frames(g, 1)
+	t.check(int(tr.mode_for(s, g.cid)) == DT.M_SHIP and _marked(g) == [DT.M_SHIP], "the sim took it: By ship is marked (%s)" % [_marked(g)])
+	t.check(not _note(g).contains("Asking"), "answered (%s)" % _note(g))
+	var want := "One way: by land %s, by ship %s." % [LinesPanel.eta_text(tr.eta_of(s, g.cid, DT.M_FOOT)), LinesPanel.eta_text(tr.eta_of(s, g.cid, DT.M_SHIP))]
+	t.check((p.times as Label).text == want, "times = the sim's (%s / %s)" % [(p.times as Label).text, want])
+	_press(t, g, DT.M_SHIP)
+	t.check(g.sent.size() == 1 and _marked(g) == [DT.M_SHIP], "pressing the way in use sends nothing")
+	_press(t, g, DT.M_FOOT)
+	t.check(g.sent.size() == 2 and int(g.sent[1].mode) == DT.M_FOOT, "back to land")
+	s.apply_due()
+	_frames(g, 1)
+	t.check(not tr.routes.has(g.cid) and _marked(g) == [DT.M_FOOT], "by land again")
+	_close(t, g)
+
+func scene_test_ship_not_answered(t) -> void:
+	var g := _open(t, 1)
+	_frames(g, 4)
+	_press(t, g, DT.M_SHIP)
+	_frames(g, 3)
+	t.check(_note(g).contains("Asking for trade by ship"), "still asking")
+	g.scr._asked[g.cid].until = 0
+	_frames(g, 1)
+	t.check(not _note(g).contains("Asking") and _marked(g) == [DT.M_FOOT] and not (_part(g).ways[DT.M_SHIP] as Button).disabled,
+		"the time is over: the sim's state, ready for another press (%s)" % _note(g))
+	# the harbour goes while the press is under way: the sim says no, the card gives its reason
+	_press(t, g, DT.M_SHIP)
+	g.s.transport.remove_port(g.s, Sea.BID)
+	g.s.apply_due()
+	_frames(g, 1)
+	t.check(int(g.tr.last_reason) != 0 and _note(g).contains(Trade.route_reason_text(int(g.tr.last_reason), DT.M_SHIP)),
+		"refused, with the reason (%s)" % _note(g))
+	t.check(_marked(g) == [DT.M_FOOT], "still by land")
+	_close(t, g)
+
+func scene_test_two_harbours(t) -> void:
+	var g := _open(t, 2)
+	_frames(g, 6)
+	var s = g.s
+	var o: OptionButton = _part(g).ports[DT.M_SHIP]
+	t.check(o.is_visible_in_tree() and o.item_count == 2, "two harbours: a list (%d)" % o.item_count)
+	if o.item_count < 2:
+		return
+	var d: Array = []
+	for i in 2:
+		d.append(Trade.road_tiles(s.transport.port(o.get_item_id(i)).land, s.colony.home))
+	t.check(d[0] < d[1] and o.selected == 0, "nearest first and chosen (%s)" % [d])
+	t.check(o.get_item_text(0) == "%s (%d tiles away)" % [s.transport.port_name(o.get_item_id(0)), d[0]], "named as elsewhere (%s)" % o.get_item_text(0))
+	_press(t, g, DT.M_SHIP)
+	s.apply_due()
+	_frames(g, 1)
+	t.check(int(g.tr.routes[g.cid].port) == o.get_item_id(0), "the nearest one is used")
+	o.select(1)
+	o.item_selected.emit(1)
+	_frames(g, 6)
+	if g.sent.size() < 2:                 # its way had to be looked for first: press again
+		_press(t, g, DT.M_SHIP)
+	s.apply_due()
+	_frames(g, 2)
+	t.check(g.sent.size() == 2 and int(g.tr.routes[g.cid].port) == o.get_item_id(1) and o.selected == 1, "the other harbour is used (%d sent)" % g.sent.size())
+	# that harbour is lost
+	s.transport.remove_port(s, BID2)
+	g.tr.version += 1
+	_frames(g, 6)
+	t.check(int(g.tr.mode_for(s, g.cid)) == DT.M_FOOT and _marked(g) == [DT.M_FOOT], "the sim falls back to land")
+	t.check(_note(g).contains("By ship does not work now: ") and _note(g).contains("They come by land."), "the card says so (%s)" % _note(g))
+	t.check(not (_part(g).ways[DT.M_SHIP] as Button).disabled, "my other harbour can still be used")
+	_close(t, g)
+
+func scene_test_by_plane(t) -> void:
+	var g := _open(t, 0)
+	Sea._port(g.s, DT.P_AIRPORT)
+	var s = g.s
+	g.tr.version += 1
+	_frames(g, 1)
+	_press(t, g, DT.M_PLANE)
+	s.apply_due()
+	_frames(g, 1)
+	t.check(_marked(g) == [DT.M_PLANE] and int(g.tr.mode_for(s, g.cid)) == DT.M_PLANE, "by plane")
+	t.check((_part(g).times as Label).text.contains("by plane %s" % LinesPanel.eta_text(g.tr.eta_of(s, g.cid, DT.M_PLANE))), "its time (%s)" % (_part(g).times as Label).text)
+	t.check((_part(g).ways[DT.M_SHIP] as Button).disabled and _note(g).contains("By ship: "), "an airport is no harbour (%s)" % _note(g))
+	_close(t, g)
+
+## A trip by ship or plane is never called a caravan: the card, the news and the toasts, from leaving to coming home.
+func test_trip_words(t) -> void:
+	for mode in [DT.M_SHIP, DT.M_PLANE]:
+		var s = Sea._game()
+		var tr = s.trade
+		var cid := Sea._near(s)
+		tr.meet(s, cid, "explored")
+		Sea._prime(s, cid)
+		var port := Sea._port(s, DT.P_HARBOUR if mode == DT.M_SHIP else DT.P_AIRPORT)
+		Sea._route(s, cid, port, true, mode)
+		tr.far_ticks = 1
+		var word := "trading ship" if mode == DT.M_SHIP else "trading plane"
+		var idle: String = tr.summary_of(s, cid).state
+		t.check(idle == "no %s on the way" % word, "nothing on the way: %s" % idle)
+		var plan: Dictionary = tr.plan(s, cid, s.tick)
+		t.check(bool(plan.ok), "a deal")
+		if not bool(plan.ok):
+			continue
+		var n0: int = tr.news.size()
+		s.events.clear()
+		tr._dispatch(s, cid, plan, s.tick)
+		tr._update_due()
+		var seen := {}
+		var guard := 0
+		while not tr.caravans.is_empty() and guard < 400000:
+			guard += 1
+			var leg := String(tr.caravans[0].leg)
+			if not seen.has(leg):
+				seen[leg] = tr.summary_of(s, cid).state
+			s.tick = maxi(s.tick, tr.next_due)
+			tr.step(s)
+		t.check(seen.size() >= 6, "every leg seen (%s)" % [seen])
+		for leg in seen:
+			t.check(not String(seen[leg]).contains("caravan") and String(seen[leg]).contains(word.get_slice(" ", 1)), "%s: %s" % [leg, seen[leg]])
+		var left := false
+		for n in tr.news.slice(n0):
+			t.check(not String(n.text).to_lower().contains("caravan"), "news: %s" % n.text)
+			left = left or String(n.text).begins_with("A %s left " % word)
+		t.check(left, "news: a %s left" % word)
+		var toast := false
+		for e in s.events:
+			var x := String(e.text) if e is Dictionary else String(e)
+			toast = toast or x.begins_with("T%s from " % word.substr(1))
+			t.check(not x.begins_with("Caravan from"), "toast: %s" % x)
+		t.check(toast, "toast: a %s's deal" % word)
+
+## The nearest shore of a big water round `home` (a harbour's berth), or (-1, -1).
+static func _berth(w, home: Vector2i) -> Vector2i:
+	for r in range(2, 260):
+		for k in range(-r, r + 1):
+			for q: Vector2i in [Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)]:
+				var v := Sea._wrap(home + q)
+				if int(w.terrain_peek(v.x, v.y)) == Defs.Terrain.WATER and WaterRoute.component_of(w, v) == WaterRoute.BIG_BODY:
+					return v
+	return Vector2i(-1, -1)
+
+func test_real_water_routes(t) -> void:
+	var found := 0
+	var worst := 0
+	var worst_all := 0
+	for seed in [4242, 6330, 77]:
+		var s = Sea._game(seed)
+		var tr = s.trade
+		var berth := _berth(s.world, s.colony.home)
+		if berth.x < 0:
+			print("reach3 seed %d: no big water near home" % seed)
+			continue
+		s.transport = Transport.new()
+		var port: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, berth, s.colony.home)
+		var tw := TradeWay.new()
+		var n := 0
+		for cid in s.civs.civ_ids():
+			if n >= 12 or not s.civs.life.civ[cid].alive:
+				continue
+			n += 1
+			tr.meet(s, cid, "explored")
+			var t0 := Time.get_ticks_usec()
+			var steps := 0
+			var w: Dictionary = tw.way(s, tr, cid, DT.M_SHIP, port)
+			tw.worst_us = 0
+			while int(w.st) == TradeWay.FINDING and steps < 20000:
+				steps += 1
+				tw.step()
+				w = tw.way(s, tr, cid, DT.M_SHIP, port)
+			var us := Time.get_ticks_usec() - t0
+			worst = maxi(worst, tw.worst_us)
+			worst_all = maxi(worst_all, us)
+			t.check(int(w.st) != TradeWay.FINDING, "seed %d civ %d: the search ends (%d steps)" % [seed, cid, steps])
+			print("reach3 seed %d civ %d: %s, %d points, %d steps, longest %d us, all %d us" % [seed, cid,
+				"ok" if int(w.st) == TradeWay.OK else Trade.route_reason_text(int(w.rc), DT.M_SHIP), w.rec.pts.size(), steps, tw.worst_us, us])
+			if int(w.st) == TradeWay.OK:
+				found += 1
+				s.enqueue(Trade.cmd_route(cid, DT.M_SHIP, port, w.rec.pts, true))
+				s.apply_due()
+				t.check(int(tr.last_reason) == 0 and tr.routes.has(cid), "seed %d civ %d: the sim takes the route (%d)" % [seed, cid, tr.last_reason])
+	print("reach3 found %d routes, longest step %d us, longest search %d us" % [found, worst, worst_all])
+	t.check(found > 0, "some civs can come by ship (%d)" % found)
+	t.check(worst < 40000, "no step holds a frame up (%d us)" % worst)
