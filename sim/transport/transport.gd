@@ -1,7 +1,7 @@
 extends RefCounted
 ## v0.2.2 transport core (lane v022-tr-core): ports (dock / harbour / airport), lines, vessels (barge / cargo ship /
 ## cargo plane / passenger plane), outpost buffers, migrant ships, ship letters and the firms seam. Frozen call list:
-## sim/transport/API.md. Letters pattern: the object is null until the first port, an empty one is neither saved nor
+## sim/transport/API.md. Letters pattern: the object is null until the first port, one that never gave an id out is neither saved nor
 ## hashed, and step() runs only when tick >= next_due (it touches only the vessels that are due).
 ## Integers only; vessels move analytically (Vessel.sub_of / pos_of from t0 + their own leg polyline), so a save holds
 ## everything needed to put them back exactly.
@@ -13,6 +13,7 @@ const Lines = preload("res://sim/transport/lines.gd")
 const Cargo = preload("res://sim/transport/cargo.gd")
 const AirRoute = preload("res://sim/transport/air_route.gd")
 const Outposts = preload("res://sim/outposts.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Freight = preload("res://sim/econ/freight.gd")
 const Air = preload("res://sim/army/air.gd")   # navy-n11: an airport's berths hold freight and military planes together
@@ -39,6 +40,8 @@ var lost: Array = Defs.zeros()   # goods that had nowhere to go (a port destroye
 var burned := 0                  # fuel planes burned, cargo planes and plane letters (conservation: stock + buffers + holds + lost + burned)
 var water = null                 # the water validator seam (validate + length_of); tests replace it
 var feed_at: int = FAR           # v0.2.3 outposts: next outpost-port feed tick (a DT.OUTPOST_FEED_T multiple); derived, never saved or hashed
+var _open := {}                  # vessel id -> its t0: what is left of its way is open (_way_clear); derived, never saved or hashed
+var _open_ver := Vector2i(-1, -1)   # the World.water_ver and load_ver _open belongs to
 var _sim_ev: Array = []
 var _view_ev: Array = []
 
@@ -48,9 +51,11 @@ func _init() -> void:
 	else:
 		water = Lines.LegWater.new()
 
+## An id once given out is state too: with the last port gone a loaded game would hand the same ids out again, another
+## id than on the machine that played on, and an old trade route would take the new harbour over.
 func has_state() -> bool:
-	return not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() or not arrivals.is_empty() \
-		or not freight.is_empty()
+	return next_id > 1 or not ports.is_empty() or not lines.is_empty() or not vessels.is_empty() \
+		or not arrivals.is_empty() or not freight.is_empty()
 
 # ---------------------------------------------------------------------------------------------------- helpers
 
@@ -1369,6 +1374,11 @@ func _recheck(sim, now: int) -> void:
 						v.t1 = now + 1
 			else:
 				l.reason = rc
+				# _depart may have found the block first: whoever still sails towards it turns back now
+				for vid in _sorted(vessels):
+					var v: Dictionary = vessels[vid]
+					if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
+						_turn_back(v, l, rc, now)
 			continue
 		if rc == Lines.R_OK:
 			continue
@@ -1377,6 +1387,39 @@ func _recheck(sim, now: int) -> void:
 			var v: Dictionary = vessels[vid]
 			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
 				_turn_back(v, l, rc, now)
+
+## Is what is left of this vessel's way still open (the block lies behind it)? The leg it is on is read tile by tile as
+## it was planned: a new straight line from where it is now could cut a corner of the shore. An open way stays open until
+## a tile turns to or from water, so it is read once per such change (_open; without it the answer is the same).
+func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
+	if bool(DT.vdef(int(l.v)).get("air", false)):
+		return true
+	var wv = sim.world.get("water_ver")
+	if wv != null:
+		var ver := Vector2i(int(wv), int(sim.world.load_ver))
+		if ver != _open_ver:
+			_open_ver = ver
+			_open.clear()
+		if _open.get(int(v.id), -1) == int(v.t0):
+			return true
+	if v.pts.size() < 2:
+		return true
+	var k := maxi(1, Vessel.next_wp(v, now))
+	var rest: Array = v.pts.slice(k)
+	if rest.size() >= 2 and Lines.check_route(sim.world, water, int(l.v), rest) != Lines.R_OK:
+		return false
+	var a: Vector2i = v.pts[k - 1]
+	var b: Vector2i = v.pts[k]
+	var at := Vessel.tile_of(v, now)
+	var leg: Array = []
+	for t: int in WaterRoute._raster(a.x, a.y, b.x, b.y):
+		leg.append(Vector2i(t % Defs.WORLD_W, t / Defs.WORLD_W))
+	for i in range(absi(Defs.wrap_dx(at.x, a.x)) + absi(at.y - a.y), leg.size() - 1, 32):
+		if Lines.check_route(sim.world, water, int(l.v), leg.slice(i, i + 33)) != Lines.R_OK:
+			return false
+	if wv != null:
+		_open[int(v.id)] = int(v.t0)
+	return true
 
 func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
 	var k := Vessel.next_wp(v, now)

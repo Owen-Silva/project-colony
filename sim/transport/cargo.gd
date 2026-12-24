@@ -31,6 +31,13 @@ static func stock_free(c, r: int) -> int:
 		return 0
 	return maxi(0, int(c.stock[r]) - int(c.stock_reserved[r]))
 
+## What colony.withdraw would really give of r: with citizens only the public share, never what families own.
+static func can_take(c, r: int) -> int:
+	var have := stock_free(c, r)
+	if c != null and c.get("cit") != null:
+		have = mini(have, int(c.cit.public_stock(r)))
+	return have
+
 ## Load up to `room` units the line carries from port p into `hold`. Returns units moved.
 static func take(sim, p: Dictionary, l: Dictionary, room: int, hold: Array) -> int:
 	var moved := 0
@@ -69,7 +76,7 @@ static func avail(sim, p: Dictionary, l: Dictionary) -> bool:
 	if int(p.side) == 1:
 		var c = col(sim, int(p.pid))
 		for r in l.res:
-			if Lines.carries(l, int(r)) and stock_free(c, int(r)) > 0:
+			if Lines.carries(l, int(r)) and can_take(c, int(r)) > 0:
 				return true
 	return false
 
@@ -123,10 +130,7 @@ static func can_pay(sim, pid: int, cost: Array, times: int) -> bool:
 		return false
 	for e in cost:
 		var r := int(e[0])
-		var have := stock_free(c, r)
-		if c.get("cit") != null:
-			have = mini(have, int(c.cit.public_stock(r)))
-		if have < int(e[1]) * times:
+		if can_take(c, r) < int(e[1]) * times:
 			return false
 	return true
 

@@ -518,6 +518,7 @@ func _process(_dt: float) -> void:
 		_want = {}                           # another world
 		return
 	ways.step()
+	_answers(tr)                             # an earlier request still out holds the new pick back until it is answered
 	_send_wanted(tr)
 
 func _on_defaults() -> void:
