@@ -897,6 +897,6 @@ func test_orbit_bench(t) -> void:
 		if u.tick % Orbit.ROUND != 0:
 			Orbit.tick(u)
 	var quiet := (Time.get_ticks_usec() - t0) / 3000.0
-	print("orbit bench: no ship up %.2f us a tick; a round of 48 ships and 6 platforms %.1f us (goal 150); with the 29 ticks between two rounds %.1f us a tick" % [idle, spent / 300.0, quiet + spent / 300.0 / Orbit.ROUND])
+	print("orbit bench: no ship up %.2f us a tick; a round of 48 ships and 6 platforms %.1f us; with the 29 ticks between two rounds %.1f us a tick" % [idle, spent / 300.0, quiet + spent / 300.0 / Orbit.ROUND])
 	t.check(hit and u.fleet.rows.size() == 54, "they all fought, none was lost")
 	t.check(spent / 300.0 < 1500.0, "nowhere near a frame: %.1f us" % (spent / 300.0))
