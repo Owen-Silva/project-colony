@@ -119,6 +119,11 @@ func test_empty_quarry_lets_its_crew_go(t) -> void:
 		var c = d.c
 		c.set_workers(d.q, 2)
 		var b = c.building(d.q)
+		if cit:                                      # just landed: no family works for the town yet, so by hand
+			for a in c.agents:
+				if int(b.workers) == 0 and int(a.b) == 0 and c.Families.can_work(a):
+					a.b = int(d.q)
+					b.workers += 1
 		t.check(int(b.workers) > 0, "citizens %s: it has a crew (%d)" % [cit, int(b.workers)])
 		_steps(s, HOUR + 60)
 		t.check(int(b.workers) == 0, "citizens %s: the crew is free again (%d)" % [cit, int(b.workers)])
@@ -162,6 +167,7 @@ func test_place_comes_back(t) -> void:
 	_paint(s, Vector2i(b.x, b.y), 60)
 	_next_day(s)
 	t.check(int(d.c.rock.get("none", 0)) == 0, "rock again: the note goes")
+	_steps(s, HOUR + 60)                             # each quarry is looked at once an hour
 	t.check(int(b.get("dry", 0)) == 0, "and the quarry works again")
 
 func test_store_line_says_the_same(t) -> void:
