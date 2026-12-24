@@ -1598,6 +1598,10 @@ func _small_window_spots() -> void:
 		var m: Rect2 = minimap.get_global_rect()
 		hit.append(m)
 		spots.push_front(Vector2(m.position.x - 4.0 * k, m.position.y))
+		var down := m.position.y + sz.y      # else further down the map's left side
+		while sz.y > 0.0 and down + sz.y <= m.end.y:
+			spots.append(Vector2(m.position.x - 4.0 * k, down))
+			down += sz.y
 	for s: Vector2 in spots:
 		var r := Rect2(Vector2(s.x - sz.x, s.y), sz)
 		if r.position.x >= 0.0 and r.end.y <= view.y and not hit.any(func(o: Rect2) -> bool: return o.has_area() and o.intersects(r)):
