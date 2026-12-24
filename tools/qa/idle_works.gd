@@ -956,7 +956,7 @@ class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
 	var shift := 0               # --neutral: ticks the first order after the charter waits
 	var due := -1
-	var late_by := 0             # --late: ticks every order after day 1 waits
+	var order_late := 0             # --late: ticks every order after day 1 waits
 	var late_due := -1
 	var hands_free := false      # --crew=auto
 
@@ -972,8 +972,8 @@ class ProbedTown extends BT.TownPlayer:
 			super()
 
 	func _think() -> void:
-		if late_by > 0 and int(s.tick) >= DAY:
-			late_due = int(s.tick) + late_by
+		if order_late > 0 and int(s.tick) >= DAY:
+			late_due = int(s.tick) + order_late
 			return
 		if shift > 0 and s.colony.cit != null and s.colony.cit.chartered:
 			due = int(s.tick) + shift
@@ -1017,7 +1017,7 @@ func _initialize() -> void:
 	if mode == "town":
 		var p := ProbedTown.new(sd, Defs.Difficulty.CHILL)
 		p.shift = clampi(int(_arg("neutral", "0")), 0, 200)
-		p.late_by = clampi(int(_arg("late", "0")), 0, 200)
+		p.order_late = clampi(int(_arg("late", "0")), 0, 200)
 		p.hands_free = _arg("crew", "") == "auto"
 		p.out_on = _arg("outpost", "0") == "1"
 		world = p.s
