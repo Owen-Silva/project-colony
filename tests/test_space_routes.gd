@@ -20,7 +20,11 @@ const TripsTest = preload("res://tests/test_space_trips.gd")
 const F = preload("res://tests/test_space_flights.gd")
 
 const R = Defs.Res
-const DIGEST := 9644269555355483     # of the 200 trips: the same on every machine (0 = not taken yet)
+## Of the 200 trips: the same on every machine (0 = not taken yet). It was 9644269555355483 until the merge of space-open;
+## the ships do the same as then, the hashed world holds more: rk.own on a pad away from home, no rk.q on a pad whose route
+## was stopped (Routes._loud), and universe.gd's `left` list (120e59f8d). Without these three it is the old number again,
+## on Linux and on Windows (runs 20261224-043157-ef39b2 and 20261224-043236-3bda18).
+const DIGEST := 4615698106215799
 const PLAYERS := 3
 const TRIPS := 200
 
