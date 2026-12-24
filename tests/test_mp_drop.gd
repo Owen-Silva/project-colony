@@ -94,21 +94,80 @@ func test_mp_drop_settling_input(t) -> void:
 	p["held"] = 15000
 	t.check(not Session.input_late(p, 231000), "... 15 s: on time")
 
-## A player who is done before the host is (its word comes first) has no load to wait for, but its game has only just
-## loaded: the 30 s window opens. The next load is a new one and closes it.
-func test_mp_drop_loaded_before_the_host(t) -> void:
+## join-wait: a load is told once and answered once. Nothing answers a load the host never told of, one answered already,
+## or a turn the host has not reached.
+func test_mp_drop_one_answer_for_each_load(t) -> void:
 	var s = Session.new()
-	var p := _peer("active", 5000, {"loaded_u": 300})
-	s._loading(p, 300)
-	t.check(int(p.get("load_ms", 0)) == 0, "loaded before the host was: no load to wait for")
-	t.check(int(p.get("settle_ms", 0)) > 0, "... but its load has just ended")
-	s._loading(p, 420)
-	t.check(int(p.get("load_ms", 0)) > 0 and int(p.load_u) == 420, "the next join is a new load")
-	t.check(int(p.get("settle_ms", 0)) == 0, "... and starts clean")
-	var j := _peer("joining", 5000)
-	s._loading(j, 0)
-	t.check(int(j.get("load_ms", 0)) > 0, "a joiner from its welcome on")
+	var p := _peer("active", 5000)
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 300}, 400), "no load was told: no answer to it")
+	s._load_told(p, 300)
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 299}, 300), "the word about an older turn is none")
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 9000000}, 300), "nor about a turn that is still to come")
+	t.check(not Session._load_answered(p, {"t": "in", "u": 300}, 300), "nor an input")
+	t.check(Session._load_answered(p, {"t": "loaded", "u": 300.0}, 300), "its own word is")
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 300}, 300), "... once")
+	t.check(not Session._load_answered(p, {"t": "hash", "u": 389}, 389), "... and no hash after it is one more")
+	s._load_told(p, 420)
+	s._load_told(p, 420)
+	t.check(Session._load_answered(p, {"t": "loaded", "u": 431}, 440), "a joiner whose colony lands late names a later turn")
+	t.check(not Session._load_answered(p, {"t": "loaded", "u": 431}, 440), "told twice, still one load")
 	s.free()
+
+## The same with real connections: Bob, who has loaded, says so again and names turns to come; then Sam joins. He gets no
+## new 30 s from any of it.
+func test_mp_drop_loaded_again_gives_no_time(t) -> void:
+	var r = Rig.new(t, "drop_again")
+	if r.h == null:
+		return
+	var x = r.knock("drop-agn-bob-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	t.check(r.pump(func(): return String(r.row("Bob").get("state", "")) == "active", 20000), "Bob is sent the world: '%s'" % x.why())
+	var u := int(r.row("Bob").get("load_u", 0))
+	x.say({"t": "loaded", "u": u})
+	t.check(r.pump(func(): return int(r.row("Bob").get("settle_ms", 0)) > 0, 5000), "his load is over")
+	var at := int(r.row("Bob").get("settle_ms", 0))
+	r.wait(50)
+	x.say({"t": "loaded", "u": u})
+	x.say({"t": "loaded", "u": 900000000})
+	r.wait(200)
+	t.check(int(r.row("Bob").get("settle_ms", 0)) == at, "the same word again, and one about a turn to come: no new 30 s")
+	r.stop()
+
+## Sam's game has loaded the world for Bob's join while the host still loads it: his 30 s are there from his word on.
+func test_mp_drop_loaded_before_the_host(t) -> void:
+	var r = Rig.new(t, "drop_fast")
+	if r.h == null:
+		return
+	var c = r.join("drop-fst-sam-0123456789abcdef", "Sam")
+	t.check(r.inside(c) and r.turns(10), "Sam is in: '%s'" % r.ended(c))
+	var sam: Dictionary = r.row("Sam")
+	t.check(r.pump(func(): return int(sam.get("load_ms", 1)) == 0, 5000), "his own load is over")
+	sam.settle_ms = 1   # ... and long ago
+	r.h.ls.pace = true
+	r.h.ls.step_ms = 0  # the host loads over several frames
+	var x = r.knock("drop-fst-bob-0123456789abcdef", r.h.code)
+	x.say({"t": "names", "name": "Bob", "civ": "Bobland"})
+	var t0 := Time.get_ticks_msec()
+	while not r.h.ls.loading() and Time.get_ticks_msec() - t0 < 10000:
+		r.h.tick(0.01)
+		if not r.h.ls.loading():
+			c.tick(0.01)
+		x.poll()
+		OS.delay_msec(1)
+	t.check(r.h.ls.loading(), "the host loads for Bob's join: '%s'" % x.why())
+	# A slow host: it reads what comes, and its load goes no further.
+	t0 = Time.get_ticks_msec()
+	while int(sam.settle_ms) <= 1 and Time.get_ticks_msec() - t0 < 3000:
+		c.tick(0.01)
+		r.h._poll_host()
+		OS.delay_msec(1)
+	t.check(int(sam.settle_ms) > 1 and int(sam.load_ms) == 0, "Sam has loaded first, and his 30 s have begun")
+	r.wait(0)
+	sam.seen = int(sam.seen) - 13000
+	r.h._poll_host()
+	t.check(r.h.ls.loading() and r.logged("Sam timed out") == 0 and String(r.row("Sam").get("state", "")) == "active",
+		"13 s of silence while the host still loads: kept")
+	r.stop()
 
 ## Bob joins, and Sam's line goes dead right after Sam's world stands again, before his next checkpoint (his hashes are
 ## held back here): the world waits 30 s for him, never 120. Bob's game (a bare connection) really loads: he is kept.
