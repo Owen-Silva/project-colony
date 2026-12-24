@@ -3237,10 +3237,38 @@ func _try_rock(b: Dictionary) -> void:
 		return
 	from.sort()
 	var day := tick / Defs.DAY_TICKS         # another side of the quarry and another rock each day
-	if Pathfind.find(world, Defs.key_tile(from[day % from.size()]), goals, spots[day % spots.size()]) == null:
-		return
+	var at: int = from[day % from.size()]
+	var path = Pathfind.find(world, Defs.key_tile(at), goals, spots[day % spots.size()])
+	if path == null or not _way_home(Defs.key_tile(at if path.is_empty() else int(path[0]))):
+		return                               # no way there, or none back (rock-home)
 	b.erase("dry")
 	b.skip.clear()
+
+# --- rock-home: no walk to rock the stone can't be carried home from ---------------------------------------------------
+# A crew on the far bank of a river reached its rock, cut it and then stood there for days with stone no store took.
+
+## The walk a (task gather, "go") is about to start: false = a town quarry's, and from its end nobody gets home.
+func _rock_home(a: Dictionary, path: Array) -> bool:
+	var q = building(int(a.task.b))
+	if q == null or not _town_quarry(q):
+		return true
+	return _way_home(_agent_tile(a) if path.is_empty() else Defs.key_tile(int(path[0])))   # (paths are kept goal first)
+
+## One search from tile `at` to the store a hauler would pick now for stone lying there (Hauling.start_haul, _go).
+## True without a store, or when a crew boat carries this haul. Reads only.
+func _way_home(at: Vector2i) -> bool:
+	var ops := op_count() > 0
+	var b = building(claim_op_at(at)) if ops else null
+	if b == null and port_host != null and port_host.transport != null and not port_host.transport.ports.is_empty():
+		var port: int = port_host.transport.haul_target(port_host, pid, at, R.STONE, store_dist(at))
+		b = building(int(port_host.transport.port(port).get("bid", 0))) if port != 0 else null
+	if b == null or not b.done or _skip_unreachable(b):
+		b = _nearest_storage({"x": at.x * Defs.SUB, "y": at.y * Defs.SUB})
+	if b == null or (ops and CrewSail.isle_of_b(self, b) != CrewSail._isle_at(self, at)):
+		return true
+	var fw := _far_weight(at, center(b)) if ops else 1
+	# Not taken from _paths_left: that would delay other walks in towns where nothing is refused. At most one per paid walk.
+	return Pathfind.find(world, at, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw) != null
 
 # --- coal-way: goods that run out near home -------------------------------------------------------------------------
 
@@ -4646,6 +4674,8 @@ func _go(a: Dictionary) -> void:
 		drop_bed(a)              # can't get there: huddle where you are until the call ends
 		t.w = true
 		return
+	if path != null and t.k == "gather" and t.s == "go" and not _rock_home(a, path):
+		path = null              # rock-home: a way there and none back: as if there were no way there
 	if path == null:
 		if orders != null:
 			orders.unreachable(self, a)    # lane orders: drop an ordered target nobody can reach
