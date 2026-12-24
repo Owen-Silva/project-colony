@@ -47,6 +47,8 @@ const ZOOMS := [1.0, 1.5, 2.0, 3.0, 4.0]
 const MARGIN := 4                    # art px between the panel and the screen edge
 const CARD_W := 176
 const LABEL_W := 58
+const NARROW := 480                  # art px: in a window under this (a phone) the card is under the map
+const THUMB := 28                    # art px: the least height of a button for a finger
 const GAL_EDGE := 16
 const TILT := 0.62                   # the galaxy disc is seen at a slant
 const DRAG := 3.0                    # art px the mouse moves before a press counts as a drag
@@ -83,6 +85,9 @@ var hint: Label
 var orbit_btn: Button                # travel: the ships in orbit over the picked planet
 var go_btn: Button                   # travel: the one thing to do with the picked planet
 var ship_list: VBoxContainer         # travel: my ships and how long they still need
+var halves: BoxContainer              # the map and the card, side by side or one under the other
+var side_col: VBoxContainer
+var narrow := false
 
 var gal: Galaxy = null
 var known := {}
@@ -341,10 +346,10 @@ func _init() -> void:
 	back_btn.name = "Back"
 	back_btn.pressed.connect(back)
 
-	var mid := HBoxContainer.new()
-	mid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	GameTheme.set_sep(mid, 6)
-	col.add_child(mid)
+	halves = BoxContainer.new()
+	halves.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	GameTheme.set_sep(halves, 6)
+	col.add_child(halves)
 	map = Control.new()
 	map.name = "Map"
 	map.clip_contents = true
@@ -356,18 +361,18 @@ func _init() -> void:
 	map.gui_input.connect(_map_input)
 	map.resized.connect(_relayout)
 	map.mouse_exited.connect(_hover.bind(-1))
-	mid.add_child(map)
+	halves.add_child(map)
 
-	var side := VBoxContainer.new()
-	side.name = "Card"
-	GameTheme.set_min(side, Vector2(CARD_W, 0))
-	GameTheme.set_sep(side, 4)
-	mid.add_child(side)
+	side_col = VBoxContainer.new()
+	side_col.name = "Card"
+	GameTheme.set_min(side_col, Vector2(CARD_W, 0))
+	GameTheme.set_sep(side_col, 4)
+	halves.add_child(side_col)
 	card_scroll = ScrollContainer.new()
 	card_scroll.name = "CardScroll"
 	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	side.add_child(card_scroll)
+	side_col.add_child(card_scroll)
 	card = VBoxContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -400,14 +405,14 @@ func _init() -> void:
 	card_note.name = "CardNote"
 	card_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card_note.modulate = Color(1, 1, 1, 0.8)
-	open_btn = _button(side, "Open system")
+	open_btn = _button(side_col, "Open system")
 	open_btn.name = "OpenSystem"
 	open_btn.pressed.connect(func(): open_system(selected))
-	go_btn = _button(side, "")
+	go_btn = _button(side_col, "")
 	go_btn.name = "TravelGo"
 	go_btn.visible = false
 	go_btn.pressed.connect(_go)
-	orbit_btn = _button(side, "Show orbit")
+	orbit_btn = _button(side_col, "Show orbit")
 	orbit_btn.name = "TravelOrbit"
 	orbit_btn.visible = false
 	orbit_btn.pressed.connect(func(): orbit_pressed.emit(selected))
@@ -415,7 +420,7 @@ func _init() -> void:
 	ship_list.name = "ShipList"
 	ship_list.visible = false
 	GameTheme.set_sep(ship_list, 2)
-	side.add_child(ship_list)
+	side_col.add_child(ship_list)
 
 	hint = _label(col, "")
 	hint.name = "Hint"
@@ -441,9 +446,25 @@ func _button(parent: Control, text: String) -> Button:
 	b.theme_type_variation = &"GameButton"
 	b.focus_mode = Control.FOCUS_NONE
 	GameTheme.set_font(b, 1)
-	GameTheme.set_min(b, Vector2(0, 17))
+	GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
 	parent.add_child(b)
 	return b
+
+## On a phone the card goes under the map, the ships into its list, the hint takes two lines and buttons fit a finger.
+func _shape(art_w: float) -> void:
+	if narrow == (art_w < NARROW):
+		return
+	narrow = not narrow
+	halves.vertical = narrow
+	GameTheme.set_min(side_col, Vector2(0 if narrow else CARD_W, 0))
+	side_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side_col.size_flags_stretch_ratio = 1.4 if narrow else 1.0
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+	ship_list.reparent(card if narrow else side_col, false)
+	if narrow:
+		card.move_child(ship_list, card_sub.get_index() + 1)
+	for b in panel.find_children("*", "Button", true, false):
+		GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
 
 ## The panel fills the screen above the menu bar.
 func _fit() -> void:
@@ -453,6 +474,7 @@ func _fit() -> void:
 	var k := float(GameTheme.scale_for(vp))
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
+	_shape(vp.x / k)
 	panel.custom_minimum_size = (vp - Vector2(0, reserve) - Vector2.ONE * 2.0 * MARGIN * k).max(Vector2.ZERO)
 	if _open:
 		_fill_card()

@@ -327,6 +327,22 @@ func scene_test_orbit_view_picker_fits(t) -> void:
 		t_.check(LandingPicker.view_in(floori(640.0 - edge - 4.0), false) == LandingPicker.VIEW, "640: as it was")
 		p.close())
 
+## On a phone the travel map was wider than the window: Close and half of "Show orbit" were off the screen.
+func scene_test_orbit_view_map_on_a_phone(t) -> void:
+	_with(t, "orbit_phone/", func(t_, g):
+		var sm = g.m.space_ui.space_map
+		g.m.space_ui.open_map()
+		sm.select(g.to)
+		var k := float(OrbitView.GT.ui_scale)
+		sm._shape(320.0)
+		sm.panel.custom_minimum_size = Vector2.ZERO
+		var w: float = sm.panel.get_combined_minimum_size().x / k
+		t_.check(w <= 312.0, "%s px wide in a window of 320" % w)
+		t_.check(sm.back_btn.get_combined_minimum_size().y >= 28.0 * k and sm.orbit_btn.get_combined_minimum_size().y >= 28.0 * k, "a finger can press Back and Show orbit")
+		sm._shape(640.0)
+		t_.check(not sm.halves.vertical and sm.ship_list.get_parent() == sm.side_col and sm.back_btn.custom_minimum_size.y == 17.0 * k, "a wide window: as it was")
+		sm.close())
+
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
 	_with(t, "orbit_picker/", func(t_, g):

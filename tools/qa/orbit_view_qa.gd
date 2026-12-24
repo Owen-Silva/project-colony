@@ -265,7 +265,12 @@ func _way_in() -> void:
 	sm.open_system(0)
 	await qa.wait(0.6)
 	await qa.click(sm.screen_pos(to))
+	await qa.point(Vector2(root.size.x * 0.5, 2))
 	await qa.wait(0.5)
+	if _phone():
+		_fits("the map", sm.root, sm.panel)
+	else:
+		check("the map: on the screen", _win().encloses(QA.rect_of(sm.panel)), str(QA.rect_of(sm.panel)))
 	await qa.shot("a1_map")
 	if await _press("TravelOrbit"):
 		check("Show orbit opens the screen", o.is_open() and o.body == to)
@@ -553,6 +558,7 @@ func _blockade() -> void:
 	check("what it costs", _words("FlightBlocked").contains(cost), _words("FlightBlocked"))
 	check("no landing while they block", qa.node("FlightPick") == null)
 	_fits("the blockade", fl.root, qa.node("FlightPanel"))
+	await qa.until(func(): return not fl.veil.visible, 20.0)          # the dark at the start is gone
 	await qa.shot("i1_blockade")
 	await _press("FlightWait")
 	check("Wait: back to my towns", qa.node("FlightPanel") == null)
