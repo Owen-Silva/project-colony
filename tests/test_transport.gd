@@ -527,6 +527,26 @@ func test_line_del(t) -> void:
 	t.check(tr.vessels.is_empty() and int(tr.buffer_of(b)[Defs.Res.LOGS]) == 120, "delivers, then goes")
 	t.check(_total(s, tr) == before, "conserved")
 
+## reach-3: turned back by a new bridge, then its line deleted: the goods aboard are unloaded where it lands.
+func test_line_del_turned_back(t) -> void:
+	var w: Array = _river()
+	var s: FakeSim = w[0]
+	var tr = w[1]
+	var a: int = w[2]
+	tr.apply_line(s, 0, _barge_cmd(a, int(w[3])))
+	tr.buffer_add(s, a, Defs.Res.LOGS, 120)
+	var before := _total(s, tr)
+	_run_to(s, tr, 500)
+	s.world.decks[Defs.tkey(80, 100)] = true
+	_run_to(s, tr, 700)
+	var v: Dictionary = tr.vessels_of(0)[0]
+	t.check(int(v.to) == a and int(v.wait) != 0, "turned back with 120 logs")
+	t.check(tr.apply_line_del(s, 0, {"line": int(v.line)}) == Lines.R_OK, "line deleted while it comes back")
+	_run_to(s, tr, 4000)
+	t.check(tr.vessels.is_empty(), "it is gone after landing")
+	t.check(int(tr.buffer_of(a)[Defs.Res.LOGS]) == 120, "its 120 logs are at the dock it came back to (%d)" % int(tr.buffer_of(a)[Defs.Res.LOGS]))
+	t.check(_total(s, tr) == before, "conserved (%d of %d)" % [_total(s, tr), before])
+
 func test_migrants(t) -> void:
 	var s := _mk(1)
 	var tr = _tr()

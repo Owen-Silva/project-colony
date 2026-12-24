@@ -874,6 +874,10 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 			v.t1 = FAR
 			return
 		v.wait = 0                              # cleared while coming back (or the line went): carry on
+		if bl.is_empty() and Vessel.hold_units(v) > 0:   # reach-3: no line any more: unload like any arrival, the
+			v.st = Vessel.ST_UNLOADING                    # goods were lost with the vessel before
+			v.t1 = now + Vessel.load_ticks(Vessel.hold_units(v))
+			return
 		v.st = Vessel.ST_SLEEPING
 		_begin(sim, v, now)
 		return
