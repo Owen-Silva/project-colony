@@ -2,7 +2,7 @@
 
 **Get v0.3.0**
 - **On v0.2.5 to v0.2.11: press Update in the game.** It downloads and installs v0.3.0 and keeps your saves.
-- **On v0.2.4 or older: download v0.3.0 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions can't update themselves; from v0.2.5 on, the game does.
+- **On v0.2.4 or older: download v0.3.0 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
 - **Your saves carry over.** Everyone needs v0.3.0 to play together, and so does the person or server hosting the world: v0.2.11 and v0.3.0 can't join each other's worlds.
 
 **Buildings that grow**
@@ -10,30 +10,46 @@
 - Homes, storage, farms, ranches, mines, research, factories and coal power go up to level 5. A home goes from Shelter to Wood house, Stone house, Brick townhouse, Apartment block and High-rise. The woodcutter and quarry stop at level 4, the forager at 3 and the wind turbine at 2.
 - **Level 3** needs the Brickmaking research, and mostly bricks and iron. Bricks come from the new Kiln.
 - **Level 4** needs the town charter and the Reinforced concrete research, and concrete, steel and bricks. Concrete comes from the new Cement works.
-- **Level 5** needs the High-rise construction research, and concrete, steel and glass. Glass comes from the new Glassworks.
-- Families and companies upgrade their own buildings when the town does well. You upgrade the public ones.
+- **Level 5** needs the town charter and the High-rise construction research, and concrete, steel and glass. Glass comes from the new Glassworks.
+- Before the town charter, families can upgrade their own buildings. After it, companies upgrade theirs when it pays off. You upgrade the public ones.
 - **In a world you already have:** nothing to switch on. Your buildings keep the level they have, the new topics are on the Research screen (**R**), and Upgrade is in the building's panel.
 - Levels 6 and 7 are only open in Sandbox worlds for now.
 
 **Your town**
 - Once you have the town charter, the news warns you when the food store is down to a few days.
-- A building's panel says who owns it: the town, a family or a company, by name.
+- Company buildings no longer show crew buttons, because the company hires its own staff.
+- The People line says who is asleep, hurt or a child, and the People screen has a **Notable people** tab beside Families.
+- Goal cards you haven't picked fold into one **Goals** button after day 2, also in worlds you already have. Press it to see them again.
+- In command view (**V**), press **U** to cut tall buildings down and see behind them.
+- The Mine asks for the skill its workers use: Gathering 40, or School.
+
+**New buttons and clicks**
+- Click a wall, gate, tower, trap or landmine and press **Take down**. You get part of the cost back.
+- **Lock** a gate, and put soldiers in a watchtower or bunker, from the same card.
+- The storage screen has a button to the building's own panel, where you upgrade it.
+- Right click opens your own building from any distance. To move goods, your hero still has to stand near.
+- In Build mode and in command view, a click opens a building and holding left click takes it down.
+- Holding left click takes a bridge down too, but not while your hero or your soldiers are on it.
+- With the road tool, right click takes up a road in Build mode too.
 
 **Civilizations**
 - The new Diplomacy screen (**L**) is where you deal with civilizations you've met: trade deals, duties, map sharing, peace, alliances and tribute. They answer, bargain, and sometimes write to you first.
 - Break your word and they can get angry enough to march on your town. You get a day's warning. In a Peaceful world nobody marches.
 - You can declare war too. It starts a day later. Hold the middle of their town for a minute with no defender near and it falls: they offer peace and a tribute, and your soldiers carry home what they can.
 - Once your stock exchange is open, it also shows civilizations you've met: what their money is worth, and their companies, whose shares you can buy and sell.
+- The border of each civilization's land is drawn in its own colour, and the Raids tab of the Army screen has a **Make peace** button.
 
 **With friends**
 - Trade deals, map sharing, peace and alliances between players, on the same Diplomacy screen (**L**).
 - A setup kit for running your own server on a Windows PC: start, stop, status, start with Windows, and going back to a backup by its date. It isn't in the game's zip: download **Source code (zip)** below, open **tools**, then **host**, and read HOST.md.
 - A server backs up its world every 30 minutes while people play.
 - When the line drops, the game says who it is waiting for, and why you left the world.
+- On Hard, when the host loses their own colony, the game keeps saving the world their friends still play in.
+- PvP: after a knock-out, a friend's soldiers can hurt you again after 6 seconds.
 
 **Fixed**
 - Placing a building does something again when an animal stands under the mouse.
-- After a knock-out, night stalkers leave you alone for 30 seconds, so you don't go down again and again.
+- After a knock-out, night stalkers leave you alone for 30 seconds unless you hit one, so you don't go down again and again.
 - Save files of long worlds no longer keep growing with every delivery, and are about half the size.
 - Cut-off words on many screens.
 
@@ -58,7 +74,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.3.0, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, from spears to tanks, to defend it.
+**Project Colony v0.3.0, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, navy and air force to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.

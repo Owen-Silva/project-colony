@@ -1,4 +1,4 @@
-PROJECT COLONY v0.3.0 - early playtest build (Windows, 23 December 2026)
+PROJECT COLONY v0.3.0 - early playtest build (Windows, 24 December 2026)
 ========================================================================
 
 This is an early test version. Expect bugs, rough edges and missing
@@ -34,10 +34,12 @@ Delete the "Project Colony" folder there to wipe everything.
 
 MAIN CONTROLS
   WASD or arrow keys   walk
-  Left mouse (hold)    chop / mine / gather, attack creatures,
-                       take down your own building
-  Right mouse          place the building in your hand,
-                       or open a building you click on
+  Left mouse           place the building in your hand;
+                       hold: chop / mine / gather, attack
+                       creatures, take down your own building
+  Right mouse          open a building you click on, put away
+                       the building in your hand, or take up
+                       a road (with the road tool)
   E                    build menu (pick a building to hold)
   Q                    empty your hand
   F                    swap your hand with the off-hand building
@@ -46,6 +48,7 @@ MAIN CONTROLS
   1-9                  menu bar: Build, Command, Map, People, Tech,
                        Economy, Trade, Army, More
   V                    command mode (zoomed-out view, area tools)
+  U                    in command mode: see behind tall buildings
   M                    map
   R                    tech tree
   Left click / drag    select colonists; then right click to give orders
