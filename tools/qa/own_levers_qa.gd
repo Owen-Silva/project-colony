@@ -132,6 +132,12 @@ func gov_click(name: String) -> void:
 		print("OWNLEVERS note: %s is off the screen at %s: %s, pressed directly" % [name, tag, r])
 		b.pressed.emit()
 	else:
+		await qa.point(r.get_center())
+		await qa.frames(2)
+		var on: Control = root.gui_get_hovered_control()
+		if on != b:
+			print("OWNLEVERS note: %s at %s: %s, the pointer is on %s" % [name, tag, r, on.get_path() if on != null else "nothing"])
+			await shot("under_" + name)
 		await qa.click(b)
 	await qa.wait(0.5)
 
