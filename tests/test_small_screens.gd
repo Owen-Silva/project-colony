@@ -253,3 +253,52 @@ func scene_test_desk_search_counts_its_seconds(t) -> void:
 		DS._end(r)
 		return
 	t.check(false, "no seed gave two players")
+
+# --- The waypoint list and a tall building card on a small window --------------------------------------------------
+
+const SIZES := [Vector2i(1280, 720), Vector2i(568, 320), Vector2i(393, 852), Vector2i(320, 568)]
+const MapView = preload("res://game/map_view.gd")
+const F2 = preload("res://tests/test_simfix2.gd")
+
+static func _look_at_rows(mv) -> void:
+	for i in 3:
+		mv.update_frame(0.016)
+		UL._scaled(mv)
+		mv._layout_ui()
+		UL._sort(mv)
+
+## "Last knocked out here" was shown as "Last kn...": a name that does not fit beside its distance stands whole above it.
+## A short name keeps its one line.
+func scene_test_waypoint_names_are_whole(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		var sv := SubViewport.new()
+		sv.size = vp
+		t.root.add_child(sv)
+		var s = Sim.new()
+		s.new_game(4242)
+		var h: Vector2i = s.hero_tile()
+		s.explore.knocked_out(h.x + 12, h.y)
+		s.explore.waypoints.append({"id": 900, "name": "Ore", "color": 0, "x": h.x + 3, "y": h.y, "hidden": false, "auto": ""})
+		s.explore.version += 1
+		var mv = MapView.new()
+		sv.add_child(mv)
+		mv.open(s, h.x, h.y)
+		_look_at_rows(mv)
+		var last: Rect2
+		for i in mv._row_parts.size():
+			var p: Array = mv._row_parts[i]
+			var row: Rect2 = p[0].get_global_rect()
+			var nm: Label = p[2]
+			var need: Vector2 = nm.get_theme_font(&"font").get_multiline_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT,
+				nm.size.x if nm.autowrap_mode != TextServer.AUTOWRAP_OFF else -1.0, nm.get_theme_font_size(&"font_size"))
+			t.check(nm.size.x >= need.x and nm.size.y >= need.y, "%s: '%s' is whole: it has %s, needs %s" % [vp, nm.text, nm.size, need])
+			t.check(row.grow(0.5).encloses(nm.get_global_rect()) and row.grow(0.5).encloses(p[3].get_global_rect()),
+				"%s: '%s' and its distance are in their row %s: %s, %s" % [vp, nm.text, row, nm.get_global_rect(), p[3].get_global_rect()])
+			t.check(i == 0 or row.position.y >= last.end.y, "%s: row %d is below the one before it (%s, %s)" % [vp, i, row, last])
+			last = row
+			if nm.text == "Ore":
+				t.check(is_equal_approx(row.size.y, GameTheme.px(MapView.WP_ROW_H)) and p[3].get_global_rect().position.x > nm.get_global_rect().position.x,
+					"%s: a short name keeps its one line: %s" % [vp, row])
+		sv.queue_free()
+	GameTheme.ui_scale = keep
