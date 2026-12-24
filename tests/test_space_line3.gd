@@ -23,7 +23,9 @@ const R = Defs.Res
 
 ## The town there is destroyed, the way the game does it away from home.
 static func _gone(s, pid := 0) -> void:
+	var was: int = s._acting
 	s._town_gone(s.player(pid), s.player(pid).colony)
+	s._enter_player(s.players[was])   # (as Sim._rel_restarts ends, in the same tick)
 
 ## A second ship with the hero, two people and bread stands on the launch pad of the town there, all out.
 ## -> [universe, home pad, planet, ship id, pad there]
