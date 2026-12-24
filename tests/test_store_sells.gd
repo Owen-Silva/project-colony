@@ -152,6 +152,9 @@ func test_store_keeps_its_floor(t) -> void:
 		_set(host, cit, 0, LOGS, keep + 5)
 		err = _market(cit)
 		t.check(err == "" and cit.held(ids[0], LOGS) == 5, "%s: 5 logs over the floor of %d, 5 sold (%d) %s" % [part, keep, cit.held(ids[0], LOGS), err])
+	var f := _town(400)
+	_set(f[0], f[1], 0, FOOD, 5000)
+	t.check(int(f[1]._store_spare()[FOOD]) == 0 and int(f[1]._store_spare()[LOGS]) == 400 - base, "food is never for sale (%d)" % int(f[1]._store_spare()[FOOD]))
 
 ## The news and the town's log say what was sold, and the charter's line stays where the store sold nothing.
 func test_store_sale_is_told(t) -> void:
