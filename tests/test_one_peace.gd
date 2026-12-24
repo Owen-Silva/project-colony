@@ -14,14 +14,27 @@ const Apart = preload("res://tests/test_space_apart.gd")
 const TP = preload("res://tests/test_pacts.gd")
 const UI = preload("res://tests/test_pacts_ui.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
+const Desk = preload("res://tests/test_diplo_screen.gd")
+
+## The game around a Diplomacy desk that shows one planet: orders go through the universe.
+class DeskHost extends Desk.Host:
+	var u = null
+	func _enq(c: Dictionary) -> void:
+		sent.append(c)
+		var x := c.duplicate(true)
+		x["by"] = me
+		u.enqueue_net(x)
+		u.step()
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
-## stay = player 0's hero stands on the planet, else both heroes are at home. -> [universe, planet]
-static func _two(t, stay := true) -> Array:
+## stay = player 0's hero stands on the planet, else both heroes are at home; sam = Sam has a town there too.
+## -> [universe, planet]
+static func _two(t, stay := true, sam := true) -> Array:
 	var g := Z._away(stay)
 	var u = g[0]
-	Apart._sam_lands(t, u, g[1])
+	if sam:
+		Apart._sam_lands(t, u, g[1])
 	Apart._fights(u)
 	for id in u.ids:
 		var s = u.bodies[id]
@@ -29,7 +42,7 @@ static func _two(t, stay := true) -> Array:
 		for p in s.players:
 			s.relations.cols[p.pid * Rel.K_N + Rel.K_PROT_UNTIL] = 0
 	u.step()
-	t.check(_foes(u.home) and _foes(u.bodies[g[1]]), "setup: war at home %s and there %s" % [_foes(u.home), _foes(u.bodies[g[1]])])
+	t.check(_foes(u.home) and (not sam or _foes(u.bodies[g[1]])), "setup: war at home %s and there %s" % [_foes(u.home), _foes(u.bodies[g[1]])])
 	return g
 
 static func _foes(s) -> bool:
@@ -331,6 +344,40 @@ func scene_test_one_peace_pressed_on_the_planet(t) -> void:
 		t.check(not _foes(s), "and no fight there")
 		for p in ps:
 			p.queue_free()
+
+## The Diplomacy desk of player 0, who stands on a planet where Sam has nothing: it says and does the same as at home.
+func scene_test_one_peace_from_the_desk_there(t) -> void:
+	var g := _two(t, true, false)
+	var u = g[0]
+	t.check(u.bodies[g[1]].players[1].colony == null and u.home.players[1].colony != null, "setup: Sam's only town is at home")
+	Desk.Contract.unbind_net()
+	Desk.Contract.me_override = -1
+	Desk.PlayersPanel.removed_pids.clear()
+	Desk.LettersView.stand_in = null
+	var cs: Array = [u]
+	for me in 2:
+		var h := DeskHost.new()
+		h.u = u
+		cs.append(Desk._client(t, u.bodies[g[1]] if me == 0 else u.home, me, ["Player 1", "Sam"], h))
+	var a = cs[1]
+	var b = cs[2]
+	a.ui.open_deals(1)
+	b.ui.open_deals(0)
+	a.tick()
+	b.tick()
+	t.check(a.text("HeadState") == "At war" and a.text("Line", a.desk.rows[1]) == "At war", "at war: '%s', '%s'" % [a.text("HeadState"), a.text("Line", a.desk.rows[1])])
+	Desk._press(t, a, "Pact_offer_%d" % Rel.PACT_PEACE)
+	t.check(_says(u.home)[2] == Rel.PACT_PEACE, "the offer is at home: %s" % [_says(u.home)])
+	b.tick()
+	Desk._press(t, b, "Pact_accept_%d" % Rel.PACT_PEACE)
+	a.tick()
+	t.check(u.home.relations.pact_of(0, 1) == Rel.PACT_PEACE and a.text("HeadState") == "Peace" and a.text("Line", a.desk.rows[1]) == "Peace",
+		"peace: '%s', '%s'" % [a.text("HeadState"), a.text("Line", a.desk.rows[1])])
+	Desk._press(t, a, "Pact_break_%d" % Rel.PACT_PEACE)
+	a.desk._head()
+	Desk._press(t, a, "Pact_break_%d" % Rel.PACT_PEACE)
+	t.check(_says(u.home)[4] > 0 and a.text("HeadState").begins_with("Peace ends in "), "broken from there: '%s'" % a.text("HeadState"))
+	Desk._end(cs)
 
 ## Presses a button as a player can; the order goes out through the session and runs on the next tick.
 static func _press(t, u, ps: Array, me: int, key: String, words: String) -> void:
