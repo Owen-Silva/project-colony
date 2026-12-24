@@ -1,0 +1,242 @@
+extends RefCounted
+## Lane orbit-5: the screen for ships in orbit (ui/orbit_view.gd) in the real main. Ships are put up by hand; what the sim
+## would refuse is a stand-in (orbit.why_fn), so these tests hold whatever the sim's own rules are.
+
+const Commands = preload("res://sim/commands.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Orbit = preload("res://sim/space/orbit.gd")
+const OrbitView = preload("res://ui/orbit_view.gd")
+const LandingPicker = preload("res://ui/landing_picker.gd")
+const SpaceMap = preload("res://ui/space_map.gd")
+const Town = preload("res://tests/test_space_orders_ui.gd")
+const Frame = preload("res://tests/test_orbit_frame.gd")
+const Fly = preload("res://tests/test_space_flights.gd")
+
+const NO := "The stand-in says no."
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+## The real main, a second player "Kai", two ships of mine and one of his over the next planet, the screen open there.
+func _with(t, dir: String, run: Callable) -> void:
+	Town.new()._with_town(t, dir, func(t_, m, s, pad):
+		s.add_player("Kai", "", 1)
+		var u = m.uni
+		var to: int = u.target()
+		var a := Frame._up(u, 0, to)
+		var b := Frame._up(u, 0, to, Ships.Kind.FIGHTER)
+		var c := Frame._up(u, 1, to, Ships.Kind.FIGHTER)
+		var sent: Array = []
+		var o = m.space_ui.orbit
+		o.why_fn = func(_cmd): return ""
+		o.command.connect(func(cmd): sent.append(cmd))
+		m.space_ui.open_orbit(to)
+		run.call(t_, {"m": m, "u": u, "o": o, "to": to, "ship": int(a.id), "fighter": int(b.id), "foe": int(c.id), "sent": sent, "pad": pad}))
+
+func _btn(t, o, name: String) -> Button:
+	var b := o.root.find_child(name, true, false) as Button
+	t.check(b != null and b.is_visible_in_tree(), "there is a button %s" % name)
+	return b
+
+func _press(t, o, name: String) -> void:
+	var b := _btn(t, o, name)
+	if b != null:
+		t.check(not b.disabled, "%s can be pressed" % name)
+		b.pressed.emit()
+
+func _same(t, sent: Array, want: Dictionary, what: String) -> void:
+	t.check(sent.size() == 1, "%s: one order, not %d" % [what, sent.size()])
+	if sent.size() == 1:
+		for k in want:
+			t.check(k == "tick" or str(sent[0].get(k)) == str(want[k]), "%s: %s is %s, not %s" % [what, k, want[k], sent[0].get(k)])
+	sent.clear()
+
+func _all_text(n: Node) -> String:
+	var out := ""
+	for c in n.find_children("*", "Control", true, false):
+		if (c is Label or c is Button) and c.is_visible_in_tree():
+			out += "|" + String(c.text)
+	return out
+
+# --- The tests -------------------------------------------------------------------------------------------------------
+
+func test_orbit_view_words(t) -> void:
+	t.check(OrbitView.mmss(5400) == "3:00" and OrbitView.mmss(4830) == "2:41" and OrbitView.mmss(1) == "0:01", "the clock: %s" % OrbitView.mmss(4830))
+	var r := Frame._row(3, 0, 1, 4830)
+	t.check(OrbitView.status_text({}, 0, "Kai", 100) == "Quiet up here.", "quiet")
+	t.check(OrbitView.status_text(r, 0, "Kai", 100) == "Shooting starts in 2:41. Kai has been warned.", "warned: %s" % OrbitView.status_text(r, 0, "Kai", 100))
+	t.check(OrbitView.status_text(r, 1, "Mara", 100) == "Shooting starts in 2:41.", "the one it is aimed at")
+	r = Frame._row(3, 0, 1, 0, 13600)
+	t.check(OrbitView.status_text(r, 0, "Kai", 100) == "Fighting. Ends in 7:30 at the latest.", "fighting")
+	r.off = 90
+	t.check(OrbitView.status_text(r, 0, "Kai", 100) == "Kai left the game. All shooting has stopped.", "he left")
+	r = Frame._row(3, 0, 1)
+	r.rest = 11200
+	t.check(OrbitView.status_text(r, 0, "Kai", 100) == "You can attack again in 6:10.", "rest")
+	t.check(OrbitView.status_text(r, 1, "Mara", 100) == "Quiet up here.", "his rest is not my business")
+	t.check(OrbitView.num(2520) == "2,520" and OrbitView.num(500) == "500", "numbers a child can read")
+
+func test_orbit_view_alarm_words(t) -> void:
+	var r := Frame._row(3, 1, 0, 5400, 18000)
+	t.check(OrbitView.alarm_text(r, "Mara", "Verdane", 0) == "Mara's ships attack over Verdane in 3:00.", OrbitView.alarm_text(r, "Mara", "Verdane", 0))
+	r.warn = 0
+	t.check(OrbitView.alarm_text(r, "Mara", "Verdane", 0) == "Mara's ships attack over Verdane now.", "while it runs")
+	r.rest = 900
+	t.check(OrbitView.alarm_text(r, "Mara", "Verdane", 0) == "", "over: no alarm")
+
+func scene_test_orbit_view_opens_everywhere(t) -> void:
+	_with(t, "orbit_open/", func(t_, g):
+		var ui = g.m.space_ui
+		t_.check(ui.is_open() and g.o.is_open(), "open")
+		t_.check(ui.escape() and not g.o.is_open(), "Esc closes it")
+		ui.open_map()
+		ui.space_map.open_system(0)
+		ui.space_map.orbit_pressed.emit(g.to)
+		t_.check(g.o.is_open() and g.o.body == g.to, "from the planet on the space map")
+		_press(t_, g.o, "OrbitBack")
+		t_.check(not g.o.is_open() and ui.space_map.is_open(), "Back: the map is there again")
+		var row: Dictionary = g.u.ship(g.ship)
+		t_.check(SpaceMap.ship_do(row) == "Show orbit" and SpaceMap.ship_body(row) == g.to, "a ship in orbit has the button on the map")
+		t_.check(SpaceMap.ship_line(row, "Verdane", 0) == "%s is in orbit over Verdane." % row.name, "and a line")
+		ui.space_map.ship_pressed.emit(g.ship)
+		t_.check(g.o.is_open(), "from the ship")
+		_press(t_, g.o, "OrbitClose")
+		t_.check(not ui.is_open(), "X closes the map too"))
+
+func scene_test_orbit_view_orders(t) -> void:
+	_with(t, "orbit_orders/", func(t_, g):
+		var o = g.o
+		var both := [g.ship, g.fighter]
+		_press(t_, o, "OrbitStand")
+		_same(t_, g.sent, Commands.orbit_task(0, both, Orbit.Task.STAND), "Stand by")
+		for w in [["OrbitAttack", Orbit.Task.ATTACK], ["OrbitBlock", Orbit.Task.BLOCK]]:
+			_press(t_, o, w[0])
+			var ask = g.m.mp_confirm
+			t_.check(g.sent.is_empty() and ask.is_open(), "%s asks first" % w[0])
+			t_.check(String(ask.title_label.text).contains("Kai") and String(ask.body_label.text).contains("3-minute warning"), "with his name and the warning: %s" % ask.body_label.text)
+			ask.yes_btn.pressed.emit()
+			_same(t_, g.sent, Commands.orbit_task(0, both, w[1], 1, 0), w[0])
+		_press(t_, o, "AimTransports")
+		_press(t_, o, "OrbitAttack")
+		g.m.mp_confirm.yes_btn.pressed.emit()
+		_same(t_, g.sent, Commands.orbit_task(0, both, Orbit.Task.ATTACK, 1, 1), "Transports first")
+		_press(t_, o, "OrbitLift")
+		_same(t_, g.sent, Commands.orbit_lift(0, g.ship, 0), "Pick up")
+		_press(t_, o, "OrbitSend")
+		_same(t_, g.sent, Commands.orbit_go(0, g.ship, 0), "Send to another planet")
+		_press(t_, o, "OrbitTick1")
+		_press(t_, o, "OrbitStand")
+		_same(t_, g.sent, Commands.orbit_task(0, [g.fighter], Orbit.Task.STAND), "only the ticked ships"))
+
+## Drop, fire and land open the planet's ground; the tile picked there goes into the order.
+func scene_test_orbit_view_spots(t) -> void:
+	_with(t, "orbit_spots/", func(t_, g):
+		var p = g.m.space_ui.picker
+		for w in [["OrbitDrop", "orbit_drop", g.ship], ["OrbitFire", "orbit_fire", g.fighter], ["OrbitLand", "space_land", g.ship]]:
+			if w[0] == "OrbitFire":
+				_press(t_, g.o, "OrbitTick1")
+			_press(t_, g.o, w[0])
+			t_.check(p.is_open(), "%s opens the ground" % w[0])
+			if p.is_open():
+				p.done.call(Vector2i(41, 22))
+				p.close()
+			_same(t_, g.sent, {"type": w[1], "ship": w[2], "x": 41, "y": 22}, w[0])
+			if w[0] == "OrbitFire":
+				_press(t_, g.o, "OrbitTick1"))
+
+func scene_test_orbit_view_says_why(t) -> void:
+	_with(t, "orbit_why/", func(t_, g):
+		g.o.why_fn = func(_cmd): return NO
+		g.o.refresh()
+		for n in ["OrbitStand", "OrbitAttack", "OrbitBlock", "OrbitDrop", "OrbitFire", "OrbitLift", "OrbitLand", "OrbitSend"]:
+			var b := _btn(t_, g.o, n)
+			t_.check(b != null and b.disabled, "%s is grey" % n)
+			b.mouse_entered.emit()
+			t_.check(g.o.hint.text == NO, "%s says why, and nothing else: '%s'" % [n, g.o.hint.text])
+			b.mouse_exited.emit()
+		# with nothing in between, the sentence is the sim's own
+		g.o.why_fn = Callable()
+		g.o.refresh()
+		var b := _btn(t_, g.o, "OrbitStand")
+		var own: String = g.u.orbit_why(0, Commands.orbit_task(g.u.tick, [g.ship, g.fighter], Orbit.Task.STAND))
+		b.mouse_entered.emit()
+		t_.check(b.disabled == (own != "") and (own == "" or g.o.hint.text == own), "the sim's word: '%s'" % g.o.hint.text))
+
+## A foe's ship: what it is, its name, its health and what it does. Never who or what is aboard.
+func scene_test_orbit_view_keeps_secrets(t) -> void:
+	_with(t, "orbit_secret/", func(t_, g):
+		var r: Dictionary = g.u.fleet.ship(g.foe)
+		r["name"] = "Night Owl"
+		r["hp"] = 1200
+		r["load"] = {"goods": [[0, 77]]}
+		g.o.refresh()
+		var words := _all_text(g.o.foe_box)
+		t_.check(words.contains("Night Owl") and words.contains("Fighter") and words.contains("1,200 of 2,400"), "he is there: %s" % words)
+		for bad in ["77", "goods", "soldier", "people", "hero"]:
+			t_.check(not words.contains(bad), "nothing about '%s': %s" % [bad, words]))
+
+func scene_test_orbit_view_only_looks(t) -> void:
+	_with(t, "orbit_looks/", func(t_, g):
+		g.u.orbit.rows.append(Frame._row(g.to, 0, 1, 0, g.u.tick + 900))
+		var before := Fly._hash(g.u)
+		for i in 5:
+			g.o.refresh()
+			g.o._process(0.3)
+			g.m.space_ui.refresh()
+		t_.check(Fly._hash(g.u) == before, "looking changes nothing")
+		t_.check(g.o.status.text == "Fighting. Ends in 0:30 at the latest.", g.o.status.text))
+
+## Attacked while my screen shows another planet.
+func scene_test_orbit_view_banner(t) -> void:
+	_with(t, "orbit_banner/", func(t_, g):
+		var ui = g.m.space_ui
+		g.o.close()
+		g.u.orbit.rows.append(Frame._row(g.to, 1, 0, 5400, 18000))
+		t_.check(ui.here() != g.to, "setup: I look at home")
+		ui.refresh()
+		var b = ui.alarm
+		var words := _all_text(b)
+		t_.check(b.visible and words.contains("Kai's ships attack over %s in 3:00." % g.u.body_name(g.to)), "the banner: %s" % words)
+		var show := b.find_child("ShowOrbit", true, false) as Button
+		t_.check(show != null, "with its button")
+		if show != null:
+			show.pressed.emit()
+			t_.check(g.o.is_open() and g.o.body == g.to and ui.here() != g.to, "it opens the orbit, not the planet")
+		g.o.close()
+		g.u.orbit.rows.clear()
+		ui.refresh()
+		t_.check(not b.visible, "and it goes"))
+
+## My hero's ship meets a blockade.
+func scene_test_orbit_view_blocked(t) -> void:
+	_with(t, "orbit_blocked/", func(t_, g):
+		var ui = g.m.space_ui
+		g.o.close()
+		var f: Dictionary = g.u.fleet.ship(g.foe)
+		f.merge({"task": Orbit.Task.BLOCK, "foe": 0}, true)
+		var mine: Dictionary = g.u.fleet.ship(g.ship)
+		mine.ph = Ships.Ph.WAY
+		mine.t1 = g.u.tick
+		g.o.block_fn = func(_r): return true
+		ui.flight.show_flight(g.u, g.u.ship(g.ship), true, 0.0)
+		ui.flight.open()
+		var words := _all_text(ui.flight.root)
+		t_.check(words.contains("Kai's ships block the way."), words)
+		t_.check(words.contains("1 fighter will shoot at you for 20 seconds. That is about 840 of your 5,000 health."), words)
+		_press(t_, ui.flight, "FlightRun")
+		_same(t_, g.sent, Commands.orbit_task(0, [g.ship], Orbit.Task.RUN), "Run through")
+		_press(t_, ui.flight, "FlightWait")
+		t_.check(not ui.flight.root.visible, "Wait: back to my towns")
+		ui.flight.open()
+		var got: Array = []
+		ui.flight.back_pressed.connect(func(id): got.append(id))
+		_press(t_, ui.flight, "FlightTurn")
+		t_.check(got == [g.ship], "Turn back"))
+
+## With no new keys the landing picker is the one it was.
+func scene_test_orbit_view_picker_as_before(t) -> void:
+	_with(t, "orbit_picker/", func(t_, g):
+		var ui = g.m.space_ui
+		ui.pick_place(g.to, g.ship)
+		t_.check(ui.picker.title.text == "Pick a place to land on %s" % g.u.body_name(g.to) and ui.picker.ok_btn.text == "Land here", "its words")
+		t_.check(not ui.picker.done.is_valid(), "it sends through chosen")
+		ui.picker.close())
