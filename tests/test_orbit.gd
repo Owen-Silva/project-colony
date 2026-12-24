@@ -523,7 +523,7 @@ func test_orbit_rest_stops_only_what_is_new(t) -> void:
 	t.check(_task(u, 2, [more], ATTACK, 0) == Orbit.E_REST, "and once hers is over, not again")
 	t.check(Orbit.E_REST.contains("No new attack for 10 minutes"), "the words: %s" % Orbit.E_REST)
 
-## Somebody is removed from the game for good: nothing of what goes on may name him any more.
+## Somebody is removed from the game for good: nothing of what goes on may name him any more. Only the rest he left behind stays.
 func test_orbit_a_removed_player_leaves_nothing(t) -> void:
 	var g := _three()
 	var u = g[0]
@@ -535,12 +535,155 @@ func test_orbit_a_removed_player_leaves_nothing(t) -> void:
 	u.orbit.marks.append({"body": to, "by": 1, "foe": 0, "x": 41, "y": 20, "t": u.tick + 80})
 	u.orbit.marks.append({"body": to, "by": 2, "foe": 0, "x": 42, "y": 20, "t": u.tick + 80})
 	F._do(u, Commands.towns_home(0, 1), -1)
-	t.check(u.orbit.rows.size() == 1 and int(u.orbit.rows[0].by) == 2 and int(u.orbit.rows[0].foe) == 0, "only Mia's attack on player 0 is left: %s" % [u.orbit.rows])
+	t.check(u.orbit.rows.map(func(r): return [r.by, r.foe, int(r.rest) > 0]) == [[1, 0, true], [2, 0, false]], "Mia's attack on player 0 is left, and his rest after Sam's: %s" % [u.orbit.rows])
 	t.check(u.orbit.falls.is_empty() and Manifest.soldiers_in(men.load) == 2, "his soldiers are aboard again")
 	t.check(u.orbit.marks.map(func(m): return int(m.by)) == [2], "his shot is gone, hers is not: %s" % [u.orbit.marks])
 	for r: Dictionary in [g[2], men, hers]:
 		t.check(int(r.task) == STAND and int(r.foe) == -1, "ship %d of %d stands by" % [r.id, r.pid])
 	t.check(int(g[3].task) == ATTACK and int(g[3].foe) == 0, "Mia's own attack is as it was")
+
+## Whatever ends an attack that has begun, the defender has his 10 minutes, from anybody. Called off in its first warning, none.
+func test_orbit_every_end_gives_rest(t) -> void:
+	for how in ["a blockade instead", "the attacker is removed", "removed while it rests", "pulled out after he was back", "PvP is off", "gone for long",
+			"called off in the warning", "a blockade instead, in the warning"]:
+		var g := Away._war(true)
+		var u = g[0]
+		var to: int = g[1]
+		u.home.add_player("Mia", "", 2)
+		for s in u.bodies.values():
+			Away._open(s)
+		_even(u)
+		var a := Away._ship(u, 1, to, FIGHTER)
+		var b := Away._ship(u, 1, to, FIGHTER)
+		Away._ship(u, 0, to, PLATFORM)
+		var hers := Away._ship(u, 2, to, FIGHTER)
+		_task(u, 1, [a, b], ATTACK, 0)
+		var early: bool = how.contains("warning")
+		_ticks(u, 300 if early else Orbit.WARN + Orbit.ROUND)
+		var t0: int = u.tick
+		match how:
+			"a blockade instead", "a blockade instead, in the warning":
+				_task(u, 1, [a], BLOCK, 0)
+			"the attacker is removed":
+				F._do(u, Commands.towns_home(0, 1), -1)
+			"removed while it rests":
+				_task(u, 1, [a, b], STAND)
+				F._do(u, Commands.towns_home(0, 1), -1)
+			"pulled out after he was back":
+				Away._leave(u, 1)
+				_ticks(u, 60)
+				Away._back(u, 1)
+				_ticks(u, 60)
+				t.check(int(u.orbit.rows[0].warn) > 0, "the quiet time runs")
+				t0 = u.tick
+				_task(u, 1, [a, b], STAND)
+			"PvP is off":
+				u.home.relations.pvp_setting = false
+				_ticks(u, Orbit.ROUND)
+				u.home.relations.pvp_setting = true
+			"gone for long":
+				Away._leave(u, 1)
+				_ticks(u, Orbit.BACK_WITHIN + 2 * Orbit.ROUND, Orbit.ROUND)
+				t0 = u.tick - 2 * Orbit.ROUND
+			"called off in the warning":
+				_task(u, 1, [a, b], STAND)
+		var rows: Array = u.orbit.rows
+		if early:
+			t.check(not rows.any(func(r): return int(r.rest) > 0), "%s: no rest: %s" % [how, rows])
+			t.check(rows.is_empty() or (rows.size() == 1 and int(rows[0].warn) == t0 + Orbit.WARN and int(b.task) == BLOCK), "%s: a new warning or nothing: %s" % [how, rows])
+			continue
+		t.check(rows.size() == 1 and int(rows[0].rest) >= t0 + Orbit.REST and int(rows[0].rest) <= t0 + Orbit.REST + 3 * Orbit.ROUND, "%s: 10 minutes of rest: %s" % [how, rows])
+		t.check(int(a.task) == STAND and int(b.task) == STAND, "%s: his ships stand by" % how)
+		t.check(_task(u, 2, [hers], ATTACK, 0) == Orbit.E_REST and _task(u, 2, [hers], BLOCK, 0) == Orbit.E_REST, "%s: nobody else starts now" % how)
+		t.check(Frame._broken(u, func(_sp): pass) == "", "%s: the save is good" % how)
+
+## A new town is safe from a blockade as from an attack, and also while its planet sleeps. Nobody wakes the planet to ask.
+func test_orbit_a_new_town_is_not_closed_in(t) -> void:
+	for asleep in [false, true]:
+		for fresh in [false, true]:
+			var g := Away._war(not asleep)
+			var u = g[0]
+			var to: int = g[1]
+			var what := "%s town, planet %s" % ["new" if fresh else "old", "asleep" if asleep else "awake"]
+			if fresh:
+				u.bodies[to].relations.cols[Away.Relations.K_PROT_UNTIL] = u.bodies[to].tick + 100000
+			if asleep:
+				Away._sleep(u, to)
+			t.check(u.asleep(to) == asleep, what)
+			var a := Away._ship(u, 1, to, FIGHTER)
+			for task in [BLOCK, ATTACK]:
+				var no: String = u.orbit_why(1, Commands.orbit_task(0, [int(a.id)], task, 0))
+				t.check(no == (Orbit.E_NEW if fresh else ""), "%s: order %d: '%s'" % [what, task, no])
+			a.merge({"task": BLOCK, "foe": 0}, true)
+			u.orbit.rows.append(Frame._row(to, 1, 0))
+			if asleep:
+				R._steps(u, 5 * Orbit.ROUND)
+				t.check(u.asleep(to) and u.orbit.rows.size() == 1, "%s: it sleeps on" % what)
+				var v = F._copy(u)
+				t.check(v.state_hash() == u.state_hash(), "%s: the save keeps it" % what)
+				t.check(Orbit.blocked(v, _waits(v, to)) == not fresh, "%s: loaded, the ship is %s" % [what, "free" if fresh else "stopped"])
+			t.check(Orbit.blocked(u, _waits(u, to)) == not fresh, "%s: the ship is %s" % [what, "free" if fresh else "stopped"])
+
+## Counts how often somebody looks for one ship through the whole fleet.
+class Asked extends "res://sim/space/ship.gd":
+	var asked := 0
+	func ship(id: int) -> Dictionary:
+		asked += 1
+		return super(id)
+
+func test_orbit_falls_do_not_search_the_fleet(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	var fleet := Asked.new()
+	fleet.rows = u.fleet.rows
+	fleet.next_id = u.fleet.next_id
+	u.fleet = fleet
+	var men := [0, 1, 2].map(func(_i): return Away._laden(Away._ship(u, 1, to, TRANSPORT)))
+	for r: Dictionary in men:
+		u.orbit.falls.append({"ship": int(r.id), "body": to, "x": 5, "y": 5, "t": u.tick + 40})
+	fleet.asked = 0
+	_ticks(u, 20)
+	t.check(fleet.asked == 0 and u.orbit.falls.size() == 3, "20 ticks with 3 falls: %d looks through the fleet" % fleet.asked)
+	u.fleet.rows.erase(men[1])
+	_ticks(u, 1)
+	t.check(u.orbit.falls.map(func(f): return int(f.ship)) == [int(men[0].id), int(men[2].id)], "a lost ship's fall goes in the same tick")
+	_ticks(u, 20)
+	t.check(u.orbit.falls.is_empty(), "the others are down")
+
+## Stands in for lane O3's landed soldiers: who is near is Drops' own answer, not ours.
+class Down extends RefCounted:
+	var rows := [{"pid": 1, "x": 10, "y": 10, "men": {3: {}, 5: {}, 9: {}}}]
+	var near := [3, 5, 9]
+	var rooms := []
+	func pick(_pid: int, _x: int, _y: int, room: int) -> Array:
+		rooms.append(room)
+		return near.slice(0, maxi(0, room))
+class Men extends RefCounted:
+	var state := {3: AD.St.IDLE, 5: AD.St.IDLE}      # number 9 was deleted
+	func is_live(i: int) -> bool:
+		return state.has(i)
+class Place extends RefCounted:
+	var drops := Down.new()
+	var army := Men.new()
+
+## Who comes up is asked of the same place that takes them up, with the room there really is.
+func test_orbit_pickup_asks_who_is_near(t) -> void:
+	if not Orbit._knows(Orbit, "lift_error"):
+		t.check(false, "the pickup asks Drops.pick()")
+		return
+	var s := Place.new()
+	var load_ := func(n: int) -> Dictionary: return {"squads": [{"men": range(n).map(func(_i): return {})}]}
+	var ask := func(n: int) -> String: return Orbit._ask(Orbit, "lift_error", [s, 1, 0, load_.call(n)])
+	t.check(ask.call(0) == "" and s.drops.rooms == [Manifest.MAX_SOLDIERS], "an empty ship has room for all: %s" % [s.drops.rooms])
+	t.check(ask.call(Manifest.MAX_SOLDIERS - 1) == "" and s.drops.rooms[-1] == 1, "room for one: one comes, the others stay: %s" % [s.drops.rooms])
+	t.check(ask.call(Manifest.MAX_SOLDIERS) == Orbit.E_LIFT_ROOM, "a full one takes nobody")
+	s.army.state[5] = AD.St.FIGHT
+	t.check(ask.call(0) == Orbit.E_LIFT_FIGHT, "not out of a fight")
+	t.check(ask.call(Manifest.MAX_SOLDIERS - 1) == "", "who would stay down anyway does not matter")
+	s.drops.near = []
+	t.check(ask.call(0) == Orbit.E_LIFT_FAR, "nobody near")
+	t.check(Orbit._ask(Orbit, "lift_error", [s, 0, 0, {}]) == Orbit.E_NONE_DOWN and Orbit._ask(Orbit, "lift_error", [s, 1, 1, {}]) == Orbit.E_NONE_DOWN, "not his, or no such row")
 
 func test_orbit_lists_stay_in_order(t) -> void:
 	var list: Array = []

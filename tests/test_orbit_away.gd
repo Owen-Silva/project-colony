@@ -225,12 +225,15 @@ static func _third(u, to: int) -> void:
 
 # --- What there is to see afterwards ---------------------------------------------------------------------------------
 
+static func _only_rest(u) -> bool:
+	return u.orbit.rows.size() == 1 and int(u.orbit.rows[0].rest) > 0
+
 static func _closed(t, u, _to: int) -> void:
-	t.check(u.orbit.rows.is_empty(), "the attack is over: %s" % [u.orbit.rows])
+	t.check(_only_rest(u), "the attack is over, he has his rest: %s" % [u.orbit.rows])
 	_back(u, 1)
 	var was := _up_there(u, 0)
 	R._steps(u, 300)
-	t.check(u.orbit.rows.is_empty() and _up_there(u, 0) == was, "and does not start by itself when he is back")
+	t.check(_only_rest(u) and _up_there(u, 0) == was, "and does not start by itself when he is back")
 	t.check(u.fleet.rows.all(func(r): return int(r.get("task", 0)) != Orbit.Task.ATTACK), "his ships only stand by")
 
 ## Back within 5 minutes: 30 quiet seconds, then the same fight.
@@ -305,7 +308,7 @@ static func _loaded(t, u, _to: int) -> void:
 	_goes_on(t, two[1], 0, [0, 1])
 
 static func _no_row(t, u, _to: int) -> void:
-	t.check(u.orbit.rows.is_empty(), "the attack is over, without a time of rest: %s" % [u.orbit.rows])
+	t.check(_only_rest(u), "the attack is over, with a time of rest like any other: %s" % [u.orbit.rows])
 
 static func _duel_went_on(t, u, _to: int) -> void:
 	t.check(u.fleet.rows.any(func(r): return int(r.pid) == 0 and r.has("hp")), "the two others did fight")
