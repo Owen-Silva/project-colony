@@ -49,11 +49,13 @@ static func _sort(n: Node) -> void:
 
 ## Frames as the running game has them, with the containers sorted in between (headless tests get no idle frame).
 ## A panel first made in a frame guesses the shared scale from the root window. In the game that is the screen; here it
-## is the small headless window, so the scalers set it back after every frame (nits-2d).
-func _settle(m, more: Array = []) -> void:
+## is the small headless window. With `own_scale` the scalers set it back after every frame (nits-2d). The dock and storm
+## tests do not ask for it: at the true scale the resource bar is as tall as the storm card, so nothing there would move.
+func _settle(m, more: Array = [], own_scale := false) -> void:
 	for i in 5:
 		m._process(0.3)
-		_scaled(m)
+		if own_scale:
+			_scaled(m)
 		for r in [m.hud_colony.root, m.hud_survival.root, m.hud.root] + more:
 			_sort(r)
 		var card: Control = m.hud_survival._card
@@ -733,7 +735,7 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 		for msg in [LONG, "No road can be found from here to there. Try a point nearer to your town, or build a bridge first."]:
 			hud.toast(msg)
 			hud._toast_until = Time.get_ticks_msec() + 600000     # a slow test machine must not time it out
-			_settle(m, [desk.root, hud.toast_box])                # on the desk the box hangs in its own layer
+			_settle(m, [desk.root, hud.toast_box], true)          # on the desk the box hangs in its own layer
 			desk._process(0.016)
 			_sort(desk.root)
 			hud.players_chip.visible = true
