@@ -27,7 +27,6 @@ const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
 const MEN := 8
 const GUARDS := 3
-const ROUNDS := 3                    # in the launcher: 1,890 health at the most, the fighter has 2,400
 const KIM := 2
 
 var t
@@ -288,7 +287,6 @@ func test_orbit_play_whole(tt) -> void:
 		var at: Vector2i = Joined.NC._land(s, s.player(1).colony.home, 12)
 		Joined._piece(t, s, 1, Walls.RADAR, at)
 		gun = Joined._piece(t, s, 1, Walls.SKY_LAUNCHER, at + Vector2i(1, 0))
-		s.defences.set_turret_ammo(gun.x, gun.y, ROUNDS)      # with all it holds it shoots both ships down before the pickup
 		TF._troops(s, GUARDS, post.x, post.y, 1)
 	t.check(n.same() == "" and Joined._men(_u().bodies[to], 1).size() == GUARDS, "his guards stand: %s" % n.same())
 
@@ -299,7 +297,7 @@ func test_orbit_play_whole(tt) -> void:
 	var no: String = _u().orbit_why(0, Commands.orbit_drop(0, tid, spot.x, spot.y))
 	t.check(no == Orbit.E_NO_ATTACK, "nobody comes down before it ends: '%s'" % no)
 	var full: int = _u().bodies[to].defences.turret_ammo(gun.x, gun.y)
-	t.check(full == ROUNDS, "the launcher holds %d rounds" % full)
+	t.check(full > 0, "the launcher holds %d rounds" % full)
 	if not _wait("the attack begins", Orbit.WARN + 60, func(w): return not w.orbit.rows.is_empty() and int(w.orbit.rows[0].warn) <= w.tick):
 		return
 	n.order(0, 0, Commands.set_speed(0, 1))

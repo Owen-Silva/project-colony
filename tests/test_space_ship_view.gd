@@ -199,7 +199,10 @@ func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
 			cv._update_building(b)
 			view.step(1.0)
 			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.ORBIT and not view.busy() and view.due(), "%s: it is up there" % n)
-			var at: Vector2i = C._home_spot(u) if open else Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
+			var at := Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
+			if open:                         # the pad is the first of the good spots, beside the town the second
+				at = u.good_spots(u.HOME, 0)[1]
+				u.fleet.ship(id)["fuel"] = 1     # with fuel for another flight it is not taken apart when it is down
 			F._do(u, Commands.space_land(0, id, at.x, at.y))
 			R._steps(u, 2)
 			t.check(u.fleet.ship(id).is_empty() != open and b.has("rk") != open, "%s: it is down: %s" % [n, u.fleet.ship(id)])
