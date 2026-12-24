@@ -506,3 +506,40 @@ func scene_test_pt_courier_label_is_not_cut_by_a_panel(t) -> void:
 	layer.avoid_override = null
 	CL.letters_override = null
 	sv.queue_free()
+
+# --- The People page's foot ---------------------------------------------------------------------------------------
+
+const MARKET := "Day 2 13:03 Family market: food short (families wanted 110, offered 0); planks short (families wanted 40, offered 3)."
+
+## The last two lines of the town's log are whole on a phone; a wide window keeps its one line each, also after a phone.
+func scene_test_pt_people_foot_lines_are_whole(t) -> void:
+	var was := GameTheme.ui_scale
+	var n3 = N3.new()
+	for vp: Vector2i in UPRIGHT:
+		var m = n3._main_at(t, vp)
+		var p = m.cit_ui.people
+		var see := func() -> void:
+			for i in 6:
+				Rig.settle(m)
+				p._fit()
+				n3._lay(p.root)
+		p.open()
+		see.call()
+		var l: Label = p.log_label
+		l.text = "%s\n%s" % [MARKET, MARKET]
+		see.call()
+		var f: Font = l.get_theme_font(&"font")
+		var need := f.get_string_size(MARKET, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+		t.check(need > l.size.x, "%s: the line is longer than the page (%d, %d)" % [vp, need, l.size.x])
+		t.check(l.autowrap_mode != TextServer.AUTOWRAP_OFF and not l.clip_text, "%s: the foot goes on to another line" % vp)
+		t.check(l.get_visible_line_count() == l.get_line_count() and l.size.y + 0.5 >= l.get_minimum_size().y, "%s: every line shows (%d of %d)" % [vp, l.get_visible_line_count(), l.get_line_count()])
+		var r: Rect2 = p.panel.get_global_rect()
+		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(r) and r.encloses(l.get_global_rect()), "%s: the page %s is on the screen with its foot %s" % [vp, Rect2i(r), Rect2i(l.get_global_rect())])
+		t.check(not r.intersects(m.menu_bar.bar_rect()), "%s: the page %s is off the bar %s" % [vp, Rect2i(r), Rect2i(m.menu_bar.bar_rect())])
+		for wide: Vector2i in [Vector2i(1024, 768), Vector2i(1280, 720)]:
+			n3._resize(m, wide)
+			see.call()
+			t.check(l.autowrap_mode == TextServer.AUTOWRAP_OFF and l.clip_text and l.custom_minimum_size == Vector2(p._page_w() - 16.0, 18.0) * GameTheme.ui_scale,
+				"%s after %s: the desktop foot (%s)" % [wide, vp, l.custom_minimum_size])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = was
