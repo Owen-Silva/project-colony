@@ -102,7 +102,7 @@ func test_card_says_the_cap_first(t) -> void:
 
 # --- 6. The open Families card is not a day behind --------------------------------------------------------------------
 
-func test_open_card_counts_again(t) -> void:
+func scene_test_open_card_counts_again(t) -> void:
 	var s = GrowTest.new()._real()[0]
 	var c = s.colony
 	c.hunger = 0
@@ -171,7 +171,7 @@ func _thousand(away: int):
 	var n := 0
 	while c.agents.size() < 1000:
 		var first := 0
-		for k in sizes[n % 5]:
+		for k in mini(sizes[n % 5], 1000 - c.agents.size()):
 			var a: Dictionary = c._new_agent(c.home)
 			c.agents.append(a)
 			if k >= 3:
@@ -186,8 +186,8 @@ func _thousand(away: int):
 		for k in range(-r, r + 1, 3):
 			for off: Vector2i in [Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)]:
 				var id: int = 0
-				if made < 200:
-					id = c.place("shelter", posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
+				if made < 200 and _open_ground(c, c.home + off):   # (past the town's border too: the walk only counts homes)
+					id = c.place_checked("shelter", posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
 				if id > 0:
 					c.debug_complete(id)
 					while c.cit.hh.size_of(hs[made]) == 0:
@@ -197,6 +197,7 @@ func _thousand(away: int):
 					for aid in c.cit.hh.members[hs[made]]:
 						c.cit_host.cit_set_home(aid, id)
 					made += 1
+	print("AWAYSET %d homes placed" % made)
 	Sandbox.charter(s)
 	var gone := 0
 	var i: int = c.agents.size() - 1
@@ -205,6 +206,14 @@ func _thousand(away: int):
 		gone += 1
 		i -= 2 if i >= 2 else 1
 	return s
+
+func _open_ground(c, p: Vector2i) -> bool:
+	for k in 4:
+		var x: int = posmod(p.x + k % 2, Defs.WORLD_W)
+		var y: int = p.y + k / 2
+		if y < 0 or y >= Defs.WORLD_H or not Defs.is_passable(c.world.tile(x, y)) or c.world.blocked.has(Defs.tkey(x, y)):
+			return false
+	return true
 
 func test_walk_cost_with_500_away(t) -> void:
 	for away in [0, 500]:
@@ -304,9 +313,10 @@ func test_crew_for_a_paid_home(t) -> void:
 	var site: int = w._build(s, "storage", true)
 	t.check(site > 0 and h.staff_keep() == (crew + 1) / 2, "with a public site open too, half: %d" % h.staff_keep())
 	c.debug_complete(site)
-	h._staff_step(h.STAFF_TICKS - 1)
-	t.check(_free(c) > 0, "free crew after the staffing: %d" % _free(c))
-	var most := 0
+	for k in 8:
+		h._staff_step(h.STAFF_TICKS - 1)
+	var most := _free(c)
+	t.check(most == hands, "free crew after eight staffing steps: %d" % most)
 	for k in 3 * Defs.DAY_TICKS:
 		if not b.has("up"):
 			break
