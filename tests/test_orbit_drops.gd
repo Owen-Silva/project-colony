@@ -156,14 +156,78 @@ static func _bandits(s, n: int, at: Vector2i) -> int:
 	s.army.set_order(sq, AD.Op.ENGAGE, posmod(at.x, Defs.WORLD_W), at.y)
 	return sq
 
+## Two men's armies side by side: the first few fields that differ ("" = the same).
+static func _apart(s, q) -> String:
+	var out: Array = []
+	for f in s.army.FIELDS:
+		var x = s.army.get(f)
+		var y = q.army.get(f)
+		for u in mini(s.army.n, q.army.n):
+			if (s.army.state[u] != AD.St.FREE or q.army.state[u] != AD.St.FREE) and x[u] != y[u] and out.size() < 12:
+				out.append("%s[%d of %d] %d/%d" % [f, u, s.army.faction[u], x[u], y[u]])
+	for f in s.army.squads.FIELDS:
+		var x = s.army.squads.get(f)
+		var y = q.army.squads.get(f)
+		for i in mini(s.army.squads.n, q.army.squads.n):
+			if (s.army.squads.alive[i] != 0 or q.army.squads.alive[i] != 0) and x[i] != y[i] and out.size() < 12:
+				out.append("squad.%s[%d] %d/%d" % [f, i, x[i], y[i]])
+	if out.is_empty() and s.army.canonical() != q.army.canonical():
+		out.append("something beside the rows and the squads")
+	return ", ".join(out)
+
+## Loads a copy of s and steps both n ticks: the tick and the fields where they part first ("" = never).
+static func _parts(s, n: int) -> String:
+	var q = Sim.new()
+	var err := String(SS.SaveSystem.from_json(SS.SaveSystem.to_json(s, 1), q))
+	if err != "":
+		return "load: " + err
+	for i in n + 1:
+		var d := _apart(s, q)
+		if d != "":
+			return "%d ticks after the load: %s" % [i, d]
+		s.step()
+		q.step()
+	return ""
+
+static func _hard(s) -> void:
+	Core._apply_now(s, [Core._by(Commands.set_difficulty(s.tick, Defs.Difficulty.HARD), -1)])
+
+## Hard, four weak men killed by twelve bandits, with and without a row, saved in the tick the last one dies and
+## 120 ticks later: does a loaded world go on the same?
+func test_the_last_man_dies_saved(t) -> void:
+	for row in [false, true]:
+		for later in [0, 120]:
+			var w := _guest()
+			var s = w[0]
+			_hard(s)
+			t.check(s.difficulty == Defs.Difficulty.HARD, "Hard")
+			var spot := NC._land(s, w[1], 60)
+			if row:
+				Drops.land(s, 1, 0, [_made(4)], spot)
+			else:
+				TF._troops(s, 4, spot.x, spot.y, 1)
+			var fac: int = AD.player_faction(1)
+			for u in s.army.n:
+				if s.army.faction[u] == fac:
+					s.army.hp[u] = 1
+			_bandits(s, 12, spot)
+			for i in 1500:
+				s.step()
+				if _alive(s, fac) == 0:
+					break
+			t.check(_alive(s, fac) == 0, "row %s: they are dead" % row)
+			TF._steps(s, later)
+			var d := _parts(s, 60)
+			print("  last man dead, row %s, saved %d ticks later: %s" % [row, later, d if d != "" else "goes on the same"])
+			t.check(d == "", "row %s, saved %d ticks later: %s" % [row, later, d])
+
 ## Knocked out by a blow in the fight, not by the test; on Hard the next blow kills, and the row knows.
 func test_knocked_out_and_dead(t) -> void:
 	for hard in [false, true]:
 		var w := _guest()
 		var s = w[0]
 		if hard:
-			s.difficulty = Defs.Difficulty.HARD
-			s._set_difficulty(Defs.Difficulty.HARD)
+			_hard(s)
 		var spot := NC._land(s, w[1], 60)
 		t.check(Drops.land(s, 1, 0, [_made(4)], spot) == "", "they land")
 		var fac: int = AD.player_faction(1)
@@ -244,6 +308,7 @@ func test_down_up_home(t) -> void:
 	t.check(Drops.land(s, 1, 0, [], spot) == Drops.E_NOBODY and Drops.land(s, 5, 0, load_.squads, spot) != "" and s.drops.is_empty(), "nobody, and nobody's")
 
 	t.check(Drops.land(s, 1, 0, load_.squads, spot) == "", "they land")
+	var t0: int = s.tick
 	t.check(load_.squads == was, "landing does not write into the ship's load")
 	var us := _row_men(s, 0)
 	t.check(us.size() == 8 and s.relations.came_pair(0, 1), "8 men and a war: %d" % us.size())
@@ -265,6 +330,7 @@ func test_down_up_home(t) -> void:
 	t.check(_row_men(s, 0).size() == 7, "a dead man left the row")
 	var full := _food([Manifest.squad_out(s, int(s.army.squad[us[1]]), [])])
 	var first := Drops.lift(s, 1, 0, 5)
+	var dt: int = s.tick - t0
 	t.check(Manifest.soldiers_in({"squads": first}) == 5 and _row_men(s, 0).size() == 2 and s.relations.came_pair(0, 1), "five up, two stay")
 	var rest := _food(first)
 	var stay := _food([Manifest.squad_out(s, int(s.army.squad[_row_men(s, 0)[0]]), [])])
@@ -281,7 +347,7 @@ func test_down_up_home(t) -> void:
 	t.check(Manifest.take_up(up, [_made(6)]) != "" and Manifest.soldiers_in(up) == 7, "six more do not fit")
 	var m0: Dictionary = was[0].men[1]
 	var m1: Dictionary = first[0].men[0]
-	t.check(m1.cls == m0.cls and m1.kit == m0.kit and m1.ago == int(m0.ago) + 60 and m1.left == int(m0.left) - 60 and m1.who.a.id == m0.who.a.id, "he is who he was: %s" % str([m1.cls, m1.kit, m1.ago, m1.left]))
+	t.check(m1.cls == m0.cls and m1.kit == m0.kit and m1.ago == int(m0.ago) + dt and m1.left == int(m0.left) - dt and m1.who.a.id == m0.who.a.id, "he is who he was after %d ticks: %s" % [dt, str([m1.cls, m1.kit, m1.ago, m1.left])])
 	t.check(first[0].lo == was[0].lo and first[0].form == was[0].form, "and stands as he stood")
 
 	why = Manifest.put(a, 1, up, c.home, {}, Manifest.SURE | Manifest.ROOM)
@@ -323,6 +389,12 @@ static func _hp(s, us: Array) -> int:
 			n += int(s.army.hp[u])
 	return n
 
+## Their player tells them to guard the place (an order that lasts, and lets them strike another player's men).
+static func _guard(t, s, pid: int, us: Array, at: Vector2i) -> void:
+	var sq := int(s.army.squad[us[0]])
+	_order(s, pid, sq, "guard", at)
+	t.check(s.army.orders.pvp_intent(sq), "player %d's men guard the place" % pid)
+
 ## Player 2 without a town comes down against player 0; player 1's town is not in it.
 func test_only_the_two(t) -> void:
 	var d := Core._duo(t, SEED)
@@ -334,15 +406,19 @@ func test_only_the_two(t) -> void:
 	_open(s, [0, 1])
 	var rel = s.relations
 	t.check(rel.war(s.tick) and not rel.pair_war(2, 0, s.tick), "a visitor is at war with nobody")
+	# (The two towns are at peace, so that who hurts whom here is only the matter of player 2.)
+	rel.pact(0, 1, "offer", Rel.PACT_PEACE, s.tick)
+	t.check(not rel.pact(1, 0, "accept", Rel.PACT_PEACE, s.tick).has("err"), "the two towns make peace")
 	var spot := NC._land(s, home, 60)
 	Drops.land(s, 2, 0, [_made(12)], spot)
 	var us := _row_men(s, 0)
 	t.check(rel.can_damage(2, 0, s.tick) and rel.can_damage(0, 2, s.tick) and rel.can_rob(2, 0, s.tick), "the two fight")
 	t.check(not rel.can_damage(2, 1, s.tick) and not rel.can_damage(1, 2, s.tick) and not rel.pair_war(1, 2, s.tick), "the third does not")
 
-	# The third town's men stand among them.
+	# The third town's men stand among them, and both guard the place: whoever is a foe is struck.
 	var third: Array = _men(s, TF._troops(s, 6, spot.x + 1, spot.y, 1)[0])
-	_order(s, 2, int(s.army.squad[us[0]]), "engage", spot)
+	_guard(t, s, 1, third, spot)
+	_guard(t, s, 2, us, spot)
 	var h0 := _hp(s, us)
 	var h1 := _hp(s, third)
 	TF._steps(s, 300)
@@ -350,8 +426,11 @@ func test_only_the_two(t) -> void:
 
 	# The foe's men do fight them.
 	var foes: Array = _men(s, TF._troops(s, 12, spot.x - 2, spot.y, 0)[0])
+	_guard(t, s, 0, foes, spot)
+	var f0 := _hp(s, foes)
 	TF._steps(s, 90)
-	t.check(_hp(s, us) < h0 and _hp(s, foes) > 0, "nobody was hurt")
+	print("  the two: health %d -> %d and %d -> %d in 90 ticks" % [h0, _hp(s, us), f0, _hp(s, foes)])
+	t.check(_hp(s, us) < h0 and _hp(s, foes) < f0, "nobody was hurt")
 	t.check(_hp(s, third) == h1, "the third was hurt")
 	NC._round_trip(t, s, "three armies in one place")
 
@@ -369,8 +448,10 @@ func test_only_the_two(t) -> void:
 		_online(s, pid, true)
 		t.check(rel.pair_war(2, 0, s.tick), "player %d is back: it goes on" % pid)
 	var z := _hp(s, us) + _hp(s, foes)
+	t.check(_hp(s, us) > 0 and _hp(s, foes) > 0, "both still have men: %d, %d" % [_hp(s, us), _hp(s, foes)])
 	TF._steps(s, 90)
 	t.check(_hp(s, us) + _hp(s, foes) < z, "nobody fights after both came back")
+	t.check(_hp(s, third) == h1, "the third was hurt in the end")
 
 func test_pvp_off_and_pact(t) -> void:
 	for way in ["off", "peace", "away", "protected"]:
@@ -387,9 +468,17 @@ func test_pvp_off_and_pact(t) -> void:
 			t.check(not rel.pair_war(0, 1, s.tick) and rel.came_pair(0, 1), "dropped for a player who left: nobody fights")
 			var foes: Array = _men(s, TF._troops(s, 8, spot.x, spot.y, 0)[0])
 			var us := _row_men(s, 0)
+			_guard(t, s, 0, foes, spot)
+			_guard(t, s, 1, us, spot)
 			var h := _hp(s, us)
+			var hf := _hp(s, foes)
 			TF._steps(s, 120)
-			t.check(_hp(s, us) == h and _row_men(s, 0).size() == 4 and _hp(s, foes) > 0, "hurt while their player is away")
+			t.check(_hp(s, us) == h and _row_men(s, 0).size() == 4 and _hp(s, foes) == hf, "hurt while their player is away")
+			_online(s, 1, true)                     # he comes back: two more minutes of peace, then they fight
+			TF._steps(s, Rel.RETURN_WINDOW_TICKS - 1)
+			t.check(_hp(s, us) == h and _hp(s, foes) == hf, "hurt before he could look round")
+			TF._steps(s, 200)
+			t.check(_hp(s, us) + _hp(s, foes) < h + hf, "back in the game and nobody fights")
 			continue
 		if way == "protected":
 			t.check(rel.pair_war(1, 0, s.tick) and not rel.can_damage(1, 0, s.tick), "a new town is still safe")
@@ -404,6 +493,17 @@ func test_pvp_off_and_pact(t) -> void:
 		t.check(rel.came == 0 and not rel.pair_war(0, 1, s.tick) and not rel.pair_war(1, 0, s.tick), "%s: the war is over" % way)
 		t.check(_row_men(s, 0).size() == 4 and Drops.up_error(s, 1, 0) == "", "%s: they wait for the ship" % way)
 		NC._round_trip(t, s, way)
+		if way == "peace":                          # it outlasts the soldiers, and either may end it
+			Drops.lift(s, 1, 0)
+			t.check(s.drops.is_empty() and rel.pact_of(0, 1) == Rel.PACT_PEACE, "the peace stands when they have gone")
+			NC._round_trip(t, s, "peace, nobody down")
+			var b: Dictionary = rel.pact(1, 0, "break", Rel.PACT_PEACE, s.tick)
+			t.check(not b.has("err") and rel.pact_left(0, 1, s.tick) > 0, "he breaks it: %s" % str(b))
+			rel.pacts[Rel._sr(0, 1) + Rel.S_END] = s.tick + 30      # (its day of notice, cut short)
+			rel._pact_derive()
+			NC._round_trip(t, s, "peace, on notice")
+			t.check(rel.pacts.is_empty() and not rel.pair_war(0, 1, s.tick), "the notice ran out, and nobody is here to fight")
+			t.check(rel.pact(1, 0, "offer", Rel.PACT_PEACE, s.tick).has("err"), "with nobody down there is nothing to offer")
 
 # --- 4. Saves --------------------------------------------------------------------------------------------------------
 
@@ -414,13 +514,18 @@ func test_saved_in_the_fight(t) -> void:
 	var bare: Dictionary = JSON.parse_string(SS.SaveSystem.to_json(s, 1))
 	t.check(not JSON.stringify(bare).contains("\"drops\"") and not JSON.stringify(bare).contains("\"came\""), "nobody down: nothing in the save")
 	var spot := NC._land(s, w[1], 60)
-	Drops.land(s, 1, 0, [_made(8)], spot)
-	TF._troops(s, 8, spot.x + 2, spot.y, 0)
-	_order(s, 1, int(s.army.squad[_row_men(s, 0)[0]]), "engage", spot)
+	Drops.land(s, 1, 0, [_made(12)], spot)
+	var good: Dictionary = s.drops.to_dict()
+	var us := _row_men(s, 0)
+	var foes: Array = _men(s, TF._troops(s, 8, spot.x + 2, spot.y, 0)[0])
+	_guard(t, s, 1, us, spot)
+	_guard(t, s, 0, foes, spot)
+	var h := [_hp(s, us), _hp(s, foes)]
 	for i in 6:
 		TF._steps(s, 20)
 		NC._round_trip(t, s, "fight, %d ticks in" % ((i + 1) * 20 + i * 60))
-	var good: Dictionary = s.drops.to_dict() if not s.drops.is_empty() else {}
+	print("  saved in the fight: health %s -> %s" % [h, [_hp(s, us), _hp(s, foes)]])
+	t.check(_hp(s, us) < h[0] and _hp(s, foes) < h[1], "there was no fight to save")
 	t.check(not good.is_empty() and Drops.problem(good) == "" and Drops.problem(JSON.parse_string(JSON.stringify(good))) == "", "its own save is fine")
 	for bad in [["kit", 3], ["cls", "x"], ["who", []], ["down", null]]:
 		var x: Dictionary = JSON.parse_string(JSON.stringify(good))
@@ -533,7 +638,8 @@ func test_away_20000_ticks(t) -> void:
 		var guards: Array = _men(s, TF._troops(s, 6, at.x + 1, at.y, 0)[0])
 		_online(s, gone, false)
 		Drops.land(s, 1, 0, [_made(12)], at)
-		_order(s, 1, int(s.army.squad[_row_men(s, 0)[0]]), "engage", at)
+		_guard(t, s, 1, _row_men(s, 0), at)
+		_guard(t, s, 0, guards, at)
 		var was := [_hp(s, guards), _hp(s, _row_men(s, 0)), c.buildings.size(), c.population()]
 		var t0 := Time.get_ticks_usec()
 		TF._steps(s, 20000)
@@ -546,6 +652,12 @@ func test_away_20000_ticks(t) -> void:
 		for i in Rel.PLAYERS * Rel.PLAYERS:
 			robbed += int(s.relations.pairs[i * Rel.P_N + Rel.P_AS_TAKEN])
 		t.check(robbed == 0 and not s.drops.rows[0].has("goods"), "player %d away: robbed %d" % [gone, robbed])
+		# The same men with both players in the game do fight: the peace above was the rule's, not theirs.
+		_online(s, gone, true)
+		TF._steps(s, Rel.RETURN_WINDOW_TICKS + 300)
+		var then := [_hp(s, guards), _hp(s, _row_men(s, 0))]
+		print("  player %d back: %s -> %s" % [gone, now.slice(0, 2), then])
+		t.check(then[0] + then[1] < now[0] + now[1], "player %d is back and nobody fights" % gone)
 	# What a landed squad costs beside the same twelve men without a row (the same army work).
 	var cost := []
 	for row in [false, true]:
