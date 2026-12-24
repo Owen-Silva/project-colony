@@ -11,7 +11,7 @@ const Levels = preload("res://sim/levels.gd")
 const Work = preload("res://tests/test_outposts_work.gd")
 const Bed = preload("res://tests/test_bed_count.gd")
 const T = Defs.Terrain
-const WOOD := Defs.Res.WOOD
+const LOGS := Defs.Res.LOGS
 
 const OP_AT := 100                       # the outpost's claim starts inside the home square's east edge
 const EDGE := Defs.COLONY_RADIUS         # a 2x2 lot here has its centre one tile outside; one tile west it is inside
@@ -58,7 +58,7 @@ func _same(t, asked: Array, silent: Array, want: int, what: String) -> void:
 			if int(a.b) == wc:
 				Bed.put(a, int(c.building(wc).x) - 1, int(c.building(wc).y))
 	var all := [asked, silent, _loaded(silent[0])]
-	var home0 := int(silent[1].stock[WOOD])
+	var home0 := int(silent[1].stock[LOGS])
 	var got: Array = []
 	for g in all:
 		got.append(int(g[1].claim_op(g[1].building(wc))))
@@ -71,8 +71,8 @@ func _same(t, asked: Array, silent: Array, want: int, what: String) -> void:
 		if hs[0] != hs[1] or hs[2] != hs[1]:
 			t.check(false, "%s: the three games differ %d ticks later: %s" % [what, (i + 1) * 50, hs])
 			break
-	var there := int(Outp.store_of(silent[1], op).get(WOOD, 0))
-	print("CLAIM %s: wood at the outpost %d, at home %d -> %d" % [what, there, home0, int(silent[1].stock[WOOD])])
+	var there := int(Outp.store_of(silent[1], op).get(LOGS, 0))
+	print("CLAIM %s: wood at the outpost %d, at home %d -> %d" % [what, there, home0, int(silent[1].stock[LOGS])])
 	t.check((there > 0) == (want == op), "%s: wood at the outpost %d" % [what, there])
 
 func _start(t) -> Array:

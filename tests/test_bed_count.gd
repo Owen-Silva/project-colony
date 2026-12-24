@@ -4,6 +4,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const Sim = preload("res://sim/sim.gd")
 const TB = preload("res://tests/test_bridges.gd")
 
 var _keep: Array = []
@@ -117,3 +118,69 @@ func test_bed_drop_without_a_count(t) -> void:
 	c._go(d.who[0])
 	t.check(int(d.who[0].sh) == 0, "no way to the bed: given up")
 	count_right(t, c, id, "first count of the tick")
+
+## Somebody on the way to bed is called off (fired up, drafted, dead): the bed is free in the same tick.
+func test_bed_free_again_when_called_off(t) -> void:
+	var r := _arena()
+	var c = r[1]
+	var d := one_bed_left(t, c, r[2], 12, 12)
+	if d.is_empty():
+		return
+	var id := int(d.b.id)
+	c._go(d.who[0])
+	t.check(int(d.who[0].sh) == id, "the first one gets the last bed (bed in %d)" % int(d.who[0].sh))
+	c._go(d.who[1])
+	t.check(int(d.who[1].sh) == 0, "full for the second (bed in %d)" % int(d.who[1].sh))
+	c._paths_left = 4
+	c._release(d.who[0])
+	t.check(int(d.who[0].sh) == 0, "called off: no bed")
+	count_right(t, c, id, "after the call")
+	to_bed(d.who[1])
+	c._go(d.who[1])
+	t.check(int(d.who[1].sh) == id, "the second one gets it now (bed in %d)" % int(d.who[1].sh))
+	count_right(t, c, id, "at the end")
+
+## Families give their people a home, another one or none; a baby gets a bed. The count of the tick follows.
+func test_bed_count_follows_a_family_moving(t) -> void:
+	var was: bool = Sim.citizens_new_worlds
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(4242)
+	Sim.citizens_new_worlds = was
+	_keep.append(s)
+	var c = s.players[0].colony
+	t.check(c.cit_host != null and c.agents.size() > 1, "a colony with families")
+	if c.cit_host == null or c.agents.size() < 2:
+		return
+	var a: Dictionary = c.agents[0]
+	var other: Dictionary = c.agents[1]
+	a.sh = 0
+	other.sh = 7001
+	c._beds_tick = -1
+	t.check(c._slots_used(7001) == 1, "one bed taken in the first house")
+	var gen: int = c._beds_gen
+	c.cit_host.cit_set_home(int(a.id), 7001)
+	count_right(t, c, 7001, "a home")
+	t.check(c._beds_gen == gen, "no bed came free: houses marked full stay marked")
+	c.cit_host.cit_set_home(int(a.id), 7002)
+	count_right(t, c, 7001, "the house they left")
+	count_right(t, c, 7002, "the house they moved to")
+	t.check(c._beds_gen > gen, "a bed came free: houses marked full are looked at again")
+	c.cit_host.cit_set_home(int(a.id), 0)
+	count_right(t, c, 7002, "the house they lost")
+
+## A house going to somebody who had a bed elsewhere frees that one.
+func test_bed_old_one_free_when_a_new_one_is_taken(t) -> void:
+	var r := _arena()
+	var c = r[1]
+	var d := one_bed_left(t, c, r[2], 12, 12)
+	if d.is_empty():
+		return
+	var id := int(d.b.id)
+	d.who[0].sh = 7001                    # a bed in a house that takes nobody any more
+	c._beds_tick = -1
+	c._slots_used(id)
+	c._go(d.who[0])
+	t.check(int(d.who[0].sh) == id, "moves to the free bed (bed in %d)" % int(d.who[0].sh))
+	count_right(t, c, id, "the new house")
+	count_right(t, c, 7001, "the old house")
