@@ -843,6 +843,30 @@ func _staff_step(tick: int) -> void:
 			return
 		free -= 1
 
+## Lane stone-dry: another public place would take crew member a (now at an empty quarry) at the next staff step: the
+## same tests as there. Not while a public site needs more free hands than there are, nor while a free crew member can
+## take the place himself, and never one Owen put there.
+func place_waits(a: Dictionary) -> bool:
+	if int(a.get("gov", 0)) != 1 or not Families.can_work(a) or pinned(a):
+		return false
+	var spare := -staff_keep()
+	for aid in cit.crew_ids():
+		var o = c.agent(int(aid))
+		if o != null and _free_crew(o):
+			spare += 1
+	if spare < 0:
+		return false
+	for b in c.buildings:
+		if not b.done or not _state_staffs(b) or int(b.workers) >= int(held.get(int(b.id), Levels.crew_max(b))):
+			continue
+		if c.cit_jobs and not _post_ok(int(a.id), String(b.kind)):
+			continue
+		if spare > 0 and (not c.cit_jobs or _crew_fits(String(b.kind))):
+			continue
+		if Automation._can_work(c, b) and not pub_stocked(b, 3):
+			return true
+	return false
+
 ## Lane cit-idle, the crew places until Owen sets them (measured on bfab8135: 8-12 adults rested with no job while the
 ## 3 default places were full and 13-19 public jobs stood empty with public food to pay them). Every STAFF_TICKS:
 ## one more place while every place is taken, every crew member is at a job, a finished public building has a free

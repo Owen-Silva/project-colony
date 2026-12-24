@@ -12,6 +12,7 @@ const PF = preload("res://tests/test_playfix_1222.gd")
 const F2 = preload("res://tests/test_simfix2.gd")
 const TO = preload("res://tests/test_outposts.gd")
 const TW = preload("res://tests/test_words_1222.gd")
+const TF = preload("res://tests/test_cit_food.gd")
 const RaidWords = preload("res://sim/army/raid_words.gd")
 const T := Defs.Terrain
 const R := Defs.Res
@@ -20,6 +21,8 @@ const HOUR := 750
 const LOOK := 600                       # ticks the looks near home and farther out may take (one block a tick, and the
                                         # way to a place farther out is made ready over 240 ticks before it is asked)
 const NEAR := Defs.COLONY_RADIUS + 14    # past the last tile a quarry on home land reaches
+
+var _tf = TF.new()
 
 # --- Helpers ---
 
@@ -115,30 +118,80 @@ func test_empty_quarry_with_no_rock_near_home(t) -> void:
 	_steps(s, HOUR)
 	t.check(_count(s, "farther out") <= 1, "the way out is said once: %s" % _said(s))
 
+## A town whose empty quarry has a crew of two, the town's only crew with citizens. Without them everyone else is idle.
+func _crewed_dry_town(t, cit: bool) -> Dictionary:
+	var d := _dry_town(t, 0, cit)
+	var s = d.s
+	var c = d.c
+	if cit:
+		_steps(s, 2)
+		d["crew"] = _tf._crew(s, 2)                  # the other public places are held at 0, no public site is open
+		c.cit_host.held.erase(int(d.q))
+		_tf._pub_food(s, 20000)                      # food is no reason to move anyone
+		_tf._income(s, 5000)
+	c.set_workers(d.q, 2)
+	t.check(int(c.building(d.q).workers) == 2, "citizens %s: it has a crew (%d)" % [cit, int(c.building(d.q).workers)])
+	return d
+
 func test_empty_quarry_lets_its_crew_go(t) -> void:
 	for cit in [false, true]:
-		var d := _dry_town(t, 0, cit)
+		var d := _crewed_dry_town(t, cit)
 		var s = d.s
 		var c = d.c
-		c.set_workers(d.q, 2)
 		var b = c.building(d.q)
-		if cit:                                      # just landed: no family works for the town yet, so by hand
-			for a in c.agents:
-				if int(b.workers) == 0 and int(a.b) == 0 and c.Families.can_work(a):
-					a.b = int(d.q)
-					b.workers += 1
-		t.check(int(b.workers) > 0, "citizens %s: it has a crew (%d)" % [cit, int(b.workers)])
-		_steps(s, HOUR + LOOK)
+		var farms: Array = []
+		for i in (1 if cit else (c.agents.size() + 1) / 2):   # places for everyone
+			var id: int = _tf._build(s, "farm")
+			t.check(id > 0, "citizens %s: farm %d stands" % [cit, i])
+			farms.append(id)
+		c.auto_assign = not cit                          # (as if researched: the plain town fills its places itself)
+		_steps(s, 3 * HOUR + LOOK)
 		t.check(int(b.workers) == 0, "citizens %s: the crew is free again (%d)" % [cit, int(b.workers)])
 		var on := 0
 		for a in c.agents:
 			on += 1 if int(a.b) == int(d.q) else 0
 		t.check(on == 0, "citizens %s: nobody belongs to it (%d)" % [cit, on])
+		if cit:
+			t.check(int(c.building(farms[0]).workers) == 2, "both work at the farm (%d)" % int(c.building(farms[0]).workers))
 		var back := 0
 		for i in 6:
 			_steps(s, HOUR / 2)
 			back = maxi(back, int(b.workers))
 		t.check(back == 0, "citizens %s: nobody is sent back (%d)" % [cit, back])
+
+func test_empty_quarry_keeps_its_crew_without_another_place(t) -> void:
+	for cit in [false, true]:
+		var d := _crewed_dry_town(t, cit)
+		var c = d.c
+		c.auto_assign = not cit
+		var least := 2
+		for i in 6:
+			_steps(d.s, HOUR / 2)
+			least = mini(least, int(c.building(d.q).workers))
+		t.check(least == 2, "citizens %s: no other place takes them, so they stay (%d)" % [cit, least])
+		t.check(int(c.building(d.q).get("dry", 0)) == 1, "citizens %s: the quarry is known to be empty" % cit)
+
+func test_who_leaves_an_empty_quarry(t) -> void:
+	var d := _crewed_dry_town(t, true)
+	var c = d.c
+	var h = c.cit_host
+	var a = c.agent(int(d.crew[1]))
+	t.check(int(a.b) == int(d.q) and not h.place_waits(a), "no open place")
+	var farm: int = _tf._build(d.s, "farm")
+	t.check(h.place_waits(a), "an open farm takes him")
+	h.held[farm] = 0
+	t.check(not h.place_waits(a), "not a farm the player keeps empty")
+	h.held.erase(farm)
+	h.pins[int(a.id)] = int(d.q)
+	t.check(not h.place_waits(a), "not one the player put there")
+	h.pins.erase(int(a.id))
+	var site: int = _tf._build(d.s, "farm", true)
+	t.check(site > 0 and not h.place_waits(a), "not while a public site needs the free hands")
+	c.debug_complete(site)
+	t.check(h.place_waits(a), "again when it is built")
+	c.set_workers(int(d.q), 1)
+	var left = c.agent(int(d.crew[0])) if int(a.b) == 0 else a
+	t.check(int(left.b) == int(d.q) and not h.place_waits(left), "a free crew member takes the place first")
 
 func test_warning_before_the_rock_is_gone(t) -> void:
 	var d := _dry_town(t, 100)

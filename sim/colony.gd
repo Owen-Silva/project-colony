@@ -2061,16 +2061,7 @@ func set_workers(id: int, n: int) -> void:
 		pick.b = id
 		b.workers += 1
 	while b.workers > want:
-		# Lane crew-work: the newest worker goes, but never one Owen put here (cit_post) while another is left;
-		# only pinned ones left (Owen's own - on the building): the newest goes and is back on auto.
-		var drop := -1
-		for i in range(agents.size() - 1, -1, -1):
-			if agents[i].b == id:
-				if drop < 0:
-					drop = i
-				if cit_host == null or not cit_host.pinned(agents[i]):
-					drop = i
-					break
+		var drop := _next_to_leave(id)
 		if drop < 0:
 			break
 		var a: Dictionary = agents[drop]
@@ -2079,6 +2070,19 @@ func set_workers(id: int, n: int) -> void:
 		_release(a)
 		a.b = 0
 		b.workers -= 1
+
+## The worker who leaves building id next (an index in `agents`; -1 = nobody works there).
+## Lane crew-work: the newest worker goes, but never one Owen put here (cit_post) while another is left;
+## only pinned ones left (Owen's own - on the building): the newest goes and is back on auto.
+func _next_to_leave(id: int) -> int:
+	var drop := -1
+	for i in range(agents.size() - 1, -1, -1):
+		if agents[i].b == id:
+			if drop < 0:
+				drop = i
+			if cit_host == null or not cit_host.pinned(agents[i]):
+				return i
+	return drop
 
 func complete(b: Dictionary) -> void:
 	b.done = true
@@ -3208,7 +3212,7 @@ func _rock_again(b: Dictionary) -> void:
 		rock["look"] = [LOOK_PLACE, 0, 0, 0]
 
 ## Once a second: each of the town's quarries is looked at once an hour, on its own second (an empty one is marked and
-## said, with or without a crew, and its crew goes free); the rock near home once a day until it runs low, and then
+## said, with or without a crew, and one of its crew goes free when another place takes him); the rock near home once a day until it runs low, and then
 ## once an hour (one placement check while the place it knows is still good). A look is only started here: it goes on
 ## one block a tick (_tick_look).
 func _tick_rock() -> void:
@@ -3220,8 +3224,8 @@ func _tick_rock() -> void:
 				b.erase("dry")
 			else:
 				_check_exhausted(b)
-				if int(b.workers) > 0:
-					set_workers(int(b.id), 0)
+				if int(b.workers) > 0 and _place_waits(b):
+					set_workers(int(b.id), int(b.workers) - 1)
 	if sandbox or sec % 25 != pid % 25 or rock.has("look"):
 		return
 	var daily := tick / 750 % 24 == pid % 24
@@ -3234,6 +3238,22 @@ func _tick_rock() -> void:
 		rock["look"] = [LOOK_PLACE, 0, 0, 0]
 	elif _out_due():
 		_out_start()
+
+## Another open place takes the next worker who leaves the empty quarry b: only then he goes. Without one he stays, as
+## crews always did (a town's idle hands get other work than a crew does, so sending everyone home would change a town
+## that has no use for them). Idle colonists go first; auto-assign keeps some of them idle for hauling.
+func _place_waits(b: Dictionary) -> bool:
+	var i := _next_to_leave(int(b.id))
+	if i < 0:
+		return false
+	if cit_host != null:
+		return cit_host.place_waits(agents[i])
+	if idle_count() != (maxi(1, agents.size() / Defs.AUTO_IDLE_PER) if auto_assign else 0):
+		return false
+	for o in buildings:
+		if o.done and int(o.workers) < Levels.crew_max(o) and Automation._can_work(self, o):
+			return true
+	return false
 
 ## The town's quarries, id order, kept until the building list changes (a big town has hundreds of other buildings).
 func _quarries() -> Array:
