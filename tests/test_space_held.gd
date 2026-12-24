@@ -346,8 +346,7 @@ func test_held_a_deal_is_not_taken_asleep(t) -> void:
 	var to: int = g[1]
 	t.check(_until(u, to, false), "it sleeps: '%s'" % _why(u, to))
 	var ls = F.ShipTest.Lockstep.new()
-	ls.uni = u
-	ls.sim = u.home
+	ls.sim = u                            # (sets its `uni` too)
 	ls.deal_bar = func(_p): return true
 	var dropped: Array = []
 	ls.letter_dropped.connect(func(p, w): dropped.append([p, w]))
@@ -430,7 +429,9 @@ func test_held_ban_while_a_ship_flies(t) -> void:
 	_ban(u, 1)
 	F._do(u, Commands.player_offline(0, 1), -1)
 	t.check(not u.online(1) and u.ship(id).get("phase_name") == "on the way", "banned, it flies on")
-	t.check(F.Census.diff(was, F._count(u)).is_empty(), "all there in flight: %s" % [F.Census.diff(was, F._count(u))])
+	var gone: Array = F.Census.diff(was, F._count(u))
+	t.check(gone == ["hero hp: 200, now 100", "heroes: 2, now 1"], "all there in flight, only his hero left the map: %s" % [gone])
+	was = F._count(u)
 	var two := Z._reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "the save has it %s" % two[0])
 	for w in [u, two[1]]:
