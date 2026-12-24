@@ -294,6 +294,7 @@ func handover() -> void:
 	_mk_state = 0
 	_mk_i = 0
 	_mk_ids = PackedInt32Array()
+	hh.market_ids = PackedInt32Array()
 	_mk_offer = PackedInt64Array()
 	_mk_want = PackedInt64Array()
 	_mk_value = PackedInt64Array()
@@ -860,6 +861,7 @@ func _market_step(day: int, heavy: bool) -> void:
 			_mk_state = 1
 			_mk_i = 0
 			_mk_ids = hh.ids().duplicate()
+			hh.market_ids = _mk_ids    # lane store-fix: a family that ends today: its number waits for its goods
 			var n: int = _mk_ids.size() * RES
 			_mk_offer.resize(n)
 			_mk_want.resize(n)
@@ -932,6 +934,7 @@ func _mk_finish() -> void:
 	var sold := _store_sale(d)
 	_mk_escrow.fill(0)
 	_mk_state = 0
+	hh.market_ids = PackedInt32Array()
 	_short = barter.shortage()
 	for r in RES:
 		var is_short := false
@@ -2050,6 +2053,7 @@ func from_save(d: Dictionary) -> void:
 	_mk_i = int(d.get("mk_i", 0))
 	var mi: Array = d.get("mk_ids", [])
 	_mk_ids = PackedInt32Array(_ints(mi, mi.size()))
+	hh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()
 	var rows: int = _mk_ids.size()
 	var n: int = rows * RES
 	_mk_offer = _i64(DC.restride(d.get("mk_offer", []), rows), n)     # v0.2.4 LV-B: v0.2.3 saves are rows * 22
@@ -2109,6 +2113,8 @@ func canonical() -> Array:
 		out.append(["chartered"])
 	if hh.has_debt():                          # lane store-sells: only when a family owes the store
 		out.append(["debt", hh.debt_canonical()])
+	if _mk_state != 0 and _mk_ids != hh.ids():  # lane store-fix: whose goods lie in the market, once it is not simply every family
+		out.append(["mk", Array(_mk_ids)])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
 		# lane v021-citperf: the phased review's place gets its own row, just before the jobs row,
 		# so the jobs row keeps its shape (4 entries) and stays last (tests pin both).

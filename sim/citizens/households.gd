@@ -44,6 +44,9 @@ var housing = null
 ## v0.2.2 personal storage (lane v022-storage): family stores, public stores listed for rent, and the leases on them
 ## (storage.gd). Same rule as housing: null while jobs are off; saved / hashed only when non-empty.
 var stores = null
+## Lane store-fix: the families of a running market day, ascending (citizens.gd _mk_ids). Their goods lie in escrow by
+## number until the market settles, so a number that falls free meanwhile is not given out. Derived, never saved.
+var market_ids := PackedInt32Array()
 var _ids := PackedInt32Array()
 var _ids_dirty := true
 
@@ -68,11 +71,16 @@ func count() -> int:
 func is_alive(hid: int) -> bool:
 	return hid > 0 and hid < cap and alive[hid] == 1
 
-## A new household (lowest free id). Its crest is the next number in order (never reused: families stay distinct).
+func _in_market(h: int) -> bool:
+	var i: int = market_ids.bsearch(h)
+	return i < market_ids.size() and market_ids[i] == h
+
+## A new household (lowest free id; not one whose goods still lie in a running market). Its crest is the next number in
+## order (never reused: families stay distinct).
 func create(tick: int) -> int:
 	var hid := 0
 	for h in range(1, cap):
-		if alive[h] == 0:
+		if alive[h] == 0 and not _in_market(h):
 			hid = h
 			break
 	if hid == 0:

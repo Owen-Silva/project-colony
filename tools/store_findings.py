@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Do the tests of lane store-fix fail without its repairs? Takes one repair out at a time, runs the test file and expects
+a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
+Run after an import, in a throwaway checkout: python3 tools/store_findings.py <godot binary>
+CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
+import os, re, subprocess, sys
+
+C, H, K, P, D = "sim/citizens/citizens.gd", "sim/citizens/households.gd", "sim/colony.gd", "sim/citizens/host_colony.gd", "sim/citizens/defs_cit.gd"
+T = "test_store_fix"
+OLD = [
+    ("1a", "a dead family's number waits for the market", H, "if alive[h] == 0 and not _in_market(h):", "if alive[h] == 0:", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
+    ("1b", "it waits after a load too", C, "\thh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()\n", "", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
+    ("1c", "with the market over it is free", C, "\t_mk_state = 0\n\thh.market_ids = PackedInt32Array()\n\t_short", "\t_mk_state = 0\n\t_short", T, "test_newcomers_do_not_get_a_dead_familys_goods"),
+    ("1d", "whose goods they are is in the hash", C, "\t\tout.append([\"mk\", Array(_mk_ids)])\n", "\t\tpass\n", T, "test_whose_goods_lie_in_the_market_is_in_the_hash"),
+]
+
+
+def run(test):
+    env = dict(os.environ, COLONY_TEST_ONLY=test, COLONY_TEST_LOCK="0")
+    r = subprocess.run([sys.argv[1], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], env=env, capture_output=True, text=True, errors="replace", timeout=1500)
+    return r.stdout + r.stderr
+
+
+def red(log, name):
+    """the lines that say this test failed"""
+    return [l.strip()[:220] for l in log.splitlines() if "FAIL" in l and re.search(name + r"\b", l)]
+
+
+def said(log, name=""):
+    """the checks that failed, in their own words (of test `name`, or of all)"""
+    return [l.strip()[:260] for l in log.splitlines() if re.match(r"  \[\S*%s\] " % name, l)]
+
+
+def summary(log):
+    return re.findall(r"\d+ passed, \d+ failed", log)
+
+
+bad = 0
+clean = {}
+for test in sorted({o[5] for o in OLD}):
+    log = clean[test] = run(test)
+    broke = [l.strip()[:220] for l in log.splitlines() if "Parse Error" in l or "SCRIPT ERROR" in l or "Error calling method" in l]
+    fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
+    ok = bool(summary(log)) and not broke and " 0 failed" in summary(log)[-1]
+    print("CLEAN %s %s: %s %s" % (test, "ok" if ok else "BAD", (summary(log) or ["no summary"])[-1], "; ".join((broke + fails + said(log))[:8])), flush=True)
+for n, what, path, now, old, test, name in OLD:
+    first = clean[test]
+    if red(first, name) or not summary(first) or "Parse Error" in first or not re.search(r"PASS \S*:%s\b" % name, first):
+        print("FINDING %s MISSED %s: this test is not green without the change, it proves nothing" % (n, name), flush=True)
+        bad += 1
+        continue
+    src = open(path, encoding="utf-8", newline="").read()
+    if src.count(now) != 1:
+        print("FINDING %s MISSED: the line to change is there %d times in %s" % (n, src.count(now), path))
+        bad += 1
+        continue
+    open(path, "w", encoding="utf-8", newline="\n").write(src.replace(now, old))
+    try:
+        log = run(test)
+    finally:
+        open(path, "w", encoding="utf-8", newline="\n").write(src)
+    fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
+    hit = red(log, name)
+    ran = summary(log)
+    ok = bool(hit) and bool(ran) and "Parse Error" not in log
+    bad += not ok
+    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join((said(log, name) or hit or fails)[:3])), flush=True)
+print("FINDINGS %s %d of %d caught" % ("BAD" if bad else "OK", len(OLD) - bad, len(OLD)))
+sys.exit(1 if bad else 0)
