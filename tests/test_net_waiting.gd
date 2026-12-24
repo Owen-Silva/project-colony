@@ -45,6 +45,27 @@ func test_net_waiting_says_who(t) -> void:
 	for l in lines.values():
 		l.free()
 
+## join-wait: the host's own line shows a notice for some seconds. The others still read at once who is waited for, and
+## that nobody is any more.
+func test_net_waiting_goes_out_under_a_notice(t) -> void:
+	var r = Rig.new(t, "nw_note")
+	if r.h == null:
+		return
+	var sam = r.join(SAM, "Sam")
+	var bob = r.join(BOB, "Bob")
+	t.check(r.inside(sam) and r.inside(bob) and r.turns(60), "Sam and Bob are in")
+	r.h._note = "A notice"
+	r.h._note_until = Time.get_ticks_msec() + 600000
+	r.clients.erase(bob)
+	r.pump(func(): return sam.line_now == "Waiting for Bob...", 5000)
+	t.check(r.h.line_now == "A notice", "the host reads its notice: '%s'" % r.h.line_now)
+	t.check(sam.line_now == "Waiting for Bob..." and sam.late_pids() == [bob.my_pid], "Sam reads who is waited for: '%s'" % sam.line_now)
+	r.clients.append(bob)
+	r.pump(func(): return sam.late_pids().is_empty(), 5000)
+	t.check(r.h.line_now == "A notice" and sam.late_pids().is_empty() and not sam.line_now.begins_with("Waiting for Bob"),
+		"and that he is back: '%s'" % sam.line_now)
+	r.stop()
+
 ## B8: many requests of a player while no admin is online are one line in the log, not one each.
 func test_net_waiting_requests_log_once(t) -> void:
 	var r = Rig.new(t, "nw_asks", true)

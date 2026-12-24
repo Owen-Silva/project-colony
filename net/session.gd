@@ -2506,7 +2506,26 @@ func _end(why: String) -> void:
 	_coming_drop()
 	ended.emit(why)
 
+## Host: tell the guests who the world waits for (their line, the player list), whatever this host's own line says.
+func _tell_waits() -> void:
+	var names: Array = []
+	var pids: Array = []
+	if ls.sim != null and ls.stall_ms() > STALL_NOTICE_MS:
+		for s in ls.missing():
+			names.append(String(ls.roster.get(s, {}).get("name", "player %d" % s)))
+			pids.append(int(ls.roster.get(s, {}).get("pid", s)))
+	if names == _waiting_sent:
+		return
+	_waiting_sent = names
+	_late = pids
+	pings_changed.emit()
+	for id in _peers:
+		if _peers[id].state == "active":
+			_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
+
 func _update_line() -> void:
+	if role == "host" and ls.stopped == "":
+		_tell_waits()
 	var t := ""
 	if ls.stopped != "":
 		t = ls.stopped + " Leave and rejoin to continue."
@@ -2516,31 +2535,12 @@ func _update_line() -> void:
 		t = _note
 	elif ls.sim != null and (ls.stall_ms() > STALL_NOTICE_MS or _quiet >= QUIET_NOTE_MS):
 		if role == "host":
-			var names: Array = []
-			var pids: Array = []
-			for s in ls.missing():
-				names.append(String(ls.roster.get(s, {}).get("name", "player %d" % s)))
-				pids.append(int(ls.roster.get(s, {}).get("pid", s)))
-			t = "Waiting for %s..." % ", ".join(names)
-			if names != _waiting_sent:
-				_waiting_sent = names
-				_late = pids
-				pings_changed.emit()
-				for id in _peers:
-					if _peers[id].state == "active":
-						_queue(id, JSON.stringify({"t": "wait", "who": names, "pids": pids}))
+			t = "Waiting for %s..." % ", ".join(_waiting_sent)
 		else:
 			# (a host gone quiet is who we wait for, whoever it was waiting for when it last spoke)
 			t = "Waiting for %s..." % (", ".join(_host_wait) if not _host_wait.is_empty() and _quiet < QUIET_NOTE_MS
 				else "the server" if _srv else "the host")
 	elif role == "host":
-		if not _waiting_sent.is_empty():
-			_waiting_sent = []
-			_late = []
-			pings_changed.emit()
-			for id in _peers:
-				if _peers[id].state == "active":
-					_queue(id, JSON.stringify({"t": "wait", "who": [], "pids": []}))
 		t = "Hosting: invite code %s  |  %d player%s" % [code, ls.roster.size(), "" if ls.roster.size() == 1 else "s"]
 	elif ls.sim == null:
 		t = line
