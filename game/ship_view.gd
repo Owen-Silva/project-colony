@@ -35,7 +35,9 @@ const ONE_FLAME := 32                  # px wide: the middle one of the rocket's
 var main
 var _v := {}                           # ship id -> its record
 var _from := {}                        # ship id -> where it stood last: a launch goes up from there
-var _high := {}                        # ship id -> true: the last time I looked it was in orbit
+var _high := {}                        # ship id -> its row (Universe.ships()): the last time I looked it was in orbit
+var _full := {}                        # the pads of the planet on the screen with something on them: pad id -> true
+var _full_known := false               # looked at since I came to this planet
 var _uni                               # the game the places above belong to
 var _sim                               # the world whose ships stand here
 var _sig := 0
@@ -48,11 +50,16 @@ func _init(p_main) -> void:
 func busy() -> bool:
 	return not _v.is_empty()
 
+## One was in orbit when I looked last: when it lands empty its row is gone at once, and I still have to look once more.
+func due() -> bool:
+	return busy() or not _high.is_empty()
+
 ## Another planet, another game: nothing of the old one stays.
 func reset() -> void:
 	for id: int in _v.keys():
 		_free(id)
 	_wait = 0.0
+	_full_known = false
 	_sim = main.sim
 	if _uni != main.uni:
 		_uni = main.uni
@@ -95,7 +102,7 @@ func look() -> void:
 		there[id] = true
 		if int(r.phase) == Ships.Ph.ORBIT:
 			_from.erase(id)              # it comes down from there: no launch from where it stood long ago
-			_high[id] = true
+			_high[id] = r
 		elif int(r.phase) == 1:
 			_high.erase(id)
 		if int(r.phase) == 0:
@@ -120,13 +127,57 @@ func look() -> void:
 			_free(id)                    # it found no place and waits up there
 	for id: int in _v.keys():
 		if not there.has(id):
-			_end(id)
+			if _v[id].has("late") and _v[id].mode == DOWN:
+				_on_its_pad(id)
+			else:
+				_end(id)
 	for id: int in _from.keys():
 		if not there.has(id):
 			_from.erase(id)
 	for id: int in _high.keys():
 		if not there.has(id):
+			if int(_high[id].to) == body and _full_known:
+				_given_back(id, _high[id])
 			_high.erase(id)
+	_full.clear()
+	_full_known = not _high.is_empty()
+	for r: Dictionary in _high.values():
+		if int(r.to) == body:
+			for pad: int in Pad.of(main.sim, int(r.owner)):
+				if main.sim.player(int(r.owner)).colony.building(pad).has("rk"):
+					_full[pad] = true
+
+## An empty ship that lands on a pad at home is no ship any more, the pad has it (Flights._used_up). It came down on the
+## pad of its owner that was empty when I looked last. A ship shot down has none.
+func _given_back(id: int, r: Dictionary) -> void:
+	for pad: int in Pad.of(main.sim, int(r.owner)):
+		var b: Dictionary = main.sim.player(int(r.owner)).colony.building(pad)
+		if not _full.has(pad) and Pad.state(b) >= Pad.FILLING and Pad.kind_of(b) == int(r.kind):
+			_full[pad] = true
+			_comes_down(id, {"body": int(r.to), "pad": {"x": b.x, "y": b.y, "w": b.w, "h": b.h}, "at": Vector2i(-1, -1)}, r, int(main.uni.tick), b)
+			return
+
+## Out of orbit: down since tick `now`, for my eyes LATE_S later. b: the pad it came down on, null = in the open.
+func _comes_down(id: int, p: Dictionary, r: Dictionary, now: int, b) -> void:
+	_make(id, DOWN, p, r, now + int(LATE_S * Defs.TICK_RATE))
+	if b != null and _v.has(id):
+		_v[id].b = b
+		_v[id].late = true
+		main.colony_view.space_view.coming(b, true)
+
+## It came down on a pad: the pad shows the ship, here only the smoke is left. Out of orbit it is still in the air before my
+## eyes for a while, and its pad looks empty.
+func _on_its_pad(id: int) -> void:
+	var r: Dictionary = _v[id]
+	if r.has("b"):
+		if not r.landed:
+			main.colony_view.space_view.coming(r.b, true)     # the pad's picture may have been made only now
+			return
+		_show_on_pad(r)
+	r.rocket.visible = false
+	r.shadow.visible = false
+	if r.mode != DOWN or _secs(r.t0) >= SMOKE_S:
+		_free(id)
 
 func _loading(r: Dictionary, body: int) -> void:
 	var id := int(r.id)
@@ -144,23 +195,13 @@ func _loading(r: Dictionary, body: int) -> void:
 	if not p.is_empty():
 		_from[id] = p
 		if fell and int(p.body) == body:
-			_make(id, DOWN, p, r, int(r.end) + int(LATE_S * Defs.TICK_RATE))
-			if b != null and _v.has(id):
-				_v[id].b = b
-				main.colony_view.space_view.coming(b, true)
+			_comes_down(id, p, r, int(r.end), b)
 	if p.is_empty() or int(p.body) != body or (int(r.pad) >= 0 and not _v.has(id)):
 		if _v.has(id):
 			_free(id)
 		return
-	if int(r.pad) >= 0:                  # it came down on a pad: the pad shows the rocket now, only the smoke is left
-		if _v[id].has("b"):
-			if not _v[id].landed:
-				return                   # out of orbit, and still in the air before my eyes
-			_show_on_pad(_v[id])
-		_v[id].rocket.visible = false
-		_v[id].shadow.visible = false
-		if _v[id].mode != DOWN or _secs(_v[id].t0) >= SMOKE_S:
-			_free(id)
+	if int(r.pad) >= 0:
+		_on_its_pad(id)
 		return
 	if _v.has(id) and _v[id].mode == DOWN:
 		if _secs(_v[id].t0) >= SMOKE_S:

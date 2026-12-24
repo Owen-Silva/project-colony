@@ -811,7 +811,7 @@ func _process(delta: float) -> void:
 		var _p_sprites := Time.get_ticks_usec()
 		_fade_selection()
 		colony_view.update_sprites(delta)
-		if space_ui != null and (not uni.fleet.rows.is_empty() or space_ui.ships.busy()):
+		if space_ui != null and (not uni.fleet.rows.is_empty() or space_ui.ships.due()):
 			space_ui.ships.step(delta)   # SPACE: ships on the ground, coming down and going up
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
 	_update_ghost()

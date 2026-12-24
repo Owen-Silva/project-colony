@@ -178,9 +178,10 @@ func test_ship_view_each_kind_in_the_open(t) -> void:
 		_shut(m, view)
 
 ## Out of orbit a ship is down in the tick of its order. I see it come down all the same, a few seconds late, and until then
-## its pad stands empty; nothing of that is in the game itself.
+## its pad stands empty; nothing of that is in the game itself. An empty ship that lands on a pad is no ship any more: its row
+## is gone in that tick, and I see it come down as well. (A platform never comes down.)
 func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
-	for kind in 3:
+	for kind in 2:
 		for open: bool in [false, true]:
 			var g := C._game(kind)
 			var u = g[0]
@@ -197,11 +198,11 @@ func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
 			R._steps(u, 305)
 			cv._update_building(b)
 			view.step(1.0)
-			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.ORBIT and not view.busy(), "%s: it is up there" % n)
+			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.ORBIT and not view.busy() and view.due(), "%s: it is up there" % n)
 			var at: Vector2i = C._home_spot(u) if open else Vector2i(int(b.x) + int(b.w) / 2, int(b.y) + int(b.h) / 2)
 			F._do(u, Commands.space_land(0, id, at.x, at.y))
 			R._steps(u, 2)
-			t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.LOADING and (int(u.fleet.ship(id).pad) < 0) == open, "%s: it is down" % n)
+			t.check(u.fleet.ship(id).is_empty() != open and b.has("rk") != open, "%s: it is down: %s" % [n, u.fleet.ship(id)])
 			cv._update_building(b)
 			view.step(1.0)
 			var r: Dictionary = view._v.get(id, {})
@@ -227,7 +228,26 @@ func test_ship_view_out_of_orbit_it_comes_down(t) -> void:
 			R._steps(u, 70)
 			view.step(1.0)
 			t.check(open == view.busy() and (not open or r.mode == ShipView.STAND), "%s: the smoke is gone" % n)
+			t.check(not view.due() or open, "%s: nothing more to look at" % n)
 			_shut(see[0], view)
+
+## A ship shot down over my town is gone too: nothing comes down, whatever stands on my pads.
+func test_ship_view_a_lost_ship_does_not_come_down(t) -> void:
+	var g := C._game(1)
+	var u = g[0]
+	var see := _see(u)
+	var view = see[1]
+	var b: Dictionary = Rig._pad(u.home)
+	var id := int(Flights._on_pad(u, 0, u.HOME, g[1]).id)
+	view.step(1.0)
+	C._order_up(u, g[1], u.HOME)
+	R._steps(u, 305)
+	b["rk"] = {"s": 5, "n": 0, "k": 1}       # the next one is ready meanwhile
+	view.step(1.0)
+	u.fleet.drop(id)
+	view.step(1.0)
+	t.check(not view.busy() and not view.due(), "nothing comes down")
+	_shut(see[0], view)
 
 ## It starts again before my eyes saw it land, or I look at another planet meanwhile: the pad is not left empty for good.
 func test_ship_view_a_landing_cut_short(t) -> void:
