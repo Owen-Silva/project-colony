@@ -62,6 +62,8 @@ var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _part := {}          # a load on its way (load_step): {out, at: the row of space.bodies, -1 = home, sim, i: its next part}
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
+const NOT_YET := -2
+var _goal := NOT_YET      # target() of that galaxy
 
 func _init(p_home = null) -> void:
 	home = p_home if p_home != null else Sim.new()
@@ -640,14 +642,19 @@ func _load_space(sp: Dictionary) -> void:
 func gal():
 	if _gal == null or _gal.world_seed != home.seed:
 		_gal = Galaxy.new(home.seed)
+		_goal = NOT_YET
 	return _gal
 
 ## The one planet a ship can go to in the first release: the first solid planet of the home system. -1 = none.
 func target() -> int:
-	for id: int in gal().body_ids(Galaxy.system_of(HOME)):
-		if id != HOME and bool(gal().body(id).get("landable", false)):
-			return id
-	return -1
+	var g = gal()
+	if _goal == NOT_YET:               # every ship on a route asks, and it is the same as long as the galaxy is
+		_goal = -1
+		for id: int in g.body_ids(Galaxy.system_of(HOME)):
+			if id != HOME and bool(g.body(id).get("landable", false)):
+				_goal = id
+				break
+	return _goal
 
 func body_name(id: int) -> String:
 	return gal().body_name(id)

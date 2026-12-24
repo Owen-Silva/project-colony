@@ -335,9 +335,11 @@ static func _goods(u, s, pid: int, here: int, rows: Array, some: bool, must: boo
 		var n := clampi(have - int(e[2]), 0, int(e[1]))
 		if n < int(e[1]) and short == "":
 			short = "not enough " + _good(g) + (", keeps %d" % int(e[2]) if int(e[2]) > 0 else "")
+			if not some:
+				return [short, []]
 		if n > 0:
 			out.append([g, n])
-	if short == "" or (some and not (must and out.is_empty())):
+	if short == "" or not (must and out.is_empty()):
 		return ["", out]
 	return [short, []]
 
@@ -350,13 +352,12 @@ static func _turn(u, r: Dictionary) -> bool:
 static func step(u, r: Dictionary) -> void:
 	if not on(r) or not _turn(u, r) or u.fleet.ship(int(r.id)).is_empty():
 		return
-	var F = _flights()
 	var pid := int(r.pid)
 	var here := int(r.from)
 	var s = u.bodies.get(here)
 	if s != null and r.load.has("goods") and not _people(r.load) and Manifest.unload(s, pid, r.load) > 0:
-		F._touched(u, r)
-		F._used_up(u, r)
+		_flights()._touched(u, r)
+		_flights()._used_up(u, r)
 		if u.fleet.ship(int(r.id)).is_empty() or not r.has("route"):
 			return
 	var st := state(u, r)
@@ -367,6 +368,7 @@ static func step(u, r: Dictionary) -> void:
 		return
 	if st[1] != GO:
 		return
+	var F = _flights()
 	var there: int = u.target() if here == u.HOME else u.HOME
 	var why: String = "" if st[2].is_empty() else F._load(u, pid, here, int(r.pad), {"goods": st[2]})
 	if why == "":

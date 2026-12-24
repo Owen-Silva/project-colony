@@ -419,9 +419,21 @@ static func fly(u) -> void:
 	var tick: int = u.tick
 	for r: Dictionary in u.fleet.rows.duplicate():
 		# A ship on a route is looked at every Routes.STEP ticks: until then nothing it does or its empty hold can change.
-		if r.has("route") and (tick + int(r.id)) % Routes.STEP != 0 and int(r.route.on) != 0 \
-				and (r.load if int(r.ph) == Ships.Ph.LOADING else r.at).is_empty():
-			continue
+		# This test runs for every ship on every tick: typed variables, no calls (test_routes_cost).
+		var id: int = r.id
+		if (tick + id) % Routes.STEP != 0 and r.has("route"):
+			var rt: Dictionary = r.route
+			var on: int = rt.on
+			if on != 0:
+				var ph: int = r.ph
+				if ph == Ships.Ph.LOADING:
+					var hold: Dictionary = r.load
+					if hold.is_empty():
+						continue
+				else:
+					var at: Array = r.at
+					if at.is_empty():
+						continue
 		if int(r.ph) == Ships.Ph.LOADING:
 			if int(r.get("pad", 0)) > 0:
 				_check_pad(u, r)
