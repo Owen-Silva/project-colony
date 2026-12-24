@@ -213,6 +213,39 @@ static func _angry(w: Array) -> void:
 	w[Diplo.GRUDGE] = 100
 	w[Diplo.ST] = -90
 
+## away-fix 4: a line dropped in a fight is no way home. Back inside the grace he stands where he left; later, or when
+## something was built on that spot, he starts at home.
+func test_away_quick_return_is_no_way_home(t) -> void:
+	var r: Array = WB._duo(t, WB.SEED_B)
+	if r.is_empty():
+		return
+	var s = r[0]
+	_steps(s, 5)
+	var h = s.players[1].hero
+	var home: Vector2i = s.players[1].colony.home
+	var far := Vector2i.ZERO
+	for x in range(20, 60):
+		var at := Vector2i(Defs.wrap_x(home.x + x) * Defs.SUB + Defs.SUB / 2, home.y * Defs.SUB + Defs.SUB / 2)
+		if s.hero_free(at.x, at.y):
+			far = at
+			break
+	t.check(far != Vector2i.ZERO, "no open ground east of home")
+	for gone in [30, Rel.OFFLINE_GRACE_TICKS - 1, Rel.OFFLINE_GRACE_TICKS]:
+		h.x = far.x
+		h.y = far.y
+		_host(s, [Commands.player_offline(0, 1)])
+		s.tick += gone
+		_host(s, [Commands.player_online(0, 1)])
+		var there: bool = h.x == far.x and h.y == far.y
+		t.check(there == (gone < Rel.OFFLINE_GRACE_TICKS), "gone %d ticks: he stands at %s, he left at %s" % [gone, Vector2i(h.x, h.y) / Defs.SUB, far / Defs.SUB])
+		t.check(s.players[1].present, "gone %d ticks: he is here" % gone)
+	h.x = far.x
+	h.y = far.y
+	_host(s, [Commands.player_offline(0, 1)])
+	s.world.blocked[Defs.tkey(far.x / Defs.SUB, far.y / Defs.SUB)] = 1
+	_host(s, [Commands.player_online(0, 1)])
+	t.check(h.x != far.x and s.hero_free(h.x, h.y), "he stands inside a building")
+
 # --- 2. Offers between friends wait for the friend ----------------------------------------------------------------
 
 func test_away_pact_offer_waits(t) -> void:

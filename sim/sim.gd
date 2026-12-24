@@ -450,18 +450,20 @@ func _wire_others() -> void:
 		if p.colony != null:
 			p.colony.sync_chg()
 
-## Online: the hero stands at home (_safe_spot rules) and sees again. Offline: the hero leaves the world (not
+## Online: the hero stands at home (_safe_spot rules) and sees again; with `stay` (he was gone less than the grace) he
+## stands where he left the world, so a dropped line in a fight takes nobody home with a full pack. Offline: the hero leaves the world (not
 ## moved, no health tick, no damage, not a vision source; intents cleared, pack kept).
-func set_present(pid: int, on: bool) -> void:
+func set_present(pid: int, on: bool, stay := false) -> void:
 	var p = player(pid)
 	if p == null or p.present == on:
 		return
 	var was := _acting
 	_enter_player(p)
 	if on:
-		var spot := _safe_spot()
-		hero_x = spot.x * Defs.SUB + Defs.SUB / 2
-		hero_y = spot.y * Defs.SUB + Defs.SUB / 2
+		if not (stay and (hero_riding() or hero_swim_free(hero_x, hero_y))):
+			var spot := _safe_spot()
+			hero_x = spot.x * Defs.SUB + Defs.SUB / 2
+			hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 		prev_x = hero_x
 		prev_y = hero_y
 		hero_stuck = 0
@@ -1315,11 +1317,12 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
+			var soon: bool = relations != null and relations.shield_state(pid_on, tick) == 1   # (before a sleeping world wakes)
 			if ty == "player_online" and (player(pid_on) != null or arriving(pid_on)): _wake_idle(pid_on)
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
-			set_present(pid_on, ty == "player_online")
+			set_present(pid_on, ty == "player_online", soon)
 			if player(pid_on) != null:      # v0.3.1 away: "While you were away"
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
 				else: AwayBook.finish(player(pid_on), tick)
