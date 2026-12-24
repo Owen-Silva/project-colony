@@ -380,3 +380,34 @@ func test_held_an_order_of_one_who_left(t) -> void:
 	for b: int in u.ids:
 		said += u.bodies[b].events.count(F.Flights.E_LEFT)
 	t.check(u._orders.is_empty() and u.ship(id).goods.is_empty() and said == 1, "nothing aboard, told once: %s %d" % [u.ship(id).goods, said])
+
+## Sam is banned while his ship is on its way: it flies on, nobody and nothing aboard is lost, also after a load.
+func test_held_ban_while_a_ship_flies(t) -> void:
+	var g := F._game()
+	var u = g[0]
+	var to: int = g[2]
+	var c = u.home.player(1).colony
+	c.deposit(Defs.Res.BREAD, 20)
+	var was := F._count(u)
+	var who: Array = []
+	for a in c.agents:
+		if who.is_empty() and F.Manifest._people_error(c, [int(a.id)], {}) == "" and F.Manifest.Families.can_work(a):
+			who.append(int(a.id))
+	var load_ := {}
+	var why: String = F.Manifest.lift(u.home, 1, {"people": who, "goods": [[Defs.Res.BREAD, 10]]}, load_)
+	t.check(who.size() == 1 and why == "", "one of Sam's people and ten loaves aboard: '%s'" % why)
+	var id: int = u.fleet.add(1, 0, 0, u.tick)
+	u.fleet.ship(id).load = load_
+	t.check(u.fleet.launch(id, to, u.tick, 6000) == "", "on its way")
+	_ban(u, 1)
+	F._do(u, Commands.player_offline(0, 1), -1)
+	t.check(not u.online(1) and u.ship(id).get("phase_name") == "on the way", "banned, it flies on")
+	t.check(F.Census.diff(was, F._count(u)).is_empty(), "all there in flight: %s" % [F.Census.diff(was, F._count(u))])
+	var two := Z._reload(u)
+	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "the save has it %s" % two[0])
+	for w in [u, two[1]]:
+		F._arrive(w, id)
+		t.check(w.population(1, to) == 1 or not w.fleet.ship(id).is_empty(), "it landed or waits over the planet")
+		t.check(F.Census.diff(was, F._count(w)).is_empty(), "all there on arrival: %s" % [F.Census.diff(was, F._count(w))])
+		Z._steps(w, 40)
+	t.check(F._hash(two[1]) == F._hash(u), "and both go on alike")
