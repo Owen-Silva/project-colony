@@ -732,7 +732,7 @@ func staff(bid: int, n: int) -> String:
 	else:
 		held[bid] = want
 	_psj_tick = -1   # lane v021-crewwage: pub_staff_jobs() recounts (the crew places follow at the next sunrise)
-	if want < int(b.workers):
+	if want < int(b.workers) or (want == 0 and cit.chartered):   # lane crew-fix: his 0 ends the waiting vacancies too
 		posts.erase(bid)
 	col.set_workers(bid, want)
 	return ""
@@ -2073,11 +2073,13 @@ static func idle_capped(col) -> bool:
 	return false
 
 ## Lane cit-bal (adoption proof: public buildings emptied as crew changed jobs): a free crew member takes the
-## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse.
+## oldest public job left open by one who left the crew. Posts at gone, unfinished or full buildings lapse; after the
+## charter also at a building that has all the people the player's count allows (lane crew-fix: 0 = nobody).
 func _take_post(a: Dictionary) -> bool:
 	for bid in posts.keys():
 		var b = c.building(int(bid))
-		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b):
+		if b == null or not b.done or not _state_staffs(b) or int(b.workers) >= Levels.crew_max(b) \
+				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
 			continue
 		posts[bid] = int(posts[bid]) - 1

@@ -93,6 +93,36 @@ func test_crew_refill_keeps_fired_building_empty(t) -> void:
 	t.check(_at_work(s) > 0, "without his 0 the staffing pass sends people (%d; farm: '%s')" % [_at_work(s),
 		s.colony.cit_host.pub_staff_why(farm)])
 
+## A vacancy waits from before the charter at a building the player set to 0 people: nobody takes it.
+func test_crew_refill_vacancy_at_zero(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var ho = c.cit_host
+	_places(c.cit, c.cit.crew_ids().size() + 1, PAY)
+	_food(s, 5000)
+	_sunrise(s)
+	var farm: int = CrewSimT._staffed(s)
+	t.check(ho.staff(farm, 0) == "" and int(c.building(farm).workers) == 0, "the farm is set to 0 people")
+	var who := {}
+	for aid in c.cit.crew_ids():
+		var a = c.agent(int(aid))
+		if who.is_empty() and a != null and int(a.b) == 0:
+			who = a
+	t.check(not who.is_empty(), "somebody on the crew is free")
+	if who.is_empty():
+		return
+	ho.posts = {farm: 1}
+	t.check(not ho._take_post(who) and int(c.building(farm).workers) == 0, "nobody takes the vacancy at 0 (%d work there)" % int(c.building(farm).workers))
+	ho.posts = {farm: 1}
+	ho.staff(farm, 0)
+	t.check(not ho.posts.has(farm), "setting an empty building to 0 throws its vacancy away")
+	c._release(who)
+	who.b = 0
+	c.building(farm).workers = 0
+	ho.held.erase(farm)
+	ho.posts = {farm: 1}
+	t.check(ho._take_post(who) and int(c.building(farm).workers) == 1, "without his 0 the vacancy is taken")
+
 ## 2 places at a pay of 20, both taken at sunrise, and public food that opens more places only at a lower pay.
 func _dear(t):
 	var s = PayT._town_signed()
