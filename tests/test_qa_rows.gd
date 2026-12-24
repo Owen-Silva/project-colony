@@ -477,6 +477,39 @@ func scene_test_desk_player_pages_fit_a_phone(t) -> void:
 		vp.queue_free()
 	GameTheme.ui_scale = keep
 
+## Row 20's game hours made the trip line longer than "about 4 min": the card, and with it the desk, grew over the minimap.
+func scene_test_r20_a_long_trip_keeps_the_desk_its_width(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		TDS.Contract.unbind_net()
+		TDS.Contract.me_override = -1
+		var s = TD._stocked(t, 751)
+		if s == null:
+			return
+		var vp := SubViewport.new()
+		vp.size = size
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		t.root.add_child(vp)
+		GameTheme.ui_scale = GameTheme.scale_for(size)
+		var at := At.new()
+		at.root = vp
+		TD._do(s, 0, TD.Commands.deal_offer(s.tick, 1, "logs", 10, "stone", 8, 0, 0, TD.TL._route_for(s, 0, 1)))
+		TD._walk_all(s)
+		TD._do(s, 1, TD.Commands.deal_counter(s.tick, 1, "stone", 8, "logs", 12, 0, 0, TD.TL._route_for(s, 1, 0)))
+		TD._walk_all(s)
+		var c = TDS._client(at, s, 0)
+		c.ui.open_deals(1)
+		_see(c)
+		var trip: Label = c.card(2).find_child("Trip", true, false)
+		for words in [trip.text, "The trip takes about 2 days 10 game hours on foot."]:
+			trip.text = words
+			_lay(c.desk.panel)
+			var wide: float = c.desk.panel.get_combined_minimum_size().x
+			t.check(trip.text != "" and wide <= 516.0 * GameTheme.ui_scale, "%s: the desk needs %d px for '%s'" % [size, wide, words])
+		c.ui.detach()
+		vp.queue_free()
+	GameTheme.ui_scale = keep
+
 ## A computer's window has the desk as it always was, also after a turn as a narrow one.
 func scene_test_desk_is_the_same_on_a_computer(t) -> void:
 	var keep: int = GameTheme.ui_scale
