@@ -587,6 +587,12 @@ static func row(b: Dictionary) -> Dictionary:
 		a[l] = def_at(String(b.kind), l)
 	return a[l]
 
+## The "craft" row a cycle begun at b took its goods by: the level's, or the kind's own where the level has none (a power
+## station that came to level 6 during a stoker's cycle).
+static func cycle_of(b: Dictionary) -> Dictionary:
+	var d := row(b)
+	return d.craft if d.has("craft") else Defs.bdef(b.kind).craft
+
 ## Work speed of a placed building in % of its L1 speed (cycle ticks x 100 / speed) and its batch (inputs and outputs
 ## per cycle, x), from its row (doc 2.1).
 static func speed_of(d: Dictionary) -> int:

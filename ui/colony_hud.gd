@@ -2136,7 +2136,7 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var pw = c.power
 		var net: int = pw.net_of(b.id)
 		if Power.is_generator(b):
-			lines.append("Output %d power%s" % [pw.output_of(b), "" if d.has("craft") else "   Wind %d %%" % pw.wind_pct(c)])
+			lines.append("Output %d power%s" % [pw.output_of(b), "" if Levels.family(String(b.kind)) == "power" else "   Wind %d %%" % pw.wind_pct(c)])
 		var use := int(d.get("power_use", 0))
 		if use > 0:
 			var r: int = pw.ratio_of(b)

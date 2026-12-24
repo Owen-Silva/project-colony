@@ -99,6 +99,9 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	if uses_crafts(d):
 		think_crafts(c, a, b, d)
 		return
+	if not d.has("craft"):       # a power station of level 6 or 7: no fuel, its operators stand at their post
+		a.wait = 90
+		return
 	var rc: Dictionary = d.craft
 	var out := str(rc.out)
 	if out == "research" and c.tech.current == "":
@@ -151,6 +154,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 		Pad.arrive(c, a, b)
 		return
 	var d := Levels.row(b)
+	if not d.has("craft"):       # the station came to level 6 while he walked
+		c._end(a)
+		return
 	var rc: Dictionary = d.craft
 	var bt := Levels.batch_of(d)
 	for e in rc.ins:
@@ -179,7 +185,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 		finish_crafts(c, a, b)
 	elif b != null and b.kind == Pad.KIND:
 		Pad.finish(c, b)
-	elif b != null:
+	elif b != null and Levels.row(b).has("craft"):   # not at a station that came to level 6 mid-cycle: it burns nothing
 		var rc: Dictionary = Levels.row(b).craft
 		var n := int(rc.out_n)
 		if rc.has("opt") and not a.task.get("opt", false):
@@ -218,7 +224,7 @@ static func release_craft(c, a: Dictionary) -> void:
 	elif b != null and b.kind == Pad.KIND:
 		Pad.release(b)
 	elif b != null:
-		var rc: Dictionary = Levels.row(b).craft
+		var rc: Dictionary = Levels.cycle_of(b)
 		var bt := int(t.get("bt", 1))
 		for e in rc.ins:
 			b.inp[e[0]] += int(e[1]) * bt

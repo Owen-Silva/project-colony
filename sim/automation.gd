@@ -42,7 +42,8 @@ static func inputs(b: Dictionary) -> Array:
 	if d.has("recipe"):
 		return [[int(d.recipe["in"]), int(d.recipe.in_n)]]
 	if d.has("craft"):
-		return d.craft.ins
+		d = Levels.row(b)     # a power station of level 6 or 7 takes no coal
+		return d.craft.ins if d.has("craft") else []
 	return []
 
 static func input_list(_c, b: Dictionary) -> Array:

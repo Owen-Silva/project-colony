@@ -171,7 +171,7 @@ static func _in_task(d: Dictionary, c, a: Dictionary) -> void:
 				for g in t.get("ai", []):
 					_n(d, "arms %d grade %d" % [int(g[0]), int(g[1])], int(g[2]))
 			else:
-				var rc: Dictionary = Levels.row(b).craft
+				var rc: Dictionary = Levels.cycle_of(b)
 				for e in rc.ins + (rc.opt if t.get("opt", false) else []):
 					_good(d, int(e[0]), int(e[1]) * int(t.get("bt", 1)))
 		"arm":
