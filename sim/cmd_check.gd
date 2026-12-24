@@ -48,7 +48,7 @@ const FIELDS := {
 	"line": "a:N b:N v:N res:L dir:N pts:P n:N op:N", "line_del": "line:N", "vessel": "line:N", "board": "port:N to:N",
 	"waypoint": "op:W id:N x:X y:X name:T color:N on:F hidden:F",
 	"order": "op:W x:X y:X x2:X y2:X kind:A open:F prio:N area:N v:A",     # (ids: above)
-	"letter": "to:N text:T res:W n:N route:T mode:N pts:P", "letter_read": "ids:L",
+	"letter": "to:N text:T res:W n:N route:T mode:A pts:P", "letter_read": "ids:L",
 	"trade": "op:W res:N keep:N sell:F buy:F civ:N mode:N port:N pts:P force:F", "set_immigration_policy": "policy:W",
 	"garrison": "x:X y:X ids:L", "ungarrison": "ids:L", "retrain": "ids:L cls:W",
 	"recruit": "barracks:N cls:W n:N", "discharge": "ids:L squad:N",
@@ -116,6 +116,9 @@ static func refusal(cmd: Dictionary) -> String:
 				return "Can't run that command: its words are wrong."
 			if not whole(cmd.get("pid", 0), 0, MAX_ID):
 				return "Can't run that command: no such player."
+		"army_spawn":           # (the spawn reads the two without a default; the army judges the count and the rest)
+			if not cmd.has("x") or not cmd.has("y"):
+				return T_BROKEN
 		"squad_set":
 			if not squad_value(cmd):
 				return T_BROKEN

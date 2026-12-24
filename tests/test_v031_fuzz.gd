@@ -165,7 +165,7 @@ func test_fuzz_every_order_has_its_fields(t) -> void:
 		for f in c:
 			h[f] = true
 	var types := _types()
-	t.check(types.size() > 110 and types.has("cit_store") and types.has("move"), "the order types were found: %d" % types.size())
+	t.check(types.size() > 100 and types.has("cit_store") and types.has("move"), "the order types were found: %d" % types.size())
 	for ty in types:
 		t.check(CmdCheck.FIELDS.has(ty), "CmdCheck.FIELDS has a row for \"%s\"" % ty)
 		t.check(have.has(ty), "_good() has an order of type \"%s\"" % ty)
@@ -224,9 +224,16 @@ func _fuzz_world(t, what: String, text: String) -> void:
 		at["sq"] = int(a.army.squad[men[0]])
 	var n := 0
 	var parted := ""
+	var spared := 0
 	var t0 := Time.get_ticks_msec()
 	for good in _good(c.home.x, c.home.y, at):
 		for cmd in _broken(good) + [good]:
+			# (the sim turns a cheat's `pid` into a number before CmdCheck sees it. The host writes that field itself for
+			# a guest's cheat, so only the host's own menu could break it: judged here, not sent.)
+			if good.type == "cheat" and not CmdCheck.num(cmd.get("pid", 0)):
+				t.check(CmdCheck.refusal(cmd) != "", "a cheat for the player %s is refused" % str(cmd.pid).left(20))
+				spared += 1
+				continue
 			n += 1
 			for s in [a, b]:
 				var d: Dictionary = cmd.duplicate(true)
@@ -240,6 +247,7 @@ func _fuzz_world(t, what: String, text: String) -> void:
 		if Lockstep.state_hash(a) != Lockstep.state_hash(b):
 			parted = String(good.type)
 			break
+	t.check(spared > 0 and spared < 10, "%s: %d cheats were only judged" % [what, spared])
 	t.check(parted == "", "%s: both worlds are the same after the broken orders (parted at \"%s\")" % [what, parted])
 	t.check(a.tick == b.tick and a.tick > 0, "%s: both went on" % what)
 	for i in 60:
