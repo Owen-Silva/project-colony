@@ -280,3 +280,84 @@ func test_the_store_leaves_a_family_its_food(t) -> void:
 		if not used:
 			t.check(cit.held(h, FOOD) < keep + 40 and int(cit.held(h, LOGS)) > 0, "what is over does buy logs (%d food, %d logs)" % [cit.held(h, FOOD), cit.held(h, LOGS)])
 		_ledger(t, cit, "used %s" % used)
+
+# === 9: a family that owes the store ends while its goods are in the market ======================================
+
+## A town on market day. Family 2 owes `owes` stone's worth, has 50 stone, and shares its home with family 3. The market
+## runs until `stage`, then family 2 ends. [host, cit, dead, heir].
+func _ends_owing(t, stage: String, owes: int) -> Array:
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	var dead: int = ids[1]
+	var heir: int = ids[2]
+	var home := _spot(host, "shelter", 0)
+	cit._index(home)
+	cit.hh.home[dead] = home
+	cit.hh.home[heir] = home
+	for aid in cit.hh.members[heir]:
+		host.cit_set_home(aid, home)
+	ss._put(host, cit, dead, STONE, 50)
+	cit.hh.debt[dead] = owes * int(VP[STONE])
+	if stage == "open":
+		sf._open_market(t, host, cit)
+	else:
+		host._day = DC.MARKET_FROM_DAY
+		host._day_time = DC.MARKET_TIME
+		cit._mk_day = 0
+		cit._market_step(DC.MARKET_FROM_DAY, false)
+		while stage == "half" and cit._mk_state == 1 and cit._mk_i < 2:
+			cit._market_step(DC.MARKET_FROM_DAY, false)
+		t.check(cit._mk_state == 1, "%s: the offers are still being made (%d)" % [stage, cit._mk_state])
+	t.check(cit.held(dead, STONE) == (50 if stage == "early" else 0), "%s: %d stone at home" % [stage, cit.held(dead, STONE)])
+	cit._dissolve(dead, -1)
+	return [host, cit, dead, heir]
+
+func test_a_dead_familys_market_goods_pay_its_debt_first(t) -> void:
+	for stage in ["early", "half", "open"]:
+		for owes in [20, 80]:
+			for saved in [false, true]:
+				var tag := "%s, owes %d, saved %s" % [stage, owes, saved]
+				var w := _ends_owing(t, stage, owes)
+				var cit = w[1]
+				var had: int = int(cit.pub[STONE])
+				if stage == "early":
+					had -= mini(owes, 50)          # nothing of its lay in the market yet: it paid at once
+				if saved:
+					var was := str(cit.canonical())
+					cit = sf._through_a_save(w[0], cit)
+					t.check(str(cit.canonical()) == was, "%s: the save holds what is owed" % tag)
+				_ledger(t, cit, tag)
+				sf._end_market(cit)
+				var paid: int = mini(owes, 50)
+				t.check(int(cit.pub[STONE]) - had == paid, "%s: the store gets %d stone (%d)" % [tag, paid, int(cit.pub[STONE]) - had])
+				t.check(cit.held(w[3], STONE) == 50 - paid, "%s: the heir gets the other %d (%d)" % [tag, 50 - paid, cit.held(w[3], STONE)])
+				t.check(cit.hh.debt[w[3]] == 0 and cit._mk_debt.is_empty(), "%s: and owes nothing" % tag)
+				if not saved:
+					t.check(int(cit._stats.get("store_repaid", 0)) == paid * int(VP[STONE]), "%s: paid back (%d)" % [tag, int(cit._stats.get("store_repaid", 0))])
+					t.check(int(cit._stats.get("store_written_off", 0)) == (owes - paid) * int(VP[STONE]), "%s: written off (%d)" % [tag, int(cit._stats.get("store_written_off", 0))])
+				_ledger(t, cit, tag + ", after the market")
+
+func test_the_debt_goes_with_the_goods_to_the_next_heir(t) -> void:
+	for wed in [true, false]:
+		var w := _ends_owing(t, "open", 20)
+		var cit = w[1]
+		var next: int = cit.household_ids()[0]
+		var had: int = int(cit.pub[STONE])
+		if not wed:
+			cit.hh.home[w[3]] = 0             # nobody shares its home: the town is next
+		cit._dissolve(w[3], next if wed else -1)
+		sf._end_market(cit)
+		t.check(int(cit.pub[STONE]) - had == (20 if wed else 50), "wedding %s: the town gets %d stone" % [wed, int(cit.pub[STONE]) - had])
+		t.check(cit.held(next, STONE) == (30 if wed else 0), "wedding %s: the next heir has %d" % [wed, cit.held(next, STONE)])
+		t.check(cit._mk_debt.is_empty() and int(cit._stats.get("store_repaid", 0)) == 20 * int(VP[STONE]), "wedding %s: the debt is paid" % wed)
+		_ledger(t, cit, "wedding %s" % wed)
+
+func test_the_charter_lets_that_debt_off(t) -> void:
+	var w := _ends_owing(t, "open", 20)
+	var cit = w[1]
+	t.check(cit._mk_debt.size() == 1, "a debt waits for the goods (%d)" % cit._mk_debt.size())
+	cit.handover()
+	t.check(cit._mk_debt.is_empty() and int(cit._stats.get("store_let_off", 0)) == 20 * int(VP[STONE]), "the charter lets it off (%d)" % int(cit._stats.get("store_let_off", 0)))
+	_ledger(t, cit, "after the charter")

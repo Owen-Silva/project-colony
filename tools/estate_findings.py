@@ -21,6 +21,9 @@ OLD = [
     ("5a", "a bounty's load in hand", P, "\t\t\ta[\"co\"] = _bounty_heir(co, hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
     ("5b", "a bounty's load to come", P, "\t\t\ta.task[\"co\"] = _bounty_heir(int(a.task.co), hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
     ("6", "the food reserve at the store", C, "\t\t\tif r == Defs.Res.FOOD:      # lane estate-fix", "\t\t\tif false:      # lane estate-fix", T, "test_the_store_leaves_a_family_its_food"),
+    ("9a", "goods in the market pay a dead family's debt", C, "\tif heir > 0 and (_mk_state == 1 or _mk_state == 2):\n", "\tif false:\n", T, "test_a_dead_familys_market_goods_pay_its_debt_first"),
+    ("9b", "that debt is in the save", C, "\t\t_mk_debt.append(_ints(row, row.size()))\n", "\t\tpass\n", T, "test_a_dead_familys_market_goods_pay_its_debt_first"),
+    ("9c", "that debt is let off by the charter", C, "\tfor row in _mk_debt:\n\t\tv += int(row[1])\n\t_mk_debt = []\n", "", T, "test_the_charter_lets_that_debt_off"),
 ]
 
 

@@ -88,6 +88,9 @@ var _mk_want := PackedInt64Array()
 var _mk_value := PackedInt64Array()
 var _mk_escrow := PackedInt64Array()   # offered goods held aside while the day clears (part of the ledger)
 var _mk_to := PackedInt32Array()       # lane store-fix: [family that ended during it, its heir] pairs; saved and hashed only when there are any
+## Lane estate-fix: [family that ended during it, value it still owes the town store, its places in _mk_ids ...] rows: its goods
+## in the market pay that when they come back. Saved and hashed only when there are any.
+var _mk_debt: Array = []
 # Lane store-fix: the store's sale while it runs over more than one tick (_store_sale), [] = it does not; saved and hashed
 # only then: [what each family may still pay with (families * RES), spare, sold, lent, who asks for credit, how many of
 # them were served]. _mk_i is the next family to buy.
@@ -889,14 +892,50 @@ func _debt_less(hid: int, v: int) -> void:
 		note(hid, "paid the town store back")
 
 ## A household that owes the store ends with nobody to take the debt over: its goods pay as far as they go, the rest is
-## written off.
-func _debt_closed(hid: int) -> void:
+## written off. Lane estate-fix: goods of its that lie in the market pay when they come back, before heir gets them.
+func _debt_closed(hid: int, heir: int) -> void:
 	var purse := PackedInt64Array()
 	for r in RES:
 		purse.append(maxi(0, hh.claim(hid, r)))
 	_debt_less(hid, _store_paid(hid, purse, hh.debt[hid]))
 	var rest: int = hh.debt[hid]
 	hh.debt[hid] = 0
+	var row: Array = [hid, rest]
+	if heir > 0 and (_mk_state == 1 or _mk_state == 2):
+		for i in _mk_ids.size():
+			if _mk_owner(_mk_ids[i]) == hid and _mk_offers(i):
+				row.append(i)
+	if rest > 0 and row.size() > 2:
+		_mk_debt.append(row)
+	else:
+		_write_off(hid, rest)
+
+## Does the family at place i of the market have goods in it?
+func _mk_offers(i: int) -> bool:
+	for r in RES:
+		if _mk_escrow[i * RES + r] > 0:
+			return true
+	return false
+
+## Lane estate-fix: the goods are back (back: what each place in the market got): those of a family that ended owing the
+## store pay it first, then what is left is written off.
+func _mk_pay_debts(back: PackedInt64Array) -> void:
+	for row in _mk_debt:
+		var rest: int = int(row[1])
+		for i: int in row.slice(2):
+			var heir: int = _mk_owner(_mk_ids[i])
+			var purse := PackedInt64Array()
+			for r in RES:
+				purse.append(clampi(back[i * RES + r], 0, maxi(0, held(heir, r))))
+			var paid: int = mini(rest, _store_paid(heir, purse, rest))
+			for r in RES:
+				back[i * RES + r] = purse[r]       # two families' debts never take the same goods
+			rest -= paid
+			_stats["store_repaid"] = int(_stats.get("store_repaid", 0)) + paid
+		_write_off(int(row[0]), rest)
+	_mk_debt = []
+
+func _write_off(hid: int, rest: int) -> void:
 	if rest > 0:
 		_stats["store_written_off"] = int(_stats.get("store_written_off", 0)) + rest
 		log_line("The town store wrote off what Family %d still owed: %s" % [hh.crest[hid], DC.worth_words(rest)])
@@ -907,6 +946,9 @@ func _let_debts_off() -> void:
 	for h in hh.ids():
 		v += hh.debt[h]
 		hh.debt[h] = 0
+	for row in _mk_debt:
+		v += int(row[1])
+	_mk_debt = []
 	if v > 0:
 		_stats["store_let_off"] = v
 		host.cit_news("The town store let the families off what they still owed it: %s." % DC.worth_words(v))
@@ -1056,6 +1098,8 @@ func _mk_finish() -> void:
 	var d: PackedInt64Array = barter.delta()
 	var free := PackedInt64Array()             # what each family offered and no family took
 	free.resize(_mk_escrow.size())
+	var got := PackedInt64Array()              # what each gets back
+	got.resize(_mk_escrow.size())
 	for i in _mk_ids.size():
 		var hid: int = _mk_owner(_mk_ids[i])
 		for r in RES:
@@ -1064,11 +1108,13 @@ func _mk_finish() -> void:
 			free[k] = maxi(0, _mk_escrow[k] + mini(0, d[k]))
 			if back == 0:
 				continue
+			got[k] = back
 			if hid > 0:
 				hh.add_claim(hid, r, back)
 			else:
 				pub[r] += back
 	_mk_escrow.fill(0)
+	_mk_pay_debts(got)
 	_mk_state = 3
 	_mk_i = 0
 	_mk_sell(free)
@@ -1197,12 +1243,11 @@ func _single_adult(hid: int) -> bool:
 ## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
 ## to the public. quiet: no line in the town's log (weddings.gd says one a day for all of them).
 func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
-	if hh.debt[hid] > 0:           # lane store-sells: a wedding takes the debt along; else the goods pay it
-		if heir > 0:
+	var wed := heir > 0
+	if hh.debt[hid] > 0:           # lane store-sells: a wedding takes the debt along; else the goods pay it (below)
+		if wed:
 			hh.debt[heir] += hh.debt[hid]
 			hh.debt[hid] = 0
-		else:
-			_debt_closed(hid)
 	if heir < 0:
 		heir = 0
 		var home: int = hh.home[hid]
@@ -1216,6 +1261,8 @@ func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 						break
 				if heir > 0:
 					break
+	if not wed and hh.debt[hid] > 0:
+		_debt_closed(hid, heir)
 	host.cit_heir(hid, heir)       # lane store-fix: loads on their way home are the heir's too (0 = the town's)
 	_mk_heir(hid, heir)            # and its goods in a running market
 	for r in RES:
@@ -2229,7 +2276,7 @@ func to_save() -> Dictionary:
 		"log": Array(_log), "stats": _stats.duplicate(), "tick": _tick, "acc": _acc, "cursor": _cursor,
 		"evq": Array(_evq), "crew": Array(_crew), "crew_day": Array(_crew_day), "siting": Array(_siting), "mk_state": _mk_state, "mk_day": _mk_day,
 		"mk_i": _mk_i, "mk_ids": Array(_mk_ids), "mk_offer": Array(_mk_offer), "mk_want": Array(_mk_want),
-		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"mk_to": Array(_mk_to)} if not _mk_to.is_empty() else {}).merged(_sale_save()).merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
+		"mk_value": Array(_mk_value), "mk_escrow": Array(_mk_escrow)}.merged({"mk_to": Array(_mk_to)} if not _mk_to.is_empty() else {}).merged({"mk_debt": _mk_debt.duplicate(true)} if not _mk_debt.is_empty() else {}).merged(_sale_save()).merged(_dry_save()).merged({"chartered": 1} if chartered else {}).merged(_jobs_save())
 
 ## v0.2.1 jobs: the "jobs" key only while jobs are on (a save without jobs is byte-identical to before).
 func _jobs_save() -> Dictionary:
@@ -2291,6 +2338,9 @@ func from_save(d: Dictionary) -> void:
 	hh.market_ids = _mk_ids.duplicate() if _mk_state != 0 else PackedInt32Array()
 	var mt: Array = d.get("mk_to", [])
 	_mk_to = PackedInt32Array(_ints(mt, mt.size()))
+	_mk_debt = []
+	for row in d.get("mk_debt", []):
+		_mk_debt.append(_ints(row, row.size()))
 	var rows: int = _mk_ids.size()
 	var n: int = rows * RES
 	_mk_offer = _i64(DC.restride(d.get("mk_offer", []), rows), n)     # v0.2.4 LV-B: v0.2.3 saves are rows * 22
@@ -2364,6 +2414,8 @@ func canonical() -> Array:
 		out.append(["debt", hh.debt_canonical()])
 	if _mk_state != 0 and _mk_ids != hh.ids():  # lane store-fix: whose goods lie in the market, once it is not simply every family
 		out.append(["mk", Array(_mk_ids), Array(_mk_to)])
+	if not _mk_debt.is_empty():                # lane estate-fix: what ended families' goods in the market still have to pay
+		out.append(["mkd", _mk_debt.duplicate(true)])
 	if not _mk_sale.is_empty():                # lane store-fix: only while the store's sale takes more than one tick
 		out.append(["sale", _sale_save()["mk_sale"]])
 	if jobs_on:                                # v0.2.1 jobs: only when on (hashes with jobs off unchanged)
