@@ -1549,7 +1549,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		keep += _state_keep(r)
+		if not good_waited_for(b):          # v0.3.1: its stone may be drawn, so it must be carried too
+			keep += _state_keep(r)
 	return have - keep
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
@@ -1714,15 +1715,35 @@ func _pub_line(b: Dictionary, part: int) -> bool:
 ## never got any): after the charter, a public workshop does not draw an input down past what the state office keeps
 ## of it (gov.reserve, the building materials the public store held at signing) plus what open public sites still
 ## need. Same hysteresis as the output line: part 4 stops at the line, part 3 rehires only above 4/3 of it.
+## v0.3.1: a kiln, cement works or glassworks whose good a public site or level up waits for draws past what the office
+## keeps (that stone is kept FOR building); what the open sites need of the input itself still stays.
 func _input_reserved(b: Dictionary, part: int) -> bool:
-	if not cit.chartered:
+	return input_kept(b, part) >= 0
+
+## v0.3.1: is b the town's own kiln, cement works or glassworks, and does a public site or level up wait for more of its
+## good than the store holds? Then it works on past what the state office keeps of its stone and coal (input_kept: its
+## people stay; avail_for: the goods are carried in).
+func good_waited_for(b: Dictionary) -> bool:
+	if not Defs.TOWN_MAKERS.has(String(b.kind)) or int(b.get("own", 0)) != 0 or b.has("eo"):
 		return false
+	var good: int = Automation.output_res(c, b)
+	return cit.held(0, good) < _site_need(0, good)
+
+## The input the town keeps from b's workers (a resource), -1 = none.
+func input_kept(b: Dictionary, part: int = 4) -> int:
+	if not cit.chartered:
+		return -1
+	var wanted := good_waited_for(b)
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
 		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
-		if k > 0 and cit.held(0, ri) * part <= (k + _site_need(0, ri)) * 4:
-			return true
-	return false
+		var line: int = k + _site_need(0, ri) if k > 0 else 0
+		if wanted:
+			k = 0
+			line = _site_need(0, ri)
+		if line > 0 and cit.held(0, ri) * part <= line * 4:
+			return ri
+	return -1
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:

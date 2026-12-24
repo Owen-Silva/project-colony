@@ -1148,6 +1148,8 @@ func collapse(b: Dictionary) -> void:
 		name = "site/%dx%d" % [sz.x, sz.y]
 		if not art.regions.has(name):
 			name = "site/2x2"
+	if not art.regions.has(name) and Defs.is_town_plant(String(b.kind)):   # its only picture is its level art
+		name = "site/2x2"
 	if not art.regions.has(name):
 		return
 	var r := Rect2(art.regions[name])

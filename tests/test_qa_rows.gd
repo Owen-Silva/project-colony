@@ -434,6 +434,7 @@ func test_r23_the_list_of_stone_users_is_whole(t) -> void:
 	for tab: Dictionary in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_BRIDGE,
 			Defs.BUILDINGS_ARMY, Defs.BUILDINGS_OUTPOST, Defs.transport_rows()]:
 		kinds.append_array(tab.keys())
+	kinds.append_array(Defs.TOWN_PLANTS)
 	for kind: String in kinds:
 		var d: Dictionary = Defs.bdef(kind)
 		var jobs: Array = (d.get("crafts", []) as Array).map(func(q): return {"in": q["in"], "out": q.out, "arms": q.get("arms", false)})
@@ -452,7 +453,8 @@ func test_r23_the_list_of_stone_users_is_whole(t) -> void:
 	said.sort()
 	t.check(takers == said, "they take stone: %s, the hover counts %s" % [takers, said])
 	for k: String in ColonyHud.STONE_USERS:
-		var good := int(Defs.bdef(k).recipe.out)
+		var row: Dictionary = Defs.bdef(k)
+		var good := int(row.recipe.out if row.has("recipe") else row.craft.out)
 		t.check(makers.get(good, {}).size() == 1, "%s has one maker: %s" % [Defs.RES_NAMES[good], makers.get(good, {}).keys()])
 
 # --- the Diplomacy desk was wider than a 393 px screen ---

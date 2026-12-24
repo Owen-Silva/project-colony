@@ -204,6 +204,9 @@ var roads := {}
 var _dk: Dictionary = {}   # v0.2.2: world.decks, cached typed (the sim hot paths read it every tick; world is untyped)
 var mined := {}
 var auto_assign := false
+# v0.3.1: since when the town has asked the market in vain for bricks, concrete or glass: works kind -> [tick the asking
+# began, units in store then, ASK_TOLD + ASK_LEFT]. Hashed and saved (key "works_ask") only when not empty.
+var works_ask := {}
 var fx: Array = []
 var ground = Hauling.new()        # lane hauling: piles on the ground (saved by Sim as the optional "ground" key)
 # Lane sandbox (sim/sandbox.gd): a sandbox world never runs out (Sim tops stock up, capacity is unlimited) and sites
@@ -1056,8 +1059,11 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var at: String = String(def(kind).get("tech", ""))
 		if at != "" and not tech.unlocked(at):
 			return "locked: research %s first" % tech.name_of(at)
-	if Defs.is_transport_kind(kind) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport
+	if (Defs.is_transport_kind(kind) or Defs.is_town_plant(kind)) and not tech.kind_unlocked(kind):   # v0.2.3 transport; v0.3.1 kiln, cement works, glassworks
 		return "locked: research %s first" % tech.name_of(String(def(kind).get("tech", "")))
+	var wr := works_refused(kind)
+	if wr != "":
+		return wr
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
 		return e3
@@ -1925,6 +1931,7 @@ func cancel(id: int) -> bool:
 		if lost > 0:
 			_event("Upgrade cancelled: %d goods lost (storage full)." % lost)
 		return true
+	_works_dropped(b)
 	_remove_building(b)
 	if lost > 0:
 		_event("Construction cancelled: %d goods lost (storage full)." % lost)
@@ -1993,6 +2000,7 @@ func deconstruct(id: int) -> String:
 		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
 	if b.kind == "ranch":
 		_free_sheep(b, int(b.get("herd", 0)))
+	_works_dropped(b)
 	_remove_building(b)
 	var got := 0
 	var lost := 0
@@ -4483,6 +4491,8 @@ func to_dict(lend := false) -> Dictionary:
 		out["arms"] = arms.to_save()                  # v0.2.1 L5 (optional key: absent = empty armoury)
 	if arms_market != null and not arms_market.is_empty():
 		out["arms_market"] = arms_market.to_save()    # v0.2.1 L5 (optional key: absent = empty market)
+	if not works_ask.is_empty():
+		out["works_ask"] = works_ask.duplicate(true)  # v0.3.1 (optional key: absent = the town asks for none of the three)
 	if relief > 0:
 		out["relief"] = relief                        # v0.3.1 away (optional key: absent = someone lives here)
 	if sandbox:
@@ -4511,6 +4521,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 		walls.load_dict(d["walls"])   # army wave 1 (the Sim puts the pieces back in world.blocked once every colony loaded)
 	mil = ColonyArmy.load_from(d0.get("mil", {}))   # army barracks B5 (absent = null: old saves load)
 	ColonyArmy.arms_load(self, d0.get("arms", {}), d0.get("arms_market", {}))   # v0.2.1 L5 (absent = empty)
+	works_ask = d.works_ask if typeof(d.get("works_ask")) == TYPE_DICTIONARY else {}   # absent in a v0.3.0 save: the day starts now
 	buildings = d.buildings
 	_bld_changed()
 	agents = d.agents
@@ -4717,6 +4728,140 @@ func econ_pantry() -> Object:
 func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
+## v0.3.1: what the town needs from the market so that its level ups get finished, per resource; empty when nothing
+## waits (then every other number stays what it was). Bricks, concrete and glass for open level ups and for sites that
+## take them; the goods of a town kiln, cement works or glassworks that is still a site; and for each of those that
+## stands and works, while less is in store than is asked, PLANT_CRAFTS bundles of stone and coal.
+const PLANT_CRAFTS := 30
+
+func econ_works_want() -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var makers: Array = []                           # the town's own works, done
+	var sites: Array = []                            # and those still being built
+	for b in buildings:
+		if Defs.TOWN_MAKERS.has(b.kind) and int(b.get("own", 0)) == 0 and not b.has("eo") and not _skip_unreachable(b):
+			(makers if b.done else sites).append(b)
+	var ups := _ups_want()
+	if ups.is_empty() and makers.is_empty() and sites.is_empty():
+		return out
+	out.resize(Defs.RES_COUNT)
+	for r: int in ups:
+		out[r] = int(ups[r])
+	for b in sites:
+		var cost: Array = Defs.cost_of(b)
+		for r in mini(cost.size(), Defs.RES_COUNT):
+			if not _works_good(r):                       # those three are in `ups` already
+				out[r] += maxi(0, int(cost[r]) - int(b.delivered[r]))
+	for b in makers:
+		var mc: Dictionary = def(b.kind).craft
+		if econ_stock(int(mc.out)) < int(out[int(mc.out)]) and not _sent_home(b):
+			for row in mc["ins"]:
+				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
+	return out
+
+static func _works_good(r: int) -> bool:
+	return r == Defs.Res.BRICKS or r == Defs.Res.CONCRETE or r == Defs.Res.GLASS
+
+## The bricks, concrete and glass that open public level ups and sites still wait for: resource -> units.
+func _ups_want() -> Dictionary:
+	var out := {}
+	for id in _upg:
+		var b = building(int(id))
+		if b == null or not b.has("up") or int(b.get("own", 0)) != 0 or b.has("eo") or _skip_unreachable(b):
+			continue
+		_add_works_goods(out, Levels.step_cost(String(b.kind), int(b.up)), b.up_dl)
+	for b in buildings:                              # a building placed at level 3 at once, a cement works or glassworks
+		if not b.done and int(b.get("own", 0)) == 0 and not b.has("eo") and not _skip_unreachable(b):
+			_add_works_goods(out, Defs.cost_of(b), b.delivered)
+	return out
+
+static func _add_works_goods(out: Dictionary, cost: Array, got: Array) -> void:
+	for kind: String in Defs.TOWN_MAKERS:
+		var r := int(Defs.BUILDINGS_LEVELS[kind].craft.out)
+		var left: int = (int(cost[r]) if r < cost.size() else 0) - (int(got[r]) if r < got.size() else 0)
+		if left > 0:
+			out[r] = int(out.get(r, 0)) + left
+
+## Hourly (the state office, `want` = econ_works_want()): since when bricks, concrete and glass are asked for in vain.
+## Any that comes in starts the time again; enough in store ends the asking. Once the town may build its own the player
+## is told, once for as long as the asking lasts.
+const ASK_TOLD := 1          # works_ask[kind][2]: the player was told
+const ASK_LEFT := 2          # and: he took the town's own down, so the Works minister leaves it to him
+func econ_works_asked(want: PackedInt64Array) -> void:
+	for kind: String in Defs.TOWN_MAKERS:
+		var r := int(Defs.BUILDINGS_LEVELS[kind].craft.out)
+		var have := econ_stock(r)
+		if want.is_empty() or int(want[r]) <= have:
+			works_ask.erase(kind)
+			continue
+		if not works_ask.has(kind) or have > int(works_ask[kind][1]):
+			works_ask[kind] = [tick, have, int(works_ask[kind][2]) if works_ask.has(kind) else 0]
+			continue
+		var a: Array = works_ask[kind]
+		a[1] = have
+		if (int(a[2]) & ASK_TOLD) == 0 and tech.kind_unlocked(kind) and works_refused(kind) == "":
+			a[2] = int(a[2]) | ASK_TOLD
+			_event("Nobody sells the town any %s. It may build its own %s now." % [
+				String(Defs.RES_NAMES[r]).to_lower(), String(Defs.BUILDINGS_LEVELS[kind].name).to_lower()])
+
+## The player cancelled or pulled down public building b: while its good is still asked for, the Works minister builds
+## none again (Officials._works_own). The player may at any time.
+func _works_dropped(b: Dictionary) -> void:
+	var kind := String(b.kind)
+	if not Defs.TOWN_MAKERS.has(kind) or int(b.get("own", 0)) != 0 or b.has("eo") or econ == null or not econ.chartered():
+		return
+	if not works_ask.has(kind):                      # asked for since less than an hour: not noted yet
+		var r := int(Defs.BUILDINGS_LEVELS[kind].craft.out)
+		var have := econ_stock(r)
+		if int(_ups_want().get(r, 0)) <= have:
+			return
+		works_ask[kind] = [tick, have, 0]
+	works_ask[kind][2] = int(works_ask[kind][2]) | ASK_LEFT
+
+## Why the town may not place a kiln, cement works or glassworks now ("" = it may; every other kind too). One of each.
+## Without a charter there are no companies to wait for; with one it may once it has asked for a day and got none, or for
+## WORKS_FIRM_DAYS where a company has one (still being built, resting or selling nothing: that can last for months).
+func works_refused(kind: String) -> String:
+	var st := works_state(kind)
+	if st == WORKS_MAY:
+		return ""
+	if st == WORKS_OURS or st == WORKS_SITE:
+		return "your town has one already" if st == WORKS_OURS else "your town is building one already"
+	var good := String(Defs.RES_NAMES[int(Defs.BUILDINGS_LEVELS[kind].craft.out)]).to_lower()
+	if st == WORKS_FIRM:
+		return "a company has one already. If it sells the town no %s for %d days, you can build your own" % [good, WORKS_FIRM_DAYS]
+	if st == WORKS_WAIT:
+		return "companies build these first. If none sells you %s by tomorrow, you can build your own" % good
+	return "companies build these first. Order a building that needs %s: if none sells you any for a day, you can build your own" % good
+
+## The same as a number (the menus and panels look whether it changed). WORKS_ASK = the town does not ask for the good
+## yet, WORKS_WAIT = it asks, the day is not over.
+const WORKS_MAY := 0
+const WORKS_OURS := 1
+const WORKS_SITE := 2
+const WORKS_FIRM := 3
+const WORKS_ASK := 4
+const WORKS_WAIT := 5
+const WORKS_FIRM_DAYS := 3
+func works_state(kind: String) -> int:
+	if not Defs.TOWN_MAKERS.has(kind):
+		return WORKS_MAY
+	for b in buildings:
+		if b.kind == kind and int(b.get("own", 0)) == 0 and not b.has("eo"):
+			return WORKS_OURS if b.done else WORKS_SITE
+	var asked := tick - int(works_ask[kind][0]) if works_ask.has(kind) else -1
+	if econ == null or not econ.chartered():
+		return WORKS_MAY
+	if econ.firms.has_works(kind):
+		return WORKS_FIRM if asked < WORKS_FIRM_DAYS * Defs.DAY_TICKS else WORKS_MAY
+	if asked < 0:
+		return WORKS_ASK
+	return WORKS_WAIT if asked < Defs.DAY_TICKS else WORKS_MAY
+
+## The player sent everyone away from public building b: it asks the market for nothing.
+func _sent_home(b: Dictionary) -> bool:
+	return int(b.workers) <= 0 and (cit_host == null or int(cit_host.held.get(int(b.id), 1)) == 0)
+
 # --- v0.2.4 LV-C: building levels after the charter (ECON_CONTRACT 3.2 level hooks) --------------------------------
 # An econ building carries "eo" (the econ owner account; "own" stays the citizens household), "eup" while its firm's
 # expansion is under way (the econ's own scaffolding: never "up", which colonists would haul for and `_upg` would
@@ -4772,7 +4917,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	var fk := Levels._family_kind(fam, mini(top, 1))
 	if fk != "":
 		base = fk
-	if Defs.bdef(base).is_empty():
+	if Defs.bdef(base).is_empty() or Defs.TOWN_MAKERS.has(base):   # a company's kiln stays off the map, as before v0.3.1
 		return 0
 	var p := Defs.key_tile(cell)
 	var s: Vector2i = def(base).size
@@ -4960,6 +5105,8 @@ func canonical_keys() -> PackedStringArray:
 		k.append("arms")
 	if arms_market != null and not arms_market.is_empty():
 		k.append("arms_market")
+	if not works_ask.is_empty():
+		k.append("works_ask")
 	k.sort()
 	return k
 
@@ -5029,6 +5176,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"arms_market":
 			if arms_market != null and not arms_market.is_empty():
 				v = arms_market.to_save()
+		"works_ask":
+			if not works_ask.is_empty():
+				v = works_ask
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.

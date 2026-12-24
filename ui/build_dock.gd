@@ -182,7 +182,7 @@ func _build_rows() -> void:
 			cats.append(c)
 		by_cat[c].append(e)
 		w = maxi(w, PixelFont.text_width(String(e.get("name", e.id))) + 2)
-		if Defs.is_modern_kind(String(e.id)):
+		if Defs.is_modern_kind(String(e.id)) or Defs.is_town_plant(String(e.id)):
 			_modern[String(e.id)] = true
 		if bool(e.get("transport", false)):
 			_ports[String(e.id)] = true
@@ -368,8 +368,11 @@ func _row_level(id: String, l: int) -> void:
 	_restate(id)
 
 ## The pair of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked), [kind, lv].
+## The town's kiln, cement works and glassworks start at level 1: higher ones take goods nobody makes yet.
 func _default_pick(fam: String) -> Array:
 	var ks: Array = _fam_kinds[fam]
+	if Defs.TOWN_MAKERS.has(fam):
+		return ks[0]
 	for i in range(ks.size() - 1, -1, -1):
 		if not _locked.has(String(ks[i][0])) and not _chip_lock.has("%s:%d" % [String(ks[i][0]), int(ks[i][1])]):
 			return ks[i]
@@ -526,7 +529,7 @@ func set_hand(kind: String, lv := -1) -> void:
 ## Locks (on open and when research finishes), affordability (every call: the stock changes any time) and the row
 ## margins for the current ui scale. A row's controls are touched only when its lock / short state changes.
 func refresh(sim) -> void:
-	var n := Inventory._tech_key(sim) if sim != null else -1
+	var n := Inventory._menu_key(sim) if sim != null else -1
 	var all := false
 	var on := UiApi.on(sim)
 	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip

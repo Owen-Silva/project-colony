@@ -356,7 +356,15 @@ static func place_level_error(c, kind: String, level: int) -> String:
 		return ""
 	if not has_levels(kind):
 		return "this building has no levels"
-	return level_unlocked(c, kind, level)
+	var why := level_unlocked(c, kind, level)
+	if why == "" and needs_own_good(kind, level):
+		return "it takes %s to build. Place level 1 first, then level it up" % String(Defs.RES_NAMES[int(Defs.row_lv(kind).craft.out)]).to_lower()
+	return why
+
+## v0.3.1: a kiln, cement works or glassworks at a level that is built from the very good it makes. The town has only
+## one of each, so placed like that it would wait for itself for ever.
+static func needs_own_good(kind: String, level: int) -> bool:
+	return Defs.TOWN_MAKERS.has(kind) and level > base_level(kind) and int(cost(kind, level)[int(Defs.row_lv(kind).craft.out)]) > 0
 
 # --- Stats ---------------------------------------------------------------------------------------------------------
 
