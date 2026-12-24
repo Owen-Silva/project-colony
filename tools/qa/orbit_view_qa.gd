@@ -21,6 +21,7 @@ const NO_FIGHTER := "You need at least one fighter for that. Other ships can onl
 const WRONG := "This ship can't do that."       # the stand-in's word for a ship of the wrong kind
 const TOUCH := 28.0                             # a button on a phone is at least this high and wide, screen px
 const POINT := "Point at a button to see what it does."
+const TAP := "Tap a button to give an order."                              # on a phone: a finger does not point
 
 var qa
 var main
@@ -294,7 +295,7 @@ func _quiet() -> void:
 	same("title", _words("OrbitTitle"), "Over " + planet)
 	same("status", _words("OrbitStatus"), "Quiet up here.")
 	same("news", _words("OrbitNews"), "Nothing new.")
-	same("the line below", _words("OrbitHint"), POINT)
+	same("the line below", _words("OrbitHint"), TAP if _phone() else POINT)
 	same("my transport", _words("Line", qa.node("OrbitShip1")), "Transport, 5 soldiers, standing by")
 	same("my fighter", _words("Line", qa.node("OrbitShip2")), "Fighter, 6 shots left, standing by")
 	same("its name", _words("OrbitTick2"), "Sparrow")
