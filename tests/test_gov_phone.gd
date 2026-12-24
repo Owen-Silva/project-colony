@@ -51,8 +51,9 @@ func _gov(m, tab := "laws"):
 	g.refresh()
 	Rig.settle(m)
 	Look.lay(g.root)
-	g.fit_phone()
-	Look.lay(g.root)
+	if g.phone:     # as the window does: in a wide one this opens the lists (EconPhone.fit), and an open list measures no row
+		g.fit_phone()
+		Look.lay(g.root)
 	return g
 
 func _size(m, vp: Vector2i) -> void:
@@ -61,8 +62,7 @@ func _size(m, vp: Vector2i) -> void:
 
 ## Scrolled to as a player finds it: `c` stands whole in the list, and its row is drawn (one the list's edge cuts is not and
 ## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again. After a layout the
-## engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and does not, so it is sent here: else
-## a row stays hidden for where it stood before the window grew.
+## engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and does not, so it is sent here.
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	for i in 2:
 		list.ensure_control_visible(c)
@@ -73,7 +73,8 @@ func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
 	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
 	var p: Node = c
 	while p is Control:
-		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not)" % [what, p.name])
+		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not: y %.0f h %.0f, hidden as cut %s; the list scrolls %s, at %d)" % [what, p.name, p.position.y, p.size.y,
+			p.has_meta(WholeRows.META), list.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, list.scroll_vertical])
 		p = p.get_parent()
 
 ## What the last click fell on, for a failed check.
