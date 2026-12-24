@@ -67,6 +67,7 @@ const STANCE_HELP := [
 ]
 const ARMS_HOWTO := "How to: add an order below. Your arms workshops make it into the armoury, and new recruits take their kit from there."
 const ARMS_SHOP_KINDS := ["arms_factory", "arsenal", "smithy"]   # newest first: Place arms workshop offers the best unlocked one
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")                    # the gov / people screens' card and note look
 const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
 const WOUND_NAMES := ["", "wounded", "badly wounded"]
@@ -86,6 +87,9 @@ var _open := false
 var _acc := 0.0
 var _sig := -1
 var _fit_key := ""
+var _narrow := Vector2.ZERO          # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
+var _tabs_row: HBoxContainer
+var _list_pad: MarginContainer       # round the list: holds the scroll bar's room in the narrow layout
 var _small: Array = []               # buttons drawn compact (static ones)
 var _styles := {}                    # compact styleboxes at the current scale
 var _selected := PackedInt32Array()  # squad ids main has selected
@@ -140,6 +144,7 @@ func _init() -> void:
 	col.add_child(title)
 	var tabs := HBoxContainer.new()
 	tabs.name = "Tabs"
+	_tabs_row = tabs
 	GameTheme.set_sep(tabs, 2)
 	col.add_child(tabs)
 	var grp := ButtonGroup.new()
@@ -162,7 +167,10 @@ func _init() -> void:
 	body.name = "Body"
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(body, ROW_GAP)
-	scroll.add_child(body)
+	_list_pad = MarginContainer.new()
+	_list_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_list_pad)
+	_list_pad.add_child(body)
 	market_slot = VBoxContainer.new()
 	market_slot.name = "ArmsMarketPanel"   # L20 hosts ui/arms_market_panel.gd here; empty until then
 	market_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -198,6 +206,7 @@ func _fit() -> void:
 ## _fit for a given window size (tests lay the screen out at each target size this way).
 func fit_to(vp: Vector2) -> void:
 	var k := float(GameTheme.scale_for(vp))
+	_fit_width(vp)
 	var reserve := GameMenuBar.reserve_px(vp)
 	var other := panel.get_combined_minimum_size().y - scroll.custom_minimum_size.y
 	var key := "%s|%d" % [vp, int(other)]
@@ -208,6 +217,36 @@ func fit_to(vp: Vector2) -> void:
 	scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	scroll.custom_minimum_size = Vector2(0, floorf(clampf(avail, 40.0 * k, SCROLL_MAX * k)))
+
+## nits-3: a window narrower than the page (1024x768 is 512 art px across): the page takes its width, and the tabs and
+## the rows that are too long go on to a second line. Wide windows keep the desktop page.
+func _fit_width(vp: Vector2) -> void:
+	var w := EconPhone.narrow(vp, PANEL_W, FIT_MARGIN)
+	var now := Vector2(w, GameTheme.ui_scale if w > 0.0 else 0)
+	if now != _narrow:
+		if _narrow.x > 0.0:
+			EconPhone.restore(_tabs_row)
+			EconPhone.restore(body)
+			if market_slot.get_parent() == null:
+				EconPhone.restore(market_slot)
+		_narrow = now
+		GameTheme.set_min(panel, Vector2(w if w > 0.0 else float(PANEL_W), 0))
+		_list_pad.add_theme_constant_override(&"margin_right", (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale if w > 0.0 else 0)
+		_show_gaps(w <= 0.0)
+		_fit_key = ""
+	if w <= 0.0:
+		return
+	_show_gaps(false)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var room := w * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
+	EconPhone.settle(_tabs_row, room)
+	sb = (scroll.get_parent() as Control).get_theme_stylebox(&"panel")
+	EconPhone.settle(body, room - (sb.get_minimum_size().x if sb != null else 0.0) - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale)
+
+## The rows' own room for the bar (_scroll_gap) goes on to the next line where a row wraps: the narrow list has a margin instead.
+func _show_gaps(on: bool) -> void:
+	for g: Control in body.find_children("ScrollGap*", "Control", true, false):
+		g.visible = on
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -282,10 +321,14 @@ func _refresh(force: bool) -> void:
 		if tab == T_RAIDS:
 			_tick_raids()
 		_sync_market(false)
+		if _narrow.x > 0.0:
+			_fit()
 		return
 	_sig = sig
 	_rebuild()
 	_sync_market(force)
+	if _narrow.x > 0.0:
+		_fit()                       # the arms market's own rows
 
 ## Lane v021-simp-build: Supply shows once I have a squad or a turret; Relations once another player is in the world.
 ## A hidden tab that was open falls back to Recruit.
@@ -1356,6 +1399,7 @@ func _build_mine_row() -> void:
 ## Room at the end of a row: keeps its last button clear of the scroll bar, which is drawn over the list.
 func _scroll_gap(r: Control) -> void:
 	var gap := Control.new()
+	gap.name = "ScrollGap"
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_min(gap, Vector2(10, 0))
 	r.add_child(gap)
@@ -1704,6 +1748,8 @@ func _retrain_ids(s: int, ci: int) -> Array:
 		if not c.mil.sol.has(u):
 			continue
 		var w := retrain_why(int(c.mil.sol[u][0]), ci)
+		if w == "":
+			w = CA.retrain_block(a, u, ci)   # on a ship, or in a tower for a kind that cannot climb
 		if w == "":
 			ids.append(u)
 		elif why == "":

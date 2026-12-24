@@ -195,6 +195,7 @@ static func is_buildable(id: String) -> bool:
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
+const Levels = preload("res://sim/levels.gd")
 const ROAD := "road"   # hotbar/catalog pseudo-item: lays road tiles (Commands.road), not a building
 
 ## Every entry the build menu can show: catalog() + Defs.catalog_s3() (with "tech" = unlocking node id,
@@ -239,6 +240,19 @@ static func lock_line(node: String, nm: String) -> String:
 static func tech_name(node: String) -> String:
 	var nm := Tech.title_of(node)
 	return nm if nm != node else node.capitalize()
+
+## The highest level a building at level `at` can really get here: up while no level asks for research of a stage that
+## never opens in this world (stages above Tech.STAGE_OPEN_MAX: only a sandbox has them). Never below `at`.
+static func top_here(c, kind: String, at: int) -> int:
+	var top := Levels.max_level(kind)
+	var tech = c.get("tech") if c != null else null
+	if tech == null:
+		return top
+	for l in range(at + 1, top + 1):
+		for g in Levels.gate_techs(kind, l):
+			if not tech.sandbox and not tech.unlocked(g) and tech.node_stage(g) > Tech.STAGE_OPEN_MAX:
+				return l - 1
+	return top
 
 ## "Research Smelting first" (or lock_line's plain reason) for a locked item, else "".
 static func locked_text(sim, id: String) -> String:

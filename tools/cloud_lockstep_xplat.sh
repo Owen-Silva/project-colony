@@ -184,6 +184,11 @@
 #     the last row (tick 108000). Rule 64d4f777c (entry.gd _clear_run): one quarter after the charter the entry pass
 #     waits at stage 1, where the last quarter's leftover numbers are no longer saved or hashed. Commands identical.
 #   survival, army and transport replayed ok unchanged.
+#   Re-recorded 12-24 on lane/v031-join 7b19eb070 (v0.3.1's rules; run 20261224-092849-daa797): town seed 3 200 min (end hash
+#   1568526049), army (1806614412 at tick 9000), cit_town seed 11 60 min (3122715026), transport town seed 14
+#   (4210000067). Moved between 986feb97a and 5e460aafb, by nothing after it. The old files replayed there with the same
+#   hashes on Linux and Windows (20261224-092849-daa797, 20261224-092911-6a1477). Command streams identical, only hashes
+#   moved; recorder_match diff=0, script errors 0; survival and pvp on/off replayed ok unchanged.
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

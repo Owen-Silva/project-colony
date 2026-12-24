@@ -24,6 +24,7 @@ signal place_pressed(kind: String)   # lane simp-a: the red line's next step ("P
 const Defs = preload("res://sim/defs.gd")
 const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6: drought_line
 const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")   # lane play-fix: one storage word (banner, bar)
 const Contract = preload("res://ui/contract.gd")
 const Outposts = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-ui): the outpost panel's store lines
@@ -1372,6 +1373,17 @@ func _wrap(l: Label, w: int = PANEL_WRAP) -> void:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GameTheme.set_min(l, Vector2(w, 0))
 
+## nits-3: the panel's title: it wraps between words only, so it is at least as wide as its longest word at its double
+## size (it read "(constructio / n site)").
+func _set_title(s: String) -> void:
+	if _title.text == s:
+		return
+	_title.text = s
+	var w := PANEL_WRAP - 30
+	for word in s.split(" ", false):
+		w = maxi(w, 2 * ceili(PixelFont.text_width(word)) + 2)
+	GameTheme.set_min(_title, Vector2(w, 0))
+
 ## Right edge, top-aligned under the resource bar / minimap where it would overlap them, kept above the
 ## bottom cluster (hotbar, pack box, health bar) where it would overlap that. Acts on change only.
 func _place_panel() -> void:
@@ -1596,7 +1608,7 @@ func show_building(sim, id: int) -> void:
 	panel.visible = true
 	var d: Dictionary = Defs.bdef(b.kind)
 	var lname := LevelsPanel.level_title(b)     # v0.2.4 LV-D: "Brick townhouse" at L3; the "L3" is levels.badge
-	_title.text = (lname if lname != "" else d.name) + ("" if b.done else " (construction site)")
+	_set_title((lname if lname != "" else d.name) + ("" if b.done else " (construction site)"))
 	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
 	# just who it sells to and its open deals with the armoury.
 	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)

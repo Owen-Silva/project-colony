@@ -428,6 +428,9 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
 		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
 			_host_sys(Commands.player_offline(0, int(pl.pid)))
+		if int(pl.pid) != 0 and _pid_banned(int(pl.pid)):   # (a world from before v0.3.1 may keep offers to them)
+			_host_sys(Commands.player_banned(0, int(pl.pid)))
+	_host_sys(Commands.world_opened(0, my_pid))   # (they may have left hours ago: no five minutes to rob them in)
 	if not pvp():   # the sim starts with PvP on: tell it once that this world has it off
 		grant(pvp_cmd(false))
 	_say(("Server running: players join with code %s" if server else "Hosting: friends join with code %s") % code)
@@ -1182,6 +1185,8 @@ func ban(pid: int) -> String:
 		return "No player key is known for that colony."
 	for kh in ks:
 		wm.ban(kh)
+	if ls != null:
+		_host_sys(Commands.player_banned(0, pid))   # offers to them would wait for ever
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
 	wm.cancel_claim(pid)

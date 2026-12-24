@@ -25,7 +25,8 @@ OLD = [
     ("8i", "a pulled down kiln stays away", C, "\t_works_dropped(b)\n\t_remove_building(b)\n\tvar got", "\t_remove_building(b)\n\tvar got", T, "test_bricks_minister_leaves_it"),
     ("8c", "a kiln is not built of its own bricks", "sim/levels.gd", 'if why == "" and needs_own_good(kind, level):', "if false:", T, "test_bricks_never_out_of_itself"),
     ("8d", "the menu starts the three at level 1", "ui/build_dock.gd", "\tif Defs.TOWN_MAKERS.has(fam):\n", "\tif false:\n", T, "scene_test_bricks_menus"),
-    ("9", "the minister waits for the same day", O, ' or col.works_refused(kind) != ""', "", T, "test_bricks_works_minister"),
+    # (his own look at works_refused only saves the search for a place: the order itself is refused by the same rule)
+    ("9", "the minister waits for the same day", C, "return WORKS_WAIT if asked < Defs.DAY_TICKS else WORKS_MAY", "return WORKS_MAY", T, "test_bricks_works_minister"),
     ("10", "the minister's day orders the kiln", O, "\t\t_works_own(e)\n", "", T, "test_bricks_works_minister_day"),
     ("11", "the asking is saved", C, 'out["works_ask"] = works_ask.duplicate(true)', "pass", T, "test_bricks_saved"),
     ("12", "the asking is in the hash", C, 'k.append("works_ask")', "pass", T, "test_bricks_saved"),

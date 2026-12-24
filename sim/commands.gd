@@ -218,7 +218,8 @@ const SCOPE := {
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
 	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)
 	"pact": PLAYER,   # pacts-a1 (PROTO 9, sim/army/relations.gd H16)
-	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
+	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS, "player_banned": SYS,
+	"world_opened": SYS,
 }
 
 ## PLAYER / WORLD / SYS, or "" for an unknown type.
@@ -329,6 +330,14 @@ static func player_online(tick: int, pid: int) -> Dictionary:
 ## SYS: the player's hero leaves the world (the colony keeps running).
 static func player_offline(tick: int, pid: int) -> Dictionary:
 	return {"type": "player_offline", "tick": tick, "pid": pid}
+
+## SYS: the host banned the player: open offers made to them end (they would wait for ever).
+static func player_banned(tick: int, pid: int) -> Dictionary:
+	return {"type": "player_banned", "tick": tick, "pid": pid}
+
+## SYS: a host or a server opened this world: who is away has his shield now. `pid`: the host's own colony, -1 = a server.
+static func world_opened(tick: int, pid: int) -> Dictionary:
+	return {"type": "world_opened", "tick": tick, "pid": pid}
 
 ## SYS: set a player's identity (first host locks the host's names on pid 0; host admin rename).
 static func player_names(tick: int, pid: int, name: String, civ: String, color: int) -> Dictionary:

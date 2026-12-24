@@ -25,6 +25,7 @@ const PLAYERS_MAX := 6           # == Player.MAX
 ## sizes the flat counter table in combat.gd, which strides by it for every class; old (a, d) pairs read the same).
 enum Cls { SPEAR, BLADE, ARCHER, RIFLE, CAVALRY, MEDIC, BEAST, SWARM, FIXED, ARMOR, ARTY, AT, SHIP, PLANE }
 const CLS_COUNT := 14
+const CLIMBERS := [Cls.SPEAR, Cls.BLADE, Cls.ARCHER, Cls.RIFLE, Cls.MEDIC]   # who may stand in a tower or bunker (the wall card and garrison_in)
 const CLS_NAMES := ["spear", "blade", "archer", "rifle", "cavalry", "medic", "beast", "swarm", "fixed", "armor", "arty", "at",
 	"ship", "plane"]
 

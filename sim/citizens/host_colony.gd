@@ -2501,7 +2501,7 @@ func cit_set_gov(aid: int, on: bool) -> void:
 func cit_set_home(aid: int, bid: int) -> void:
 	var a = _agent(aid)
 	if a != null:
-		a.sh = bid
+		c.move_bed(a, bid)          # lane kept-fix: the tick's bed count follows
 
 func cit_set_hh(aid: int, hid: int) -> void:
 	var a = _agent(aid)

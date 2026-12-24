@@ -35,7 +35,8 @@ const PICK_CAP := 32
 const REPICK_NEAR := 3 * AD.SUB
 
 var clock := 0                      # own tick counter when run without a Sim (arena); saved
-var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived)
+var occ := {}                       # tile key -> (faction + 1) << 16 | count of standing units (derived); two sides: the lowest faction
+var _mix := {}                      # tile key -> men per faction, only where two sides stand on one tile (derived; _occ_mix)
 var focus := PackedInt32Array()     # army_focus points of player 0 (SUB x, y pairs); saved
 var focus_mp: Array = []            # army_focus points of pids 1.. (index pid - 1, PackedInt32Array); saved when any is set
 var lod_force := -1                 # -1 auto; AD.Lod.HOT / WARM forces every squad (tests, arena)
@@ -181,7 +182,7 @@ func _die(u: int, by: int, cause: String) -> void:
 	_clear_attackers(u)
 	release_target(u)
 	if state[u] != AD.St.DOWNED and not _aloft(u):
-		_occ_dec(tk[u])
+		_occ_dec(tk[u], faction[u])
 	spatial.remove(u)
 	if _sup_tu and (flags[u] & AD.F_FIXED) != 0:
 		supply.remove_turret(SUP_ROW + u)   # wire-c H4 (row ids are reused)
@@ -234,7 +235,7 @@ func _down(v: int, by: int) -> void:
 		_clear_attackers(v)
 		release_target(v)
 		if not _aloft(v):
-			_occ_dec(tk[v])
+			_occ_dec(tk[v], faction[v])
 		state[v] = AD.St.DOWNED
 		down_t[v] = now
 		hp[v] = 0
@@ -363,11 +364,47 @@ func _pick_leader(sq: int) -> void:
 
 func _occ_inc(k: int, fac: int) -> void:
 	var o: int = occ.get(k, 0)
+	if o != 0 and ((o >> 16) != fac + 1 or _mix.has(k)):
+		_occ_mix(k, fac, 1)
+		return
 	occ[k] = (((fac + 1) << 16) | 1) if o == 0 else o + 1
 
-func _occ_dec(k: int) -> void:
+## Two sides on one tile (a man set down where a foe stands: a spawn, a landing, a step out of a tower): the tile is
+## counted by faction. It used to stay with whoever came first, also after he fell, so his foes could not step onto it;
+## a loaded game counts by id and let them. Whose tile it is now follows from who stands there, not from who came when.
+func _occ_mix(k: int, fac: int, by: int) -> void:
+	var m := PackedInt32Array()
+	if _mix.has(k):
+		m = _mix[k]
+	else:
+		var o: int = occ[k]
+		m.resize(AD.FACTION_MAX)
+		m[(o >> 16) - 1] = o & 0xffff
+	m[fac] = maxi(0, m[fac] + by)
+	var cnt := 0
+	var sides := 0
+	var low := -1
+	for f in AD.FACTION_MAX:
+		if m[f] > 0:
+			cnt += m[f]
+			sides += 1
+			if low < 0:
+				low = f
+	if sides > 1:
+		_mix[k] = m
+	else:
+		_mix.erase(k)
+	if cnt > 0:
+		occ[k] = ((low + 1) << 16) | cnt
+	else:
+		occ.erase(k)
+
+func _occ_dec(k: int, fac: int) -> void:
 	var o: int = occ.get(k, 0)
 	if o == 0:
+		return
+	if not _mix.is_empty() and _mix.has(k):
+		_occ_mix(k, fac, -1)
 		return
 	o -= 1
 	if (o & 0xffff) == 0:
@@ -381,6 +418,8 @@ func _occ_dec(k: int) -> void:
 ## (front_x/front_y, a raw SUB vector; `front` is its Los.dir8, -1 = not met a foe yet). Unchanged while nobody
 ## fights. From it: where the line's back is (_behind_line), which foe squads stand on another squad's back, and
 ## whether this squad is caught between two fires.
+## A target that fell since his last think is no foe any more: its row is free, a save does not hold where it lay, and a
+## loaded world read (0, 0) there and turned the squad's front to the corner of the map.
 func _squad_front(sq: int) -> void:
 	var cnt := 0
 	var sx := 0
@@ -397,7 +436,7 @@ func _squad_front(sq: int) -> void:
 	var hy: int = squads.front_y[sq]
 	for w in squads.members[sq]:
 		var v := target[w]
-		if state[w] != AD.St.FIGHT or v < 0:
+		if state[w] != AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:
 			continue
 		if x0 < 0:
 			x0 = x[w]
@@ -438,7 +477,7 @@ func _squad_front(sq: int) -> void:
 	# head on who slipped round an end or through its ranks are not that (their squad's middle is in front).
 	for w in squads.members[sq]:
 		var v := target[w]
-		if state[w] != AD.St.FIGHT or v < 0:
+		if state[w] != AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:
 			continue
 		var t := squad[v]
 		if t < 0 or t == sq or now - squads.rear_t[t] < AD.MORALE_TICKS:
@@ -471,7 +510,7 @@ func _squad_front(sq: int) -> void:
 			if state[w] != AD.St.FIGHT:
 				continue
 			var v := target[w]
-			if v >= 0:
+			if v >= 0 and state[v] != AD.St.FREE:
 				var dvx := Defs.wrap_delta_sub(x[v], x[w])
 				var dvy := y[v] - y[w]
 				var p := Defs.wrap_delta_sub(x[v], mx) * fx + (y[v] - my) * fy
@@ -2137,14 +2176,20 @@ func _enter(u: int, nx: int, ny: int) -> bool:
 	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline
 	var ok0 := tk[u]
 	var oo: int = occ.get(ok0, 0)
-	if oo != 0:
+	var mix := not _mix.is_empty()
+	if mix and _mix.has(ok0):
+		_occ_mix(ok0, f, -1)
+	elif oo != 0:
 		oo -= 1
 		if (oo & 0xffff) == 0:
 			occ.erase(ok0)
 		else:
 			occ[ok0] = oo
 	oo = occ.get(nk, 0)
-	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
+	if mix and _mix.has(nk):
+		_occ_mix(nk, f, 1)
+	else:
+		occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
 	x[u] = nx
 	y[u] = ny
 	tk[u] = nk
@@ -2704,7 +2749,7 @@ func board(c: int, sq: int, r: int = Ships.BOARD_R) -> int:
 		closing[u] = 0
 		state[u] = AD.St.GARRISON
 		spatial.remove(u)
-		_occ_dec(tk[u])
+		_occ_dec(tk[u], faction[u])
 		wet[u] = 0
 		x[u] = x[c]
 		y[u] = y[c]
@@ -2986,14 +3031,20 @@ func _senter(u: int, nx: int, ny: int) -> bool:
 	# _occ_dec(tk[u]) then _occ_inc(nk, f), inline (as _enter)
 	var ok0 := tk[u]
 	var oo: int = occ.get(ok0, 0)
-	if oo != 0:
+	var mix := not _mix.is_empty()
+	if mix and _mix.has(ok0):
+		_occ_mix(ok0, f, -1)
+	elif oo != 0:
 		oo -= 1
 		if (oo & 0xffff) == 0:
 			occ.erase(ok0)
 		else:
 			occ[ok0] = oo
 	oo = occ.get(nk, 0)
-	occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
+	if mix and _mix.has(nk):
+		_occ_mix(nk, f, 1)
+	else:
+		occ[nk] = (((f + 1) << 16) | 1) if oo == 0 else oo + 1
 	x[u] = nx
 	y[u] = ny
 	tk[u] = nk
@@ -3258,6 +3309,7 @@ func _rebuild_derived() -> void:
 	spatial.clear()
 	spatial.ensure(maxi(n, 1))
 	occ.clear()
+	_mix.clear()
 	fac_n.fill(0)
 	_swim_live = false
 	for u in n:

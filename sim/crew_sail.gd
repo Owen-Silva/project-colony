@@ -100,7 +100,7 @@ static func divert(col, a: Dictionary) -> bool:
 		return false
 	var t: Dictionary = a.task
 	if my != 0 and String(t.get("k", "")) == "shelter":
-		a.sh = 0                    # night on the island: huddle by the outpost, no trip home in the dark
+		col.drop_bed(a)             # night on the island: huddle by the outpost, no trip home in the dark
 		t.w = true
 		return true
 	var want := target_isle(col, a, my)

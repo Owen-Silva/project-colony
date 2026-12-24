@@ -96,6 +96,13 @@ func presence(pid: int, online: bool, now: int) -> void:
 			d.until = now - 1 - int(d.until)                 # until <-> -1 - ticks left: the same sum both ways
 	_reschedule()
 
+## After a load: in a world from before v0.3.1 the clock of an offer ran on while its receiver was offline. It stands
+## still from here, with what it had left. (An offer that rests already is left alone: a newer save is unchanged.)
+func load_rest(sim) -> void:
+	for p in sim.players:
+		if not p.present:
+			presence(p.pid, false, sim.tick)
+
 static func mine(d: Dictionary, pid: int) -> Dictionary:
 	for q in d.get("parties", []):
 		if int(q.pid) == pid:
@@ -639,6 +646,19 @@ func _copy(sim, n: int) -> void:
 		m.i = end
 		if end >= m.keys.size():
 			copies.pop_front()
+
+## The host banned pid: the open offers made to him and by him end, and the other side hears it.
+func banned(sim, pid: int) -> void:
+	var any := false
+	for d in deals.duplicate():
+		var a := int(d.parties[0].pid)
+		var b := int(d.parties[1].pid)
+		if is_open(d) and (a == pid or b == pid):
+			any = true
+			_close(d, "lapsed")
+			sim.event(("Your offer to %s ended: that player is banned." if b == pid else "The offer from %s ended: that player is banned.") % _who(sim, pid), a if b == pid else b)
+	if any:
+		_reschedule()
 
 func _close(d: Dictionary, st: String) -> void:
 	d.state = st
