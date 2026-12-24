@@ -75,6 +75,7 @@ func _run() -> void:
 		main.select_building(int(b.id))
 		await qa.wait(0.8)
 		print("FS window L%d: %s" % [lv, " | ".join(ColonyHud.building_lines(s, b))])
+		_no_tip()
 		await qa.shot("window_L%d_%d" % [lv, size.x])
 		var lp = main.hud_colony.levels
 		if not lp.is_open("farm"):
@@ -87,7 +88,15 @@ func _run() -> void:
 		if sc != null:   # the level's lines at the top of the window
 			sc.scroll_vertical += int(lp.head.get_global_rect().position.y - sc.get_global_rect().position.y)
 		await qa.wait(0.4)
+		_no_tip()
 		await qa.shot("card_L%d_%d" % [lv, size.x])
 		lp.press_badge()
 	print("FS DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
 	quit()
+
+## The card about a passer-by under the resting mouse: off, so that it never covers the farm's window.
+func _no_tip() -> void:
+	for n in root.find_children("*", "", true, false):
+		var tip = n.get("tip_layer")
+		if tip is CanvasLayer:
+			tip.visible = false
