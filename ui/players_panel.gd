@@ -25,6 +25,8 @@ signal kept(pid: int)               # ...and the session refused it after all
 
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 const Player = preload("res://sim/player.gd")
 const Contract = preload("res://ui/contract.gd")
 const PingBars = preload("res://ui/ping_bars.gd")
@@ -38,6 +40,7 @@ const PACT_WAIT_S := 2.0            # a pressed pact button rests until its row 
 const GROUP := &"players_panel"     # one panel per game: the HUD chip and the People screen share it
 const MAX_PLAYERS := 6
 const PANEL_ART := Vector2(330, 0)
+const PHONE_MARGIN := 4.0            # lane gov-phone: art px left free around the panel on a phone
 const SWATCH_ART := Vector2(10, 10)
 const ROW_NAME_ART := 96
 const ROW_NAME_MAX := 128         # lane pacts-2: the name / house name columns grow to the widest one in the list, up to these
@@ -64,6 +67,9 @@ var link_box: VBoxContainer          # admin only: the working link codes (Add a
 var stop_button: Button              # admin of a server only: "Stop server" (asks once more)
 var builds := 0                      # how many times the rows were rebuilt (tests: never per frame)
 var ping_updates := 0                # in-place ping refreshes (tests: no rebuild on a ping table)
+var phone := false                   # lane gov-phone: a phone held upright (EconPhone.upright): rows wrap, the list scrolls
+var page_scroll: ScrollContainer     # ...in here (only there on a phone)
+var _page: VBoxContainer
 var _open := false
 var _letters_on := false             # lane letters-ui: I play in this world (a row is mine): other rows get "Write letter"
 var _acts_art := 0.0                 # polish-1210e: the button column's width in art px (every row's Actions box)
@@ -81,7 +87,7 @@ func _init() -> void:
 	add_to_group(GROUP)
 	root = Control.new()
 	root.name = "PlayersRoot"
-	GameTheme.apply(root)
+	GameTheme.apply(root).rescaled.connect(func(_s): _on_view())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.gui_input.connect(_on_backdrop_input)
@@ -150,6 +156,9 @@ func _init() -> void:
 	msg_label.custom_minimum_size.x = GameTheme.px(PANEL_ART.x - 20)
 	msg_label.visible = false
 	root.visible = false
+
+func _ready() -> void:
+	get_viewport().size_changed.connect(_on_view)
 
 ## The live session for the UI: Contract's (bound by the title), else main's `net` (an ancestor of `from`);
 ## null in single player and with --no-mp (Contract.mp_on() is the only gate read).
@@ -248,9 +257,9 @@ func _on_pings() -> void:
 	ping_updates += 1
 	for p in infos():
 		var h = rows.get(int(p.get("pid", -1)))
-		if h != null and is_instance_valid(h) and h.has_node("Ping"):
-			PingBars.update_cell(h.get_node("Ping"), p, false)
-		var gl = list_box.get_node_or_null("Line_%d/Goal" % int(p.get("pid", -1)))   # lane goal-cards
+		if _part(h, "Ping") != null:
+			PingBars.update_cell(_part(h, "Ping"), p, false)
+		var gl = _part(list_box.get_node_or_null("Line_%d" % int(p.get("pid", -1))), "Goal")   # lane goal-cards
 		if gl != null:
 			gl.text = goal_line(_sim(), int(p.get("pid", -1)))
 
@@ -265,6 +274,76 @@ func _on_backdrop_input(e: InputEvent) -> void:
 	if _open and e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		if not panel.get_global_rect().has_point(e.global_position):
 			close()
+
+# --- Phone (lane gov-phone) ----------------------------------------------------------------------------------------
+
+func _on_view() -> void:
+	if _open and (phone or EconPhone.upright(root)):
+		rebuild()
+
+## On a phone the list and the host's part stand in one scroll; on a wider window they are back where they were built.
+func _set_phone(on: bool) -> void:
+	phone = on
+	var col := panel.get_child(0)
+	if on:
+		page_scroll = ScrollContainer.new()
+		page_scroll.name = "PageScroll"
+		page_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		col.add_child(page_scroll)
+		col.move_child(page_scroll, 1)
+		_page = EUI.vbox(page_scroll, 3)
+		_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_page.minimum_size_changed.connect(_size_phone)
+		WholeRows.watch_deep(_page)
+	else:
+		WholeRows.release(_page)
+	for c: Control in [host_box, list_box]:
+		c.get_parent().remove_child(c)
+		(_page as Node if on else col).add_child(c)
+		(_page as Node if on else col).move_child(c, 0 if on else 1)
+	if on:
+		msg_label.minimum_size_changed.connect(_size_phone)
+		return
+	msg_label.minimum_size_changed.disconnect(_size_phone)
+	col.remove_child(page_scroll)
+	page_scroll.queue_free()
+	page_scroll = null
+	_page = null
+	EconPhone.restore(col)
+	GameTheme.set_min(panel, PANEL_ART)
+
+## Reflow what the panel shows now to the window's width (after every change of rows or buttons).
+func _fit_phone() -> void:
+	if not phone:
+		return
+	var k := float(maxi(GameTheme.ui_scale, 1))
+	GameTheme.set_min(panel, Vector2(root.get_viewport().get_visible_rect().size.x / k - 2.0 * PHONE_MARGIN, 0))
+	var w := panel.custom_minimum_size.x - panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	for c: Control in [panel.get_child(0).get_child(0), _page, msg_label]:
+		EconPhone.thumbs(c)
+		for i in 4:
+			if EconPhone.fit(c, w - (page_scroll.get_v_scroll_bar().get_combined_minimum_size().x if c == _page else 0.0)) == 0:
+				break
+	_size_phone()
+	WholeRows.note(_page)
+
+## The scroll is as tall as what is in it, at most what the window has left.
+func _size_phone() -> void:
+	if not phone or page_scroll == null:
+		return
+	var col := panel.get_child(0) as VBoxContainer
+	var sep := float(col.get_theme_constant(&"separation"))
+	var room := root.get_viewport().get_visible_rect().size.y - 2.0 * GameTheme.px(PHONE_MARGIN) \
+		- panel.get_theme_stylebox(&"panel").get_minimum_size().y - (col.get_child(0) as Control).get_combined_minimum_size().y - sep
+	if msg_label.visible:
+		room -= msg_label.get_combined_minimum_size().y + sep
+	var y := minf(_page.get_combined_minimum_size().y, maxf(room, float(GameTheme.px(60))))
+	if absf(page_scroll.custom_minimum_size.y - y) > 0.5:
+		page_scroll.custom_minimum_size.y = y
+
+## A part of a row by name, also while the row is wrapped.
+static func _part(row, nm: String) -> Node:
+	return EconPhone.parts(row).get_node_or_null(nm) if row != null and is_instance_valid(row) else null
 
 # --- Reads -------------------------------------------------------------------------------------------------------
 
@@ -313,6 +392,8 @@ static func online_count(list: Array) -> int:
 
 func rebuild() -> void:
 	builds += 1
+	if EconPhone.upright(root) != phone:
+		_set_phone(not phone)
 	var list := infos()
 	EUI.clear(list_box)
 	rows.clear()
@@ -335,10 +416,13 @@ func rebuild() -> void:
 		_row(p, host, server)
 		if host and _linkable(p, server):
 			_pcs(p)
-	_even_actions()
-	_even_letters()
-	_even_names()
-	_fit_view()
+	if phone:
+		_drop_slots()
+	else:
+		_even_actions()
+		_even_letters()
+		_even_names()
+		_fit_view()
 	if list.is_empty():
 		EUI.note(list_box, "No players yet.")
 	host_box.visible = host
@@ -348,6 +432,14 @@ func rebuild() -> void:
 	_links(list if host else [], server)
 	stop_button.visible = host and server and session.has_method("stop_server")
 	stop_button.text = "Stop for everyone?" if _stop_ask else "Stop server"
+	_fit_phone()
+
+## Wrapped rows have no columns to hold in line: the empty places that do it on a wide window go.
+func _drop_slots() -> void:
+	for h: Node in list_box.get_children():
+		for c: Node in h.get_children():
+			if String(c.name) in ["LetterSlot", "DealsSlot", "PingSlot"] or (c.name == &"Actions" and c.get_child_count() == 0):
+				(c as Control).visible = false
 
 ## Link UI for this colony: other players' colonies always; the admin's own (colony 0) only on a server (a normal
 ## host plays colony 0 on the host PC). Banned colonies get none.
@@ -847,11 +939,11 @@ func _fill_pact(p: Dictionary, me: int = -2) -> void:
 			_pact_ask = -1
 			v["ask"] = false
 	_pact_seen[pid] = v
-	var st: Label = h.get_node("Pact")
+	var st: Label = _part(h, "Pact")
 	st.text = break_does() if v["ask"] else "Your offer waits until %s is back" % name_of(p) if v.has("wait") else String(v.get("text", ""))
 	st.visible = st.text != ""
 	st.add_theme_color_override(&"font_color", EUI.BAD if v["ask"] else [EUI.MUTED, EUI.GOOD, EUI.BAD][int(v.get("tone", 0))])
-	var bx: Control = h.get_node("PactButtons")
+	var bx: Control = _part(h, "PactButtons")
 	if was.get("buttons") != v.get("buttons"):
 		EUI.clear(bx)
 		for op in ["offer_1", "offer_2", "accept", "decline", "withdraw", "break"]:
@@ -915,8 +1007,11 @@ func refresh_pacts() -> void:
 	for p in list:
 		if bool(p.get("me", false)):
 			me = int(p.get("pid", -1))
+	var was := _pact_seen.hash() if phone else 0
 	for p in list:
 		_fill_pact(p, me)
+	if phone and _pact_seen.hash() != was:
+		_fit_phone()
 
 func _process(d: float) -> void:
 	if not _open:
@@ -980,6 +1075,7 @@ func _ban_pressed(pid: int) -> void:
 		_ban_asking(_ban_ask, false)      # an earlier ask on another row goes back to plain "Ban"
 		_ban_ask = pid
 		_ban_asking(pid, true)
+		_fit_phone()
 		_say("Press again to ban %s for good. Their colony stays." % _name_of_pid(pid))   # (never the last action's line)
 		return
 	ban_player(pid)
@@ -1228,4 +1324,5 @@ func _name_of_pid(pid: int) -> String:
 func _say(t: String) -> String:
 	msg_label.text = t
 	msg_label.visible = t != ""
+	_size_phone()
 	return t

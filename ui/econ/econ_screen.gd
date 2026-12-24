@@ -88,6 +88,7 @@ var toast: PanelContainer
 ## page scroll (the pages move here and reflow to the width: econ_phone.gd).
 var phone := false
 var phone_fits := 0                # econ_phone fit passes run (tests)
+var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _sub: VBoxContainer
 var close_btn: Button
 var tabs_grid: GridContainer
@@ -635,8 +636,13 @@ func _view_art() -> Vector2:
 func _relayout() -> void:
 	var art := _view_art()
 	var want: bool = art != Vector2.ZERO and art.x < PANEL_ART.x + 2.0 * PHONE_MARGIN
+	var was := _tight
+	_tight = want and EconPhone.upright(root)
 	if want != phone:
 		_set_phone(want)
+	elif phone and _tight != was:
+		_set_phone(false)         # the thumb sizes go with the narrow window
+		_set_phone(true)
 	if phone:
 		GameTheme.set_min(panel, Vector2(art.x - 2.0 * PHONE_MARGIN, maxf(art.y - TOP_ART - 2.0 * PHONE_MARGIN, 120.0)))
 		fit_phone()
@@ -717,6 +723,9 @@ func fit_phone() -> void:
 		inner -= sb.get_margin(SIDE_LEFT) + sb.get_margin(SIDE_RIGHT)
 	EconPhone.restore(tabs_grid)
 	tabs_grid.columns = 4
+	if _tight:
+		EconPhone.thumbs(tabs_grid)
+		EconPhone.thumbs(close_btn)
 	for i in 4:
 		if EconPhone.fit(tabs_grid, inner) == 0:
 			break
@@ -726,10 +735,15 @@ func fit_phone() -> void:
 	for c: Control in [pages.get(current), charter_box, idle_box]:
 		if c == null or not c.visible:
 			continue
+		if _tight:
+			EconPhone.thumbs(c)
 		for i in 4:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:
 				break
+		if _tight:                     # a chart as wide as its least width is never resized: its corner numbers keep the
+			for l in c.find_children("AxisLo", "Label", true, false):     # height of the font they had before the page stood
+				l.get_parent()._place_labels()
 	WholeRows.note(page_col)
 
 func _unhandled_key_input(e: InputEvent) -> void:

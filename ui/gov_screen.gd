@@ -110,6 +110,7 @@ var page_scroll: ScrollContainer   # phone: the shown page scrolls in here
 var page_col: VBoxContainer
 var _top: HBoxContainer
 var _stack: Control
+var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _phone_sig := 0                # the lists the page was last fitted with
 var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
@@ -282,12 +283,18 @@ func _relayout() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(maxi(GameTheme.ui_scale, 1))
 	var want := vp.x >= 320.0 and vp.x / k < PANEL_ART.x + 2.0 * PHONE_MARGIN     # under 320: a test window
+	var was := _tight
+	_tight = want and EconPhone.upright(root)
 	if want != phone:
 		_set_phone(want)
+	elif phone and _tight != was:
+		_set_phone(false)         # the thumb sizes go with the narrow window
+		_set_phone(true)
 	if phone:
 		var tall := (vp.y - GameMenuBar.reserve_px(vp)) / k
 		GameTheme.set_min(panel, Vector2(vp.x / k - 2.0 * PHONE_MARGIN, minf(tall, maxf(tall * PHONE_TALL, PANEL_ART.y))))
 		fit_phone()
+	_fit_picker()
 
 func _set_phone(on: bool) -> void:
 	phone = on
@@ -316,7 +323,14 @@ func phone_page_w() -> float:
 func fit_phone() -> void:
 	_phone_sig = _sig.hash()
 	var w := phone_page_w()
+	if _tight:
+		for lever in school_ctl:
+			EconPhone.own_line(school_ctl[lever].note, w)
+		for bid in pub_rows:
+			EconPhone.slim(pub_rows[bid].staff, PUB_COUNT_PHONE)     # - and + stay side by side
 	for c: Control in [_top, tabs, status_label, pages[current]]:
+		if _tight:
+			EconPhone.thumbs(c)
 		for i in 4:
 			if EconPhone.fit(c, w) == 0:
 				break
@@ -856,7 +870,7 @@ func _step_school(lever: String, d: int) -> void:
 			what = "%s: %s a day" % [row[1], school_meals(v)]
 	var off = _officials(s)
 	var r := DE.ROLE_IDS.find("education")
-	if off.filled(r) and not off.is_held(r, "school:" + lever):
+	if not _tight and off.filled(r) and not off.is_held(r, "school:" + lever):     # on a phone the row right above says it
 		var who: String = off.official_name(r)
 		what = "You overruled %s (%s). %s stays on." % [who, EUI.role_name(r).to_lower(), OF.pronoun_of(who)]
 	_send(CE.set_school(int(s.tick), lever, v), what)
@@ -1098,6 +1112,7 @@ const PUB_HEAD := "Running public buildings"
 const PUB_STOPPED := "Stopped: no staff"
 const PUB_FIRE_ALL := "Fire all building staff"
 const PUB_ROWS_MAX := 3    # lane v021-govfix C1: building rows shown before the list scrolls
+const PUB_COUNT_PHONE := 92.0      # lane gov-phone: the count's width on a phone held upright (110 on the desktop)
 const PUB_ROW_H := 16      # art px: a 15 px button row + the 1 px gap
 
 func _build_pub_staff(pg: VBoxContainer) -> void:
@@ -1406,6 +1421,14 @@ func open_picker(aid: int) -> void:
 	_sig.erase("picker")
 	_refresh_picker(s)
 
+## Lane gov-phone: buttons a thumb can press, only in a phone's upright window.
+func _fit_picker() -> void:
+	if picker_open():
+		var pp := picker.find_child("PickerPanel", true, false) as Control
+		EconPhone.restore(pp)
+		if EconPhone.upright(picker):
+			EconPhone.thumbs(pp)
+
 func close_picker() -> void:
 	if picker != null:
 		picker.visible = false
@@ -1484,6 +1507,7 @@ func _refresh_picker(s) -> void:
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var arid: int = int(ar.id)
 		btn.pressed.connect(func(): _pick_area(arid))
+	_fit_picker()
 
 func _crest_of(s, a) -> int:
 	var hid := int(a.get("hh", 0))

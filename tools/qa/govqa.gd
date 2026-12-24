@@ -197,7 +197,7 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			continue
 		if not ((n is Label) or (n is Button)) or String(n.text).strip_edges() == "":
 			continue
-		if _scrolled_out(n):
+		if _scrolled_out(n) or _undrawn(n):
 			continue
 		var r := srect(n)
 		leaves.append([n, r])
@@ -255,6 +255,14 @@ func _scrolled_out(c: Node) -> bool:
 		if p is ScrollContainer:
 			return not srect(p).grow(2).intersects(srect(c))
 		p = p.get_parent()
+	return false
+
+## A row its list's edge would cut is not drawn: WholeRows sets its alpha to 0 and leaves it visible.
+func _undrawn(c: Node) -> bool:
+	while c is CanvasItem:
+		if c.modulate.a <= 0.0:
+			return true
+		c = c.get_parent()
 	return false
 
 func _short(t) -> String:

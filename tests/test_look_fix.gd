@@ -268,7 +268,7 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 	s.open(null)
 	s.show_page("levers")
 	help._settle(s)
-	var picks: Array = s.pages["levers"].find_children("Pick_*", "Button", true, false)
+	var picks: Array = s.pages["levers"].find_children("Pick_*", "Button", true, false).filter(func(b): return b.is_visible_in_tree())   # freight never shows
 	t.check(s.phone and picks.size() > 6, "the phone layout with its goods buttons (%d)" % picks.size())
 	var top: int = int(s.page_scroll.get_v_scroll_bar().max_value - s.page_scroll.size.y)
 	var cut := 0
@@ -288,6 +288,7 @@ func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
 				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
 			elif _drawn_alpha(b) > 0.0:
 				cut += 1
+				print("SAY g5 cut: scrolled %d: %s %s in %s" % [y, b.name, r, s.page_scroll.get_global_rect()])
 			else:
 				hid += 1
 	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting" % [top, seen, cut, hid])
