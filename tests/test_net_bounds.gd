@@ -248,3 +248,40 @@ func test_net_input_empty_messages(t) -> void:
 	ls.host_input(1, ls.turn + 10, _pile(1))
 	t.check(no.got.size() == had and ls._inputs[ls.turn + 10][1].size() == 1, "two turns later an order goes through again")
 	L.dispose()
+
+## Lane kept-fix: an empty message for a turn that is already answered is worth nothing: no round trip is measured by it
+## and no list is made again. The first one of a turn counts, also when it comes late.
+func test_net_input_empty_again_does_nothing(t) -> void:
+	var L = TestLockstep.Loop.new(737373)
+	L.run(20)
+	L.join()
+	L.run(Lockstep.RT_SKIP_JOIN + 60)
+	var ls = L.host
+	ls.adaptive = true
+	ls.pace = true
+	ls._rt_quiet_until = 0
+	ls._resync_at.erase(1)
+	for late in [false, true]:
+		var what := "late" if late else "in time"
+		var u: int = ls.turn - 3 if late else ls.turn + 9
+		ls._sent_at[u] = Time.get_ticks_msec()
+		ls._rt.erase(1)
+		ls.host_input(1, u, [])
+		t.check((ls._rt.get(1, []) as Array).size() == 1, "%s: the first one is a round trip (%s)" % [what, ls._rt.get(1)])
+		var had = ls._inputs.get(u, {}).get(1)
+		t.check((had != null) == not late, "%s: the turn is answered: %s" % [what, had])
+		var carried: int = ls.late_carried
+		for i in 5:
+			ls.host_input(1, u, [])
+		t.check((ls._rt.get(1, []) as Array).size() == 1, "%s: five more are none (%d measured)" % [what, (ls._rt.get(1, []) as Array).size()])
+		if not late:
+			t.check(is_same(had, ls._inputs[u][1]), "in time: the answer is left alone")
+			ls.host_input(1, u, _pile(1))
+			t.check(ls._inputs[u][1].size() == 1, "a command that comes after an empty one still goes on")
+			ls.host_input(1, u, [])
+			t.check(ls._inputs[u][1].size() == 1, "and stays")
+		else:
+			t.check(ls.late_carried == carried, "late: nothing to carry")
+			ls.host_input(1, u, _pile(1))
+			t.check(ls.late_carried == carried + 1, "a late command is still carried on")
+	L.dispose()
