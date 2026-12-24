@@ -710,7 +710,7 @@ func _process(delta: float) -> void:
 	_send_attack_intent()
 	# Title / game-over screen; lane landing-laws: the Landing laws card (only the landing tick runs before it).
 	var card_up: bool = title.visible or (landing_laws != null and landing_laws.is_open())
-	var frozen: bool = card_up or my_defeated()
+	var frozen: bool = card_up or lost_alone()   # (in a shared world the day until his people land again runs on)
 	var _p_sim := Time.get_ticks_usec()
 	var alpha: float = net.alpha if net != null and net.ls.sim != null else (1.0 if frozen else sleep.advance(clock, delta))   # lane lockstep: turns run in net/session.gd; lane qol: asleep = the same ticks, faster
 	prof["sim"] = prof.get("sim", 0) + Time.get_ticks_usec() - _p_sim

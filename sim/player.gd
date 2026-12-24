@@ -26,6 +26,7 @@ var color: int = 0           # index into COLORS
 var joined: int = 0          # tick the player landed (0 = the founder)
 var present := true          # online: the hero is in the world
 var defeated := false        # Hard: the colony is lost (was sim.game_over)
+var lost_at := 0             # shared world: the tick it was lost (0 = not lost); one day later he lands again
 var hero = Hero.new()
 var colony = null            # sim/colony.gd (colony.pid == pid)
 var explore = null           # sim/explore.gd

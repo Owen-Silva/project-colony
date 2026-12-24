@@ -1375,6 +1375,50 @@ func _foes_in(c) -> bool:
 			return true
 	return false
 
+## A colony lost in a shared world (Hard, everybody dead and the hero down): one day later its people land again at a new
+## place, by themselves. Pid order, every 30 ticks. Who is away waits until he is back. People who still found their way
+## to the lost town (a ship already at sea) keep it.
+func _lost_pass() -> void:
+	for p in players:
+		if not p.defeated or p.colony == null:
+			continue
+		if p.colony.population() > 0:
+			var was := _acting
+			_enter_player(p)
+			game_over = false
+			p.lost_at = 0
+			_enter_player(players[was])
+			event("Newcomers moved into your empty town: it lives again.", p.pid)
+		elif p.lost_at == 0:
+			p.lost_at = maxi(1, tick)     # (a save from before v0.3.1)
+		elif p.present and tick - p.lost_at >= Defs.DAY_TICKS:
+			_lost_restart(p)
+
+## The old town goes with everything in it, then the restart of an eliminated colony (_rel_restart), without loot for
+## anybody. `joined` moves to now: relations and raids count the new protection from it, on a loaded save too.
+func _lost_restart(p) -> void:
+	var was := _acting
+	_enter_player(p)
+	for b in p.colony.buildings.duplicate():
+		p.colony._remove_building(b)
+	if transport != null:   # who was on the way to the old town does not turn up in the new one
+		var others := func(e: Dictionary) -> bool: return int(e.get("pid", -1)) != p.pid
+		transport.arrivals = transport.arrivals.filter(others)
+		transport._sim_ev = transport._sim_ev.filter(others)
+		transport.version += 1
+	p.joined = tick
+	_rel_restart(p, false)
+	_walls_view()
+	_rel_key = -1
+	_enter_player(players[was])
+	_tell_others(p, "%s has landed again.")
+
+## msg (with his name) to every player but p.
+func _tell_others(p, msg: String) -> void:
+	for o in players:
+		if o != p:
+			event(msg % (p.name if p.name != "" else "Another colony"), o.pid)
+
 ## Every colony plays at the world's difficulty.
 func _set_difficulty(v: int) -> void:
 	for p in players:
@@ -1483,6 +1527,8 @@ func _step_multi() -> void:
 		civ_war.step(self)   # war-l1: civs that march (nothing before a player's first dealings with one)
 	if tick % 30 == 0 and relations != null and relations.active():
 		_rel_pass()   # relations.gd H7 theft, H12 elimination (two or more colonies only)
+	if tick % 30 == 0 and relations != null:
+		_lost_pass()
 	army.sim = null     # (drop the back-reference again: see _reset_survival)
 	if _walls_on:
 		_walls_breached()   # army wave 1 (walls.gd hooks): broken pieces leave world.blocked
@@ -1534,7 +1580,9 @@ func _step_multi() -> void:
 			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
 		if not game_over and hard and colony.population() == 0 and hero_down > 0:
 			game_over = true
-			event("The colony is lost: every colonist is dead.", p.pid)
+			p.lost_at = maxi(1, tick)
+			event("The colony is lost: every colonist is dead. Your people will land again in one day.", p.pid)
+			_tell_others(p, "%s lost every colonist. Their people land again in one day.")
 		if t30 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
@@ -3020,6 +3068,8 @@ func state_array() -> Array:
 	if mp_world():
 		var p0 = players[0]
 		a.append([p0.name, p0.civ, p0.color, p0.joined, p0.present])
+		if p0.lost_at > 0:
+			a.append(["lost0", p0.lost_at])   # only while lost (older hashes unchanged)
 		for i in range(1, players.size()):
 			a.append(player_state(i))
 	if letters != null and letters.has_state():
@@ -3081,6 +3131,8 @@ func player_state(pid: int, with_colony := true) -> Array:
 		a.append(c.cit_host.canonical())
 	if p.goals.has_state():
 		a.append(p.goals.canonical())   # lane goal-cards: only once goals are touched (older hashes unchanged)
+	if p.lost_at > 0:
+		a.append(["lost", p.lost_at])   # only while his colony is lost (older hashes unchanged)
 	if with_colony:
 		a.append(c.canonical())
 	return a
@@ -3200,7 +3252,10 @@ func to_dict() -> Dictionary:
 
 ## A player's identity (the "players" save entries).
 static func _player_id(p) -> Dictionary:
-	return {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
+	var d := {"pid": p.pid, "name": p.name, "civ": p.civ, "color": p.color, "joined": p.joined, "present": p.present}
+	if p.lost_at > 0:
+		d["lost_at"] = p.lost_at     # only while his colony is lost (older saves unchanged)
+	return d
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
 func _player_dict(p) -> Dictionary:
@@ -3950,7 +4005,7 @@ func _rel_restarts() -> void:
 	_rel_key = -1   # the new colony's walls layer gets its shield_mask at the next sync (wire-b2)
 	_enter_player(players[was])
 
-func _rel_restart(p) -> void:
+func _rel_restart(p, loot := true) -> void:
 	var pid: int = p.pid
 	var old = p.colony
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
@@ -3962,7 +4017,7 @@ func _rel_restart(p) -> void:
 	if letters != null: letters.on_restart(self, pid)   # lane letters: the old colony's couriers go with it
 	var home := Vector2i(-1, -1)
 	var got := 0
-	var by: int = relations.killer(pid)
+	var by: int = relations.killer(pid) if loot else -1
 	var kp = player(by) if by != pid else null
 	if old != null:
 		home = old.home
@@ -3985,6 +4040,7 @@ func _rel_restart(p) -> void:
 	p.hero = Hero.new()
 	p.orders = Orders.new()
 	p.defeated = false
+	p.lost_at = 0
 	_found_colony(p, spot)   # (replaces colony, explore, families and trade; the old colony still gives pid 0's rules)
 	relations.colony_founded(pid, tick)   # relations.gd H2: fresh 2-day protection
 	if raids != null and p.colony != null:
@@ -4686,6 +4742,7 @@ static func _load_identity(p, e: Dictionary) -> void:
 	p.civ = String(e.get("civ", ""))
 	p.color = clampi(int(e.get("color", p.color)), 0, Player.COLORS.size() - 1)
 	p.joined = int(e.get("joined", 0))
+	p.lost_at = int(e.get("lost_at", 0))
 	p.present = bool(e.get("present", true))
 
 ## One pid >= 1 player from its "players" entry (same keys as the top level), as the acting player.

@@ -46,6 +46,7 @@ var help: PanelContainer         # controls card (GamePanel), left side, shown f
 var game_over_panel: PanelContainer
 var game_over_load: Button        # "Load last save" (not for a guest)
 var game_over_title: Button       # "Back to title"
+var game_over_text: Label         # why, and in a shared world when his people land again
 var game_over_guest: Label        # a guest's line instead of the load button
 var planet_label: Label
 var _coords_text := ""            # lane v021-topbar: the last line set, shown only while coords_shown
@@ -499,7 +500,8 @@ func _build_game_over() -> void:
 	t.text = "The colony is lost"
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var s := _label(v, 14)
-	s.text = "Every colonist died and you are down (Hard)."
+	s.text = LOST_TEXT
+	game_over_text = s
 	var b1 := Button.new()
 	b1.text = "Load last save"
 	b1.focus_mode = Control.FOCUS_NONE
@@ -522,13 +524,28 @@ func _build_game_over() -> void:
 	game_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	game_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 
+const LOST_TEXT := "Every colonist died and you are down (Hard)."
+
+## Alone he loads a save. In a shared world his people land again by themselves (sim._lost_pass): the card says when.
+func _lost_text(sim) -> String:
+	if not Contract.is_mp(sim):
+		return LOST_TEXT
+	var at: int = sim.players[Contract.me(sim)].lost_at
+	var left: int = Defs.DAY_TICKS - (sim.tick - at if at > 0 else 0)
+	var mins := maxi(1, ceili(left / float(60 * Defs.TICK_RATE)))
+	return "Every colonist died. Your people land again in about %d %s.\nStay in the world." % [mins, "minute" if mins == 1 else "minutes"]
+
 ## The card as it opens. A guest has no save of this world (the host owns it), so "Load last save" would open some
 ## other world of his own: he gets the line about the host instead.
-func _open_game_over() -> void:
+func _open_game_over(sim) -> void:
 	var guest: bool = not Contract.is_host()
-	if game_over_load.visible == guest:
-		game_over_load.visible = not guest
-		game_over_guest.visible = guest
+	var alone: bool = not Contract.is_mp(sim)
+	var text := _lost_text(sim)
+	if game_over_load.visible != (alone and not guest) or game_over_guest.visible != (alone and guest) or game_over_text.text != text:
+		game_over_load.visible = alone and not guest
+		game_over_guest.visible = alone and guest
+		game_over_text.text = text
+		game_over_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if alone else HORIZONTAL_ALIGNMENT_CENTER
 		game_over_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	game_over_panel.visible = true
 
@@ -820,8 +837,8 @@ func refresh(sim) -> void:
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
 	var lost: bool = Contract.defeated(sim)
-	if lost and not game_over_panel.visible:
-		_open_game_over()
+	if lost:
+		_open_game_over(sim)
 	elif not lost:
 		game_over_panel.visible = false
 	(hp_bar as ProgressBar).value = Contract.hero_hp(sim)

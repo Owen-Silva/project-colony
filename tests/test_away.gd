@@ -116,6 +116,7 @@ func test_away_tribute_rests(t) -> void:
 		var s = r[0]
 		var cid: int = r[1]
 		var c = s.players[1].colony
+		s.civs.player_trade(cid, 100000000, 0, 0, s.tick)  # (a civ pays from what it has to spare)
 		var d := TCD._signed(s, cid, [{"k": "tribute", "s": side, "n": 5, "res": "food"}, {"k": "peace"}], 20, 0, 1)
 		t.check(String(d.state) == "signed", "side %d: signed" % side)
 		var have := int(c.stock[Defs.Res.FOOD])
@@ -130,6 +131,7 @@ func test_away_tribute_rests(t) -> void:
 		t.check(int(c.stock[Defs.Res.FOOD]) == have, "side %d: food moved while he was away: %d, had %d" % [side, c.stock[Defs.Res.FOOD], have])
 		t.check(int(d.until) == until + 3 * DAY, "side %d: the term ran on: %d days more" % [side, (int(d.until) - until) / DAY])
 		t.check(TCD._news(s, "rests while you are away", 1) == 1, "side %d: said %d times" % [side, TCD._news(s, "rests while you are away", 1)])
+		s.civs.player_trade(cid, 100000000, 0, 0, s.tick)
 		var copy = WB._roundtrip(t, s, "tribute rests")
 		_host(s, [Commands.player_online(0, 1)])
 		_host(copy, [Commands.player_online(0, 1)])

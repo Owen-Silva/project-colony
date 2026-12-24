@@ -1,0 +1,217 @@
+extends RefCounted
+## v0.3.1 away 4a: a colony lost on Hard in a shared world (everybody dead and the hero down) lands again one day later at
+## a new place, by itself. The old town goes; whoever wiped it out gets nothing; who is away waits; alone nothing changes.
+
+const Defs = preload("res://sim/defs.gd")
+const Commands = preload("res://sim/commands.gd")
+const Contract = preload("res://ui/contract.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const Rel = preload("res://sim/army/relations.gd")
+const WR = preload("res://tests/test_army_wire_restart.gd")
+const Away = preload("res://tests/test_away.gd")
+const DAY := Defs.DAY_TICKS
+const LOST := "The colony is lost: every colonist is dead."
+
+static func _hard(t):
+	var w := WR._duo(t, Defs.Difficulty.HARD)
+	if w.is_empty():
+		return null
+	w[0].players[0].name = "Owen"
+	Away._steps(w[0], 31)
+	return w[0]
+
+## Everybody dies the way the game kills them, and the hero is knocked out.
+static func _lose(s, pid: int) -> void:
+	Away._all_die(s.players[pid].colony)
+	s.hurt_hero(100000, "a test", pid)
+	s.step()
+
+## The day of waiting, cut short: it is over in n ticks.
+static func _soon(s, pid: int, n: int) -> void:
+	s.players[pid].lost_at = s.tick - DAY + n
+
+func test_fresh_lands_again_after_a_day(t) -> void:
+	for pid in 2:                                # 0 = the host's colony (the compat fields), 1 = a guest's
+		var s = _hard(t)
+		if s == null:
+			return
+		var what := "player %d" % pid
+		var p = s.players[pid]
+		var o: int = 1 - pid
+		var old = p.colony
+		var home: Vector2i = old.home
+		_lose(s, pid)
+		t.check(p.defeated and p.lost_at > 0, "%s: lost, at %d" % [what, p.lost_at])
+		t.check(bool(s.game_over) == (pid == 0), "%s: the compat field" % what)
+		t.check(Away._said(s, LOST + " Your people will land again in one day.", pid) == 1, "%s: he was not told" % what)
+		t.check(Away._said(s, "%s lost every colonist. Their people land again in one day." % p.name, o) == 1, "%s: the other was not told" % what)
+		var due: int = p.lost_at + DAY
+		Away._steps(s, due - s.tick - 1)
+		t.check(p.defeated and p.colony == old and old.population() == 0, "%s: he landed early" % what)
+		Away._steps(s, 32)
+		t.check(not p.defeated and p.lost_at == 0 and not s.game_over, "%s: still lost" % what)
+		t.check(p.colony != old and p.colony.population() == Defs.START_COLONISTS, "%s: %d people" % [what, p.colony.population()])
+		t.check(p.colony.home != home and p.hero.down == 0 and p.hero.hp > 0, "%s: home %s, hero hp %d" % [what, p.colony.home, p.hero.hp])
+		t.check(s._acting == 0 and s.colony == s.players[0].colony, "%s: player 0 acts between ticks" % what)
+		t.check(s.relations.protected(pid, s.tick), "%s: no protection" % what)
+		t.check(Away._said(s, "Your people make a fresh start at a new landing.", pid) == 1, "%s: his words" % what)
+		t.check(Away._said(s, "%s has landed again." % p.name, o) == 1, "%s: the other's words" % what)
+		t.check(s.players[o].colony.population() > 0, "%s: the other town" % what)
+
+func test_fresh_old_town_is_cleared(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var p = s.players[1]
+	var old = p.colony
+	old.stock[Defs.Res.LOGS] += 40
+	var tiles: Array = []
+	for b in old.buildings:
+		for k in old.footprint(b):
+			tiles.append(k)
+	t.check(not tiles.is_empty() and s.world.blocked.has(tiles[0]), "the old town stands")
+	WR._arm(s)
+	s.relations.cols[1 * Rel.K_N + Rel.K_KILLER] = 0      # an old fight with player 0: no cut for him now
+	_lose(s, 1)
+	_soon(s, 1, 10)
+	var his: int = s.players[0].colony.stock_total()
+	s.players[0].hero.gather = -1
+	Away._steps(s, 40)
+	t.check(p.colony != old, "a new colony")
+	for k in tiles:
+		t.check(not s.world.blocked.has(k), "tile %s is still blocked" % k)
+	t.check(old.buildings.is_empty() and s.defences.is_empty(), "the old town is still there")
+	t.check(WR._fac_rows(s, 1) == 0 and WR._fac_squads(s, 1) == 0, "its soldiers are still there")
+	t.check(Away._said(s, "from the fallen colony", 0) == 0, "player 0 took goods")
+	t.check(s.players[0].colony.stock_total() <= his + 10, "player 0 has %d goods, had %d" % [s.players[0].colony.stock_total(), his])
+
+func test_fresh_nothing_follows_him(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	s.transport = Transport.new()
+	_lose(s, 1)
+	_soon(s, 1, 5)
+	Away._steps(s, 29 - s.tick % 30)
+	var spot: Vector2i = s.players[0].colony.home
+	for pid in 2:
+		s.transport.arrivals.append({"id": 900 + pid, "pid": pid, "n": 3, "port": 0, "tile": spot, "t1": s.tick + 100000})
+	s.transport._sim_ev.append({"k": "migrants", "pid": 1, "n": 3, "tile": spot})
+	s.transport._sim_ev.append({"k": "hero_land", "pid": 1, "tile": spot})
+	Away._steps(s, 2)
+	var p = s.players[1]
+	t.check(not p.defeated, "he landed again")
+	t.check(s.transport.arrivals.size() == 1 and int(s.transport.arrivals[0].pid) == 0, "ships at sea: %s" % [s.transport.arrivals])
+	t.check(p.colony.population() == Defs.START_COLONISTS, "%d people in the new town" % p.colony.population())
+	t.check(Defs.wrap_x(p.hero.x / Defs.SUB) != spot.x, "his hero was moved to the old port")
+
+func test_fresh_people_found_the_town(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	var p = s.players[1]
+	var old = p.colony
+	_lose(s, 1)
+	Away._steps(s, 60)
+	old.add_colonists(2)
+	Away._steps(s, 31)
+	t.check(not p.defeated and p.lost_at == 0 and p.colony == old and old.population() == 2, "newcomers keep the town: %s, %d people" % [p.defeated, old.population()])
+	t.check(Away._said(s, "it lives again", 1) == 1, "he was not told")
+
+func test_fresh_saves(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	for p in s.players:
+		t.check(not s._player_id(p).has("lost_at"), "a living colony has the field in the save")
+	var before: String = JSON.stringify(s.player_state(1))
+	t.check(not before.contains("\"lost\""), "and in the hash")
+	_lose(s, 1)
+	t.check(JSON.stringify(s.player_state(1)).contains("\"lost\""), "the wait is not in the hash")
+	_soon(s, 1, 95)
+	var mid = WR._copy(s)
+	t.check(mid != null and mid.state_hash() == s.state_hash(), "a save in the middle of the wait")
+	if mid == null:
+		return
+	for i in 5:
+		Away._steps(s, 30)
+		Away._steps(mid, 30)
+		t.check(mid.state_hash() == s.state_hash(), "mid wait: pass %d diverged" % i)
+	t.check(not s.players[1].defeated, "he landed again")
+	var after = WR._copy(s)
+	t.check(after != null and after.state_hash() == s.state_hash(), "a save after the landing")
+	if after == null:
+		return
+	for pid in 2:
+		t.check(after.relations.protected_left(pid, after.tick) == s.relations.protected_left(pid, s.tick), "protection of %d after a load: %d, was %d" % [
+			pid, after.relations.protected_left(pid, after.tick), s.relations.protected_left(pid, s.tick)])
+	for i in 4:
+		Away._steps(s, 30)
+		Away._steps(after, 30)
+		t.check(after.state_hash() == s.state_hash(), "after the landing: pass %d diverged" % i)
+
+func test_fresh_old_save_and_host(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	_lose(s, 0)
+	s.players[0].lost_at = 0                     # as a save from before v0.3.1 has it
+	Away._steps(s, 31)
+	t.check(s.players[0].lost_at > s.tick - 32, "the day starts at the load: %d at %d" % [s.players[0].lost_at, s.tick])
+	t.check(JSON.stringify(s.state_array()).contains("\"lost0\""), "player 0's wait is not in the hash")
+	_soon(s, 0, 40)
+	var q = WR._copy(s)
+	t.check(q != null and q.players[0].lost_at == s.players[0].lost_at, "player 0's wait is not in the save")
+	Away._steps(s, 90)
+	if q != null:
+		Away._steps(q, 90)
+		t.check(q.state_hash() == s.state_hash(), "diverged after a load")
+	t.check(not s.players[0].defeated and s.players[0].colony.population() == Defs.START_COLONISTS, "the host landed again")
+
+func test_fresh_absent_player_waits(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	_lose(s, 1)
+	Away._host(s, [Commands.player_offline(0, 1)])
+	_soon(s, 1, 0)
+	Away._steps(s, 90)
+	t.check(s.players[1].defeated, "he landed while he was away")
+	Away._host(s, [Commands.player_online(0, 1)])
+	Away._steps(s, 31)
+	t.check(not s.players[1].defeated, "he is back: his people land")
+
+func test_fresh_alone_stays_lost(t) -> void:
+	var s = Away._world(Defs.Difficulty.HARD, true)
+	Away._all_die(s.colony)
+	s.hurt_hero(100000, "a test")
+	Away._steps(s, 60)
+	t.check(s.game_over and s.players[0].lost_at == 0 and not s._player_id(s.players[0]).has("lost_at"), "alone nothing waits")
+	t.check(Away._said(s, LOST, 0) == 1 and Away._said(s, "land again", 0) == 0, "alone the words are as they were")
+	t.check(String(s.events[s.events.size() - 1]).length() > 0 and s.events.has(LOST), "exactly as they were")
+
+func scene_test_fresh_card(t) -> void:
+	var s = _hard(t)
+	if s == null:
+		return
+	_lose(s, 1)
+	_soon(s, 1, 4 * 60 * Defs.TICK_RATE)
+	Contract.me_override = 1
+	var hud = SurvivalHud.new()
+	t.root.add_child(hud)
+	hud.refresh(s)
+	t.check(hud.game_over_panel.visible, "the card is up")
+	t.check(hud.game_over_text.text == "Every colonist died. Your people land again in about 4 minutes.\nStay in the world.", "it says: " + hud.game_over_text.text)
+	t.check(not hud.game_over_load.is_visible_in_tree() and not hud.game_over_guest.is_visible_in_tree(), "no save to load in a shared world")
+	t.check(hud.game_over_title.is_visible_in_tree(), "Back to title is there")
+	_soon(s, 1, 30 * Defs.TICK_RATE)
+	hud.refresh(s)
+	t.check(hud.game_over_text.text.contains("about 1 minute."), "it counts down: " + hud.game_over_text.text)
+	_soon(s, 1, 0)
+	Away._steps(s, 31)
+	hud.refresh(s)
+	t.check(not hud.game_over_panel.visible, "his people landed: the card goes")
+	Contract.me_override = -1
+	t.root.remove_child(hud)
+	hud.queue_free()

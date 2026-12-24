@@ -473,7 +473,7 @@ static func _difficulty() -> String:
 	out.append("- Cold at night: colonists out of the warmth start losing health after %s; damage per second %s (Peaceful: cold only slows)." % [per_diff(Defs.COLD_GRACE, sec), per_diff(Defs.COLD_DMG)])
 	out.append("- Hero cold: loses %s hp every %s seconds after %d s in the cold, never below %s hp from cold alone." % [
 		per_diff(Defs.HERO_COLD_DMG), per_diff(Defs.HERO_COLD_EVERY), Defs.HERO_COLD_GRACE, per_diff(Defs.HERO_COLD_FLOOR)])
-	out.append("- Death: colonists at 0 hp are downed (they get up again) on Peaceful and Chill; on Hard they die. On Hard, when every colonist is dead and the hero is down, the game is over.")
+	out.append("- Death: colonists at 0 hp are downed (they get up again) on Peaceful and Chill; on Hard they die. On Hard, when every colonist is dead and the hero is down, the colony is lost (alone the game is over; in a shared world your people land again a day later).")
 	out.append("- Storms come on every difficulty; storm damage per second to anyone not sheltered: %s." % per_diff(Defs.STORM_DMG))
 	out.append("- Night creatures (night stalkers) per zone: %s; bite damage %s; first one appears %s after nightfall." % [
 		per_diff(Defs.STALKER_PER_ZONE), per_diff(Defs.STALKER_DMG), per_diff(Defs.STALKER_FIRST_SPAWN, tk)])
@@ -1027,7 +1027,7 @@ static func _why() -> String:
 	out.append("- Farms grow wheat instead of food: a staffed Mill exists and the colony holds less than %d wheat." % Defs.WHEAT_TARGET)
 	out.append("- A building caught fire: lightning during a storm (Chill and Hard, after the first research), or fire spread from a burning neighbour.")
 	out.append("- A colonist died: only on Hard (cold, storm or night stalker bites), or of old age on any difficulty.")
-	out.append("- Everyone in the town is dead: new settlers land by themselves %s later, as many as a new colony gets. Nothing is removed: buildings and stores stay. It happens every time, except on Hard when the hero is down too: then the colony is lost." % t(Defs.DAY_TICKS))
+	out.append("- Everyone in the town is dead: new settlers land by themselves %s later, as many as a new colony gets. Nothing is removed: buildings and stores stay. It happens every time, except on Hard when the hero is down too: then the colony is lost. Alone you load a save. In a world shared with friends your people land again by themselves %s after the colony was lost, at a new place, with what a new colony starts with: the old town, its stores and research are gone. If you are away it waits until you are back." % [t(Defs.DAY_TICKS), t(Defs.DAY_TICKS)])
 	out.append("- The hero was knocked out: night cold on Hard (on Chill, cold alone stops at %d hp), storm damage (Hard) or night stalker bites; he respawns after %s and keeps his pack." % [int(Defs.HERO_COLD_FLOOR[1]), t(Defs.HERO_RESPAWN_TICKS)])
 	out.append("- A building cannot be placed: messages include \"too far from the colony\" (over %d tiles from the crate), \"blocked by terrain\", \"overlaps a building\", \"belongs to <civilization>\", \"no ... in range\" or \"only N ... in range (needs %d)\" for gatherers, \"no soil for fields here\" and \"colonists can't reach it\"; stage 3 buildings also need their tech." % [Defs.COLONY_RADIUS, Defs.GATHER_MIN_TILES])
 	out.append("- The Upgrade button is grey or missing: read the red \"Can't upgrade:\" line. Most often a family or company owns the building (then they decide), the research is missing, or there is no room for a 3x3 lot (see Building levels).")
