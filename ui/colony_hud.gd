@@ -612,7 +612,7 @@ func refresh(sim, selected_id: int) -> void:
 		if cit != null:
 			shown = clampi(int(cit.public_stock(r)), 0, n)
 		_shown[r] = shown
-		_res_pub_mark(r, cit != null, n, shown)
+		_res_pub_mark(r, cit != null, n, shown, stone_text(c) if r == Defs.Res.STONE else "")
 		var txt := str(shown)
 		if _res_counts[r].text != txt:
 			relayout = relayout or (_grid.visible and _res_counts[r].text.length() != txt.length())
@@ -813,9 +813,12 @@ func _refresh_ticker(sim, c) -> bool:
 				pc[1].texture = Inventory.good_icon(pins[i])
 		_pin_more.visible = pins.size() > PIN_MAX
 		_pin_more.text = "+%d" % (pins.size() - PIN_MAX)
-		var tip := ""
-		for r in pins:
-			tip += _pin_tip(r) + "\n"
+	var tip := ""
+	for r in pins:
+		tip += _pin_tip(r) + "\n"
+		if r == Defs.Res.STONE and stone_text(c) != "":
+			tip += stone_text(c) + "\n"
+	if _tick_row.tooltip_text != tip + TICK_TIP:
 		_tick_row.tooltip_text = tip + TICK_TIP
 	for i in mini(pins.size(), PIN_MAX):
 		var r: int = pins[i]
@@ -1028,7 +1031,8 @@ func tick_paused() -> bool:
 ## the public word on parchment, the bar's face; the Trade screen's Have does the same) and the chip's tooltip names both shares
 ## ("Logs: 2 public, yours to take" + "Families hold 10 more: theirs, the government can't use them."). No new
 ## nodes: a colour override and the chip's tooltip. Citizens off: plain count, tooltip = the good's name, as before.
-func _res_pub_mark(r: int, on: bool, n: int, pub: int) -> void:
+## `used`: who took it so far (stone), a line of its own.
+func _res_pub_mark(r: int, on: bool, n: int, pub: int, used := "") -> void:
 	var l: Label = _res_counts[r]
 	if l.has_theme_color_override("font_color") != on:
 		if on:
@@ -1041,9 +1045,28 @@ func _res_pub_mark(r: int, on: bool, n: int, pub: int) -> void:
 		tip += ": %d public, yours to take" % pub
 		if n > pub:
 			tip += "\nFamilies hold %d more: theirs, the government can't use them." % (n - pub)
+	if used != "":
+		tip += "\n" + used
 	var chip: Control = _res_chips[r]
 	if chip.tooltip_text != tip:
 		chip.tooltip_text = tip
+
+## The live workshops that turn stone into something else (sim/defs.gd; tests/test_qa_rows.gd holds this list to the
+## tables, so the kiln, cement works and glassworks must join it the day they go live).
+const STONE_USERS := ["mason"]
+
+## Who used up the stone (qa-1223 row 23: it stood at a red 0 for half an hour and nothing said why). The sim counts what
+## each good's one maker made (Colony.produced), and a recipe never changes, so the stone that went in is exact. What
+## building sites and roads took is not counted anywhere: the last line only names them. "" = no workshop used any.
+static func stone_text(c) -> String:
+	var out := ""
+	for k: String in STONE_USERS:
+		var d: Dictionary = Defs.bdef(k)
+		var rc: Dictionary = d.recipe
+		var made := int(c.produced[int(rc.out)])
+		if made > 0:
+			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * int(rc.in_n) / int(rc.out_n), Defs.amount(made, int(rc.out))]
+	return "" if out == "" else out + "Building and roads use stone too."
 
 static func _warn(l: Label, on: bool) -> void:
 	if l.has_theme_color_override("font_color") == on:
