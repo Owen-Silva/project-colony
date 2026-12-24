@@ -820,6 +820,7 @@ func scene_test_desk_is_the_same_on_a_computer(t) -> void:
 			vp.size = Vector2i(393, 852)
 			_fits(t, c, "made narrow")
 			t.check(c.desk.phone.on, "narrow: the phone page is on")
+			t.check(c.desk.close_btn.size.y >= EconPhone.THUMB_ART, "narrow: the Close button is %d px high" % c.desk.close_btn.size.y)
 			vp.size = size
 			_see(c)
 			_see(c)
