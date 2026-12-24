@@ -630,6 +630,35 @@ func _hint_line(t, m, s, _pad: int) -> void:
 	print("SAY hint and red line: %s" % [seen])
 	t.check(met > 0, "setup: a window where the line comes up under the card: %s" % [seen])
 
+## The red storage box beside the open pad panel, with and without the loading screen before it: as tall as its lines and
+## its button, no more and no less.
+func scene_test_space_storage_box_is_as_tall_as_its_words(t) -> void:
+	_with_town(t, "space_storage_box/", _box)
+
+func _box(t, m, s, pad: int) -> void:
+	var hs = m.hud_survival
+	var ls = m.space_ui.load_screen
+	s.player(0).colony.stock[Defs.Res.LOGS] += 215000
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_shown(m)
+		m.select_building(pad)
+		for open in [false, true]:
+			if open:
+				ls.open(m.uni, s, m.me, pad, m.uni.target())
+			_look(m)
+			var lab: Label = hs.banner_label
+			var lines: int = lab.get_line_count()
+			var words: float = lines * lab.get_line_height() + (lines - 1) * lab.get_theme_constant(&"line_spacing")
+			var rest: float = hs.banner_button.get_combined_minimum_size().y + hs._bcol.get_theme_constant(&"separation") \
+				+ hs.banner.get_theme_stylebox(&"panel").get_minimum_size().y
+			var box: Rect2 = hs.banner_rect()
+			print("SAY storage box %s, loading screen %s: %s, %d lines: %s + %s, panel %s" % [vp, open, box, lines, words, rest, m.hud_colony.panel.get_global_rect()])
+			t.check(ls.is_open() == open and box.has_area() and m.hud_colony.panel.is_visible_in_tree(), "%s: setup: the box is up beside the panel" % vp)
+			t.check(absf(box.size.y - words - rest) <= GameTheme.px(2), "%s, loading screen %s: the box is %s tall, its %d lines and button need %s" % [vp, open, box.size.y, lines, words + rest])
+		ls.close()
+		m.deselect()
+
 ## Each next step is said once ever: a launch pad after Rocketry, then the right click on the ship I stand beside.
 func scene_test_space_hints_once(t) -> void:
 	_with_town(t, "space_hints/", _hints)
