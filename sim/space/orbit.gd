@@ -1,12 +1,18 @@
 extends RefCounted
 ## What goes on over the planets: warnings, fights, soldiers on their way down and marks. One per Universe (u.orbit), on
 ## the Universe's own tick. The ships themselves stay in the fleet (ship.gd): one that stands by has phase ORBIT.
-## ROUND 0: every name the later lanes call, with the empty answer. Nothing here makes a row or moves a ship yet.
+## A player who is out of the game is never hurt: with one of the two gone their row stands still (`off`), and everything
+## that is in the air against anybody who left is dropped.
 ## Rows are plain whole numbers in a fixed order, no dice, and no cache may steer a step. Nothing going on = {}.
 
 const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Drops = preload("res://sim/space/drops.gd")
+const Defs = preload("res://sim/defs.gd")
+const Combat = preload("res://sim/army/combat.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 enum Task { STAND, ATTACK, BLOCK, RUN }             # RUN (run through) is an order only, never a ship's standing task
 
@@ -24,10 +30,45 @@ const ROUND := 30                                   # ships shoot once a second
 const MOST_SHIPS := 8                               # one player's, over one planet
 const MOST_PLATFORMS := 1
 
+const DMG := [0, 42, 84]                            # a second, by kind
+const HIT_BP := 7000                                # seven shots of ten hit
+const SKY_DMG := 630                                # one shot of a sky launcher
+const SHELL_DMG := 45                               # one shot at the ground
+const SEE := 20                                     # tiles from one of his soldiers where a player may shoot
+const FAIR := 1024 * 1000                           # Combat.damage_q counts in these
+
 const MAX_PID := 6                                  # as in save_system.gd
 const MAX_ROWS := 4096                              # far above what play can make: a save with more is broken
 const E_LATER := "Ships can't do that yet."
 const E_BLOCKED := "Another player's ships stand in the way."
+const E_NOT_YOURS := "That ship is not yours."
+const E_NOT_UP := "That ship is not in orbit."
+const E_STAYS := "A platform can't leave its planet."
+const E_LEAVING := "That ship is already leaving."
+const E_FALLING := "Its soldiers are on their way down."
+const E_APART := "Pick ships over the same planet."
+const E_FULL := "You already have 8 ships there."
+const E_ONE := "You already have a platform there."
+const E_NO_GUNS := "Pick at least one ship that can shoot."
+const E_NO_FOE := "Pick a player first."
+const E_GONE := "That player is not in the game right now."
+const E_PEACE := "You can't fight that player now."
+const E_NEW := "That player's town is still new. Nobody can attack it yet."
+const E_REST := "There was just a fight here. Wait 10 minutes for the next one."
+const E_BUSY := "Too many planets are busy. Try again soon."
+const E_EMPTY := "Nobody lives on that planet yet."
+const E_FREE := "Nobody stops that ship."
+const E_WRONG := "That kind of ship can't do that."
+const E_NO_MEN := "There are no soldiers aboard."
+const E_NO_ATTACK := "Start an attack with this ship first, and wait until the warning is over."
+const E_NO_SHOTS := "This ship has no shots left."
+const E_TOO_FAR := "You can only shoot near your own soldiers."
+const E_ERA := "That player's town is still too young for this weapon."
+const E_TWICE := "A shot is already on its way there."
+const E_NONE_DOWN := "None of your soldiers are there."
+const E_LIFT_FAR := "Your soldiers are too far from the place where they landed."
+const E_LIFT_FIGHT := "Your soldiers are still fighting."
+const E_LIFT_ROOM := "There is not enough room in this ship for them."
 
 var rows: Array = []                                # {body, by, foe, warn, end, off, rest}, by (body, by, foe)
 var falls: Array = []                               # {ship, body, x, y, t}, by ship
@@ -42,9 +83,320 @@ func is_empty() -> bool:
 
 # --- Every tick (lane O1) ----------------------------------------------------------------------------------------------
 
-## After Flights.fly(u), once a tick.
-static func tick(_u) -> void:
-	pass
+## After Flights.fly(u), once a tick. Nobody up there = nothing to do.
+static func tick(u) -> void:
+	var up := false
+	for r: Dictionary in u.fleet.rows:
+		if int(r.ph) == Ships.Ph.ORBIT or r.has("exit"):
+			up = true
+			break
+	if not up and u.orbit.is_empty():
+		return
+	if up:
+		_exits(u)
+	if not u.orbit.falls.is_empty():
+		_falls_due(u)
+	if not u.orbit.marks.is_empty():
+		_marks_due(u)
+	if u.tick % ROUND == 0 and not u.orbit.rows.is_empty():
+		for r: Dictionary in u.orbit.rows.duplicate():
+			_watch(u, r)
+		var here := {}
+		for r: Dictionary in u.orbit.rows:
+			if _live(r):
+				here[int(r.body)] = true
+		for id: int in here:                        # the rows are in planet order
+			_shoot(u, id)
+
+## Ships whose time to leave has come fly off. The mark of a ship that ran through goes once it has done its work.
+static func _exits(u) -> void:
+	for r: Dictionary in u.fleet.rows:
+		if not r.has("exit") or int(r.exit) > u.tick:
+			continue
+		if int(r.ph) == Ships.Ph.ORBIT:
+			var to := int(r.get("go", -1))
+			if to >= 0 and u.fleet.launch(int(r.id), to, u.tick, u.trip_ticks(int(r.to), to)) == "":
+				r["stay"] = 1                       # it stays up there too
+			r.erase("exit")
+			r.erase("go")
+		elif int(r.ph) != Ships.Ph.WAY or int(r.t1) > u.tick:
+			r.erase("exit")
+
+## Soldiers whose fall is over step out. Somebody left meanwhile = they land all the same, unhurt. When there is no place
+## for them they are aboard again in the same tick: never in both, never in neither.
+static func _falls_due(u) -> void:
+	for f: Dictionary in u.orbit.falls.duplicate():
+		if int(f.t) > u.tick:
+			continue
+		u.orbit.falls.erase(f)
+		var r: Dictionary = u.fleet.ship(int(f.ship))
+		var s = u.bodies.get(int(f.body))
+		if r.is_empty() or s == null or int(r.get("foe", -1)) < 0 or not r.load.has("squads"):
+			continue
+		var men: Array = r.load.squads
+		r.load.erase("squads")
+		var no := Drops.land(s, int(r.pid), int(r.foe), men, Vector2i(int(f.x), int(f.y)))
+		if no != "":
+			r.load["squads"] = men
+			Flights.tell(u, int(r.pid), int(f.body), no)
+		if int(r.get("task", 0)) != Task.ATTACK:
+			r["foe"] = -1
+
+## Shots from orbit land, but only in a fight that still runs with everybody in the game.
+static func _marks_due(u) -> void:
+	for m: Dictionary in u.orbit.marks.duplicate():
+		var by := int(m.by)
+		var row := {}
+		var here := false
+		for r: Dictionary in u.orbit.rows:
+			if int(r.body) == int(m.body) and int(r.by) == by and int(r.end) > 0:
+				here = here or not u.online(int(r.foe))
+				if _live(r):
+					row = r
+		if not u.online(by) or here or row.is_empty():
+			u.orbit.marks.erase(m)
+			continue
+		if int(m.t) > u.tick:
+			continue
+		u.orbit.marks.erase(m)
+		var s = u.bodies.get(int(m.body))
+		if s != null and s.army != null and s.army.has_method("shell_from_above"):
+			s.army.call("shell_from_above", AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
+				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000)
+
+# --- Rows: warning, fight, rest ----------------------------------------------------------------------------------------
+
+static func _live(r: Dictionary) -> bool:
+	return int(r.warn) == 0 and int(r.off) == 0 and int(r.rest) == 0
+
+static func _find(u, id: int, by: int, foe: int) -> Dictionary:
+	for r: Dictionary in u.orbit.rows:
+		if int(r.body) == id and int(r.by) == by and int(r.foe) == foe:
+			return r
+	return {}
+
+## A pact, or PvP switched off: nothing may go on between these two. A shield or a new town only holds the fire.
+static func _peace(u, a: int, b: int) -> bool:
+	var rel = u.home.relations
+	return not rel.pvp_setting or rel.difficulty == Defs.Difficulty.PEACEFUL or rel.pact_of(a, b) != 0
+
+## One row, once a second.
+static func _watch(u, r: Dictionary) -> void:
+	var by := int(r.by)
+	var foe := int(r.foe)
+	var id := int(r.body)
+	if int(r.rest) > 0:
+		if u.tick >= int(r.rest):
+			u.orbit.rows.erase(r)
+		return
+	if not u.online(by) or not u.online(foe):
+		if int(r.off) == 0:
+			r.off = maxi(1, u.tick)
+			for pid: int in [by, foe]:
+				if u.online(pid):
+					Flights.tell(u, pid, id, "%s left the game. Nobody shoots over %s now." % [_name(u, foe if pid == by else by), u.body_name(id)])
+		elif u.tick - int(r.off) > BACK_WITHIN and u.online(foe):
+			_close(u, r, false)                     # the attacker is gone for good: he has to warn again
+		return
+	if int(r.off) > 0:
+		var gone: int = u.tick - int(r.off)
+		var warn: int = WARN if gone > BACK_WITHIN else maxi(int(r.warn), BACK_PAUSE)
+		if int(r.end) > 0:
+			r.end = int(r.end) + gone + warn - int(r.warn)
+		r.warn = warn
+		r.off = 0
+		_say(u, r, "%s: everybody is back. The ships shoot again in %d seconds." % [u.body_name(id), warn / 30])
+		return
+	if _peace(u, by, foe):
+		_close(u, r, false)
+		return
+	if int(r.end) > 0 and u.asleep(id):
+		if not _can_wake(u, id) or u.open_body(id) == null:
+			r.end = int(r.end) + ROUND
+			return
+	if int(r.warn) > 0:
+		r.warn = maxi(0, int(r.warn) - ROUND)
+		if int(r.warn) == 0:
+			_say(u, r, ("The fight over %s begins." if int(r.end) > 0 else "Ships close %s now.") % u.body_name(id))
+		return
+	if (int(r.end) > 0 and u.tick >= int(r.end)) or not _has_ship(u, r):
+		_close(u, r, true)
+
+## Does a ship that can shoot still do what the row says?
+static func _has_ship(u, r: Dictionary) -> bool:
+	var task: int = Task.ATTACK if int(r.end) > 0 else Task.BLOCK
+	for s: Dictionary in u.fleet.rows:
+		if _does(s, int(r.body), int(r.by), task, int(r.foe)) and DMG[int(s.kind)] > 0:
+			return true
+	return false
+
+static func _does(s: Dictionary, id: int, by: int, task: int, foe: int) -> bool:
+	return int(s.ph) == Ships.Ph.ORBIT and int(s.to) == id and int(s.pid) == by and int(s.get("task", 0)) == task and int(s.get("foe", -1)) == foe
+
+## The row is over: his ships only stand by. After an attack nobody may attack the same player there for a while.
+static func _close(u, r: Dictionary, rest: bool) -> void:
+	var attack := int(r.end) > 0
+	for s: Dictionary in u.fleet.rows:
+		if _does(s, int(r.body), int(r.by), Task.ATTACK if attack else Task.BLOCK, int(r.foe)):
+			_stand(u, s)
+	_say(u, r, ("The attack over %s is over." if attack else "%s is open again.") % u.body_name(int(r.body)))
+	if rest and attack:
+		r.warn = 0
+		r.end = 0
+		r.off = 0
+		r.rest = u.tick + REST
+	else:
+		u.orbit.rows.erase(r)
+
+static func _stand(u, s: Dictionary) -> void:
+	s["task"] = Task.STAND
+	if not _falling(u, int(s.id)):                  # soldiers on their way down still need to know against whom
+		s["foe"] = -1
+
+## After an order or a loss: rows of player `by` over planet `id` that have no ship left are over.
+static func _tidy(u, id: int, by: int) -> void:
+	for r: Dictionary in u.orbit.rows.duplicate():
+		if int(r.body) == id and int(r.by) == by and int(r.rest) == 0 and not _has_ship(u, r):
+			_close(u, r, int(r.warn) == 0)
+
+static func _name(u, pid: int) -> String:
+	var p = u.home.player(pid)
+	return String(p.name) if p != null and String(p.name) != "" else "Player %d" % (pid + 1)
+
+static func _say(u, r: Dictionary, text: String) -> void:
+	for pid: int in [int(r.by), int(r.foe)]:
+		if u.online(pid):
+			Flights.tell(u, pid, int(r.body), text)
+
+static func _falling(u, ship: int) -> bool:
+	return u.orbit.falls.any(func(f): return int(f.ship) == ship)
+
+## Is there room for planet `id` to be awake? It counts as one of those away from home, those that give way do not.
+static func _can_wake(u, id: int) -> bool:
+	if id == u.HOME or u.awake(id) or (u.asleep(id) and int(u.naps[id].wake) >= 0):
+		return true
+	var busy := {}
+	for b: int in u.ids + u.naps.keys().filter(func(n): return int(u.naps[n].wake) >= 0):
+		if b != u.HOME and not u.yields(b):
+			busy[b] = true
+	for s: Dictionary in u.fleet.rows:
+		if int(s.ph) == Ships.Ph.WAY and int(s.to) != u.HOME:
+			busy[int(s.to)] = true
+	return busy.has(id) or busy.size() < u.AWAY_PER_WORLD
+
+# --- One round of shots ------------------------------------------------------------------------------------------------
+
+## Every ship over planet `id` shoots once, all at the same moment: what they do is added up and taken off together.
+static func _shoot(u, id: int) -> void:
+	var over: Array = []                            # ships in orbit there
+	var through: Array = []                         # ships that run past a blockade, or left under fire
+	for s: Dictionary in u.fleet.rows:
+		if int(s.ph) == Ships.Ph.ORBIT and int(s.to) == id:
+			over.append(s)
+		elif int(s.ph) == Ships.Ph.WAY and int(s.get("exit", 0)) > u.tick and id == int(s.to if int(s.t1) <= u.tick else s.from):
+			through.append(s)
+	var attacks := {}                               # [by, foe] of each attack that runs and may do harm
+	var blocks := {}
+	var hunted := {}                                # foe -> who attacks him, rising
+	for r: Dictionary in u.orbit.rows:
+		if int(r.body) == id and _live(r):
+			var by := int(r.by)
+			var foe := int(r.foe)
+			if int(r.end) > 0:
+				attacks[[by, foe]] = true
+				if not hunted.has(foe):
+					hunted[foe] = []
+				hunted[foe].append(by)
+			else:
+				blocks[[by, foe]] = true
+	var hurt := {}                                  # ship id -> damage, in 1/FAIR of a point
+	var hits := {}                                  # [who, whom]
+	var aims := {}                                  # ships of one player with one task shoot at the same one
+	for s: Dictionary in over:
+		var kind := int(s.kind)
+		if DMG[kind] == 0:
+			continue
+		var pid := int(s.pid)
+		var key := [pid, int(s.get("task", 0)), int(s.get("foe", -1)), int(s.get("aim", 0))]
+		if not aims.has(key):
+			var at := {}
+			if key[1] == Task.ATTACK and attacks.has([pid, key[2]]) and may_hurt(u, id, pid, key[2]):
+				at = _pick(over.filter(func(o): return int(o.pid) == key[2]), key[3])
+			elif key[1] == Task.BLOCK and blocks.has([pid, key[2]]) and may_hurt(u, id, pid, key[2]):
+				at = _pick(through.filter(func(o): return int(o.pid) == key[2]), key[3])
+			if at.is_empty():                       # else it shoots back at those who attack its owner
+				var foes: Array = hunted.get(pid, []).filter(func(by): return may_hurt(u, id, pid, by))
+				at = _pick(over.filter(func(o): return int(o.pid) in foes and _does(o, id, int(o.pid), Task.ATTACK, pid)), key[3])
+			aims[key] = at
+		var to: Dictionary = aims[key]
+		if not to.is_empty():
+			hurt[int(to.id)] = hurt.get(int(to.id), 0) + Combat.damage_q(DMG[kind] * 1000, HIT_BP, 100, 0, 1000, Ships.HP_MAX[int(to.kind)] * 1000)
+			hits[[pid, int(to.pid)]] = true
+	_launchers(u, id, over, hunted, hurt, hits)
+	var pairs := hits.keys()
+	pairs.sort()
+	for p: Array in pairs:
+		u.home.relations.pvp_hit(p[0], p[1], u.tick)
+	var ids := hurt.keys()
+	ids.sort()
+	for ship: int in ids:
+		_take(u, u.fleet.ship(ship), hurt[ship] / FAIR, id)
+
+## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
+static func _launchers(u, id: int, over: Array, hunted: Dictionary, hurt: Dictionary, hits: Dictionary) -> void:
+	var s = u.bodies.get(id)
+	if s == null or s.defences == null or not s.defences.has_method("sky_shots"):
+		return
+	var owners := hunted.keys()
+	owners.sort()
+	for pid: int in owners:
+		var foes: Array = hunted[pid].filter(func(by): return may_hurt(u, id, pid, by))
+		var left := over.filter(func(o): return int(o.pid) in foes and _does(o, id, int(o.pid), Task.ATTACK, pid))
+		if left.is_empty():
+			continue                                # no round is wasted
+		for i in int(s.defences.call("sky_shots", pid, s.tick)):
+			var to := _pick(left, 1)
+			if to.is_empty():
+				break
+			hurt[int(to.id)] = hurt.get(int(to.id), 0) + SKY_DMG * FAIR
+			hits[[pid, int(to.pid)]] = true
+			if hurt[int(to.id)] >= health(to) * FAIR:
+				left.erase(to)
+
+## The one to shoot at: the wanted kind first, then the weakest, then the oldest. {} = nobody.
+static func _pick(list: Array, aim: int) -> Dictionary:
+	var best := {}
+	var least := []
+	for s: Dictionary in list:
+		var armed: bool = DMG[int(s.kind)] > 0
+		var n := [1 if armed == (aim == 1) else 0, health(s), int(s.id)]
+		if best.is_empty() or n < least:
+			best = s
+			least = n
+	return best
+
+static func health(s: Dictionary) -> int:
+	return int(s.get("hp", Ships.HP_MAX[int(s.kind)]))
+
+## A ship is hit. At nothing left it is lost in this very tick, with its soldiers and goods; a hero always gets home.
+static func _take(u, s: Dictionary, n: int, id: int) -> void:
+	if n <= 0:
+		return
+	var left := health(s) - n
+	s["hp"] = maxi(1, left)
+	if left > 0:
+		return
+	var pid := int(s.pid)
+	var ship := int(s.id)
+	var fall: Array = u.orbit.falls.filter(func(f): return int(f.ship) == ship)
+	if Flights.lose(u, ship) != "":
+		return                                      # it hangs on with one point and is hit again next second
+	for f: Dictionary in fall:
+		u.orbit.falls.erase(f)
+	for p in u.home.players:
+		if u.online(int(p.pid)):
+			Flights.tell(u, int(p.pid), -1, "%s lost a ship over %s." % [_name(u, pid), u.body_name(id)])
+	_tidy(u, id, pid)
 
 ## True while planet `id` may not fall asleep: soldiers or shots are on their way down, or a warning or a fight runs and
 ## both players are in the game. Ships in orbit and a quiet blockade do not keep it awake.
@@ -61,18 +413,222 @@ static func needs(u, id: int) -> bool:
 	return false
 
 ## Ship row `r` can't come down on the planet it flies to: somebody's ships stand in its way.
-static func blocked(_u, _r: Dictionary) -> bool:
+static func blocked(u, r: Dictionary) -> bool:
+	if u.orbit.rows.is_empty() or int(r.ph) != Ships.Ph.WAY or int(r.t1) > u.tick or (r.has("exit") and int(r.exit) <= u.tick):
+		return false
+	for o: Dictionary in u.orbit.rows:
+		if int(o.body) == int(r.to) and int(o.foe) == int(r.pid) and int(o.end) == 0 and _live(o) and _has_ship(u, o) \
+				and may_fight(u, int(o.by), int(r.pid)):
+			return true
 	return false
 
 ## May player `a` shoot at player `b` from orbit now?
-static func may_fight(_u, _a: int, _b: int) -> bool:
-	return false
+static func may_fight(u, a: int, b: int) -> bool:
+	return a != b and u.online(a) and u.online(b) and u.home.relations.can_damage(a, b, u.tick)
+
+## And over planet `id`: a town there may still be new, although his first one is not.
+static func may_hurt(u, id: int, a: int, b: int) -> bool:
+	return may_fight(u, a, b) and not _new_there(u, id, b)
+
+static func _new_there(u, id: int, b: int) -> bool:
+	var s = u.bodies.get(id)
+	return s != null and id != u.HOME and u.population(b, id) >= 0 and s.relations.protected(b, s.tick)
 
 # --- Orders (lanes O1, O3, O4) -----------------------------------------------------------------------------------------
 
 ## Why player `pid` can't give the order `cmd` now, "" = he can. Only looks: the screen shows the same sentence.
-static func why(_u, _pid: int, _cmd: Dictionary) -> String:
-	return E_LATER
+static func why(u, pid: int, cmd: Dictionary) -> String:
+	match String(cmd.type):
+		"orbit_go":
+			return _why_go(u, pid, cmd)
+		"orbit_task":
+			return _why_task(u, pid, cmd)
+		"orbit_drop":
+			return _why_drop(u, pid, cmd)
+		"orbit_fire":
+			return _why_fire(u, pid, cmd)
+		"orbit_lift":
+			return _why_lift(u, pid, cmd)
+	return Flights.E_BAD
+
+## His ship `id` stands by over a planet and is free to do something.
+static func _why_ship(u, pid: int, id: int, kind := -1) -> String:
+	var r: Dictionary = u.fleet.ship(id)
+	if r.is_empty():
+		return Ships.E_NO_SHIP
+	if int(r.pid) != pid:
+		return E_NOT_YOURS
+	if int(r.ph) != Ships.Ph.ORBIT:
+		return E_NOT_UP
+	if kind >= 0 and int(r.kind) != kind:
+		return E_WRONG
+	if r.has("exit"):
+		return E_LEAVING
+	return E_FALLING if _falling(u, id) else ""
+
+static func _why_go(u, pid: int, cmd: Dictionary) -> String:
+	if cmd.has("pad"):
+		return String(Flights.call("up_error", u, pid, cmd)) if _knows(Flights, "up_error") else E_LATER
+	var no := _why_ship(u, pid, int(cmd.ship))
+	if no != "":
+		return no
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	var to := int(cmd.to)
+	if int(r.kind) == Ships.Kind.PLATFORM:
+		return E_STAYS
+	if to == int(r.to):
+		return Ships.E_SAME
+	if to < 0 or to != (u.target() if int(r.to) == u.HOME else u.HOME):
+		return Flights.E_TOO_FAR
+	return room_error(u, pid, to, int(r.kind))
+
+## May one more ship of his go up over planet `to`? Those on their way count.
+static func room_error(u, pid: int, to: int, kind: int) -> String:
+	var platform := kind == Ships.Kind.PLATFORM
+	var n := 0
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and (int(r.kind) == Ships.Kind.PLATFORM) == platform:
+			if (int(r.ph) == Ships.Ph.ORBIT and int(r.get("go", r.to)) == to) or (int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.has("stay")) \
+					or (int(r.ph) == Ships.Ph.ORBIT and int(r.to) == to and r.has("go")):
+				n += 1
+	if platform:
+		return E_ONE if n >= MOST_PLATFORMS else ""
+	return E_FULL if n >= MOST_SHIPS else ""
+
+static func _why_task(u, pid: int, cmd: Dictionary) -> String:
+	var task := int(cmd.task)
+	var foe := int(cmd.foe)
+	if task == Task.RUN:
+		return _why_run(u, pid, cmd.ships)
+	var id := -1
+	var guns := false
+	for ship in cmd.ships:
+		var no := _why_ship(u, pid, int(ship))
+		if no != "":
+			return no
+		var r: Dictionary = u.fleet.ship(int(ship))
+		if id >= 0 and int(r.to) != id:
+			return E_APART
+		id = int(r.to)
+		guns = guns or DMG[int(r.kind)] > 0
+	if task == Task.STAND:
+		return ""
+	if foe < 0 or foe == pid or u.home.player(foe) == null:
+		return E_NO_FOE
+	var old := _find(u, id, pid, foe)
+	var joins: bool = not old.is_empty() and int(old.rest) == 0 and (int(old.end) > 0) == (task == Task.ATTACK) and _has_ship(u, old)
+	if not guns and not joins:                      # a transport may join the fighters that are there already
+		return E_NO_GUNS
+	if not u.online(foe):
+		return E_GONE
+	if u.home.relations.protected(foe, u.tick) or _new_there(u, id, foe):
+		return E_NEW
+	if not may_fight(u, pid, foe):
+		return E_PEACE
+	for r: Dictionary in u.orbit.rows:
+		if int(r.body) == id and int(r.foe) == foe and int(r.rest) > u.tick:
+			return E_REST
+	if not u.awake(id) and not u.asleep(id):
+		return E_EMPTY                              # nobody has ever set foot on it: there is nothing to fight for
+	return E_BUSY if task == Task.ATTACK and not _can_wake(u, id) else ""
+
+static func _why_run(u, pid: int, ships: Array) -> String:
+	for ship in ships:
+		var r: Dictionary = u.fleet.ship(int(ship))
+		if r.is_empty():
+			return Ships.E_NO_SHIP
+		if int(r.pid) != pid:
+			return E_NOT_YOURS
+		if r.has("exit"):
+			return E_LEAVING
+		if not blocked(u, r):
+			return E_FREE
+		if not _can_wake(u, int(r.to)):
+			return E_BUSY
+	return ""
+
+## The attack this ship is part of, {} = none that runs now.
+static func _attack_of(u, r: Dictionary) -> Dictionary:
+	if int(r.get("task", 0)) != Task.ATTACK:
+		return {}
+	var row := _find(u, int(r.to), int(r.pid), int(r.get("foe", -1)))
+	return row if not row.is_empty() and int(row.end) > u.tick and _live(row) and u.awake(int(r.to)) \
+		and may_hurt(u, int(r.to), int(row.by), int(row.foe)) else {}
+
+static func _why_drop(u, pid: int, cmd: Dictionary) -> String:
+	var no := _why_ship(u, pid, int(cmd.ship), Ships.Kind.TRANSPORT)
+	if no != "":
+		return no
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	if Manifest.soldiers_in(r.load) == 0:
+		return E_NO_MEN
+	if _attack_of(u, r).is_empty():
+		return E_NO_ATTACK
+	return Drops.error(u.bodies[int(r.to)], pid, int(cmd.x), int(cmd.y))
+
+static func _why_fire(u, pid: int, cmd: Dictionary) -> String:
+	var no := _why_ship(u, pid, int(cmd.ship), Ships.Kind.FIGHTER)
+	if no != "":
+		return no
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	if int(r.get("sh", 0)) >= Ships.SHOTS[int(r.kind)]:
+		return E_NO_SHOTS
+	var row := _attack_of(u, r)
+	if row.is_empty():
+		return E_NO_ATTACK
+	var s = u.bodies[int(r.to)]
+	var x := posmod(int(cmd.x), Defs.WORLD_W)
+	if not _seen(s.army, pid, x, int(cmd.y)):
+		return E_TOO_FAR
+	if not s.army._era_ok(AD.player_faction(pid), int(row.foe), Combat.ERA_GATED):
+		return E_ERA
+	var shot := _shot(u, r, cmd)
+	return E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return int(m[k]) == int(shot[k]))) else ""
+
+static func _shot(u, r: Dictionary, cmd: Dictionary) -> Dictionary:
+	return {"body": int(r.to), "by": int(r.pid), "x": posmod(int(cmd.x), Defs.WORLD_W), "y": int(cmd.y), "t": u.tick + MARK}
+
+## Is a soldier of his on his feet within SEE tiles?
+static func _seen(A, pid: int, x: int, y: int) -> bool:
+	if A == null:
+		return false
+	var f := AD.player_faction(pid)
+	for i in A.n:
+		if A.faction[i] == f and A.state[i] != AD.St.FREE and A.state[i] != AD.St.DOWNED and _near(A, i, x, y, SEE):
+			return true
+	return false
+
+static func _near(A, i: int, x: int, y: int, far: int) -> bool:
+	var dx := absi(A.x[i] / Defs.SUB - x)
+	dx = mini(dx, Defs.WORLD_W - dx)
+	var dy := absi(A.y[i] / Defs.SUB - y)
+	return dx * dx + dy * dy <= far * far
+
+static func _why_lift(u, pid: int, cmd: Dictionary) -> String:
+	var no := _why_ship(u, pid, int(cmd.ship), Ships.Kind.TRANSPORT)
+	if no != "":
+		return no
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	var s = u.bodies.get(int(r.to))
+	var drops = s.get("drops") if s != null else null
+	if drops == null or int(cmd.row) >= drops.rows.size() or int(drops.rows[int(cmd.row)].pid) != pid:
+		return E_NONE_DOWN
+	if not _knows(Manifest, "take_up"):
+		return E_LATER                              # nobody leaves the ground before there is a place for him aboard
+	var row: Dictionary = drops.rows[int(cmd.row)]
+	var near := 0
+	for i in row.men:
+		if s.army.is_live(int(i)) and s.army.state[int(i)] != AD.St.DOWNED:
+			if s.army.state[int(i)] == AD.St.FIGHT:
+				return E_LIFT_FIGHT
+			near += 1 if _near(s.army, int(i), int(row.x), int(row.y), Drops.LIFT_NEAR) else 0
+	if near == 0:
+		return E_LIFT_FAR
+	return E_LIFT_ROOM if Manifest.soldiers_in(r.load) + near > Manifest.MAX_SOLDIERS else ""
+
+## Has a script of another lane this function yet?
+static func _knows(script: GDScript, what: String) -> bool:
+	return script.get_script_method_list().any(func(m): return m.name == what)
 
 ## The whole answer to an order, its shape first: a broken one never reaches why().
 static func refusal(u, pid: int, cmd: Dictionary) -> String:
@@ -93,7 +649,80 @@ static func order(u, cmd: Dictionary) -> void:
 	if no != "":
 		Flights.tell(u, pid, u.body_of(cmd) if cmd.has("body") or cmd.has("pad") else -1, no)
 		return
-	# Round 1 does the orders here, one line each.
+	match String(cmd.type):
+		"orbit_go":
+			_go(u, pid, cmd)
+		"orbit_task":
+			_task(u, pid, cmd)
+		"orbit_drop":
+			_add(u.orbit.falls, {"ship": int(cmd.ship), "body": int(u.fleet.ship(int(cmd.ship)).to), "x": posmod(int(cmd.x), Defs.WORLD_W), "y": int(cmd.y), "t": u.tick + FALL}, ["ship"])
+		"orbit_fire":
+			var r: Dictionary = u.fleet.ship(int(cmd.ship))
+			r["sh"] = int(r.get("sh", 0)) + 1
+			_add(u.orbit.marks, _shot(u, r, cmd), ["body", "t", "by", "x", "y"])
+		"orbit_lift":
+			var r: Dictionary = u.fleet.ship(int(cmd.ship))
+			var men := Drops.lift(u.bodies[int(r.to)], pid, int(cmd.row))
+			var left := String(Manifest.call("take_up", r.load, men)) if not men.is_empty() else E_LIFT_FAR
+			if left != "":
+				Flights.tell(u, pid, int(r.to), left)
+
+## Into its place in a list that is always in order.
+static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
+	var key := by_keys.map(func(k: String) -> int: return int(e[k]))
+	var i := 0
+	while i < list.size() and by_keys.map(func(k: String) -> int: return int(list[i][k])) < key:
+		i += 1
+	list.insert(i, e)
+
+static func _go(u, pid: int, cmd: Dictionary) -> void:
+	if cmd.has("pad"):
+		Flights.call("up", u, pid, cmd)
+		return
+	var r: Dictionary = u.fleet.ship(int(cmd.ship))
+	_stand(u, r)
+	r["exit"] = u.tick + LEAVE
+	r["go"] = int(cmd.to)
+	_tidy(u, int(r.to), pid)
+
+static func _task(u, pid: int, cmd: Dictionary) -> void:
+	var task := int(cmd.task)
+	var ships: Array = cmd.ships.map(func(id): return u.fleet.ship(int(id)))
+	if task == Task.RUN:
+		for r: Dictionary in ships:
+			if u.asleep(int(r.to)):
+				u.open_body(int(r.to))
+			r["exit"] = u.tick + RUN_THROUGH
+		return
+	var id := int(ships[0].to)
+	var foe := int(cmd.foe) if task != Task.STAND else -1
+	for r: Dictionary in ships:
+		r["task"] = task
+		r["foe"] = foe
+		r["aim"] = int(cmd.aim)
+	if foe >= 0:
+		_warn(u, id, pid, foe, task == Task.ATTACK)
+	_tidy(u, id, pid)
+
+## The 3 minutes before the first shot. More ships for a fight that has been told do not start it again; a blockade that
+## becomes an attack, or the other way round, does, with all his ships there.
+static func _warn(u, id: int, by: int, foe: int, attack: bool) -> void:
+	var r := _find(u, id, by, foe)
+	if not r.is_empty() and int(r.rest) == 0 and (int(r.end) > 0) == attack:
+		return
+	for s: Dictionary in u.fleet.rows:
+		if _does(s, id, by, Task.BLOCK if attack else Task.ATTACK, foe):
+			s["task"] = Task.ATTACK if attack else Task.BLOCK
+	if r.is_empty():
+		r = {"body": id, "by": by, "foe": foe, "warn": 0, "end": 0, "off": 0, "rest": 0}
+		_add(u.orbit.rows, r, ["body", "by", "foe"])
+	r.warn = WARN
+	r.end = u.tick + WARN + ATTACK_MAX if attack else 0
+	r.off = 0
+	r.rest = 0
+	var where: String = u.body_name(id)
+	Flights.tell(u, foe, id, ("%s attacks your ships over %s in 3 minutes." if attack else "%s closes %s to your ships in 3 minutes.") % [_name(u, by), where])
+	Flights.tell(u, by, id, ("%s was warned. Your attack over %s begins in 3 minutes." if attack else "%s was warned. Your ships close %s in 3 minutes.") % [_name(u, foe), where])
 
 # --- Save / hash -------------------------------------------------------------------------------------------------------
 

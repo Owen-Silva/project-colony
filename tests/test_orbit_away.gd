@@ -102,7 +102,7 @@ static func _table() -> Array:
 		{"what": "2 the defender is back soon", "stage": _duel, "first": 60, "gone": [0], "safe": [0, 1], "ticks": 3000, "then": _goes_on.bind([0])},
 		{"what": "2 the defender leaves with a shot and soldiers in the air", "stage": _in_the_air, "first": 1, "gone": [0], "safe": [0, 1],
 			"ticks": 200, "then": _nothing_in_the_air},
-		{"what": "2 the defender's stopped ship may land", "stage": _stopped, "first": 1, "gone": [0], "ticks": 0, "then": _not_stopped},
+		{"what": "2 the defender's stopped ship may land", "stage": _stopped, "first": 0, "gone": [0], "ticks": 0, "then": _not_stopped},
 		{"what": "3 the defender is on another planet", "stage": _asleep_warning, "first": 0, "gone": [], "safe": [0, 1], "ticks": 870, "then": _woken},
 		{"what": "4 the defender is aboard a ship on its way", "stage": _aboard, "first": 0, "gone": [], "ticks": 60, "then": _only_there},
 		{"what": "5 both leave", "stage": _duel, "first": 60, "gone": [0, 1], "ticks": 3000, "then": _one_alone},
