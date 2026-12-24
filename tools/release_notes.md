@@ -6,12 +6,13 @@
 - **Your saves carry over.** Everyone needs v0.3.1 to play together, and so does the person or server hosting the world: v0.3.0 and v0.3.1 can't join each other's worlds.
 
 **Your town**
-- Your town can now build its own **Kiln**, **Cement works** and **Glassworks** when no company sells it bricks, concrete or glass. Before this, upgrades to level 3 usually waited for ever.
+- Your town can now build its own **Kiln**, **Cement works** and **Glassworks** when no company sells it bricks, concrete or glass. Before this, upgrades to level 3 usually waited forever.
 - Before the town charter you can place one as soon as it is researched. After it, you can when the town has waited a day and nobody sold it any (three days if a company already has one). One of each.
-- Your Works minister builds one by himself when the town needs it. If you take it down, he leaves it down.
+- Your Works minister builds one when it's needed. If you take it down, he leaves it down.
 - In command view (**V**), a town with a charter can paint zones: land where new homes, shops, workshops and farms may start.
 - In **Government**, under **Laws**, you can set the study grant and the skilled post bonus yourself, even with a minister in office, and hand them back.
-- A building site says what it is waiting for and who makes it.
+- A building site says what it is waiting for and who makes it, and goals only ask for what your town can make.
+- A town with nobody left gets new settlers after a day. On Hard, if your hero is down too, the colony is lost as before. In a shared world your people then start again at a new place, a day later.
 - Families keep enough wood back for your first Woodcutter.
 
 **With friends**
@@ -19,13 +20,14 @@
 - Peace and alliance offers wait for you until you're back.
 - When you come back, a card tells you what happened while you were away.
 - When a friend joins, the work is spread out, so the game no longer stands still for everybody. You may still see a small hitch.
-- A friend who joins after a battle no longer falls out of step.
-- One odd order from one player can't upset the world for the others.
+- Joining after a battle no longer puts you out of step.
+- A broken order from one player can't upset the world for the others.
 
 **Fixed**
 - Rare cases where computers fell out of step after somebody joined.
 - Messages said twice or lost, war news you could miss, and a goal card that covered a button.
-- Cut-off words and covered buttons in small windows and on narrow screens.
+- Cut-off words and covered buttons in small windows. The Diplomacy screen fits a narrow window now.
+- Dock and Harbour have their own icons.
 - Big, late worlds run faster.
 
 **Earlier**
