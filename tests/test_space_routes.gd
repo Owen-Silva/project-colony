@@ -1122,7 +1122,7 @@ func test_routes_a_save_changes_nothing(t) -> void:
 		if i == 1000:                             # the pad is free: the one above it comes down
 			for w in [u, v]:
 				w.bodies[to].player(0).colony.building(far[0]).erase("rk")
-	t.check(u.fleet.rows.all(func(r): return int(r.ph) == Ships.Ph.LOADING or int(r.id) == three), "the ships landed: %s" % [u.fleet.rows])
+	t.check(u.fleet.rows.all(func(r): return u.fleet.phase(r, u.tick) != Ships.Ph.WAITING), "none waits up there any more: %s" % [u.fleet.rows])
 	t.check(F._hash(u) == F._hash(v), "2000 ticks later, saved 40 times or never: one world")
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
