@@ -2228,6 +2228,8 @@ func _take_post(a: Dictionary) -> bool:
 				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
 			continue
+		if b.kind == "quarry" and int(b.get("dry", 0)) != 0:   # cross-fix a6: no work there now; the job waits
+			continue
 		posts[bid] = int(posts[bid]) - 1
 		if int(posts[bid]) <= 0:
 			posts.erase(bid)

@@ -60,3 +60,19 @@ func test_cross_open_jobs_go_by_building_number(t) -> void:
 	c.cit_host.posts = {ids[1]: 1, ids[0]: 1}          # the higher number was filled in first
 	t.check(c.cit_host._take_post(w[1]) and int(w[1].b) == ids[0], "the lowest number first: %d of %s" % [int(w[1].b), ids])
 	t.check(c.cit_host.posts == {ids[1]: 1}, "the other job stays open: %s" % [c.cit_host.posts])
+
+func test_cross_no_crew_for_a_quarry_without_rock(t) -> void:
+	var w := _open_posts(["quarry"])
+	var c = w[0].colony
+	var id: int = w[2][0]
+	t.check(w[1] != null and id > 0, "a free crew member and a quarry")
+	if w[1] == null or id <= 0:
+		return
+	var b = c.building(id)
+	for v in [1, 2, 3]:
+		b["dry"] = v
+		c.cit_host.posts = {id: 1}
+		t.check(not c.cit_host._take_post(w[1]) and int(w[1].b) == 0, "dry %d: nobody goes there" % v)
+		t.check(c.cit_host.posts == {id: 1} and int(b.workers) == 0, "dry %d: the job waits: %s" % [v, c.cit_host.posts])
+	b["dry"] = 0
+	t.check(c.cit_host._take_post(w[1]) and int(w[1].b) == id, "rock again: the job is taken")
