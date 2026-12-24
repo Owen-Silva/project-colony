@@ -104,6 +104,8 @@ RULES = [
     ("a fighter is told to bring colonists", [(FLIGHTS, "return E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER and why == Manifest.E_FOUND else why", "return why", 1)], C, ["craft_a_fighter_starts_no_town"]),
     ("every ship is told what only fits a fighter", [(FLIGHTS, "return E_FIGHTER_TOWN if kind == Ships.Kind.FIGHTER and why", "return E_FIGHTER_TOWN if why", 1)], C, ["craft_a_fighter_starts_no_town"]),
     ("the map tells a fighter to bring colonists", [(UNI, "return Flights.for_kind(int(r.kind), Flights.place_on(s, int(r.pid), r.load, x, y))", "return Flights.place_on(s, int(r.pid), r.load, x, y)", 1)], C, ["craft_a_fighter_starts_no_town"]),
+    ("a refused shot costs a round", [(ORBIT, "\tvar no := refusal(u, pid, cmd)\n\tif no != \"\":\n\t\tFlights.tell(", "\tvar no := refusal(u, pid, cmd)\n\tif String(cmd.type) == \"orbit_fire\" and not u.fleet.ship(int(cmd.ship)).is_empty():\n\t\tu.fleet.ship(int(cmd.ship))[\"sh\"] = int(u.fleet.ship(int(cmd.ship)).get(\"sh\", 0)) + 1\n\tif no != \"\":\n\t\tFlights.tell(", 1)], O, ["orbit_no_shot_is_wasted"]),
+    ("two shots at one place", [(ORBIT, "\treturn E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return k == \"foe\" or int(m[k]) == int(shot[k]))) else \"\"\n\nstatic func _shot(", "\treturn \"\"\n\nstatic func _shot(", 1)], O, ["orbit_no_shot_is_wasted"]),
     ("shoots first and stays safe", [(ORBIT, "elif not back and rel.protected(a, u.tick):", "elif false:", 1)], O, ["orbit_who_shoots_first_is_safe_no_more"]),
 ]
 

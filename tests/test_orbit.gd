@@ -562,6 +562,35 @@ func test_orbit_shots_at_the_ground(t) -> void:
 	_ticks(u, 1)
 	t.check(u.orbit.marks.is_empty(), "then it is down")
 
+## An order to fire that is refused costs nothing: no round, no goods, no waiting time, and no mark on the ground.
+func test_orbit_no_shot_is_wasted(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	_even(u)
+	var r := Away._ship(u, 1, to, FIGHTER, ATTACK, 0)
+	var ground := Ground.new()
+	u.bodies[to].army = ground
+	var fire := func(x: int) -> String: return _direct(u, 1, Commands.orbit_fire(0, int(r.id), x, 20))
+	var look := func() -> String:
+		return str([u.fleet.rows, u.orbit.rows, u.orbit.marks, u.orbit.falls,
+				u.home.players.map(func(p): return Array(p.colony.stock) if p.colony != null else [])])
+	var was: String = look.call()
+	t.check(fire.call(41) == Orbit.E_NO_ATTACK and look.call() == was, "no attack: nothing is gone: %s" % [r])
+	Away._attack(u, to, 1, 0)
+	ground.x = [90 * Defs.SUB]
+	was = look.call()
+	t.check(fire.call(41) == Orbit.E_TOO_FAR and look.call() == was, "nobody of his near it: nothing is gone: %s" % [r])
+	ground.x = [40 * Defs.SUB]
+	t.check(fire.call(41) == "" and int(r.get("sh", 0)) == 1, "the first good order fires at once, the first round: %s" % [r])
+	t.check(u.orbit.marks.size() == 1 and int(u.orbit.marks[0].t) == u.tick + Orbit.MARK, "one mark: %s" % [u.orbit.marks])
+	was = look.call()
+	t.check(fire.call(41) == Orbit.E_TWICE and look.call() == was, "the same place again: nothing is gone: %s" % [r])
+	t.check(fire.call(42) == "" and int(r.sh) == 2 and u.orbit.marks.size() == 2, "the place beside it: the second round: %s" % [r])
+	r["sh"] = Ships.SHOTS[FIGHTER]
+	was = look.call()
+	t.check(fire.call(43) == Orbit.E_NO_SHOTS and look.call() == was, "none left: nothing is gone: %s" % [r])
+
 ## A shot belongs to the fight it was fired in: it lands only while that very fight goes on.
 func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
 	for ends in [false, true]:
