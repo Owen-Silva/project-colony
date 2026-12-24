@@ -24,6 +24,16 @@ OLD = [
     ("14", "the note is in the hash", C, "\t\t\tif not rock.is_empty():\n\t\t\t\tv = rock", "\t\t\tif false:\n\t\t\t\tv = rock", T, "test_note_is_saved_and_a_loaded_town_goes_on_the_same"),
     ("15", "a line that waits is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"say\")\n", T, "test_saved_in_the_middle_of_a_look"),
     ("16", "the price before the click", D, "\t\t_sync_outpost(sim)\n", "\t\tpass\n", T, "scene_test_price_and_reason_before_the_click"),
+    ("17", "none seen: explore", C, "\trock[\"out\"] = 0\n\treturn true\n", "\trock[\"out\"] = 1\n\treturn true\n", T, "test_way_out_says_explore_until_rock_is_seen"),
+    ("18", "looked at again every day", C, "\t\trock.erase(\"ops\") ", "\t\tpass # ", T, "test_way_out_says_explore_until_rock_is_seen"),
+    ("19", "only rock he has seen", C, "\t\t\t\tif ex.is_explored(x0 + i % w, y0 + i / w):", "\t\t\t\tif true:", T, "test_rock_in_the_dark_is_not_told"),
+    ("20", "seen: no 'explore'", C, "\t\t\trock[\"out\"] = 1\n", "\t\t\trock[\"out\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
+    ("21", "the early warning's step", C, "[int(rock.get(\"out\", 2))]", "[2]", T, "test_early_warning_says_the_true_step"),
+    ("22", "no outpost left to build", C, "\tif Outp.at_cap(self):\n\t\treturn \"your", "\tif false:\n\t\treturn \"your", T, "test_way_out_when_no_outpost_may_be_built"),
+    ("23", "looked at again when an outpost is begun", C, "int(rock.get(\"ops\", -1)) != op_count()", "not rock.has(\"ops\")", T, "test_begun_outpost_is_looked_past"),
+    ("24", "the look farther out is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"look\")\n", T, "test_saved_in_the_middle_of_the_look_farther_out"),
+    ("25", "an old save gets the answer", C, "\telif _out_due():\n\t\t_out_start()\n", "\telif false:\n\t\t_out_start()\n", T, "test_old_save_without_the_answer"),
+    ("26", "a place nobody gets to is none", C, " and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\"", "", T, "test_rock_nobody_gets_to_is_not_told"),
 ]
 
 

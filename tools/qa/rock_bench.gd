@@ -3,6 +3,7 @@ extends SceneTree
 ## rock, one that is low and one with none left (tools only). Cloud: tools/qa/cloud_rock_bench.sh.
 ##   "RB second state=S avg_us=A max_us=M old_walk_us=W": one call each on 200 seconds without a look
 ##   "RB look state=S count|place first|again ticks=N all_ms=A max_ms=M": a whole look, and its dearest tick
+##   "RB out state=S first|again ticks=N all_ms=A max_ms=M at_tick=T out=1|0": the look farther out, everything explored
 ##   "RB tick state=S max_ms=M": the dearest single call over one whole day, looks and lines included
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -88,6 +89,32 @@ func _row(s, state: String) -> void:
 	print("RB second state=%s avg_us=%.1f max_us=%d old_walk_us=%.1f" % [state, float(sum) / n, mx, float(walk) / n])
 	print("RB tick state=%s max_ms=%.2f at_second=%d look_max_ms=%.2f rock=%s" % [state, day / 1000.0, day_at, look_top / 1000.0, c.rock])
 
+## The look farther out, whole: its dearest tick, with nothing of the world's ways kept yet and again.
+func _out(s, state: String) -> void:
+	var c = s.colony
+	for turn in ["first", "again"]:
+		if turn == "first":
+			s.world.path_cache = null
+		c.rock = {"low": 1, "none": 1, "told": 1}
+		if not c._out_due():
+			print("RB out state=%s NOT DUE" % state)
+			return
+		c._out_start()
+		var n := 0
+		var all := 0
+		var top := 0
+		var top_at := 0
+		while c.rock.has("look"):
+			var t0 := Time.get_ticks_usec()
+			c._tick_look()
+			var dt := Time.get_ticks_usec() - t0
+			if dt > top:
+				top = dt
+				top_at = n
+			n += 1
+			all += dt
+		print("RB out state=%s %s ticks=%d all_ms=%.2f max_ms=%.2f at_tick=%d out=%s" % [state, turn, n, all / 1000.0, top / 1000.0, top_at, c.rock.get("out")])
+
 func _initialize() -> void:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
@@ -108,5 +135,10 @@ func _initialize() -> void:
 	_clear(s, r, 0)
 	c.rock = {}
 	_row(s, "none")
+	s.player(0).explore.reveal_disc(s.world, c.home.x, c.home.y, c.OUT_R + 90)
+	_out(s, "seen")
+	_clear(s, c.OUT_R + 40, 0)
+	_out(s, "none_seen")
+	c.rock = {}
 	print("RB DONE")
 	quit(0)

@@ -229,6 +229,48 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % SEEN), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
 	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
 
+## The land beside the rock is explored, the rock itself is not.
+func test_rock_in_the_dark_is_not_told(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var p := _far(t, s, false)
+	var ex = s.player(0).explore
+	ex.reveal_disc(s.world, p.x, p.y, 30)
+	for y in range(p.y - 40, p.y + 41):
+		for x in range(p.x - 40, p.x + 41):
+			var tl: int = s.world.tile(x, y)
+			if (tl == T.ROCK or tl == T.BOULDER) and ex.is_explored(x, y):
+				var cx := posmod(x, Defs.WORLD_W) / ex.CELL
+				var ck: int = ex.chunk_of_cell(cx, y / ex.CELL)
+				ex.masks[ck] = ex.chunk_bits(ck)[0] & ~ex.cell_bit(cx, y / ex.CELL)
+	_steps(s, HOUR + LOOK)
+	t.check(ex.is_explored(p.x, p.y) or ex.is_explored(p.x + 4, p.y) or ex.is_explored(p.x, p.y + 4) or ex.is_explored(p.x - 4, p.y) or ex.is_explored(p.x, p.y - 4), "some of the land there is seen")
+	t.check(int(d.c.rock.get("out", -1)) == 0, "rock in the dark is not told: %s" % [d.c.rock])
+
+## Seen rock with a mountain wall all round it and no shore: nobody gets there, so it is not told.
+func test_rock_nobody_gets_to_is_not_told(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var p := _far(t, s, true)
+	for y in range(-26, 27):
+		for x in range(-26, 27):
+			var q := Vector2i(posmod(p.x + x, Defs.WORLD_W), p.y + y)
+			if maxi(absi(x), absi(y)) >= 25:
+				s.world.set_tile(q.x, q.y, T.MOUNTAIN)
+			elif s.world.tile(q.x, q.y) == T.WATER:
+				s.world.set_tile(q.x, q.y, T.GRAVEL)
+	_clear(s, p, 60)
+	_paint(s, p, 60)                                   # the only rock out there
+	t.check(d.c._cut_off(p.x, p.y, Vector2i(2, 2)), "the place is cut off")
+	var tried := false
+	var n := 0
+	while n < 8000 and not d.c.rock.has("out"):
+		s.step()
+		n += 1
+		tried = tried or (d.c.rock.has("look") and int(d.c.rock.look[0]) == 2 and int(d.c.rock.look[3]) > 0)
+	t.check(tried, "the way there was asked for")
+	t.check(int(d.c.rock.get("out", -1)) == 0, "no way there, not told: %s" % [d.c.rock])
+
 func test_way_out_names_the_rock_already_seen(t) -> void:
 	var d := _dry_town(t, 0)
 	_far(t, d.s, true)

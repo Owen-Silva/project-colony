@@ -3112,7 +3112,16 @@ func _dry_end(place: bool) -> String:
 
 ## The way to stone once home has none, as the event and the HUD's shortage line say it.
 func rock_way() -> String:
-	return "build a quarry at your outpost" if _op_free() else "build an outpost at rock farther away and a quarry there"
+	if _op_free():
+		return "build a quarry at your outpost"
+	if Outp.at_cap(self):
+		return "your %d outposts are the most for now" % op_count()
+	match int(rock.get("out", -1)):              # -1: not looked yet (an old save)
+		0:
+			return "explore to find rock farther out, then build an outpost and a quarry there"
+		1:
+			return "build an outpost at the rock seen farther out and a quarry there"
+	return "build an outpost at rock farther away and a quarry there"
 
 func _rock_way_line() -> String:
 	var w := rock_way()
@@ -3152,11 +3161,15 @@ func _tick_rock() -> void:
 	if sandbox or sec % 25 != pid % 25 or rock.has("look"):
 		return
 	var daily := tick / 750 % 24 == pid % 24
+	if daily:
+		rock.erase("ops")                # the look farther out is due again
 	if not rock.has("low"):
 		if daily and int(produced[R.STONE]) > 0:
 			rock["look"] = [LOOK_COUNT, 0, 0, 0]
 	elif (daily or not rock.has("none")) and not _rock_known():
 		rock["look"] = [LOOK_PLACE, 0, 0, 0]
+	elif _out_due():
+		_out_start()
 
 ## The town's quarries, id order, kept until the building list changes (a big town has hundreds of other buildings).
 func _quarries() -> Array:
@@ -3171,9 +3184,12 @@ func _quarries() -> Array:
 
 const LOOK_COUNT := 0        # a look that counts the stone left in the rock near home
 const LOOK_PLACE := 1        # a look for a place for a quarry
+const LOOK_OUT := 2          # a look for explored rock an outpost could stand at
 const LOOK_COUNT_B := 51     # tiles a side of the block one tick counts
 const LOOK_PLACE_B := 16     # places a side of the block one tick tries
 const LOOK_TRIES := 6        # full placement checks a tick
+const OUT_R := 176           # tiles from home the look farther out goes (a multiple of LOOK_PLACE_B)
+const OUT_WARM := 240        # ticks in which the ground on the way to a place it found is made ready, a chunk a tick
 
 ## One tick of the look that is under way. rock.look = [LOOK_*, outpost id (0 = home), where it goes on, stone so far];
 ## rock.say = [quarry id, 1 = its outpost has no place] for each empty quarry whose line waits for the answer.
@@ -3191,6 +3207,11 @@ func _tick_look() -> void:
 			rock["left"] = int(l[3])
 			rock["look"] = [LOOK_PLACE, 0, 0, 0]
 			return
+	elif int(l[0]) == LOOK_OUT:
+		if not _out_tick(l):
+			return
+		rock.erase("look")
+		_look_answer(0, not rock.has("none"))
 	else:
 		var gone: bool = int(l[1]) > 0 and o == null
 		var part := [-1, Vector2i(-1, -1)] if gone else _place_step(center(o) if o != null else home,
@@ -3201,6 +3222,9 @@ func _tick_look() -> void:
 		rock.erase("look")
 		if int(l[1]) == 0:
 			_rock_note(part[1])
+			if _out_due():               # the town's lines wait for that answer too
+				_out_start()
+				return
 		_look_answer(int(l[1]), part[1].x >= 0)
 	_look_next()
 
@@ -3220,8 +3244,10 @@ func _look_answer(op: int, found: bool) -> void:
 		if found and _op_free():
 			_event(line + "Build a quarry at your outpost.")
 		elif found and op_count() == 0:
-			_event(line + "Keep %d stone for an outpost at rock farther away, and build a quarry there.%s" % [
-				int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
+			var way: String = ["Keep %d stone for an outpost, and explore to find rock farther out for it.%s",
+				"Keep %d stone for an outpost at the rock seen farther out, and build a quarry there.%s",
+				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
+			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
 	if rock.has("none") and not rock.has("told"):
 		rock["told"] = 1
 		_event("No place for another quarry is left near home. " + _rock_way_line())
@@ -3249,6 +3275,74 @@ func _look_next() -> void:
 			e[1] = 1
 			rock["look"] = [LOOK_PLACE, 0, 0, 0]
 
+## The look farther out is due: the town is short of rock, may build an outpost, and has not looked today or since an
+## outpost was begun or lost (rock.ops = how many there were at the last look; rock.out = its answer, 1 or 0).
+func _out_due() -> bool:
+	return rock.has("low") and int(rock.get("ops", -1)) != op_count() and _explore() != null and not Outp.at_cap(self)
+
+func _out_start() -> void:
+	rock["ops"] = op_count()
+	rock["look"] = [LOOK_OUT, 0, 0, 0]
+
+func _explore():
+	var me = port_host.player(pid) if port_host != null else null
+	return me.explore if me != null else null
+
+## One tick of the look farther out; true = over, rock.out is the answer. It stops at the first place an outpost could
+## stand at. Its last slot counts down OUT_WARM ticks for a place it found, and then the way there is asked for.
+func _out_tick(l: Array) -> bool:
+	var ex = _explore()
+	if ex == null:
+		return true
+	var b := LOOK_PLACE_B
+	var nb := 2 * OUT_R / b
+	var c := Vector2i(home.x / b * b, home.y / b * b)
+	var at := int(l[2])
+	var bi := at >> 8
+	if int(l[3]) > 0:
+		var p := Vector2i(posmod(c.x - OUT_R + bi % nb * b + (at & 255) % b, Defs.WORLD_W), c.y - OUT_R + bi / nb * b + (at & 255) / b)
+		var s: Vector2i = Defs.bdef(Outp.KIND).size
+		l[3] = int(l[3]) - 1
+		if int(l[3]) > 0:
+			if not buildings.is_empty():
+				for g in _ring_goals(buildings[0]):
+					Pathfind.warm_area(world, Defs.key_tile(g), _ring_goals({"x": p.x, "y": p.y, "w": s.x, "h": s.y}))
+					break
+			return false
+		if _out_error(p) == "" and Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == "":
+			rock["out"] = 1
+			return true
+		bi += 1                              # nobody gets there: on with the next block
+		at = bi << 8
+	while bi < nb * nb:                      # land nobody has seen, or at home, costs next to nothing
+		var q := c + Vector2i(bi % nb * b - OUT_R, bi / nb * b - OUT_R)
+		if ex.seen_block(q.x, q.y) and (Defs.tile_dist(q, home) > Defs.COLONY_RADIUS
+				or Defs.tile_dist(q + Vector2i(b, b), home) > Defs.COLONY_RADIUS):
+			break
+		bi += 1
+		at = bi << 8
+	if bi < nb * nb:
+		var part := _place_step(c, OUT_R, null, at, ex)
+		l[2] = part[0]
+		if part[1].x >= 0:
+			l[3] = OUT_WARM
+		if int(l[2]) >= 0:
+			return false
+	rock["out"] = 0
+	return true
+
+## Why no outpost could stand at p, whatever it costs and whatever is researched ("" = it could, if one can get there).
+func _out_error(p: Vector2i) -> String:
+	var e: String = Outp.outpost_error(port_host, self, p.x, p.y, false)
+	if e != "":
+		return e
+	var s: Vector2i = Defs.bdef(Outp.KIND).size
+	for oy in s.y:
+		for ox in s.x:
+			if not world.passable(p.x + ox, p.y + oy) or world.decks.has(Defs.tkey(p.x + ox, p.y + oy)):
+				return "blocked by terrain"
+	return "colonists can't reach it" if _enclosed(p.x, p.y, s) else ""
+
 ## The place for a quarry the town noted is still good.
 func _rock_known() -> bool:
 	return rock.has("x") and placement_error("quarry", int(rock.x), int(rock.y)) == ""
@@ -3268,10 +3362,13 @@ func _rock_note(p: Vector2i) -> void:
 		rock["y"] = p.y
 
 ## The rock in the w x h tiles from (x0, y0) that can be worked from building `from` on foot (null = the supply crate):
-## [1 per such tile, tiles, stone in them]. Land without rock costs no reach.
-func _rock_part(x0: int, y0: int, w: int, h: int, from) -> Array:
+## [1 per such tile, tiles, stone in them]. Land without rock costs no reach. With `ex` (the player's exploration) the
+## rock he has seen counts instead, reached or not.
+func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 	var terr := _tile_rect(x0, y0, w, h)
 	var on := PackedByteArray()
+	if ex != null:
+		on.resize(w * h)
 	var reach := PackedByteArray()
 	var tiles := 0
 	var stone := 0
@@ -3279,6 +3376,13 @@ func _rock_part(x0: int, y0: int, w: int, h: int, from) -> Array:
 		var each := int(Defs.GATHER[k][1])
 		var i := terr.find(k)
 		while i >= 0:
+			if ex != null:
+				if ex.is_explored(x0 + i % w, y0 + i / w):
+					on[i] = 1
+					tiles += 1
+					stone += each
+				i = terr.find(k, i + 1)
+				continue
 			if reach.is_empty():
 				var starts: Array = []
 				if from == null and not buildings.is_empty():
@@ -3307,8 +3411,9 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
-## full, LOOK_TRIES of them at most.
-func _place_step(c: Vector2i, r: int, from, at: int) -> Array:
+## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with twice the
+## rock a quarry needs, and a place found gives where it is instead of -1.
+func _place_step(c: Vector2i, r: int, from, at: int, ex = null) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
 	var bi := at >> 8
@@ -3318,8 +3423,9 @@ func _place_step(c: Vector2i, r: int, from, at: int) -> Array:
 	var q := int(def("quarry").radius)
 	var d := 2 * q + 1
 	var w := LOOK_PLACE_B + d - 1
-	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from)
-	if int(f[1]) < Defs.GATHER_MIN_TILES:
+	var need := Defs.GATHER_MIN_TILES * (1 if ex == null else 2)
+	var f := _rock_part(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w, from, ex)
+	if int(f[1]) < need:
 		return [next, none]
 	var on: PackedByteArray = f[0]
 	var v := w + 1
@@ -3337,15 +3443,21 @@ func _place_step(c: Vector2i, r: int, from, at: int) -> Array:
 		var y := i / LOOK_PLACE_B
 		var a := y * v + x
 		if bx + x >= 2 * r or by + y >= 2 * r \
-				or sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < Defs.GATHER_MIN_TILES:
+				or sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < need:
 			continue
 		var p := Vector2i(posmod(c.x - r + bx + x, Defs.WORLD_W), c.y - r + by + y)
 		if not world.passable(p.x, p.y):
 			continue
+		if ex != null and (Defs.tile_dist(p, home) <= Defs.COLONY_RADIUS or not ex.is_explored(p.x, p.y)
+				or Outp.near_own(self, Vector2i(posmod(p.x + 1, Defs.WORLD_W), p.y + 1))):
+			continue
 		if tries == LOOK_TRIES:
 			return [(bi << 8) + i, none]
 		tries += 1
-		if placement_error("quarry", p.x, p.y) == "":
+		if ex != null:
+			if _out_error(p) == "":
+				return [(bi << 8) + i, p]
+		elif placement_error("quarry", p.x, p.y) == "":
 			return [-1, p]
 	return [next, none]
 
