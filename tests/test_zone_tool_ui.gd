@@ -11,6 +11,10 @@ const CM = preload("res://tests/test_command_mode.gd")
 const Wire = preload("res://tests/test_army_wire.gd")
 const AreaStyle = preload("res://game/area_style.gd")
 const ZoneTool = preload("res://game/zone_tool.gd")
+const CommandMode = preload("res://game/command_mode.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
 const CMD := "econ_zone_paint"
 const DT := 1.0 / 60.0
 const A := Vector2(8, 10)
@@ -195,3 +199,74 @@ func scene_test_zone_drag_on_a_friends_land(t) -> void:
 	t.check(h._queued(m, CMD).is_empty(), "nothing is sent")
 	t.check(m.hud.toast_text() == "That is Sam's land. You can't zone there.", "it says why: %s" % m.hud.toast_text())
 	m.queue_free()
+
+# --- The count label beside a drag ---
+
+func test_tag_spot(t) -> void:
+	var sz := Vector2(100, 20)
+	var room := Rect2(0, 50, 400, 300)
+	var spot := func(want: Vector2, blocks: Array) -> Vector2: return CommandMode.tag_spot(want, sz, room, blocks, 4.0)
+	t.check(spot.call(Vector2(150, 200), []) == Vector2(150, 200), "nothing in the way: it stays")
+	t.check(spot.call(Vector2(-30, 10), []) == Vector2(0, 50), "kept inside the room, top left")
+	t.check(spot.call(Vector2(390, 345), []) == Vector2(300, 330), "and bottom right")
+	t.check(spot.call(Vector2(150, 200), [Rect2(140, 190, 200, 24)]) == Vector2(150, 218), "a low card: just under it")
+	t.check(spot.call(Vector2(150, 200), [Rect2(140, 50, 60, 300)]) == Vector2(204, 200), "a tall card: beside it")
+	var two := [Rect2(100, 150, 200, 60), Rect2(100, 212, 200, 60)]
+	var at: Vector2 = spot.call(Vector2(150, 190), two)
+	t.check(not Rect2(at, sz).intersects(two[0]) and not Rect2(at, sz).intersects(two[1]) and room.encloses(Rect2(at, sz)), "two cards: clear of both (%s)" % at)
+	t.check(spot.call(Vector2(150, 200), [Rect2(0, 0, 400, 400)]) == Vector2(150, 200), "no room at all: where it wanted to be")
+
+class FirstCards extends "res://ui/goal_cards.gd":
+	func _first_rows(_c) -> Array:
+		return [["Set a tax rate: Government (G), Taxes & levers", false], ["Hire a works crew: Government (G), Works crew", false]]
+
+## Red without _tag_blocks: at 1280x720 the "Set a tax rate" card lay over the count.
+func scene_test_zone_count_is_never_under_a_card(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1024, 768), Vector2i(393, 852), Vector2i(1920, 1080)]:
+		var s = Sim.new()
+		s.new_game(4242)
+		t.check(Sandbox.charter(s) == "", "chartered")
+		var m = Rig.main_at(t, "zonetag%d" % vp.x, vp, s)
+		m.hud_survival.close_help()
+		var old = m.get_node_or_null("GoalCards")
+		if old != null:
+			old.name = "GoalCardsOld"
+		var g := FirstCards.new()
+		g.main = m
+		g.auto_refresh = false
+		m.add_child(g)
+		m.sim.day = 5                                    # the goals are folded, the first steps show alone
+		h._enter(m)
+		m.command.buttons[AreaStyle.ZONES].pressed.emit()
+		h._frames(m, 5)
+		for i in 2:
+			Rig.settle(m)
+			g.refresh()
+			Rig._sort(g.root)
+		g.refresh()
+		t.check(m.command.active and g.shown == "first" and g.placed.has_area(), "%s: the first steps card shows (%s, %s)" % [vp, g.shown, g.placed])
+		var blocks: Array = m.command._tag_blocks()
+		t.check(g.placed in blocks and m.command.tools_rect() in blocks, "%s: the label knows the card and the tools" % vp)
+		var text := "Homes: 120 tiles"
+		var tk := maxf(1.0, GameTheme.ui_scale / m.zoom)
+		var ink: float = ceilf(tk) * m.zoom
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		var met := 0                                     # corners whose label would lie under the first steps card
+		var stayed := 0
+		var bad: Array = []
+		for y in range(0, vp.y, 24):
+			for x in range(0, vp.x, 24):
+				var corner := Vector2(x, y)
+				var r: Rect2 = m.command._tag_screen(Rect2(m.command._to_world(corner), Vector2(64, 64)), text, tk)
+				var want := Rect2(corner - Vector2(ink, r.size.y + ink), r.size)
+				if want.intersects(g.placed):
+					met += 1
+				if r.position.distance_to(want.position) < 0.1:
+					stayed += 1
+				if not view.encloses(r) or blocks.any(func(b: Rect2): return b.intersects(r)):
+					bad.append([corner, r])
+		t.check(met > 0 and stayed > 0, "%s: %d corners by the card, %d labels left at their corner" % [vp, met, stayed])
+		t.check(bad.is_empty(), "%s: the count can always be read (%d cannot: %s)" % [vp, bad.size(), bad.slice(0, 4)])
+		Rig.done(m)
+	GameTheme.ui_scale = was

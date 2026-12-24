@@ -158,6 +158,9 @@ func drag(a: Vector2, b: Vector2, name := "") -> void:
 	await qa.wait(0.2)
 	if name != "":
 		await shot(name)
+		var tr: Rect2 = main.command.tag_rect
+		var over: Array = main.command._tag_blocks().filter(func(r: Rect2): return r.intersects(tr))
+		check(tr.has_area() and Rect2(Vector2.ZERO, vp()).encloses(tr) and over.is_empty(), "%s: the label is clear of every card" % name, "%s, goal cards %s, over it %s" % [tr, main.hud._goal_cards_rect(), over])
 	await qa.release()
 	await qa.wait(0.5)
 
@@ -188,7 +191,7 @@ func zones() -> void:
 		var kind := String(spots[i][0])
 		if qa.cmd_tool() != kind:
 			await qa.click(main.command.zone_buttons[kind])
-		await drag(ground(z * spots[i][1]), ground(z * spots[i][2]), "zone_drag" if i == 2 else "")
+		await drag(ground(z * spots[i][1]), ground(z * spots[i][2]), ["zone_homes_drag", "", "zone_drag", ""][i])
 		check(of_kind(kind) > 0, "a drag paints " + kind, of_kind(kind))
 		if i == 2:
 			await shot("zone_three_kinds")
