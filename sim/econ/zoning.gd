@@ -32,7 +32,8 @@ func paint(x: int, y: int, x2: int, y2: int, z: int) -> String:
 	var top := maxi(mini(y, y2), 0)
 	var bottom := mini(maxi(y, y2), Defs.WORLD_H - 1)
 	var wide := absi(x2 - x) + 1
-	var h = econ.host() if econ != null and z != DE.Z_NONE else null
+	var e = econ() if z != DE.Z_NONE else null
+	var h = e.host() if e != null else null
 	var sea := sea_in(h.get("world") if h != null else null, mini(x, x2), top, wide, bottom - top + 1)
 	if not sea.is_empty() and sea.size() == mini(wide, Defs.WORLD_W) * (bottom - top + 1):
 		return SEA_ONLY
