@@ -1202,6 +1202,7 @@ class Alarm extends PanelContainer:
 	const Picker_ = preload("res://ui/landing_picker.gd")
 	const MOST := 3
 	var hud = null
+	var map_fn := Callable()            # () -> the minimap's Control or null: the HUD does not know where it is
 	var col: VBoxContainer
 	var _said: Array = []               # [[body, who, text]] as drawn
 	var _tight := false                 # it has no free place in one line: it stands between the goal cards and the map
@@ -1280,7 +1281,7 @@ class Alarm extends PanelContainer:
 		var k := float(Theme_.ui_scale)
 		var win := get_viewport_rect().size
 		var goals: Rect2 = hud._goal_cards_rect()
-		var key := [goals, win, hud.map_panel_rects(), hud._clock_card_rect(), k, _said.map(func(r): return [r[0], r[1]])]
+		var key := [goals, win, _others(), k, _said.map(func(r): return [r[0], r[1]])]
 		if key != _key:
 			_key = key
 			_tight = false
@@ -1300,10 +1301,14 @@ class Alarm extends PanelContainer:
 		if army.has_area() and army.intersects(get_global_rect()):
 			position.y += army.end.y + 3.0 * k - get_global_rect().position.y
 
+	func _others() -> Array:
+		var map = map_fn.call() if map_fn.is_valid() else null
+		return hud.map_panel_rects() + [hud._clock_card_rect(), map.get_global_rect() if map is Control and map.is_visible_in_tree() else Rect2()]
+
 	## Left and right end of the free strip between the goal cards and what stands on the right of them.
 	func _strip(goals: Rect2, win: Vector2, k: float) -> Vector2:
 		var right := win.x
-		for r: Rect2 in hud.map_panel_rects() + [hud._clock_card_rect()]:
+		for r: Rect2 in _others():
 			if r.has_area() and r.position.x > goals.end.x:
 				right = minf(right, r.position.x)
 		return Vector2(goals.end.x + 4.0 * k, right - 4.0 * k)

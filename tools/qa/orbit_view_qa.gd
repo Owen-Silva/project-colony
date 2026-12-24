@@ -525,6 +525,8 @@ func _banner() -> void:
 ## No words or button of the game around it lie under the banner.
 func _beside(b: Control) -> void:
 	var r: Rect2 = QA.rect_of(b)
+	if main.minimap != null and main.minimap.is_visible_in_tree():
+		check("the banner is off the minimap", not r.intersects(QA.rect_of(main.minimap)), "%s %s" % [r, QA.rect_of(main.minimap)])
 	for c: Control in root.find_children("*", "Control", true, false):
 		if not (c is Label or c is Button) or not c.is_visible_in_tree() or b.is_ancestor_of(c) or c.size.x < 1.0 or String(c.text) == "":
 			continue
