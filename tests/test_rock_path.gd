@@ -294,6 +294,181 @@ func test_rock_path_save_and_joiner(t) -> void:
 	t.check(bad < 0 and s.state_hash() == s2.state_hash(), "step for step the same (first difference at %d)" % bad)
 	t.check(_dry(d.b) == 0 and _dry(b2) == 0, "and the try was made on both")
 
+# --- rock-home: no walk to rock whose stone can't be carried home ---
+
+## The quarry and its rock lie on the far bank of a river without a ford; home and its store on the near one. Two people
+## stand on the far bank by the quarry: they get to the rock, nobody gets from it to the store.
+static func _bank_town(t, crew := true) -> Dictionary:
+	var s = F4.new()._sim()
+	var c = s.colony
+	var w = s.world
+	Dry._clear(s, c.home, Dry.NEAR + 16)
+	var q := Vector2i(c.home.x + 9, c.home.y - 1)
+	var m := q + Vector2i(1, 1)
+	for y in range(m.y - 16, m.y + 17):
+		for x in range(m.x - 16, m.x + 17):
+			if not w.blocked.has(Defs.tkey(x, y)):
+				w.set_tile(posmod(x, Defs.WORLD_W), y, T.GRASS)
+	var id: int = c.place("quarry", q.x, q.y)
+	t.check(id > 0, "the quarry stands: '%s'" % c.placement_error("quarry", q.x, q.y))
+	c.debug_complete(id)
+	for y in range(m.y - 100, m.y + 101):
+		for x in [m.x - 4, m.x - 3]:
+			w.set_tile(posmod(x, Defs.WORLD_W), y, T.WATER)
+	for y in range(m.y - 4, m.y):
+		for x in range(m.x + 6, m.x + 9):
+			w.set_tile(posmod(x, Defs.WORLD_W), y, T.ROCK)
+	var d := {"s": s, "c": c, "q": id, "b": c.building(id), "m": m,
+		"ford": [Vector2i(m.x - 4, m.y - 2), Vector2i(m.x - 3, m.y - 2)]}
+	var spots := _spots(c, d.b)
+	t.check(spots.size() == 12, "it counts its rock (%d)" % spots.size())
+	var there := 0
+	var back := 0
+	var store = c._nearest_storage({"x": m.x * Defs.SUB, "y": m.y * Defs.SUB})
+	t.check(store != null, "the town has a store")
+	for p: Vector2i in spots:
+		var path = Pathfind.find(w, m + Vector2i(3, 0), c._tile_goals(p, false), p)
+		if path != null and not path.is_empty():
+			there += 1
+			back += 1 if Pathfind.find(w, Defs.key_tile(int(path[0])), c._ring_goals(store), c.center(store)) != null else 0
+	t.check(there > 0 and back == 0, "setup: %d rocks can be walked to, from %d of them one gets home" % [there, back])
+	if crew:
+		_send(d)
+	return d
+
+## Two people work there and stand on the quarry's bank.
+static func _send(d: Dictionary) -> void:
+	d.c.set_workers(d.q, 2)
+	var i := 0
+	for a in d.c.agents:
+		if int(a.b) == int(d.q):
+			_put(d.c, a, d.m + Vector2i(3, i))
+			i += 1
+
+static func _put(c, a: Dictionary, p: Vector2i) -> void:
+	c._release(a)
+	a.path = []
+	a.wait = 0
+	a.x = posmod(p.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	a.y = p.y * Defs.SUB + Defs.SUB / 2
+	a.px = a.x
+	a.py = a.y
+
+## Colonist a sets out for tile p of gatherer bid; returns the searches that took.
+static func _set_out(c, a: Dictionary, p: Vector2i, bid: int) -> int:
+	var tk := Defs.tkey(p.x, p.y)
+	c.reserved[tk] = a.id
+	a.task = {"k": "gather", "s": "go", "b": bid, "t": tk}
+	c._paths_left = c.PATHS_PER_TICK
+	var had := Pathfind.calls
+	c._go(a)
+	return Pathfind.calls - had
+
+func test_rock_home_no_way_back_is_marked(t) -> void:
+	var d := _bank_town(t)
+	var c = d.c
+	t.check(int(d.b.workers) == 2, "it has a crew (%d)" % int(d.b.workers))
+	var stone: int = c.produced[R.STONE]
+	for i in 3:
+		if _dry(d.b) != FAR:
+			Dry._steps(d.s, HOUR)
+	t.check(_dry(d.b) == FAR, "marked: dry=%d" % _dry(d.b))
+	Dry._steps(d.s, HOUR)                  # the hourly look sends the crew off
+	t.check(int(d.b.workers) == 0, "an hour later the crew is free (%d)" % int(d.b.workers))
+	t.check(int(c.produced[R.STONE]) == stone, "no stone was cut that nobody can carry home (%d)" % (int(c.produced[R.STONE]) - stone))
+	t.check(Dry._count(d.s, LINE) == 1, "said once: %s" % Dry._said(d.s))
+
+func test_rock_home_daily_try_asks_the_way_back(t) -> void:
+	var d := _bank_town(t, false)
+	var s = d.s
+	var b = d.b
+	_fail_all(d.c, b)
+	Dry._steps(s, HOUR)
+	t.check(_dry(b) == FAR, "marked: dry=%d" % _dry(b))
+	if _dry(b) != FAR:
+		return
+	for i in 2:
+		var first: int = b.noway[0]
+		_day_later(s, b)
+		Dry._steps(s, HOUR)
+		t.check(int(b.noway[0]) > first, "day %d: the try was made" % i)
+		t.check(_dry(b) == FAR and int(b.workers) == 0, "day %d: a way there and none back brings nobody: dry=%d" % [i, _dry(b)])
+	for p: Vector2i in d.ford:
+		s.world.set_tile(posmod(p.x, Defs.WORLD_W), p.y, T.GRASS)
+	Dry._steps(s, HOUR)
+	t.check(_dry(b) == 0, "a ford: the way home is found within the hour: dry=%d" % _dry(b))
+	_send(d)
+	var stone: int = d.c.produced[R.STONE]
+	for i in 12:
+		if int(d.c.produced[R.STONE]) == stone:
+			Dry._steps(s, HOUR)
+	t.check(int(d.c.produced[R.STONE]) > stone, "and stone is cut")
+
+## The refused walk: every reservation, claim and job as before it, the tile on the quarry's skip list.
+func test_rock_home_refused_tile_leaves_nothing(t) -> void:
+	var d := _bank_town(t)
+	var c = d.c
+	var a = c.agents.filter(func(x): return int(x.b) == int(d.q))[0]
+	d.b.skip.clear()
+	var tiles: Dictionary = c.reserved.duplicate()
+	var before := JSON.stringify([c.ground.to_dict(), c.stock_reserved, d.b.out_res, d.b.workers, a.b])
+	var refused := 0
+	for p: Vector2i in _spots(c, d.b):
+		var n := _set_out(c, a, p, d.q)
+		t.check(n <= 2, "at most one search more (%d)" % n)
+		t.check(a.task.is_empty() and a.path.is_empty() and int(a.wait) == 30, "%s: no job left: %s" % [p, a.task])
+		if n == 2:
+			refused += 1
+			t.check(d.b.skip.any(func(e): return e[0] == Defs.tkey(p.x, p.y) and e[1] == -c.world_mark()), "%s: on the skip list" % p)
+	t.check(refused > 0, "some were refused for the way back (%d)" % refused)
+	t.check(c.reserved == tiles, "no tile stays reserved (%d, %d before)" % [c.reserved.size(), tiles.size()])
+	t.check(JSON.stringify([c.ground.to_dict(), c.stock_reserved, d.b.out_res, d.b.workers, a.b]) == before, "nor a pile, stock or place")
+
+func test_rock_home_one_search_more_and_only_for_the_towns_quarry(t) -> void:
+	for cit in [false, true]:
+		var d := _open_town(t, cit)
+		var c = d.c
+		var a = c.agents[0]
+		var went := 0
+		for p: Vector2i in _spots(c, d.b):
+			_put(c, a, c.center(d.b) + Vector2i(0, 3))
+			var n := _set_out(c, a, p, d.q)
+			t.check(n <= 2, "citizens %s: at most one search more (%d)" % [cit, n])
+			if not a.task.is_empty():
+				went += 1
+				t.check(n == 2 and c._paths_left == c.PATHS_PER_TICK - 2, "citizens %s: two searches, both paid (%d, %d left)" % [cit, n, c._paths_left])
+		t.check(went > 0, "citizens %s: somebody sets out (%d)" % [cit, went])
+		c._release(a)
+		if cit:
+			d.b["own"] = int(c.cit.household_ids()[0])
+			_put(c, a, c.center(d.b) + Vector2i(0, 3))
+			t.check(_set_out(c, a, _spots(c, d.b)[0], d.q) == 1, "a family's quarry: one search as before")
+
+func test_rock_home_normal_quarry_works_on(t) -> void:
+	var d := _open_town(t)
+	_crew(d.c, d.b)
+	var stone: int = d.c.produced[R.STONE]
+	for i in 10:
+		Dry._steps(d.s, HOUR)
+	t.check(int(d.c.produced[R.STONE]) > stone, "stone is cut (%d)" % (int(d.c.produced[R.STONE]) - stone))
+	t.check(not d.b.has("noway") and Dry._count(d.s, LINE) == 0, "no mark, no line")
+
+func test_rock_home_joiner_runs_the_same(t) -> void:
+	var d := _bank_town(t)
+	var s = d.s
+	Dry._steps(s, 40)                      # in the middle of the refused walks
+	var s2 = Sim.new()
+	s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(s2.state_hash() == s.state_hash(), "the save has all of it")
+	var bad := -1
+	for i in 2 * HOUR:
+		s.step()
+		s2.step()
+		if i % 50 == 0 and bad < 0 and s.state_hash() != s2.state_hash():
+			bad = i
+	t.check(bad < 0 and s.state_hash() == s2.state_hash(), "step for step the same (first difference at %d)" % bad)
+	t.check(_dry(d.b) == FAR and _dry(s2.colony.building(d.q)) == FAR, "and marked on both")
+
 # --- 5: the works list adds up ---
 
 func test_rock_rows_add_up_to_the_places(t) -> void:
