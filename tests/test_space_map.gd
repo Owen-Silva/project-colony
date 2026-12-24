@@ -287,7 +287,7 @@ func test_space_landing_line_when_i_see_it(t) -> void:
 		a.set(k, a)
 	var ui = SpaceUi.new()
 	ui.main = a
-	for k in ["view", "load_screen", "space_map", "card", "away", "ships"]:
+	for k in ["view", "load_screen", "route_screen", "space_map", "card", "away", "ships"]:
 		ui.set(k, a)
 	ui.flight = FlightStub.new()
 	ui._watched = 1
