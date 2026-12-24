@@ -523,7 +523,7 @@ func set_hand(kind: String, lv := -1) -> void:
 func refresh(sim) -> void:
 	if NoColony.cover(get_child(0) as Container, sim != null and "colony" in sim and not Contract.has_colony(sim)):
 		return
-	var n := Inventory._tech_key(sim) if sim != null else -1
+	var n := Inventory._menu_key(sim) if sim != null else -1
 	var all := false
 	var on := UiApi.on(sim)
 	if on != _cit_on:                    # citizens on/off for this sim changed: note, tags, every tooltip

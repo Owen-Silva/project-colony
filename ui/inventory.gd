@@ -95,7 +95,7 @@ var _locked := {}                # id -> "Research X first" for every locked cat
 var _lock_marks := {}            # id -> its tile's lock mark (TextureRect, shown when locked)
 var _lock_whys := {}             # id -> its tile's two tags, "LockNeeds" + "LockWhy" ("Needs" / the tech's name; shown when locked)
 var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when locked)
-var _tech_n := -1                # _tech_key the lock states were computed for (-1 = never)
+var _tech_n := -1                # _menu_key the lock states were computed for (-1 = never)
 var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
 var more_note: Label             # lane fs-int (f): header line 2: what lives in Build mode only (ports, outposts)
@@ -341,7 +341,7 @@ func refresh(sim) -> void:
 	_apply_cit(sim)
 	if sim == null:
 		return
-	if _tech_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
+	if _menu_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
 		_apply_locks(sim)
 		_restate_chips()
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
@@ -489,10 +489,21 @@ static func _tech_key(sim) -> int:
 		return 0
 	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
 
+## What the two build menus show depends on _tech_key and on which works the town may build for itself just now: that
+## opens and closes without any research. Buildings are only looked through once the town has asked for a whole day.
+static func _menu_key(sim) -> int:
+	var key := _tech_key(sim)
+	var c = Contract.colony(sim) if sim != null else null
+	var ask: Dictionary = c.works_ask if c != null and "works_ask" in c else {}
+	for kind: String in Defs.TOWN_MAKERS:
+		var may: bool = ask.has(kind) and int(c.tick) - int(ask[kind][0]) >= Defs.DAY_TICKS and c.works_refused(kind) == ""
+		key = key * 2 + int(may)
+	return key
+
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.
 func _apply_locks(sim) -> void:
-	_tech_n = _tech_key(sim) if sim != null else -1
+	_tech_n = _menu_key(sim) if sim != null else -1
 	_mines_n = Contract.mines_in_armoury(sim)
 	_apply_modern(sim)
 	for id in tiles:

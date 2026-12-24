@@ -114,6 +114,7 @@ OLD = [
     ("b1 menu", "the kiln is not in the build menu", "sim/defs.gd", '"glassworks", "cement_works", "kiln"]\n## Of those', '"glassworks", "cement_works"]\n## Of those', "test_space_works", "scene_test_space_works_menu"),
     ("b1 first", "the town may build one from the start", "sim/defs.gd", 'const TOWN_MAKERS := ["glassworks", "cement_works", "kiln"]', 'const TOWN_MAKERS := ["glassworks", "cement_works"]', "test_space_plants", "test_space_plants_real_cost"),
     ("b1 ups", "a level up asks nobody for its bricks", "sim/colony.gd", "\tvar ups := _ups_want()", "\tvar ups := {}", "test_space_works", "test_space_works_a_level_up_asks"),
+    ("b1 open", "an open menu never hears that the town may build one", "ui/inventory.gd", "\t\tkey = key * 2 + int(may)", "\t\tpass", "test_space_works", "scene_test_space_works_menu"),
     ("b1 brought", "bricks already brought are asked for again", "sim/colony.gd", "if r < step.size() else 0) - int(b.up_dl[r])", "if r < step.size() else 0)", "test_space_works", "test_space_works_a_level_up_asks"),
 ]
 if len(sys.argv) > 2:
