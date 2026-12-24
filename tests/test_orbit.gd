@@ -550,7 +550,7 @@ func test_orbit_lists_stay_in_order(t) -> void:
 # --- Many fights --------------------------------------------------------------------------------------------------------
 
 ## 2,000 fights by chance between three players, with orders in the middle of them. No ship may appear or vanish, none has
-## health it can't have, and the number at the end is the same on every machine (it was printed by a Linux run).
+## health it can't have: each one there at the start is alive or was told to be lost, once. The number at the end is the same on every machine (it was printed by a Linux run).
 const FIGHTS := 2000
 const FIGHTS_HASH := 0
 
@@ -577,7 +577,10 @@ func test_orbit_many_fights(t) -> void:
 					r["hp"] = rng.randi_range(1, Ships.HP_MAX[int(r.kind)])
 			if rng.randi_range(0, 2) == 0:
 				Away._ship(u, pid, to, PLATFORM)
-		var before: int = u.fleet.rows.size()
+		var start: Array = u.fleet.rows.map(func(r): return int(r.id))
+		var alive := start.duplicate()
+		var gone: Array = []
+		var told := 0
 		for i in 6:
 			var by := rng.randi_range(0, 2)
 			var ids: Array = u.fleet.rows.filter(func(r): return int(r.pid) == by and int(r.ph) == Ships.Ph.ORBIT).map(func(r): return int(r.id))
@@ -593,21 +596,26 @@ func test_orbit_many_fights(t) -> void:
 				var less := maxi(0, int(r.warn) - u.tick - 60)
 				r.warn = int(r.warn) - less
 				r.end = int(r.end) - (less if int(r.end) > 0 else 0)
-			_ticks(u, 30 * rng.randi_range(1, 30), 30)
-		var ids_now: Array = u.fleet.rows.map(func(r): return int(r.id))
-		var gone: int = u.fleet.next_id - 1 - ids_now.size()
-		lost += gone
-		if before != ids_now.size() + gone or u.fleet.rows.any(func(r): return Orbit.health(r) < 1 or Orbit.health(r) > Ships.HP_MAX[int(r.kind)]):
+			for round in rng.randi_range(1, 30):
+				_ticks(u, 30, 30)
+				var now: Array = u.fleet.rows.map(func(r): return int(r.id))
+				gone.append_array(alive.filter(func(id): return not id in now))
+				alive = now
+				told += _said(u, "lost a ship over")
+				for s in u.bodies.values():
+					s.events.clear()
+					s.event_to.clear()
+		lost += gone.size()
+		var all := alive + gone
+		all.sort()
+		if all != start or told != gone.size() * 3 or u.fleet.rows.any(func(r): return Orbit.health(r) < 1 or Orbit.health(r) > Ships.HP_MAX[int(r.kind)]):
 			bad += 1
 		if n % 100 == 0 and Frame._broken(u, func(_sp): pass) != "":
 			bad += 1
 		sum = ("%d %s %s" % [sum, u.fleet.rows.map(func(r): return [r.id, r.pid, r.ph, r.to, Orbit.health(r), r.get("task", 0), r.get("foe", -1)]),
 			u.orbit.rows.map(func(r): return [r.by, r.foe, int(r.warn) > 0, int(r.rest) > 0])]).hash()
-		for s in u.bodies.values():
-			s.events.clear()
-			s.event_to.clear()
 	print("orbit fights: %d, ships lost %d, hash %d" % [FIGHTS, lost, sum])
-	t.check(bad == 0, "ships in = ships out + ships lost, every save is good (%d are not)" % bad)
+	t.check(bad == 0, "every ship is alive or was told to be lost, every save is good (%d are not)" % bad)
 	t.check(lost > FIGHTS, "they were real fights: %d ships lost" % lost)
 	t.check(FIGHTS_HASH == 0 or sum == FIGHTS_HASH, "the same on every machine: %d" % sum)
 
