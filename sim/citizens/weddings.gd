@@ -16,6 +16,7 @@ const DC = preload("res://sim/citizens/defs_cit.gd")
 
 const PER := 20               # one wedding a day for every PER people begun
 const CHILD_ROOM := 3         # a pair's new home should have a bed for a child
+const LOOK := 60              # homes looked at for a grown child in one day; a bigger town starts further on every day
 
 ## Returns [people, homes with three or more in them], for home_growth.gd: one walk over the households for both.
 static func day(c) -> Array:
@@ -28,7 +29,8 @@ static func day(c) -> Array:
 	var homeless: int = sorts[5]
 	var limit: int = (int(sorts[4]) + PER - 1) / PER
 	var said := PackedStringArray()
-	var fi := 0                              # big homes looked at so far (their people are read only when one is needed)
+	var fam: PackedInt32Array = _todays(c, big)
+	var fi := 0                              # of those, looked at so far (their people are read only when one is needed)
 	# 1. One with a home and one without: a single household first, then a grown child of a full home.
 	var a := _next(c, with_home, 0)
 	var b := _next(c, without, 0)
@@ -39,13 +41,11 @@ static func day(c) -> Array:
 			homeless -= 1
 			b = _next(c, without, b + 1)
 		else:
-			var kid := 0
-			while fi < big.size() and kid == 0:
-				kid = _grown_child(c, big[fi])
-				fi += 1
-			if kid == 0:
+			fi = _next_full(c, fam, fi)
+			if fi >= fam.size():
 				break
-			said.append(_wed_child(c, h, kid))
+			said.append(_wed_child(c, h, _grown_child(c, fam[fi])))
+			fi += 1
 		a = _next(c, with_home, a + 1)
 	# 2. Two with homes.
 	while a < with_home.size() and said.size() < limit:
@@ -64,7 +64,7 @@ static func day(c) -> Array:
 		said.append(_wed(c, without[b], without[b2]))
 		b = _next(c, without, b2 + 1)
 	# Free homes: the new pairs, then the pairs already without one, then grown children of full homes.
-	if limit > 0 and not (seek.is_empty() and bare.is_empty() and fi >= big.size()):
+	if limit > 0 and not (seek.is_empty() and bare.is_empty() and fi >= fam.size()):
 		var free: Array = c.host.cit_public_homes()
 		free[0] = int(free[0]) - homeless    # at most this many beds to spare; _exact counts them when one could be given
 		free.append(false)
@@ -89,11 +89,12 @@ static func day(c) -> Array:
 				moved += 1
 			else:
 				none[n] = true
-		while moved < limit and fi < big.size() and _pick(free, 1, 0) >= 0:
-			var kid: int = _grown_child(c, big[fi])
+		while moved < limit and _pick(free, 1, 0) >= 0:
+			fi = _next_full(c, fam, fi)
+			if fi >= fam.size():
+				break
+			var kid: int = _grown_child(c, fam[fi])
 			fi += 1
-			if kid == 0:
-				continue
 			_exact(c, free)
 			if _pick(free, 1, 0) < 0:
 				break
@@ -107,12 +108,10 @@ static func day(c) -> Array:
 					b = _next(c, without, b + 1)
 					rough = 1
 				else:
-					var other := 0
-					while fi < big.size() and other == 0:
-						other = _grown_child(c, big[fi])
+					fi = _next_full(c, fam, fi)
+					if fi < fam.size():
+						said.append(_wed_child(c, nh, _grown_child(c, fam[fi])))
 						fi += 1
-					if other != 0:
-						said.append(_wed_child(c, nh, other))
 			_take(c, free, nh, rough)
 			moved += 1
 	if said.size() == 1:
@@ -152,6 +151,25 @@ static func _sort_out(hh) -> Array:
 ## The next one-person household from i on whose person can marry (life stage 0); list.size() = none.
 static func _next(c, list: PackedInt32Array, i: int) -> int:
 	return i if i >= list.size() else int(c.host.cit_next_able(c.hh.members, list, i))
+
+## The homes looked at for a grown child today: all of them, or LOOK of them from a place that moves on every day.
+static func _todays(c, big: PackedInt32Array) -> PackedInt32Array:
+	if big.size() <= LOOK:
+		return big
+	var out := PackedInt32Array()
+	var start: int = posmod(int(c.host.cit_day()) * LOOK, big.size())
+	for i in LOOK:
+		out.append(big[(start + i) % big.size()])
+	return out
+
+## The next home from i on that is full and has a grown child who can marry; list.size() = none.
+static func _next_full(c, list: PackedInt32Array, i: int) -> int:
+	while i < list.size():
+		i = int(c.host.cit_next_grown(c.hh.members, list, i))
+		if i >= list.size() or _grown_child(c, list[i]) != 0:
+			break
+		i += 1
+	return i
 
 static func _two_able(c, h: int) -> bool:
 	var able := 0

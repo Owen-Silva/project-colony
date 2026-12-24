@@ -94,5 +94,5 @@ func test_card_and_beds_once_a_day(t) -> void:
 	card.free()
 	var ov = Overview.new()
 	var text: String = ov._beds_text(c, c.population())
-	t.check(text == "%d / %d, %d for newcomers" % [c.population(), c.housing_capacity(), c.cit_host.newcomer_beds()], "beds: %s" % text)
+	t.check(text == "%d / %d,\n%d for newcomers" % [c.population(), c.housing_capacity(), c.cit_host.newcomer_beds()], "beds: %s" % text)
 	ov.free()

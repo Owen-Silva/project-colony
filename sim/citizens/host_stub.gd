@@ -403,6 +403,16 @@ func cit_next_able(mem: Array, list: PackedInt32Array, i: int) -> int:
 		i += 1
 	return i
 
+func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
+	while i < list.size():
+		var grown := 0
+		for aid in mem[list[i]]:
+			grown += 1 if cit_ls(aid) != 1 else 0
+		if grown >= 3:
+			break
+		i += 1
+	return i
+
 func cit_born(aid: int) -> int:
 	return int(agents[int(_aidx[aid])]["born"]) if _aidx.has(aid) else 0
 

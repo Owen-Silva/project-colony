@@ -254,6 +254,26 @@ func test_wed_save_and_same_twice(t) -> void:
 		t.check(JSON.stringify(again.canonical()).sha256_text() == hashes[run], "a save after the weddings loads to the same hash")
 	t.check(hashes[0] == hashes[1], "the same town marries the same people twice")
 
+## A big town looks at 60 homes a day for a grown child; every home has its turn within three days here.
+func test_wed_every_big_home_has_its_turn(t) -> void:
+	var cit := {"host": DayHost.new()}
+	var all := PackedInt32Array(range(1, 151))
+	var seen := {}
+	for d in 3:
+		cit.host.day = d + 7
+		var some: PackedInt32Array = Weddings._todays(cit, all)
+		t.check(some.size() == Weddings.LOOK, "day %d looks at %d homes" % [d, some.size()])
+		for h in some:
+			seen[h] = true
+	t.check(seen.size() == 150, "%d of 150 homes had their turn" % seen.size())
+	var few := PackedInt32Array([3, 5, 9])
+	t.check(Weddings._todays(cit, few) == few, "a small town looks at all of them every day")
+
+class DayHost:
+	var day := 0
+	func cit_day() -> int:
+		return day
+
 func test_wed_cost_with_1000_people(t) -> void:
 	_cost(t, "crowded", [1, 1, 2, 4], 5)          # half of them without a home, no bed to spare
 	_cost(t, "old_town", [1, 2, 4, 6, 6, 4], 12)  # most in a home of their own, children and old people
@@ -321,6 +341,16 @@ func _cost(t, name: String, sizes: Array, pub: int) -> void:
 	for g in Levels.gate_techs("shelter", 1) + Levels.gate_techs("house", 2):
 		c.tech.unlock(g)
 	Sandbox.charter(s)
+	var p0 := Time.get_ticks_usec()                # where the time goes on a quiet day (printed, not judged)
+	var sorts: Array = Weddings._sort_out(cit.hh)
+	var p1 := Time.get_ticks_usec()
+	Weddings._next(cit, sorts[1], 0)
+	Weddings._next(cit, sorts[0], 0)
+	var p2 := Time.get_ticks_usec()
+	c.cit_host.cit_public_homes()
+	var p3 := Time.get_ticks_usec()
+	Weddings._next_full(cit, Weddings._todays(cit, sorts[2]), 0)
+	print("WEDPARTS %s sort=%d singles=%d public=%d grown=%d big=%d bare=%d" % [name, p1 - p0, p2 - p1, p3 - p2, Time.get_ticks_usec() - p3, sorts[2].size(), sorts[3].size()])
 	var us: Array = []
 	var grow: Array = []
 	var weds: Array = []

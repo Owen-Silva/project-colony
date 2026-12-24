@@ -50,7 +50,6 @@ var _narrow := false             # look-fix (_tighten): the stock grid stays 3 w
 var _tight_vp := Vector2.ZERO    # the window size those two were worked out for
 var _shown_n := 0                # goods shown in the stock grid
 const KEY_W := 44                # art px: the least a row's name takes
-const BEDS_W := 70               # art px: "13 for newcomers" on one line
 const DROUGHT_W := 76            # art px: "day 2: crops at" on one line
 const WholeRows = preload("res://ui/whole_rows.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
@@ -137,8 +136,7 @@ func _init() -> void:
 	for k in JOBS_ROWS:                                         # lane v021-uipolish: shown with wage jobs on (refresh)
 		(values[k] as Label).get_parent().visible = false
 	var beds_l := values["Beds"] as Label
-	beds_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART     # lane births: "298 / 386, 13 for newcomers", not a wider column
-	GameTheme.set_min(beds_l, Vector2(BEDS_W, 0))
+	GameTheme.set_min(beds_l.get_parent().get_child(0) as Control, Vector2.ZERO)     # lane births: room for "113 for newcomers"
 	beds_l.mouse_filter = Control.MOUSE_FILTER_PASS
 	beds_l.tooltip_text = "People and beds. A family's own home sleeps only that family, so a newcomer needs a bed in a public home."
 	var food := _card(left, "Food & work")
@@ -587,7 +585,7 @@ func _beds_text(c, pop: int) -> String:
 	if key != _new_key:
 		_new_key = key
 		_new_beds = int(c.cit_host.newcomer_beds())
-	return "%s, %d for newcomers" % [t, _new_beds]
+	return "%s,\n%d for newcomers" % [t, _new_beds]
 
 func _kv(parent: Control, key: String) -> Label:
 	var h := HBoxContainer.new()

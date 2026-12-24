@@ -2253,6 +2253,28 @@ func cit_next_able(mem: Array, list: PackedInt32Array, i: int) -> int:
 		i += 1
 	return i
 
+## Lane births: the first household from list[i] on with three or more grown-ups (list.size() = none), in one call.
+## Children come last in a household, so most are answered after a few of them.
+func cit_next_grown(mem: Array, list: PackedInt32Array, i: int) -> int:
+	var ags: Array = c.agents
+	var n: int = ags.size()
+	while i < list.size():
+		var m: PackedInt32Array = mem[list[i]]
+		var left: int = m.size()             # people who may be grown-ups
+		var k: int = left - 1
+		while k >= 0 and left >= 3:
+			var j: int = _aidx.get(m[k], -1)
+			var a = ags[j] if j >= 0 and j < n and ags[j].id == m[k] else _agent(m[k])
+			if a != null and int(a.get("ls", 0)) == 1:
+				left -= 1
+			elif k < 3:
+				break                        # (a grown-up this far down: _grown_child has the last word)
+			k -= 1
+		if left >= 3:
+			break
+		i += 1
+	return i
+
 func cit_born(aid: int) -> int:
 	var a = _agent(aid)
 	return int(a.get("born", 0)) if a != null else 0
@@ -2266,14 +2288,19 @@ func cit_home_beds(bid: int) -> int:
 func cit_public_homes() -> Array:
 	var beds := 0
 	var out: Array = []
+	var up := true                           # ids ascending already (they nearly always are)
+	var last := 0
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0:
+		if b.get("own", 0) == 0 and b.done:
 			var n: int = int(Levels.row(b).get("beds", 0))
 			if n > 0:
 				beds += n
 				if DC.is_home(b.kind):
 					out.append([int(b.id), n])
-	out.sort_custom(func(x, y): return x[0] < y[0])
+					up = up and int(b.id) > last
+					last = int(b.id)
+	if not up:
+		out.sort_custom(func(x, y): return x[0] < y[0])
 	return [beds, out]
 
 func cit_bed_balance() -> int:
