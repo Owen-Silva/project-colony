@@ -511,7 +511,7 @@ func _update_building(b: Dictionary) -> void:
 		levels_view.track(b, e, foot)
 		live = live or e.sc != null or String(e.wt) != ""
 	if SpaceView.draws(b.kind):   # SPACE: the site and the rocket grow; a look each frame costs a few integers
-		space_view.track(b)
+		space_view.track(b, sim.tick)
 		live = true
 	e.live = live
 	e.lr = b.get("lv")

@@ -9,6 +9,7 @@ const SpaceView = preload("res://game/space_view.gd")
 const SpaceArt = preload("res://game/art/space_art.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Ships = preload("res://sim/space/ship.gd")
+const Pad = preload("res://sim/space/pad.gd")
 const Defs = preload("res://sim/defs.gd")
 const MeView = preload("res://game/me_view.gd")
 const TPX := Defs.TILE_PX
@@ -95,6 +96,8 @@ func look() -> void:
 			_loading(r, body)
 		elif int(r.phase) == 1:
 			var left := (int(r.end) - int(uni.tick)) / float(Defs.TICK_RATE)
+			if up.has(id) and int(r["from"]) == body and not _from.has(id):
+				_left_pad(r, body)
 			if int(r["from"]) == body and _from.has(id) and int(_from[id].body) == body and _secs(int(r.start)) < UP_S:
 				_make(id, UP, _from[id], r)
 			elif int(r.to) == body and left <= DOWN_S and not up.has(id):
@@ -144,6 +147,22 @@ func _loading(r: Dictionary, body: int) -> void:
 			_v[id].mode = STAND
 	else:                                # it came down only just now, and my eyes came with it: the last smoke is still there
 		_make(id, DOWN if _secs(int(r.end)) < SMOKE_S - 0.5 else STAND, p, r)
+
+## A ship nobody loaded goes up in the tick of its order: I never saw its row on the pad. It is the pad of its owner that
+## emptied last, since that order.
+func _left_pad(r: Dictionary, body: int) -> void:
+	var s = main.sim
+	var last: int = int(s.tick) - (int(main.uni.tick) - int(r.start)) - 1
+	var from := 0
+	for pad: int in Pad.of(s, int(r.owner)):
+		var went := int(main.colony_view.space_view._pads.get(pad, {}).get("went", -1))
+		if went > last:
+			last = went
+			from = pad
+	if from > 0:
+		main.colony_view.space_view._pads[from].erase("went")
+		var b: Dictionary = s.player(int(r.owner)).colony.building(from)
+		_from[int(r.id)] = {"body": body, "pad": {"x": b.x, "y": b.y, "w": b.w, "h": b.h}, "at": Vector2i(-1, -1)}
 
 ## Where a ship on its way comes down: {} = nobody knows yet.
 func _landing(r: Dictionary) -> Dictionary:

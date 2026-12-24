@@ -163,13 +163,15 @@ static func look_of(b: Dictionary) -> int:
 		return clampi(int(b.progress) * 3 / maxi(1, Defs.build_of(b) * 100), 0, 2)
 	return 10000 * Pad.kind_of(b) + 1000 * (1 + Pad.state(b)) + (Pad.built_pct(b) if b.has("rk") else 0)
 
-func track(b: Dictionary) -> void:
+func track(b: Dictionary, now := 0) -> void:
 	var r = _pads.get(int(b.id))
 	if r == null or not ready():
 		return
 	var look := look_of(b)
 	if look == int(r.look):
 		return
+	if not b.has("rk") and int(r.look) >= 2000:
+		r["went"] = now                  # what stood here is gone since this tick (game/ship_view.gd _left_pad)
 	r.look = look
 	var n: String = STAGES[look] if look < 1000 else "pad"
 	_show(r.s, n)

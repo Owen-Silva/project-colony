@@ -79,6 +79,37 @@ func test_ship_view_each_kind_goes_up(t) -> void:
 		t.check(int(u.fleet.ship(id).ph) == C.Ships.Ph.ORBIT and not view.busy(), "%s: in orbit it is out of sight" % n)
 		_shut(see[0], view)
 
+## Up with nobody aboard and nothing loaded: the ship has no row before the order, only the pad knew it. It is seen all the
+## same, from its own pad and not from one that emptied before.
+func test_ship_view_an_empty_one_goes_up(t) -> void:
+	for kind in 3:
+		var g := C._game(kind)
+		var u = g[0]
+		var n := _name(kind)
+		var see := _see(u)
+		var view = see[1]
+		var cv = see[0].colony_view
+		var b: Dictionary = Rig._pad(u.home)
+		cv._update_building(b)
+		t.check(u.fleet.rows.is_empty(), "%s: nobody loaded it" % n)
+		C._order_up(u, g[1], u.HOME)
+		R._steps(u, 3)
+		cv._update_building(b)
+		view.step(1.0)
+		var id := int(u.fleet.rows[0].id)
+		t.check(view._v.has(id) and view._v[id].mode == ShipView.UP and view._v[id].rocket.get_meta("n") == n
+			and int(view._v[id].p.pad.x) == int(b.x), "%s goes up from its pad" % n)
+		# The next one leaves a pad I don't see here, and this pad has been empty for a while: no second launch from it.
+		R._steps(u, 60)
+		view.reset()
+		view._from.clear()
+		view.step(1.0)
+		t.check(not view.busy(), "%s: a pad is good for one launch" % n)
+		cv.space_view._pads[int(b.id)]["went"] = int(u.home.tick) - 70
+		view.step(1.0)
+		t.check(not view.busy(), "%s: nor from a pad that was empty before the order" % n)
+		_shut(see[0], view)
+
 ## From over another planet into orbit over mine: nothing comes down here. And from orbit over mine to the other planet: no
 ## launch from the pad it left long ago.
 func test_ship_view_orbit_is_not_the_ground(t) -> void:

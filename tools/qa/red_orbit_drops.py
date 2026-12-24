@@ -117,6 +117,8 @@ RULES = [
     ("up into orbit over my planet looks like a landing", [(SHIP, " and not up.has(id):", ":", 1)], S, ["ship_view_orbit_is_not_the_ground"]),
     ("out of orbit looks like a launch", [(SHIP, "\t\t\t_from.erase(id)              # it", "\t\t\tpass              # it", 1)], S, ["ship_view_orbit_is_not_the_ground"]),
     ("the rocket's place to press for all", [(SHIP, "var body := Rect2(-40, -200, 80, 212) if ship[0] == \"rocket\" else Rect2(-ship[3], -ship[2], ship[3] * 2, ship[2] + 12)", "var body := Rect2(-40, -200, 80, 212)", 1)], S, ["ship_view_each_kind_in_the_open"]),
+    ("an empty ship is gone without a launch", [(SHIP, "\t\t\t\t_left_pad(r, body)\n", "\t\t\t\tpass\n", 1)], S, ["ship_view_an_empty_one_goes_up"]),
+    ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 
 
