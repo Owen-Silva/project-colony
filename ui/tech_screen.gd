@@ -87,6 +87,7 @@ var stage_row: HBoxContainer         # v0.2.4 LV-D: one tab per stage that has n
 var stage_tabs := {}                 # stage -> Button ("StageTab<N>")
 var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is open, in plain words
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
+var _view_art := INF                 # nits-3: art px the tree may take across (INF: the window is wide enough)
 var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
 var _cards_h := 0.0                  # fs-tech: screen px of the card rows alone (the tree's min height adds the h-bar room)
 
@@ -638,6 +639,7 @@ func _fit() -> void:
 		return
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GameTheme.scale_for(vp))
+	_fit_width(vp)
 	var reserve := GameMenuBar.reserve_px(vp)
 	# fs-tech: the sideways bar's room is part of the tree's own height (an empty strip under the last row), not extra
 	# scroll height. Godot shows the side bar only when the tree is taller than the WHOLE scroll (the sideways bar's
@@ -672,6 +674,21 @@ func _fit() -> void:
 			h = snapped
 	tree_scroll.custom_minimum_size.y = h
 	_pad.custom_minimum_size.y = pad
+
+## nits-3: a window narrower than VIEW_COLS cards (1024x768 is 512 art px across) shows fewer columns: the tree already
+## scrolls sideways. The stage note wraps there. A stub window (tests) counts as wide.
+func _fit_width(vp: Vector2) -> void:
+	var k := float(GameTheme.ui_scale)
+	var sb := panel.get_theme_stylebox(&"panel")
+	var frame := (sb.get_minimum_size().x if sb != null else 0.0) / k
+	var room := floorf(vp.x / float(GameTheme.scale_for(vp)) - 2.0 * FIT_MARGIN - frame - Inventory.SCROLLBAR_W - BAR_ROOM)
+	var most := VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x
+	var now := room if vp.x >= 320.0 and room < most else INF
+	if now == _view_art:
+		return
+	_view_art = now
+	stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
+	_rescale()
 
 ## A click on a card (shift from the keyboard state); tests call it with an explicit shift.
 func click_node(id: String, shift: bool) -> void:
@@ -784,7 +801,7 @@ func _rescale() -> void:
 	wires.size = sz * k
 	grid.size = sz * k
 	# v0.2.1: the view is VIEW_COLS columns wide at most; the rest of the tree scrolls sideways under a themed bar
-	var shown := minf(sz.x, VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x)
+	var shown := minf(minf(sz.x, VIEW_COLS * CARD.x + (VIEW_COLS - 1) * GAP.x), _view_art)
 	tree_scroll.custom_minimum_size.x = (shown + Inventory.SCROLLBAR_W + BAR_ROOM) * k
 	_hbar_h = (Inventory.SCROLLBAR_W + BAR_ROOM) * k if shown < sz.x else 0.0
 	detail.custom_minimum_size.x = shown * k
