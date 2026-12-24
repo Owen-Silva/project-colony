@@ -75,6 +75,7 @@ const TERRAIN_SRC := Rect2(0, 0, REGION, REGION)   # a region texture's terrain 
 const PAL_STEPS_PER_FRAME := 1              # refresh_palette: ground layers / tree lists measured per call
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const BiomeBake = preload("res://game/art/biome_bake.gd")
+const PlanetWater = preload("res://game/art/planet_water.gd")
 const TM = preload("res://game/art/terrain_material.gd")
 const OCEAN_DEEP := 36                      # OCEANS (gen 2): a deep ocean water tile on the map / minimap
 const DEP_NONE := 39                        # deposit layer "no ore" = a transparent palette entry
@@ -432,6 +433,8 @@ static func palette_row_fallback(b: int, pal: int = 0) -> Array:
 		var by := BiomeBake.map_tints(b, pal)
 		for k in by_kind.size():
 			by_kind[k] = BiomeBake.shifted(by_kind[k], by[k])
+		var w := Biomes.Kind.WATER                  # planet-shore: off its shore and its ground, as the baked water is
+		by_kind[w] = PlanetWater.moved(by_kind[w], PlanetWater.shift(by_kind[w], by_kind[Biomes.Kind.SHORE], by_kind[Biomes.Kind.OPEN]))
 	return _row_from_kinds(by_kind)
 
 ## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open

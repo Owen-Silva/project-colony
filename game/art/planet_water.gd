@@ -1,0 +1,144 @@
+extends RefCounted
+## planet-shore: a planet rolls the colours of its water and of its ground apart from each other, so some lakes came
+## out in the colour of their own shore (a red clay lake in red clay). A biome row in another palette than home's
+## (biome_bake.gd SlotJob.run, pal != 0) has its water moved just far enough off the shore and the open ground: darker
+## where there is room (a lake is a hollow), else lighter, a little toward teal when the hue is the ground's too, and
+## its foam stays the lightest line on the shore. Decided once at bake time, in the colours themselves: nothing per
+## frame, no draw call. A pair that already stands apart keeps the recipe's own pixels.
+## Pure functions of their arguments (the row bakes call them on worker threads).
+
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Kind = Biomes.Kind
+
+const GAP_L := 0.14            # OKLab lightness the water keeps from the land beside it: also what a colour-blind eye gets
+const GAP := 0.15              # OKLab distance (lightness and hue together)
+const FOAM_GAP := 0.10         # the foam line's lightness over the shore, on a moved water
+const DARKEST := 0.22          # the water's mean lightness stays in here
+const LIGHTEST := 0.88
+const LIGHT_COST := 1.6        # a lake sinks before it glows
+const TEAL := Vector2(-0.045, -0.050)   # OKLab a, b the hue is pulled toward
+const COOL := [0.0, 0.2, 0.4]           # how far, smallest first
+const COOL_COST := 0.15
+
+## OKLab (x = lightness 0..1, y = green..red, z = blue..yellow) of a screen colour.
+static func lab(c: Color) -> Vector3:
+	var s := c.srgb_to_linear()
+	var l := pow(maxf(0.4122214708 * s.r + 0.5363325363 * s.g + 0.0514459929 * s.b, 0.0), 1.0 / 3.0)
+	var m := pow(maxf(0.2119034982 * s.r + 0.6806995451 * s.g + 0.1073969566 * s.b, 0.0), 1.0 / 3.0)
+	var n := pow(maxf(0.0883024619 * s.r + 0.2817188376 * s.g + 0.6299787005 * s.b, 0.0), 1.0 / 3.0)
+	return Vector3(0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * n,
+		1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * n,
+		0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * n)
+
+static func from_lab(v: Vector3, alpha := 1.0) -> Color:
+	var l := pow(v.x + 0.3963377774 * v.y + 0.2158037573 * v.z, 3.0)
+	var m := pow(v.x - 0.1055613458 * v.y - 0.0638541728 * v.z, 3.0)
+	var n := pow(v.x - 0.0894841775 * v.y - 1.2914855480 * v.z, 3.0)
+	var c := Color(clampf(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * n, 0.0, 1.0),
+		clampf(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * n, 0.0, 1.0),
+		clampf(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * n, 0.0, 1.0)).linear_to_srgb()
+	return Color(c.r, c.g, c.b, alpha)
+
+static func stands_off(w: Vector3, land: Vector3) -> bool:
+	return absf(w.x - land.x) >= GAP_L and w.distance_to(land) >= GAP
+
+## The move that takes a water of mean colour `water` off its shore and its open ground (moved() applies it):
+## x = lightness, a part of the way to black (< 0) or to white (> 0); y, z = OKLab a, b added. ZERO = it already
+## stands apart.
+static func shift(water: Color, shore: Color, open: Color) -> Vector3:
+	var w := lab(water)
+	var s := lab(shore)
+	var o := lab(open)
+	if stands_off(w, s) and stands_off(w, o):
+		return Vector3.ZERO
+	var best := Vector3.ZERO
+	var cost := INF
+	for cool: float in COOL:
+		var ab := Vector2(w.y, w.z).lerp(TEAL, cool)
+		for up in 2:
+			for i in 60:
+				var d := i * 0.01
+				var to := Vector3(w.x + d if up == 1 else w.x - d, ab.x, ab.y)
+				if to.x < DARKEST or to.x > LIGHTEST:
+					break
+				if stands_off(to, s) and stands_off(to, o):
+					var c := d * (LIGHT_COST if up == 1 else 1.0) + cool * COOL_COST
+					if c < cost:
+						cost = c
+						best = Vector3(d / (1.0 - w.x) if up == 1 else -d / w.x, ab.x - w.y, ab.y - w.z)
+					break
+	return best
+
+## Colour c of a moved water (`by` = shift()): the ramp keeps its steps in proportion.
+static func moved(c: Color, by: Vector3) -> Color:
+	if by == Vector3.ZERO:
+		return c
+	var v := lab(c)
+	v.x = v.x * (1.0 + by.x) if by.x < 0.0 else v.x + (1.0 - v.x) * by.x
+	return from_lab(Vector3(v.x, v.y + by.y, v.z + by.z), c.a)
+
+## The foam of a moved water: never darker than it was, and FOAM_GAP lighter than the shore it breaks on.
+static func foam(c: Color, by: Vector3, shore: Color) -> Color:
+	if by == Vector3.ZERO:
+		return c
+	var v := lab(c)
+	return from_lab(Vector3(clampf(maxf(v.x, lab(shore).x + FOAM_GAP), 0.0, 0.97), v.y, v.z), c.a)
+
+## One biome row's bake: `part` = its ArtSet, `grounds` / `extras` = its own ground rows and water looks (changed in
+## place). Returns the move (ZERO = nothing changed).
+static func apply(part, grounds: Dictionary, extras: Dictionary) -> Vector3:
+	var li := _layer(part, grounds, Kind.WATER)
+	var si := _layer(part, grounds, Kind.SHORE)
+	var oi := _layer(part, grounds, Kind.OPEN)
+	if li < 0 or si < 0 or oi < 0:
+		return Vector3.ZERO
+	var shore := mean(part.ground_images[si])
+	var by := shift(mean(part.ground_images[li]), shore, mean(part.ground_images[oi]))
+	if by == Vector3.ZERO:
+		return by
+	var im := move_image(part.ground_images[li], by)
+	part.ground_images[li] = im
+	part.images["ground/" + part.ground_names[li]] = im.get_region(Rect2i(0, 0, 32, 32))   # as ArtSet.add_ground
+	var e: Array = grounds[Kind.WATER]
+	if e.size() >= 5 and e[4] is Color:
+		e[4] = moved(e[4], by)
+	if extras.has("shallow"):
+		extras["shallow"] = moved(extras["shallow"], by)
+	if extras.has("foam"):
+		extras["foam"] = foam(extras["foam"], by, shore)
+	return by
+
+static func _layer(part, grounds: Dictionary, kind: int) -> int:
+	var e = grounds.get(kind)
+	return part.ground_layer(e[0]) if e is Array and not e.is_empty() else -1
+
+## Mean colour of a ground layer (its 1x1 mip, as map_view.gd _layer_avg measures it for the map).
+static func mean(im: Image) -> Color:
+	var d := im.duplicate() as Image
+	if d.get_format() != Image.FORMAT_RGBA8:
+		d.convert(Image.FORMAT_RGBA8)
+	if not d.has_mipmaps():
+		d.generate_mipmaps()
+	var bytes := d.get_data()
+	var off := d.get_mipmap_offset(d.get_mipmap_count())
+	return Color8(bytes[off], bytes[off + 1], bytes[off + 2])
+
+## A copy with every colour moved (alpha kept). Each colour is worked out once: a ground has a handful.
+static func move_image(im: Image, by: Vector3) -> Image:
+	var src := im.duplicate() as Image
+	if src.has_mipmaps():
+		src.clear_mipmaps()
+	if src.get_format() != Image.FORMAT_RGBA8:
+		src.convert(Image.FORMAT_RGBA8)
+	var d := src.get_data().to_int32_array()      # one pixel each: 0xAABBGGRR
+	var to := {}
+	for i in d.size():
+		var k := d[i]
+		if not to.has(k):
+			var c := moved(Color8(k & 0xff, (k >> 8) & 0xff, (k >> 16) & 0xff), by)
+			to[k] = (k & 0xff000000) | c.b8 << 16 | c.g8 << 8 | c.r8
+		d[i] = to[k]
+	var out := Image.create_from_data(src.get_width(), src.get_height(), false, Image.FORMAT_RGBA8, d.to_byte_array())
+	if im.has_mipmaps():
+		out.generate_mipmaps()
+	return out

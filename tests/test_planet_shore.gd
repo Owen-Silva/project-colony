@@ -11,6 +11,7 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const Art = preload("res://game/art/art.gd")
 const ArtSet = preload("res://game/art/art_set.gd")
 const MapView = preload("res://game/map_view.gd")
+const PlanetWater = preload("res://game/art/planet_water.gd")
 const T = Defs.Terrain
 
 ## The least water must stand off its shore and its open ground, as [OKLab lightness apart, OKLab distance].
@@ -52,16 +53,17 @@ func test_planet_shore_water_stands_off_the_land(t) -> void:
 	for ids: Array in Look.GROUPS:
 		for g in 3:
 			for w in 4:
+				var fo := (g + w) % 4          # the grass colours turn with the leaves in some landscapes: all four come up
 				if g == 0 and w == 0:
-					continue            # the home look: its own test below
-				var p = Look.bake(ids, g, w)
+					fo = 1                 # home's ground and water under other leaves (0 0 0 is home: its own test below)
+				var p = Look.bake(ids, g, w, fo)
 				MapView.refresh_palette(60000000)
 				for b: int in ids:
-					var what := "%s g%d w%d" % [Biomes.key(b), g, w]
+					var what := "%s f%d g%d w%d" % [Biomes.key(b), fo, g, w]
 					_pairs(what, ground, Look.mean(p, b, T.WATER), {"shore": Look.mean(p, b, T.SAND), "open ground": Look.mean(p, b, T.GRASS)})
 					var im := MapView._palette_img
 					_pairs(what, map, im.get_pixel(T.WATER, b), {"shore": im.get_pixel(T.SAND, b), "open ground": im.get_pixel(T.GRASS, b)})
-					var f := MapView.palette_row_fallback(b, Params.pal_pack(0, g, w))
+					var f := MapView.palette_row_fallback(b, Params.pal_pack(fo, g, w))
 					_pairs(what, quick, f[T.WATER], {"shore": f[T.SAND], "open ground": f[T.GRASS]})
 	_report(t, "ground", ground)
 	_report(t, "map", map)
@@ -84,3 +86,35 @@ func test_planet_shore_home_look_is_the_recipes(t) -> void:
 				bad.append(Biomes.key(b))
 		t.check(bad.is_empty(), "the home look's water is the recipe's own pixels (not: %s)" % ", ".join(bad))
 	Bake.reset()
+
+## The rule itself, on plain colours: nothing moves that stands apart, everything else ends up apart, one way for every
+## colour of the ramp (its steps keep their order), and the foam stays the lightest line.
+func test_planet_shore_the_move(t) -> void:
+	var sand := Color("#a98f6a")
+	var grass := Color("#7f8a4a")
+	t.check(PlanetWater.shift(Color("#1c2e35"), sand, grass) == Vector3.ZERO, "a dark lake in a light land stays as it is")
+	var bad := []
+	for r in range(1, 10, 2):
+		for g in range(1, 10, 2):
+			for b in range(1, 10, 2):
+				var c := Color(r * 0.1, g * 0.1, b * 0.1)
+				var by := PlanetWater.shift(c, sand, grass)
+				var w := PlanetWater.lab(PlanetWater.moved(c, by))
+				for land in [sand, grass]:
+					if absf(w.x - PlanetWater.lab(land).x) < PlanetWater.GAP_L - 0.02:
+						bad.append("%s %s" % [c.to_html(false), w])
+	t.check(bad.is_empty(), "every water ends up off its land (%d do not, e.g. %s)" % [bad.size(), "" if bad.is_empty() else bad[0]])
+	var by := PlanetWater.shift(sand, sand, grass)
+	var ramp := ["#382a2e", "#553a3a", "#744f45", "#946b56"]
+	var last := -1.0
+	for h: String in ramp:
+		var l := PlanetWater.lab(PlanetWater.moved(Color(h), by)).x
+		t.check(l > last, "the ramp keeps its order at %s" % h)
+		last = l
+	t.check(PlanetWater.lab(PlanetWater.foam(sand, by, sand)).x > PlanetWater.lab(sand).x + 0.08, "the foam is lighter than the shore")
+	t.check(PlanetWater.moved(sand, Vector3.ZERO) == sand, "no move: the very same colour")
+	var im := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	im.fill(sand)
+	im.set_pixel(3, 3, Color(0.2, 0.3, 0.4, 0.0))
+	var out := PlanetWater.move_image(im, by)
+	t.check(out.get_pixel(0, 0).is_equal_approx(Color8(PlanetWater.moved(sand, by).r8, PlanetWater.moved(sand, by).g8, PlanetWater.moved(sand, by).b8)) and out.get_pixel(3, 3).a == 0.0, "an image moves as its colours do, alpha kept")
