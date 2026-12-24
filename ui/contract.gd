@@ -450,8 +450,8 @@ static func cost_text(cost) -> String:
 	return "free" if parts.is_empty() else ", ".join(parts)
 
 ## A span of ticks in the game's own time, never less than what is left: "14 game hours", "1 day", "3 days",
-## "1 day 6 hours". Every line about time left says it with this (pacts, offers, deals, wars), so a game span never
-## reads like the real "1 min ago" beside it.
+## "1 day 6 hours". Every line about time left says it with this (pacts, offers, deals, wars), and so do "ago" and
+## travel times (LettersView), so one card never mixes two clocks.
 static func game_span(ticks: int) -> String:
 	var h := maxi(1, ceili(float(ticks) * 24.0 / float(Defs.DAY_TICKS)))
 	if h < 24:

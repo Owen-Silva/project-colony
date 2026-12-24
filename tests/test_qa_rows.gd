@@ -8,6 +8,7 @@ const Hooks = preload("res://tests/test_army_colony_hooks.gd")
 const TCD = preload("res://tests/test_civ_desk.gd")
 const TC = preload("res://tests/test_diplo_civ.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const LettersView = preload("res://ui/letters/letters_view.gd")
 
 # --- row 19: "Sheltered 81/86" with 5 soldiers, while the Sleep card says everyone is sheltered ---
 
@@ -70,4 +71,42 @@ func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
 			o.clip_text = true
 		t.check(row.get_combined_minimum_size().x <= f.scroll.size.x, "%s: the row fits its list (%d of %d)" % [Diplo.KINDS[k], row.get_combined_minimum_size().x, f.scroll.size.x])
 	t.check(seen > 20, "%d choices looked at" % seen)
+	c.host.queue_free()
+
+# --- row 20: one letter card said "10 min ago", "It runs for 5 days" and "13 game hours" ---
+
+func test_r20_letters_use_the_game_clock(t) -> void:
+	var hour: int = Defs.DAY_TICKS / 24
+	for w in [[0, "just now"], [hour - 1, "just now"], [hour, "1 game hour ago"], [hour * 5 + 3, "5 game hours ago"],
+			[hour * 24 - 1, "23 game hours ago"], [hour * 24, "1 day ago"], [hour * 47, "1 day ago"], [hour * 24 * 12 + 9, "12 days ago"]]:
+		var said: String = LettersView.ago_text(100000 + int(w[0]), 100000)
+		t.check(said == String(w[1]), "%d ticks: '%s', want '%s'" % [w[0], said, w[1]])
+	t.check(LettersView.ago_text(5, 9) == "just now", "never a time before now")
+	for secs in [0.0, 10.0, 60.0, 600.0, 4000.0]:
+		for said: String in [LettersView.travel_text(secs), LettersView.road_state_text(secs), LettersView.foot_eta_text("Mia", secs)]:
+			t.check(not said.contains(" min"), "real minutes on a letter: '%s'" % said)
+	t.check(LettersView.travel_text(600.0) == "about 1 day", LettersView.travel_text(600.0))
+
+func scene_test_r20_a_deal_card_keeps_one_clock(t) -> void:
+	var s = TC._world()
+	var c = TCD._solo(t, s)
+	var cid: int = TC._easy(s)
+	TCD._calm(s, c, cid)
+	TCD._show(t, c, cid)
+	TCD._press(t, c, "OfferAgreement")
+	TCD._press(t, c, "SendAgreement")
+	for i in 40:                             # a good part of a game day goes by
+		s.tick += 200
+		c.tick(1)
+	c.desk.civs._seen = []
+	c.tick()
+	var seen := 0
+	for l in c.desk.find_children("*", "Label", true, false):
+		if not l.is_visible_in_tree():
+			continue
+		if String(l.name) == "Ago" or String(l.text).ends_with(" ago"):
+			seen += 1
+			print("SAY r20: ", l.text)
+		t.check(not String(l.text).contains(" min ago") and not String(l.text).contains(" h ago"), "real time on the page: '%s'" % l.text)
+	t.check(seen > 0, "the card says when it was sent")
 	c.host.queue_free()

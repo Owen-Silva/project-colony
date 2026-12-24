@@ -169,7 +169,7 @@ static func _is_road(way: Dictionary, why: String, who: String) -> bool:
 		return is_foot_road(why, who)
 	return why == Letters.route_text(Lines.R_TAMPERED, int(way.mode))
 
-## "It takes about 4 min on foot." / "... by barge." ("" = the way is not known).
+## "The trip takes about 10 game hours on foot." / "... by barge." ("" = the way is not known).
 static func trip_text(way: Dictionary) -> String:
 	if int(way.st) != OK:
 		return ""

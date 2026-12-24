@@ -31,7 +31,7 @@ const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
-const AGO_TICKS := 1200       # the "N min ago" words move on about once a minute
+const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
 const T_BANNED := "That player is banned, so you can't make a deal with them."   # net/session.gd T_DEAL_BANNED
 
 signal write(pid: int)

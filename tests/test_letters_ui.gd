@@ -148,7 +148,7 @@ func test_checks_and_text(t) -> void:
 		t.check(LettersView.check(s, 0, 1, "hi", "", 0).begins_with("All 3 couriers"), "3 couriers out")
 	s.players[1].defeated = true
 	t.check(LettersView.recipients(s, 0) == [2], "recipients: others, not defeated: %s" % str(LettersView.recipients(s, 0)))
-	t.check(LettersView.travel_text(LettersView.travel_secs(10)) == "under a minute", "short trip")
+	t.check(LettersView.travel_text(LettersView.travel_secs(10)) == "under a game hour", "short trip")
 	t.check(LettersView.travel_text(LettersView.travel_secs(200)).begins_with("about "), "long trip: %s" % LettersView.travel_text(LettersView.travel_secs(200)))
 
 ## Lane fs-int (item i): the UI's road time is the sim's own courier clock (Letters.cum_of) over the same path, wet
@@ -166,7 +166,7 @@ func test_route_time_matches_the_courier_clock(t) -> void:
 	t.check(is_equal_approx(LettersView.path_secs(path, wet), float(swim[swim.size() - 1]) / 30.0),
 		"wet: %.2f s vs the courier's %d ticks" % [LettersView.path_secs(path, wet), swim[swim.size() - 1]])
 	t.check(LettersView.path_secs(path, wet) > LettersView.path_secs(path), "swimming is slower")
-	t.check(LettersView.road_state_text(600.0) == "On the way: a colonist carries it, about 10 min walk", LettersView.road_state_text(600.0))
+	t.check(LettersView.road_state_text(600.0) == "On the way on foot, about 1 day", LettersView.road_state_text(600.0))
 	t.check(LettersView.foot_eta_text("Mia", 600.0) == "A colonist carries it to Mia: about 10 min (estimate).", LettersView.foot_eta_text("Mia", 600.0))
 
 func test_single_player_off(t) -> void:
