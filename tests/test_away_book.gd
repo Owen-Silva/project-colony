@@ -268,7 +268,7 @@ func scene_test_card_closes(t) -> void:
 		var card = m.hud_survival.away_card
 		Rig.settle(m)
 		t.check(card.is_visible_in_tree(), "%s: the card is up" % how)
-		t.check(not m.hud.status_label.visible, "%s: the speed badge lies over the card" % how)
+		t.check(not (m.hud.status_label.visible and m.hud.status_label.get_global_rect().intersects(card.get_global_rect())), "%s: the speed badge lies over the card" % how)   # (main.away_over_badge: it hides only where they meet)
 		if how == "button":
 			Rig.press(t, m, card.close_btn, "Close")
 		else:

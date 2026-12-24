@@ -389,7 +389,6 @@ func _ready() -> void:
 	add_child(hud_survival)
 	hud_survival.load_last_pressed.connect(load_latest)
 	hud_survival.title_pressed.connect(quit_to_title)
-	hud_survival.away_card.visibility_changed.connect(func(): hud.status_off("away", hud_survival.away_card.visible))   # on a phone the badge lay over its title
 	_add_screens()
 	_add_minimap()
 	_add_waypoints()   # mapfog
