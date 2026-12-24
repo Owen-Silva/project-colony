@@ -6,6 +6,7 @@ const SpaceMap = preload("res://ui/space_map.gd")
 const Art = preload("res://ui/space_map_art.gd")
 const FlightScreen = preload("res://ui/flight_screen.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
+const OrbitView = preload("res://ui/orbit_view.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const LandingSearch = preload("res://game/landing_search.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
@@ -159,6 +160,22 @@ func scene_test_space_flight_planets_ahead(t) -> void:
 	t.check(Art.planet(uni.g.body(2), FlightScreen.BIG_R) != null and Art._works.is_empty(), "asked for too early: it waits for the worker")
 	f.free()
 	hud.root.free()
+
+## The game is closed while a worker still paints a planet: the screen that asked for it waits for him when it goes. A
+## worker that outlives the scripts it runs took the whole program down (a crash after the window was shut).
+func scene_test_space_planets_no_worker_left_behind(t) -> void:
+	var g := Galaxy.new(777, 100)
+	for screen: Script in [FlightScreen, OrbitView]:
+		var at := screen.resource_path.get_file()
+		Art._cache.clear()
+		var f: Node = screen.new()
+		t.root.add_child(f)
+		Art.ahead(g.body(3), OrbitView.PLANET_R)
+		t.check(Art._works.size() == 1, "%s: a worker paints" % at)
+		f.free()
+		t.check(Art._works.is_empty(), "%s is gone, and a worker still paints for it" % at)
+		Art.planet(g.body(3), OrbitView.PLANET_R)       # (whatever the screen did: nothing is left for the next test)
+		t.check(Art._works.is_empty(), "%s: nobody paints any more" % at)
 
 ## A ship over a full town says why it waits; it can only be sent back when the sim lets it go.
 func test_space_map_full_town(t) -> void:
