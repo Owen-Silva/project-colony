@@ -206,6 +206,8 @@ static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) ->
 			return E_PAD_TAKEN % ship_name(o)
 		if int(rt.b) > 0 and int(o.route.b) == int(rt.b):
 			return E_AWAY_TAKEN % ship_name(o)
+		if int(rt.b) > 0 and int(o.ph) == Ships.Ph.LOADING and int(o.from) == there and int(o.get("pad", 0)) == int(rt.b):
+			return E_AWAY_TAKEN % ship_name(o)   # it chose any free place and waits there for its goods
 	return ""
 
 ## His finished launch pad `id` on this planet, or null.
