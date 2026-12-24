@@ -113,6 +113,7 @@ var _parts: Array = []                   # per civ card: {id, name, tag, mood, w
 var _narrow := Vector2.ZERO              # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
 var _mid: BoxContainer
 var _lever_sep: VSeparator
+var _lever_pad: MarginContainer          # round the goods tables: holds the scroll bar's room in the narrow layout
 var _sub: Label
 var _title_gap: Control
 var _civ_ids: Array = []
@@ -229,11 +230,10 @@ func _fit_width(vp: Vector2) -> void:
 		_title_gap.visible = not thin
 		_lever_cols.vertical = thin
 		_lever_sep.visible = not thin
-		if thin:
-			lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale
-		# the bar's room is kept at any height: with AUTO the list was measured before it had a bar, which then lay on Buy
-		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
-		lever_scroll.update_minimum_size()
+		# the engine keeps room only for the theme's thin bar: the margin holds the whole one, as in the build dock
+		_lever_pad.add_theme_constant_override(&"margin_right", (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale if thin else 0)
+		lever_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if thin else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		lever_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GameTheme.ui_scale if thin else 0
 		_mid.vertical = thin and w < STACK_ART
 		GameTheme.set_min(civ_scroll, Vector2(0, CIV_STACK_H if _mid.vertical else 0))
 		_fit_key = ""
@@ -722,7 +722,10 @@ func _build_levers(mid: Control) -> void:
 	var cols := BoxContainer.new()
 	GameTheme.set_sep(cols, 0)
 	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lever_scroll.add_child(cols)
+	_lever_pad = MarginContainer.new()
+	_lever_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lever_scroll.add_child(_lever_pad)
+	_lever_pad.add_child(cols)
 	_lever_cols = cols
 	_lever_card = card
 	var a := _lever_table(cols)

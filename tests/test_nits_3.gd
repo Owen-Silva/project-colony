@@ -140,8 +140,8 @@ func scene_test_n3_trade_stands_in_a_small_window(t) -> void:
 	_page(t, "Trade", func(m): return m.trade_screen, func(m): m.trade_screen.open(m.sim), [func(_m): pass],
 		func(m): m.trade_screen.refresh(m.sim))
 
-## The goods list keeps the room of its bar at any height. It was measured while tall (no bar yet), then made lower: the bar
-## came and lay on the Buy column.
+## The goods list keeps the room of its whole bar at any height. The engine counts only the theme's thin bar, and only while
+## it shows: the bar lay on the Buy column.
 func scene_test_n3_trade_bar_covers_no_button(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var m = _main_at(t, WIDE)
