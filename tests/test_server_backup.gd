@@ -74,6 +74,8 @@ func test_server_mp_json_whole_or_old(t) -> void:
 	t.check(FileAccess.get_file_as_string(dir + "mp.json") == first.replace("FIRST", "SECOND"), "the next one lands, same shape")
 	_put(dir + "mp.json.tmp", first)   # (a crash between the write and the rename, mp.json gone)
 	DirAccess.remove_absolute(dir + "mp.json")
+	var back = WorldMp.new()   # (a friend's own game has no repair step: it reads the .tmp itself)
+	t.check(not back.open(dir + "mp.json") and back.code == "FIRST", "opened from the whole .tmp")
 	t.check(Backup.repair(dir).size() == 1 and FileAccess.get_file_as_string(dir + "mp.json") == first, "the whole .tmp is used")
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 

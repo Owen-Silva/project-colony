@@ -73,8 +73,11 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 	links = {}
 	old_off = false
 	settings = defaults()
-	if path != "" and FileAccess.file_exists(path):
-		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	var from := path
+	if path != "" and not FileAccess.file_exists(path):   # (a crash just before save()'s rename: the new one waits as .tmp)
+		from += ".tmp"
+	if path != "" and FileAccess.file_exists(from):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(from))
 		if typeof(d) == TYPE_DICTIONARY:
 			code = String(d.get("code", ""))
 			var pl = d.get("players", {})
