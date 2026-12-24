@@ -283,7 +283,7 @@ func _draw_markers() -> void:
 			var nw := _name_width(id, String(wp.name), font, fs)
 			# lane polish (10c): the name and the distance never print over an earlier marker's ("QA camp" sat on
 			# "Home" at 0.5x): the usual spot (name above the pin, distance under its tip), else right of the pin,
-			# else left of it; all taken = the usual spot.
+			# else left of it; all taken = the first of them that is not under the bar across the top.
 			var side := PIN_W * ps * 0.5 + 2.0 * sc
 			var dw := float(dist[2])
 			var nb := _free_box([Vector2(p.x, tl.y - 3.0 * sc), Vector2(p.x + side + nw * 0.5, tl.y + fs),
@@ -365,14 +365,19 @@ func _label_box(base: Vector2, w: float, fs: int) -> Rect2:
 	return Rect2(Vector2(roundf(lx), by - fs), Vector2(w, fs))
 
 ## Lane polish (10c): the first of `spots` (label baselines, centred) whose box is clear of the labels drawn so far,
-## else the first; the box is taken either way.
+## else (all taken, lane nits-2) the first that is not under the bar across the top; the box is taken either way.
 func _free_box(spots: Array, w: float, fs: int) -> Rect2:
-	var box := _label_box(spots[0], w, fs)
+	var top := bar_end(_k_safe)
+	var box := Rect2()
 	for sp: Vector2 in spots:
 		var b := _label_box(sp, w, fs)
 		if not _overlaps(b):
+			_taken.append(b)
+			return b
+		if not box.has_area() and b.position.y >= top:
 			box = b
-			break
+	if not box.has_area():
+		box = _label_box(spots[0], w, fs)
 	_taken.append(box)
 	return box
 

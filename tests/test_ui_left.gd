@@ -383,6 +383,42 @@ func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: five waypoints on one tile just under the bar: the first ones take the free spots beside the pin, and the
+## names left over went to the usual spot above it, under the bar. The camera glides over four tiles, 3 px a step.
+func scene_test_nits2_crowded_names_stay_out_of_the_bar(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_settle(m)
+		var mk = m.wp_markers
+		var ex = mk._ex(m.sim)
+		var h: Vector2i = m.sim.hero_tile()
+		var ppt: float = Defs.TILE_PX * m.zoom
+		var bar: float = m.hud_colony.top_rect().end.y
+		var up0 := int((vp.y * 0.5 - bar) / ppt)
+		ex.waypoints.clear()
+		for i in 5:
+			ex.waypoints.append({"id": 900 + i, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up0, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
+		ex.version += 1
+		mk._process(0.016)
+		mk.dry = true
+		var cam: Vector2 = mk._k_cam
+		var crowded := 0
+		for step in range(int(-3.0 * ppt), int(ppt), 3):
+			mk._k_cam = cam + Vector2(0.0, step / float(m.zoom))
+			mk._draw_markers()
+			var rects: Array = mk.mark_rects()
+			for r: Rect2 in rects:
+				t.check(r.position.y >= bar, "%s, camera %d px on: %s is under the bar, which ends at %.0f" % [vp, step, r, bar])
+			if rects.size() == 15:         # five pins on their tile, each with its name and its distance
+				var pin: Rect2 = rects[0]
+				if pin.position.y - 3.0 * GameTheme.ui_scale - (rects[1] as Rect2).size.y < bar:
+					crowded += 1
+		t.check(crowded > 0, "%s: the names had no room above their pins at %d places" % [vp, crowded])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The words of `n` a player can see: labels and buttons with text, cut to the lists they scroll in.
 static func _words(n: Control) -> Array:
 	var out := []
