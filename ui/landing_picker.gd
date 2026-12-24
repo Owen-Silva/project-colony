@@ -39,7 +39,7 @@ const NARROW := 500                   # art px: below this the list stands over 
 const PHONE_W := 480                   # screen px: a narrower window is a phone's
 const THUMB := 28                     # and a button in it at least this big
 const LOOKING := "Looking for good places..."
-const NONE := "No good place was found from here. Click on the ground to pick one yourself."
+const NONE := "No good place was found from here. Pick one on the ground yourself."
 
 var root: Control
 var panel: PanelContainer
@@ -150,7 +150,6 @@ func _init() -> void:
 	GT.set_min(ok_btn, Vector2(150, 22))
 	ok_btn.pressed.connect(_choose)
 	var tip := _label(foot, "LandingHint")
-	tip.text = "Click: pick a tile   Drag: move the view   Esc: back"
 	tip.modulate = Color(1, 1, 1, 0.75)
 	_tip = tip
 	root.visible = false
@@ -197,6 +196,7 @@ func _fit() -> void:
 	GT.set_min(ground, Vector2(view))
 	GT.set_min(line_lbl, Vector2(view.x, 0))
 	var t := thumb(root)
+	_tip.text = "Tap: pick a tile   Drag: move the view" if t > 0 else "Click: pick a tile   Drag: move the view   Esc: back"
 	GT.set_min(ok_btn, Vector2(150, maxi(22, t)))
 	GT.set_min(close_btn, Vector2(0, t))
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF

@@ -31,6 +31,7 @@ const P = preload("res://game/art/palette.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Params = preload("res://sim/space/planet_params.gd")
 const Art = preload("res://ui/space_map_art.gd")
+const Picker = preload("res://ui/landing_picker.gd")
 
 const NOT_SCANNED := "Not scanned yet"
 const UNKNOWN_STAR := "Unknown star"
@@ -475,6 +476,7 @@ func _fit() -> void:
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
 	_shape(vp.x / k)
+	_say_how()
 	panel.custom_minimum_size = (vp - Vector2(0, reserve) - Vector2.ONE * 2.0 * MARGIN * k).max(Vector2.ZERO)
 	if _open:
 		_fill_card()
@@ -563,13 +565,19 @@ func select(id: int) -> void:
 	_fill_card()
 	map.queue_redraw()
 
+## What the mouse does here, or on a phone a finger (a system opens and closes with the buttons).
+func _say_how() -> void:
+	var inside := level_system >= 0
+	hint.text = ("Tap: select   Drag: move" if Picker.thumb(root) > 0
+		else "Click: select   Wheel: zoom   Drag: move   Right-click: back to the galaxy   Esc: close" if inside and not travel.is_empty()
+		else "Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
+		else "Click: select   Double-click: open   Wheel: zoom   Drag: move   Right-click or Esc: close")
+
 func _refresh() -> void:
 	var inside := level_system >= 0
 	place.text = _system_label(level_system) if inside else "All stars"
 	back_btn.text = "Back" if inside else "Close"
-	hint.text = ("Click: select   Wheel: zoom   Drag: move   Right-click: back to the galaxy   Esc: close" if inside and not travel.is_empty()
-		else "Click: select   Wheel: zoom   Drag: move   Right-click or Esc: back to the galaxy" if inside
-		else "Click: select   Double-click: open   Wheel: zoom   Drag: move   Right-click or Esc: close")
+	_say_how()
 	_fill_card()
 	_relayout()
 
