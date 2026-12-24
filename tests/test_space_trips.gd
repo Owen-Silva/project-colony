@@ -436,6 +436,7 @@ func _supply() -> void:
 				_edit(func(m):
 					for g: Array in Pad.parts():
 						m.bodies[id].player(pid).colony.withdraw(int(g[0]), 100000))
+				_edit(func(m): _sell(m.bodies[id].player(pid).colony))      # and what else lies there: parts find no room beside it
 			if rng.randi_range(0, 3) == 0 and (id == u.HOME or rng.randi_range(0, 5) == 0):
 				if Pad.of(u.bodies[id], pid).is_empty():
 					_edit(func(m): _build(m.bodies[id], pid, "warehouse"))
@@ -451,6 +452,12 @@ func _supply() -> void:
 					s._flush_hero()
 					s.player(pid).hero.pack[good] = many
 					ShipTest._sync_pack(s, s.player(pid)))
+
+## He sells what is no food down to a small heap of each: nobody in these towns builds or trades, so it only piles up.
+static func _sell(c) -> void:
+	for r in Defs.RES_COUNT:
+		if not c.is_food(r) and int(c.stock[r]) > 20:
+			c.withdraw(r, int(c.stock[r]) - 20)
 
 ## Somebody leaves or comes back. Who comes back has the host's save on a machine of his own.
 func _come_and_go() -> void:
