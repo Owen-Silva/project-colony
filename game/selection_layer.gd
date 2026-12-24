@@ -822,7 +822,7 @@ func _bar_rect() -> Rect2:
 	var cm = main.get("command")
 	if cm == null or not cm.is_active() or cm.card == null or not cm.card.is_visible_in_tree():
 		return Rect2()
-	return cm.card.get_global_rect()
+	return cm.card_rect()
 
 ## Lane integ3: how far (local px) v's label must move down so it does not tuck under the bar, at most to the
 ## area's bottom edge. `top_left` = the view's top-left in local px.

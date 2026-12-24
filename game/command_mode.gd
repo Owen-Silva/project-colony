@@ -32,6 +32,7 @@ const DistrictLayer = preload("res://game/district_layer.gd")   # lane tower2
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const EconUi = preload("res://ui/econ/econ_ui.gd")
+const ZoneTool = preload("res://game/zone_tool.gd")   # lane own-levers
 const TPX := Defs.TILE_PX
 
 const ZOOM_MIN := 0.25           # command-mode wheel range (inside main.ZOOM_PRESETS)
@@ -61,6 +62,8 @@ const DISTRICT_KEY := KEY_J
 const DISTRICT_KEY_NAME := "J"
 const DISTRICT_CHECK_S := 0.5       # how often the research / charter is looked at while the mode is on
 const HINT_DISTRICT := "Drag: paint the tower district (outside it only homes grow to level 7)  C: erase parts of it  J again, right-click or Esc: put the tool away  V: leave"
+## Lane own-levers: the zone tool. No key: the Zones button, then a row of kinds under the card.
+const HINT_ZONE := "Drag: %s  Zones, right-click or Esc: put the tool away  V: leave"
 const CUT := "cut"                  # buttons key of the cut-away toggle (not an area tool)
 const HINT_IDLE := "Z X F K: area tools  C: erase areas  U: cut-away view  Drag: pan  Click a building: open it  Shift+drag: select  Right-click area: menu (Del removes it)  V/Esc: leave"
 const HINT_TOOL := "Drag: mark a %s area  %s again, right-click or Esc: put the tool away  V: leave"
@@ -128,6 +131,15 @@ var district: DistrictLayer      # lane tower2: the painted tiles, on the ground
 var district_open := false       # the tool exists for my colony now
 var _district_t := 0.0
 var _district_bar: ColorRect
+var zones_open := false          # lane own-levers: my town has its charter, so it can paint zones
+var zone_layers: Array = []      # one tint per kind, up while a zone tool is held
+var zone_card: PanelContainer    # the row of kinds under the card, up while a zone tool is held
+var zone_buttons := {}           # zone kind -> Button
+var _zone_last: String = AreaStyle.ZONE_KINDS[0]
+var _zone_sig := 0               # hash of the painted zones _zone_sets was split from
+var _zone_sets := {}             # DE.Z_* -> {tile key: 1}
+var _zone_plan_key: Array = []   # [box, tool, tick, me] _zone_planned was worked out for
+var _zone_planned := {}
 var preview: Node2D              # the area-tool rectangle (world_root, local px)
 var ui: CanvasLayer
 var card: PanelContainer
@@ -151,6 +163,17 @@ func setup(m) -> void:
 	over.follow_viewport_enabled = true       # world coordinates, as the citizens' labels
 	m.add_child(over)
 	over.add_child(district)
+	for kind: String in AreaStyle.ZONE_KINDS:
+		if kind != AreaStyle.ZONE_CLEAR:
+			var zl := DistrictLayer.new()
+			zl.name = "ZoneLayer_" + kind
+			zl.colony_of = my_colony
+			zl.place_of = district.place_of
+			zl.tiles = zone_tiles.bind(ZoneTool.z_of(kind))
+			zl.tint = AreaStyle.ZONE_COLOR[kind]
+			zl.edge = AreaStyle.ZONE_EDGE[kind]
+			over.add_child(zl)
+			zone_layers.append(zl)
 	over.add_child(preview)
 	_build_ui()
 	set_process(false)
@@ -247,6 +270,21 @@ func _check_district() -> void:
 		_sync_tools()
 	if not district_open and tool == AreaStyle.DISTRICT:
 		_arm("")
+	zones_open = ZoneTool.open_for(my_colony())  # lane own-levers
+	var zb: Button = buttons.get(AreaStyle.ZONES)
+	if zb != null and zb.visible != zones_open:
+		zb.visible = zones_open
+	if not zones_open and AreaStyle.is_zone(tool):
+		_arm("")
+
+## Lane own-levers: my painted tiles of zone z (the four tints share one split, made again only when the paint changes).
+func zone_tiles(c, z: int) -> Dictionary:
+	var all := ZoneTool.painted(c)
+	var sig := 0 if all.is_empty() else all.hash()
+	if sig != _zone_sig:
+		_zone_sig = sig
+		_zone_sets = ZoneTool.split(all)
+	return _zone_sets.get(z, {})
 
 ## Leave command mode: glide back to the hero and restore the zoom (instant: at once, no glide).
 ## The selection and every order stay (no Stop).
@@ -563,6 +601,8 @@ func _arm(kind: String) -> void:
 		_area_on = false
 		preview.queue_redraw()
 	tool = kind
+	if AreaStyle.is_zone(kind):
+		_zone_last = kind
 	_sync_tools()
 
 ## The selection layer's area menu (lane command-areas): true = a menu was open and is now shut.
@@ -604,6 +644,9 @@ func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 	if tool == AreaStyle.DISTRICT:               # lane tower2
 		_paint(r, true)
 		return
+	if AreaStyle.is_zone(tool):                  # lane own-levers
+		_paint_zone(r)
+		return
 	var x2 := posmod(a.x + (1 - int(r[2]) if r[4] else int(r[2]) - 1), Defs.WORLD_W)
 	var y2 := a.y + (1 - int(r[3]) if r[5] else int(r[3]) - 1)
 	main.sim.enqueue(Orders.cmd_area(main.sim.tick, tool, a.x, a.y, x2, y2))
@@ -612,6 +655,25 @@ func _finish_area(b: Vector2i, sp := Vector2.INF) -> void:
 ## sim wraps each tile), as its two corners are measured before wrapping.
 func _paint(r: Array, on: bool) -> void:
 	main.sim.enqueue(CE.district_paint(main.sim.tick, int(r[0]), int(r[1]), int(r[0]) + int(r[2]) - 1, int(r[1]) + int(r[3]) - 1, on))
+
+## Lane own-levers: what a drag over the box would do. Kept while the box, the tool and the tick stay the same: the
+## preview is drawn every frame.
+func _zone_plan(r: Array) -> Dictionary:
+	var key := [r.duplicate(), tool, main.sim.tick, me]
+	if key != _zone_plan_key:
+		_zone_plan_key = key
+		_zone_planned = ZoneTool.plan(main.sim, me, my_colony(), r, ZoneTool.z_of(tool))
+	return _zone_planned
+
+## Lane own-levers: paint / clear the box in MY zones, leaving out land that is another player's. Nothing is sent when
+## no tile would change. main._enq: a guest on this machine paints his own town.
+func _paint_zone(r: Array) -> void:
+	var pl := _zone_plan(r)
+	for b: Rect2i in pl.boxes:
+		main._enq(CE.zone_paint(main.sim.tick, b.position.x, b.position.y, b.end.x - 1, b.end.y - 1, ZoneTool.z_of(tool)))
+	var say := ZoneTool.after(main.sim, pl, tool)
+	if say != "":
+		main.hud.toast(say)
 
 ## Lane tower2: how many painted tiles the erase tool would take: a click on a work area takes only that area.
 func _district_erased(a: Vector2i, b: Vector2i, sp := Vector2.INF) -> int:
@@ -686,6 +748,19 @@ func _draw_preview() -> void:
 		_dashed(preview, rect, k, col)
 		_tag(preview, _tag_at(rect.position), tag, tk)
 		return
+	if AreaStyle.is_zone(tool):                  # lane own-levers: another player's tiles are washed red
+		var pl := _zone_plan(r)
+		if pl.allowed == 0:
+			col = AreaStyle.ERASE_COLOR
+		preview.draw_rect(rect, Color(col, 0.34))
+		if pl.allowed > 0 and not pl.refused.is_empty():
+			var sh := DistrictLayer.shape(pl.refused)
+			var at: Vector2 = cv._tile_pos(sh.at.x, sh.at.y)
+			for b: Rect2 in sh.rects:
+				preview.draw_rect(Rect2(at + b.position * TPX, b.size * TPX), Color(AreaStyle.ERASE_COLOR, 0.6))
+		_dashed(preview, rect, k, col)
+		_tag(preview, _tag_at(rect.position), ZoneTool.tag(main.sim, pl, tool), tk)
+		return
 	preview.draw_rect(rect, Color(col, 0.16))
 	_dashed(preview, rect, k, col)
 	var maxed: bool = w == Orders.AREA_MAX or h == Orders.AREA_MAX
@@ -694,7 +769,7 @@ func _draw_preview() -> void:
 ## Lane tower2: where the box's tag goes: its top left corner, or just under the tool card when that corner is above it.
 func _tag_at(p: Vector2) -> Vector2:
 	var z := maxf(main.zoom, 0.01)
-	var top: float = main.camera.position.y + (card.get_global_rect().end.y - main.screen_center().y) / z
+	var top: float = main.camera.position.y + (card_rect().end.y - main.screen_center().y) / z
 	var tag_h := float((PixelFont.SIZE + 8) * GameTheme.ui_scale) / z
 	return Vector2(maxf(p.x, main.camera.position.x + (8.0 - main.screen_center().x) / z), maxf(p.y, top + tag_h))
 
@@ -805,9 +880,11 @@ func _build_ui() -> void:
 		row.add_child(b)
 		buttons[kind] = b
 	_add_district_button(row)
+	_add_zones_button(row)
 	_add_erase_button(row)
 	_add_cut_button(row)
 	_add_words()
+	_add_zone_row(root)
 	_sync_tools()
 	_layout()
 
@@ -844,6 +921,55 @@ func _add_district_button(row: HBoxContainer) -> void:
 	b.add_child(strip)
 	row.add_child(b)
 	buttons[kind] = b
+
+## Lane own-levers: "Zones" after the district button: picks the kind used last, or puts the tool away.
+func _add_zones_button(row: HBoxContainer) -> void:
+	var b := _zone_button(AreaStyle.ZONES, "Zones", P.BRASS[2], ZoneTool.TIP)
+	b.name = "ZonesButton"
+	b.visible = false
+	_full_text[AreaStyle.ZONES] = b.text
+	_key_text[AreaStyle.ZONES] = ""
+	b.pressed.connect(func(): _arm("" if AreaStyle.is_zone(tool) else _zone_last))
+	row.add_child(b)
+	buttons[AreaStyle.ZONES] = b
+
+## The row of kinds under the card.
+func _add_zone_row(root: Control) -> void:
+	zone_card = PanelContainer.new()
+	zone_card.name = "ZoneRow"
+	zone_card.theme_type_variation = &"GamePanel"
+	zone_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	zone_card.visible = false
+	root.add_child(zone_card)
+	var row := HBoxContainer.new()
+	GameTheme.set_sep(row, 3)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	zone_card.add_child(row)
+	for kind: String in AreaStyle.ZONE_KINDS:
+		var b := _zone_button(kind, AreaStyle.name_of(kind), AreaStyle.color(kind), ZoneTool.tip(kind))
+		b.name = kind
+		b.pressed.connect(func(): _arm("" if tool == kind else kind))
+		row.add_child(b)
+		zone_buttons[kind] = b
+
+func _zone_button(kind: String, text: String, foot: Color, tip: String) -> Button:
+	var b := Button.new()
+	b.theme_type_variation = &"GameButton"
+	b.toggle_mode = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = text
+	b.icon = AreaStyle.icon(kind)
+	b.expand_icon = true
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	GameTheme.set_min(b, Vector2(PixelFont.text_width(text) + 26, 0))
+	b.tooltip_text = tip
+	GameTheme.set_font(b, 1)
+	var strip := ColorRect.new()
+	strip.color = foot
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	b.add_child(strip)
+	return b
 
 ## Lane qol-zones: "Erase C" after the kinds, behind a brass divider; red foot strip, red X icon.
 func _add_erase_button(row: HBoxContainer) -> void:
@@ -951,17 +1077,17 @@ func _layout() -> void:
 		return
 	var k := GameTheme.ui_scale
 	# Compact: the theme's panel / button boxes with tighter content margins (re-made at each ui scale).
-	card.remove_theme_stylebox_override(&"panel")
-	var psb: StyleBox = card.get_theme_stylebox(&"panel")
-	if psb != null:
-		psb = psb.duplicate()
-		psb.content_margin_top = 4 * k
-		psb.content_margin_bottom = 4 * k
-		psb.content_margin_left = 6 * k
-		psb.content_margin_right = 6 * k
-		card.add_theme_stylebox_override(&"panel", psb)
-	for kind in buttons:
-		var b: Button = buttons[kind]
+	for pc: PanelContainer in [card, zone_card]:
+		pc.remove_theme_stylebox_override(&"panel")
+		var psb: StyleBox = pc.get_theme_stylebox(&"panel")
+		if psb != null:
+			psb = psb.duplicate()
+			psb.content_margin_top = 4 * k
+			psb.content_margin_bottom = 4 * k
+			psb.content_margin_left = 6 * k
+			psb.content_margin_right = 6 * k
+			pc.add_theme_stylebox_override(&"panel", psb)
+	for b: Button in buttons.values() + zone_buttons.values():
 		for st: StringName in [&"normal", &"hover", &"pressed", &"hover_pressed", &"disabled"]:
 			b.remove_theme_stylebox_override(st)
 			var s: StyleBox = b.get_theme_stylebox(st)
@@ -1012,7 +1138,7 @@ func _first_top() -> float:
 ## Everything the placement reads, cheap enough to compare each frame the card shows.
 func _place_inputs() -> Array:
 	return [card.get_viewport_rect().size, _first_top(), _keep_outs(), crew_chip.visible if crew_chip != null else false,
-		_crew_n, district_open, GameTheme.ui_scale]
+		_crew_n, district_open, zones_open, AreaStyle.is_zone(tool), GameTheme.ui_scale]
 
 ## Full names on the first line where they fit (nearest the centre), else icon + key there, else one line lower
 ## (under whatever cut the line), up to 4 lines; the last resort is the compact card at the centre of line one.
@@ -1100,6 +1226,40 @@ func _put_card(at: Vector2) -> void:
 	card.offset_top = o.y
 	card.offset_right = o.x + sz.x
 	card.offset_bottom = o.y + sz.y
+	_place_zone_row()
+
+## Lane own-levers: the row of kinds sits under the card, clear of what the card is clear of; shown with a zone tool.
+func _place_zone_row() -> void:
+	if zone_card == null:
+		return
+	zone_card.visible = AreaStyle.is_zone(tool)
+	if not zone_card.visible:
+		return
+	var k := float(GameTheme.ui_scale)
+	var gap := 3.0 * k
+	var view := card.get_viewport_rect().size
+	var sz := zone_card.get_combined_minimum_size()
+	var blocks := _keep_outs()
+	var first := card.get_global_rect().end.y + gap
+	var at := Vector2(maxf(0.0, (view.x - sz.x) * 0.5), first)
+	for line in 4:
+		var top := first + line * (sz.y + gap)
+		var x := _free_x(blocks, top, sz, view.x, 6.0 * k, gap)
+		if x >= 0.0:
+			at = Vector2(x, top)
+			break
+	var par := zone_card.get_parent() as Control
+	var o := at - par.get_global_rect().position
+	zone_card.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	zone_card.offset_left = o.x
+	zone_card.offset_top = o.y
+	zone_card.offset_right = o.x + sz.x
+	zone_card.offset_bottom = o.y + sz.y
+
+## Lane own-levers: the card and, while it shows, the row of kinds: what everything else keeps clear of.
+func card_rect() -> Rect2:
+	var r := card.get_global_rect()
+	return r.merge(zone_card.get_global_rect()) if zone_card != null and zone_card.visible else r
 
 func _draw_frame() -> void:
 	var k := float(GameTheme.ui_scale)
@@ -1116,6 +1276,14 @@ func _draw_frame() -> void:
 func _sync_tools() -> void:
 	for kind in buttons:
 		buttons[kind].set_pressed_no_signal(kind == tool)
+	if buttons.has(AreaStyle.ZONES):             # lane own-levers
+		buttons[AreaStyle.ZONES].set_pressed_no_signal(AreaStyle.is_zone(tool))
+	for kind in zone_buttons:
+		zone_buttons[kind].set_pressed_no_signal(kind == tool)
+	for zl in zone_layers:
+		zl.show_layer(active and AreaStyle.is_zone(tool))
+	if zone_card != null and zone_card.visible != AreaStyle.is_zone(tool):
+		_place_zone_row()
 	if buttons.has(CUT):                         # v0.2.4 wire: the cut-away toggle shows the view's state
 		var f = cut_fade()
 		buttons[CUT].set_pressed_no_signal(f != null and f.cut_on)
@@ -1124,6 +1292,8 @@ func _sync_tools() -> void:
 		text = HINT_ERASE_D if district_open else HINT_ERASE
 	elif tool == AreaStyle.DISTRICT:             # lane tower2
 		text = HINT_DISTRICT
+	elif AreaStyle.is_zone(tool):                # lane own-levers
+		text = HINT_ZONE % ZoneTool.drag_words(tool)
 	elif tool == "" and district_open:
 		text = text.replace("  C: erase", "  J: tower district  C: erase")
 	if district != null:                         # the tint is up only while a tool that changes it is held
