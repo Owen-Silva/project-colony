@@ -315,7 +315,12 @@ func _unload(t, m, _s, pad: int) -> void:
 	Fly._do(u, Commands.space_load(0, Fly._rocket(u), {"hero": true, "people": Fly._people(u, 1)}))
 	id = u.fleet.next_id - 1
 	var to: int = u.target()
-	var spot: Vector2i = u.good_spots(to, 0)[0]
+	# (the first good place is his own free pad there, and on it the ship would stand on the pad, not in the open)
+	var open: Array = Array(u.good_spots(to, 0)).filter(func(at): return Manifest.pad_under(u.bodies[to], 0, at) == 0)
+	t.check(not open.is_empty(), "setup: a place in the open")
+	if open.is_empty():
+		return
+	var spot: Vector2i = open[0]
 	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
 	Fly._arrive(u, id)
 	Fly._do(u, Commands.space_load(0, -id, {"hero": true}), 0, to)
