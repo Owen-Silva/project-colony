@@ -42,6 +42,7 @@ const MP_BLOCKED := "Sleep is single player only: in a shared world the night ca
 const MP_WOKE := "Woke up: the world is shared now."
 ## first-hour job 5: why there is no Sleep card tonight, and what to do about it.
 const HINT_BUILD := "Build a shelter first. Then you can sleep until morning."
+const HINT_NO_TOWN := "You have no town on this planet, so you can't sleep here."
 const HINT_NEAR := "Stand by a finished shelter to sleep."
 const HINT_OUTSIDE := "You can sleep once everyone is inside."
 const TELL_NIGHTS := 3           # nights per world the hint comes by itself (after that only Z says it)
@@ -179,7 +180,9 @@ static func sleep_hint(sim) -> String:
 	if sim.player(0) != null and not sim.players[0].present:
 		return ""                # SPACE: he is not on the planet on the screen
 	if not sim.hero_near_shelter():
-		for b in (sim.colony.buildings if sim.colony != null else []):
+		if sim.colony == null:
+			return HINT_NO_TOWN
+		for b in sim.colony.buildings:
 			if b.done and Colony.is_housing_kind(b.kind):
 				return HINT_NEAR
 		return HINT_BUILD
