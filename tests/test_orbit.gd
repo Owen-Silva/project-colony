@@ -100,7 +100,7 @@ func test_orbit_warning_fight_and_rest(t) -> void:
 	var a := Away._ship(u, 1, to, FIGHTER)
 	var b := Away._ship(u, 0, to, FIGHTER)
 	t.check(_task(u, 1, [a], ATTACK, 0) == "", "the attack is ordered")
-	t.check(u.orbit.rows.size() == 1 and int(u.orbit.rows[0].warn) == u.tick + Orbit.WARN, "a warning of 10 minutes: %s" % [u.orbit.rows])
+	t.check(u.orbit.rows.size() == 1 and int(u.orbit.rows[0].warn) == u.tick + Orbit.WARN, "a warning of 3 minutes: %s" % [u.orbit.rows])
 	t.check(_said(u, "in %d minutes" % (Orbit.WARN / 1800)) >= 2, "both hear of it, with the same number")
 	_ticks(u, Orbit.WARN)
 	t.check(_hp(u, a) == 2400 and _hp(u, b) == 2400, "no shot in all that time")
@@ -117,10 +117,10 @@ func test_orbit_warning_fight_and_rest(t) -> void:
 	t.check(_task(u, 1, [a], ATTACK, 0) == "", "and he may again")
 	t.check(_task(u, 1, [a], STAND) == "" and u.orbit.rows.is_empty(), "called off in the warning: no rest")
 
-## The warning ends at a tick that is known from the start. Whenever the order comes, no shot falls sooner than 10 minutes
+## The warning ends at a tick that is known from the start. Whenever the order comes, no shot falls sooner than 3 minutes
 ## after it, and none in the round that ends the warning.
 func test_orbit_no_shot_before_the_deadline(t) -> void:
-	t.check(Orbit.WARN >= 18000, "at least 10 minutes: %d ticks" % Orbit.WARN)
+	t.check(Orbit.WARN == 5400, "3 minutes, as planned: %d ticks" % Orbit.WARN)
 	for late in [0, 1, 17, 29]:
 		var g := Away._war(true)
 		var u = g[0]
@@ -132,18 +132,18 @@ func test_orbit_no_shot_before_the_deadline(t) -> void:
 		var t0: int = u.tick
 		var over := -1
 		var first := -1
-		for i in 18000 + 3 * Orbit.ROUND:
+		for i in Orbit.WARN + 3 * Orbit.ROUND:
 			_ticks(u, 1)
 			if over < 0 and int(u.orbit.rows[0].warn) == 0:
 				over = u.tick - t0
 			if first < 0 and _hp(u, a) + _hp(u, b) < 4800:
 				first = u.tick - t0
-		t.check(over >= 18000 and first == over + Orbit.ROUND, "ordered %d ticks after a round: warned for %d, first shot after %d" % [late, over, first])
+		t.check(over >= Orbit.WARN and first == over + Orbit.ROUND, "ordered %d ticks after a round: warned for %d, first shot after %d" % [late, over, first])
 
 ## Who leaves in the warning finds what was left of it, to the tick, and never less than half a minute.
 func test_orbit_the_warning_waits_for_him(t) -> void:
 	for pid in 2:
-		for e in [[3000, 4000, 0], [18000 - 300, 4000, 900], [3000, 9500, 18000]]:
+		for e in [[3000, 4000, 0], [Orbit.WARN - 300, 4000, 900], [3000, 9500, Orbit.WARN]]:
 			var g := Away._war(true)
 			var u = g[0]
 			_even(u)
@@ -158,7 +158,7 @@ func test_orbit_the_warning_waits_for_him(t) -> void:
 			Away._back(u, pid)
 			_ticks(u, Orbit.ROUND - u.tick % Orbit.ROUND)      # to the look that sees him
 			var left: int = int(u.orbit.rows[0].warn) - u.tick
-			var want: int = e[2] if e[2] > 0 else 18000 - e[0]
+			var want: int = e[2] if e[2] > 0 else Orbit.WARN - e[0]
 			t.check(left == want, "%d left after %d ticks for %d: %d ticks more, not %d" % [pid, e[0], e[1], left, want])
 			t.check(int(u.orbit.rows[0].end) - int(u.orbit.rows[0].warn) == Orbit.ATTACK_MAX, "and the attack is as long as ever")
 

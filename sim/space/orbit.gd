@@ -16,7 +16,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 
 enum Task { STAND, ATTACK, BLOCK, RUN }             # RUN (run through) is an order only, never a ship's standing task
 
-const WARN := 18000                                 # at least 10 minutes from the order to the first shot (30 ticks = 1 second)
+const WARN := 5400                                  # at least 3 minutes from the order to the first shot (30 ticks = 1 second)
 const ATTACK_MAX := 18000                           # the longest attack: 10 minutes
 const REST := 18000                                 # then nobody may start anything against that player there for 10 minutes
 const UP := 300                                     # from his own planet up into orbit
