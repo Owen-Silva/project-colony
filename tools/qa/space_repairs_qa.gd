@@ -42,6 +42,15 @@ func _squads_shot(name: String) -> void:
 	await qa.tap(KEY_ESCAPE)
 	await qa.wait(0.3)
 
+## Turns the real wheel over a small list until this button is wholly inside the list (qa.scroll_into_view only asks the window).
+func _wheel_to(list: ScrollContainer, btn: Control) -> bool:
+	for i in 20:
+		if QA.rect_of(list).grow(1.0).encloses(QA.rect_of(btn)):
+			return true
+		await qa.wheel(QA.center_of(list), false, 1)
+		await qa.frames(3)
+	return false
+
 func _soldiers(s) -> void:
 	await _squads_shot("load-0-no-squad")
 	ShipTest._grow(s, 0, 40)
@@ -70,7 +79,7 @@ func _soldiers(s) -> void:
 	await qa.wait(0.6)
 	_fits("many squads", ls, ls.panel)
 	await qa.shot("load-2-many-squads")
-	await qa.scroll_into_view(ls.men_rows[4].btn)
+	check("the wheel over the squads reaches the last one", await _wheel_to(ls.men_scroll, ls.men_rows[4].btn), str(QA.rect_of(ls.men_rows[4].btn)))
 	await qa.wait(0.4)
 	await qa.shot("load-2-many-squads-end")
 	await _press("LoadShip")
