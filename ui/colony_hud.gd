@@ -1052,8 +1052,8 @@ func _res_pub_mark(r: int, on: bool, n: int, pub: int, used := "") -> void:
 		chip.tooltip_text = tip
 
 ## The live workshops that turn stone into something else (sim/defs.gd; tests/test_qa_rows.gd holds this list to the
-## tables, so the kiln, cement works and glassworks must join it the day they go live).
-const STONE_USERS := ["mason"]
+## tables).
+const STONE_USERS := ["mason", "kiln", "cement_works", "glassworks"]
 
 ## Who used up the stone (qa-1223 row 23: it stood at a red 0 for half an hour and nothing said why). The sim counts what
 ## each good's one maker made (Colony.produced), and a recipe never changes, so the stone that went in is exact. What
@@ -1062,7 +1062,7 @@ static func stone_text(c) -> String:
 	var out := ""
 	for k: String in STONE_USERS:
 		var d: Dictionary = Defs.bdef(k)
-		var rc: Dictionary = d.recipe
+		var rc: Dictionary = d.recipe if d.has("recipe") else {"in_n": int(d.craft.ins[0][1]), "out": d.craft.out, "out_n": d.craft.out_n}
 		var made := int(c.produced[int(rc.out)])
 		if made > 0:
 			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * int(rc.in_n) / int(rc.out_n), Defs.amount(made, int(rc.out))]
@@ -1953,6 +1953,10 @@ static func builder_line(sim, b: Dictionary) -> String:
 		return "The works crew or your hero builds this."
 	return "Its family brings the goods and builds this."
 
+## The government pays for this one: it is told what the building waits for and what to do.
+static func public_wait(b: Dictionary) -> bool:
+	return int(b.get("own", 0)) == 0 and not b.has("eo")
+
 static func building_lines(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
@@ -1963,6 +1967,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			if Defs.cost_of(b)[r] > 0:
 				parts.append("%d/%d %s" % [b.delivered[r], Defs.cost_of(b)[r], _rname(r)])
 		lines.append("Materials: " + (", ".join(parts) if not parts.is_empty() else "none needed"))
+		if public_wait(b):
+			lines.append_array(Contract.wait_lines(c, Defs.cost_of(b), b.delivered))
 		lines.append("Built: %d%%" % int(100.0 * b.progress / maxi(1, Defs.build_of(b) * 100)))
 		var saving := family_saving_line(sim, b)
 		lines.append(saving if saving != "" else builder_line(sim, b))
@@ -1973,6 +1979,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append(cs0)
 		return lines
 	d = Levels.row(b)   # panel-1222: what it has at the level it stands at (beds, store, pace), not its first one
+	if b.has("up") and int(b.get("up_by", 0)) == 0 and public_wait(b):   # v0.3.1: also while the levels section is folded
+		lines.append_array(Contract.wait_lines(c, Levels.step_cost(String(b.kind), int(b.up)), b.get("up_dl", []), "Level %d waits" % int(b.up)))
 	if String(b.kind) == Outposts.KIND:   # v0.2.3 outposts: what waits here for the porters / ports to carry home
 		lines.append_array(held_lines(sim, c, b) if b.has("held") else outpost_lines(c, b))
 	var cs := crew_sail_line(c, b)        # v0.2.3 crew boats: an island claim's workers / porters sail

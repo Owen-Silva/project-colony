@@ -1,0 +1,390 @@
+extends RefCounted
+## v0.3.1 fault: level 3-5 of nearly every building takes bricks, concrete or glass, and only a company could found the
+## works that make them. None ever did, the town never asked for them, and the orders waited for ever without a word.
+## Now: before its charter the town builds its own at once; after it, once it has asked for a day and none came.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const Commands = preload("res://sim/commands.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const PayT = preload("res://tests/test_econ_pay.gd")
+const BuildDock = preload("res://ui/build_dock.gd")
+const Inventory = preload("res://ui/inventory.gd")
+const Contract = preload("res://ui/contract.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const Levels = preload("res://sim/levels.gd")
+const R = Defs.Res
+
+const SEED := 515
+const GOOD := {"glassworks": R.GLASS, "cement_works": R.CONCRETE, "kiln": R.BRICKS}
+const TECHS := ["brickmaking", "cement", "glassmaking"]
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+## A town before its charter, everything researched up to level 3's three goods.
+static func _sim():
+	var s = Sim.new()
+	s.new_game(SEED)
+	s.difficulty = Defs.Difficulty.PEACEFUL
+	s.colony.difficulty = Defs.Difficulty.PEACEFUL
+	_techs(s.colony)
+	return s
+
+static func _techs(c) -> void:
+	c.tech.levels_switch_on()
+	c.tech.unlock_all(true)
+	for node: String in TECHS:
+		c.tech.done[node] = true
+
+## A town with its charter, companies and families.
+static func _chartered():
+	var s = PayT._town_signed()
+	_techs(s.colony)
+	return s
+
+static func _spot(s, w: int, h: int) -> Vector2i:
+	var c = s.colony
+	for r in range(6, 40):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var ok := true
+				for oy in range(-1, h + 1):
+					for ox in range(-1, w + 1):
+						ok = ok and s.world.passable(posmod(c.home.x + dx + ox, Defs.WORLD_W), c.home.y + dy + oy)
+				if ok:
+					return Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+	return Vector2i(-1, -1)
+
+static func _add(s, kind: String, p: Vector2i) -> Dictionary:
+	var c = s.colony
+	var b: Dictionary = c._new_building(kind, posmod(p.x, Defs.WORLD_W), p.y)
+	c._add_building(b)
+	c.debug_complete(int(b.id))
+	return c.building(int(b.id))
+
+static func _cmd(s, cmd: Dictionary) -> void:
+	s.enqueue(cmd)
+	s.step()
+
+## Steps, always in daylight, until `until` says so. Returns the ticks used, or -1.
+static func _run(s, most: int, until: Callable) -> int:
+	for i in most:
+		if until.call():
+			return i
+		s.step()
+	return -1
+
+## No bricks, concrete or glass anywhere: not in the store, not in the public's share, none bought and not brought.
+static func _none(s) -> void:
+	var c = s.colony
+	for r: int in GOOD.values():
+		c.stock[r] = 0
+		if c.cit != null:
+			c.cit.pub[r] = 0
+		if c.econ != null and c.econ.chartered():
+			c.econ.market.withdraw(DE.ACC_GOV, DE.good_of_res(r), 1000000)
+
+static func _shut(s) -> void:      # every company that has a works is gone
+	var fm = s.colony.econ.firms
+	for f in fm.n:
+		if fm.status[f] != DE.FS_FREE and GOOD.has(String(DE.SECTORS[fm.kind[f]].kind)):
+			fm.status[f] = DE.FS_FREE
+
+## A public sawmill on its way to level 3, which takes bricks.
+static func _level_up(s) -> Dictionary:
+	var b := _add(s, "sawmill", _spot(s, 2, 2))
+	b.lv = 2
+	_none(s)
+	_cmd(s, Commands.upgrade(s.tick, int(b.id), 3))
+	return b
+
+## The hourly look, `ticks` later (the asking began that much earlier: the town's clock is the sim's own).
+static func _later(c, ticks: int) -> void:
+	for kind in c.works_ask:
+		c.works_ask[kind][0] = int(c.works_ask[kind][0]) - ticks
+	c.econ_works_asked(c.econ_works_want())
+
+static func _asking():
+	var s = _chartered()
+	_shut(s)
+	_level_up(s)
+	_none(s)
+	return s
+
+static func _count(c, kind: String) -> int:
+	return c.buildings.filter(func(b): return b.kind == kind).size()
+
+# --- The rule --------------------------------------------------------------------------------------------------------
+
+func test_bricks_before_the_charter(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	t.check(c.econ == null or not c.econ.chartered(), "setup: no charter")
+	c.tech.sandbox = false
+	c.tech.done.erase("brickmaking")
+	var p := _spot(s, 2, 2)
+	t.check(c.placement_error("kiln", p.x, p.y) != "", "not researched: refused")
+	c.tech.done["brickmaking"] = true
+	t.check(c.placement_error("kiln", p.x, p.y) == "", "no companies to wait for: at once: '%s'" % c.placement_error("kiln", p.x, p.y))
+	c.stock[R.LOGS] = 50
+	c.stock[R.STONE] = 60
+	c.stock[R.CUT_STONE] = 20
+	_cmd(s, Commands.place(s.tick, "kiln", p.x, p.y))
+	t.check(_count(c, "kiln") == 1, "the order is taken")
+	var q := _spot(s, 2, 2)
+	t.check(c.placement_error("kiln", q.x, q.y) == "your town is building one already", "one of each: '%s'" % c.placement_error("kiln", q.x, q.y))
+
+## It works there like the mason: a crew, stone and coal in, bricks out, no power and no market.
+func test_bricks_a_kiln_burns(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var p := _spot(s, 6, 7)
+	var b := _add(s, "kiln", p)
+	_add(s, "warehouse", p + Vector2i(0, 4))
+	for r in Defs.RES_COUNT:
+		c.stock[r] = 0
+	c.stock[R.BREAD] = 300
+	c.stock[R.STONE] = 20
+	c.stock[R.COAL] = 10
+	c.set_workers(int(b.id), 2)
+	t.check(int(b.workers) == 2, "it takes a crew of two: %d" % int(b.workers))
+	var n := _run(s, 20000, func() -> bool: return int(c.stock[R.BRICKS]) >= 6)
+	t.check(n >= 0, "six bricks reach the store: %d, '%s'" % [int(c.stock[R.BRICKS]), c.building_status(b)])
+
+func test_bricks_a_level_up_asks(t) -> void:
+	var s = _chartered()
+	var c = s.colony
+	t.check(c.econ.chartered(), "setup: a charter")
+	_shut(s)
+	t.check(c.econ_works_want().is_empty(), "nothing is raised: nothing is asked")
+	_later(c, 0)
+	t.check(c.works_ask.is_empty() and not c.to_dict().has("works_ask"), "and nothing is kept of it")
+	var b := _level_up(s)
+	t.check(int(b.get("up", 0)) == 3, "setup: the level up is on its way")
+	if not b.has("up"):
+		return
+	var step: Array = Levels.step_cost("sawmill", 3)
+	var w: PackedInt64Array = c.econ_works_want()
+	t.check(w.size() == Defs.RES_COUNT and int(step[R.BRICKS]) > 0 and w[R.BRICKS] == int(step[R.BRICKS]) - int(b.up_dl[R.BRICKS]), "the town asks for its bricks: %s" % [w])
+	b.up_dl[R.BRICKS] = int(step[R.BRICKS]) - 1
+	t.check(c.econ_works_want()[R.BRICKS] == 1, "what was brought is not asked for again")
+	b.up_dl[R.BRICKS] = int(step[R.BRICKS])
+	t.check(c.econ_works_want().is_empty(), "all brought: nothing is asked")
+	b.up_dl[R.BRICKS] = 0
+	b["own"] = 5
+	t.check(c.econ_works_want().is_empty(), "a family's own level up is not the town's")
+
+## The economy's own hour starts the time and really asks the market.
+func test_bricks_the_hour_asks(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var e = c.econ
+	c.works_ask.clear()
+	e.sim = s
+	e.gov._deliver_hour(e, c)
+	e.sim = null
+	t.check(c.works_ask.keys() == ["kiln"], "the hour starts the time for bricks: %s" % [c.works_ask])
+	t.check(e.gov._build_want(e, DE.good_of_res(R.BRICKS)) > 0, "and bricks are on the state's list")
+
+func test_bricks_after_a_day(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	c.works_ask.clear()
+	var p := _spot(s, 2, 2)
+	t.check(c.works_state("kiln") == c.WORKS_ASK and c.placement_error("kiln", p.x, p.y).begins_with("companies build"), "refused before the town asked: '%s'" % c.placement_error("kiln", p.x, p.y))
+	_later(c, 0)
+	_later(c, Defs.DAY_TICKS - 1)
+	t.check(c.works_refused("kiln") == "companies build these first. If none sells you bricks by tomorrow, you can build your own", "one tick before the day is over: '%s'" % c.works_refused("kiln"))
+	t.check(int(c.works_ask["kiln"][2]) == 0, "and nobody was told")
+	_later(c, 1)
+	t.check(c.placement_error("kiln", p.x, p.y) == "", "allowed after the day: '%s'" % c.placement_error("kiln", p.x, p.y))
+	t.check(int(c.works_ask["kiln"][2]) == 1, "and the player is told")
+	t.check(c.works_refused("glassworks") != "" and c.works_refused("cement_works") != "", "and no works nobody asked for")
+	t.check(int(Defs.bdef("kiln").cost[R.BRICKS]) == 0, "the first kiln needs no bricks")
+	_cmd(s, Commands.place(s.tick, "kiln", p.x, p.y))
+	t.check(_count(c, "kiln") == 1, "the order is taken")
+	var q := _spot(s, 2, 2)
+	_cmd(s, Commands.place(s.tick, "kiln", q.x, q.y))
+	t.check(_count(c, "kiln") == 1 and c.placement_error("kiln", q.x, q.y).begins_with("your town"), "one stays one")
+	var w: PackedInt64Array = c.econ_works_want()
+	t.check(w[R.STONE] >= 30, "the market is asked for the kiln's own goods: %d stone" % w[R.STONE])
+
+func test_bricks_some_came(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	_later(c, 0)
+	_later(c, Defs.DAY_TICKS / 2)
+	c.stock[R.BRICKS] = 1
+	c.cit.pub[R.BRICKS] = 1
+	_later(c, Defs.DAY_TICKS / 2)
+	t.check(c.works_refused("kiln") != "", "one brick came, the day starts again")
+	_later(c, Defs.DAY_TICKS)
+	t.check(c.works_refused("kiln") == "", "and none for a day after it: '%s'" % c.works_refused("kiln"))
+	c.stock[R.BRICKS] = 500
+	c.cit.pub[R.BRICKS] = 500
+	_later(c, 1)
+	t.check(not c.works_ask.has("kiln") and c.works_refused("kiln") != "", "enough in store, nothing is asked")
+
+func test_bricks_a_company_has_one(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var fm = c.econ.firms
+	_later(c, 0)
+	_later(c, Defs.DAY_TICKS)
+	t.check(c.works_refused("kiln") == "", "setup: the town may")
+	var si := -1
+	for i in DE.SECTORS.size():
+		if String(DE.SECTORS[i].kind) == "kiln":
+			si = i
+	t.check(si >= 0 and fm.n > 0, "setup: a kiln is a sector")
+	if si < 0 or fm.n == 0:
+		return
+	fm.kind[0] = si
+	for st: int in [DE.FS_BUILDING, DE.FS_ACTIVE, DE.FS_MOTHBALL, DE.FS_DISTRESS]:
+		fm.status[0] = st
+		t.check(c.works_refused("kiln") == "a company makes bricks already, the town buys from it", "state %d: '%s'" % [st, c.works_refused("kiln")])
+	fm.status[0] = DE.FS_LIQUIDATING
+	t.check(c.works_refused("kiln") == "", "one being wound up does not count")
+	var p := _spot(s, 2, 2)
+	t.check(int(c.econ_place("kiln", p.y * Defs.WORLD_W + p.x, 1)) == 0, "a company's kiln stays off the map, as before")
+
+## The town's own kiln asks for stone and coal only as long as bricks are short.
+func test_bricks_feeds_the_kiln(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var b := _add(s, "kiln", _spot(s, 2, 2))
+	c.set_workers(int(b.id), 2)
+	var w: PackedInt64Array = c.econ_works_want()
+	for row in Defs.bdef("kiln").craft.ins:
+		t.check(w[int(row[0])] == int(row[1]) * c.PLANT_CRAFTS, "asks for its %s: %d" % [Defs.RES_NAMES[row[0]], w[int(row[0])]])
+	c.stock[R.BRICKS] = 1000
+	c.cit.pub[R.BRICKS] = 1000
+	w = c.econ_works_want()
+	for row in Defs.bdef("kiln").craft.ins:
+		t.check(w[int(row[0])] == 0, "enough made, no more %s: %d" % [Defs.RES_NAMES[row[0]], w[int(row[0])]])
+
+# --- Saves -----------------------------------------------------------------------------------------------------------
+
+func test_bricks_saved(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	c.works_ask.clear()
+	var h0: int = s.state_hash()
+	_later(c, 0)
+	t.check(s.state_hash() != h0, "the time is in the hash")
+	_later(c, Defs.DAY_TICKS)
+	var s2 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "", "the save loads")
+	var c2 = s2.colony
+	t.check(c2.works_ask == c.works_ask and s2.state_hash() == s.state_hash(), "the same after loading: %s, %s" % [c.works_ask, c2.works_ask])
+	t.check(c2.works_refused("kiln") == "", "and the same is allowed")
+	for i in 600:
+		s.step()
+		s2.step()
+	t.check(s2.state_hash() == s.state_hash(), "and it goes on the same")
+
+## A v0.3.0 save: the level 3 order waits, nothing of the asking is in it. It comes loose by itself.
+func test_bricks_old_save_comes_loose(t) -> void:
+	var s = _asking()
+	s.colony.works_ask.clear()
+	var text: String = SaveSystem.to_json(s, 1)
+	t.check(not text.contains("works_ask"), "setup: a save without the key")
+	var s2 = Sim.new()
+	t.check(SaveSystem.from_json(text, s2) == "", "it loads")
+	var c = s2.colony
+	var asked := _run(s2, Defs.DAY_TICKS / 6, func() -> bool: return c.works_ask.has("kiln"))
+	t.check(asked >= 0, "within hours the town asks: %s" % [c.works_ask])
+	var may := _run(s2, Defs.DAY_TICKS + Defs.DAY_TICKS / 6, func() -> bool: return c.works_state("kiln") == c.WORKS_MAY or c.works_state("kiln") == c.WORKS_FIRM)
+	t.check(may >= 0, "and a day later there is a way: state %d, %s" % [c.works_state("kiln"), c.works_ask])
+
+# --- What the player sees --------------------------------------------------------------------------------------------
+
+## Both build menus: the row stands from the research on, grey with its reason, and changes by itself.
+func scene_test_bricks_menus(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var fm = c.econ.firms
+	c.works_ask.clear()
+	_later(c, 0)
+	var dock = BuildDock.new()
+	var inv = Inventory.new()
+	t.root.add_child(dock)
+	t.root.add_child(inv)
+	inv.open(s)
+	var look := func() -> void:
+		s.tick += Defs.TICK_RATE          # a second on: nothing else tells the menus
+		c.tick = s.tick
+		dock.refresh(s)
+		inv.refresh(s)
+	look.call()
+	for kind: String in GOOD:
+		t.check(dock.rows.has(kind) and inv.tiles.has(kind), "%s: both menus know it" % kind)
+		if not dock.rows.has(kind) or not inv.tiles.has(kind):
+			dock.queue_free()
+			inv.queue_free()
+			return
+		t.check(dock.rows[kind].visible and inv.tiles[kind].visible, "%s: shown once researched" % kind)
+		t.check(dock.is_locked(kind) and inv.is_locked(kind), "%s: grey" % kind)
+		t.check(Contract.locked_text(s, kind).begins_with("Companies build these first."), "%s: '%s'" % [kind, Contract.locked_text(s, kind)])
+		t.check(Inventory.icon(kind) != null, "%s: has a picture" % kind)
+	_later(c, Defs.DAY_TICKS)
+	look.call()
+	t.check(not dock.is_locked("kiln") and not inv.is_locked("kiln"), "the day is over: open in both, by themselves")
+	t.check(Contract.locked_text(s, "kiln") == "", "and no reason is left")
+	t.check(dock.is_locked("glassworks") and inv.is_locked("glassworks"), "the others stay grey")
+	var got: Array = []
+	dock.picked.connect(func(id): got.append(id))
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	dock.rows["kiln"].gui_input.emit(press)
+	t.check(got == ["kiln"], "a click on its row takes it in hand: %s" % [got])
+	var k0: int = fm.kind[0]
+	var s0: int = fm.status[0]
+	for i in DE.SECTORS.size():
+		if String(DE.SECTORS[i].kind) == "kiln":
+			fm.kind[0] = i
+	fm.status[0] = DE.FS_ACTIVE
+	look.call()
+	t.check(dock.is_locked("kiln") and inv.is_locked("kiln"), "a company opened one: grey again in both")
+	t.check(Contract.locked_text(s, "kiln") == "A company makes bricks already, the town buys from it.", "'%s'" % Contract.locked_text(s, "kiln"))
+	fm.kind[0] = k0
+	fm.status[0] = s0
+	look.call()
+	t.check(not dock.is_locked("kiln") and not inv.is_locked("kiln"), "it closed: open again")
+	c.stock[R.BRICKS] = 500
+	c.cit.pub[R.BRICKS] = 500
+	_later(c, 1)
+	look.call()
+	t.check(dock.is_locked("kiln") and inv.is_locked("kiln"), "enough bricks: the need is over, grey again")
+	c.tech.sandbox = false
+	c.tech.done.erase("brickmaking")
+	look.call()
+	t.check(not dock.rows["kiln"].visible and not inv.tiles["kiln"].visible, "not researched: not in the menus")
+	dock.queue_free()
+	inv.queue_free()
+
+## The building's own panel: what it waits for, and what to do.
+func test_bricks_the_panel_says_it(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var b: Dictionary = c.buildings.filter(func(q): return q.has("up"))[0]
+	_later(c, 0)
+	var says := func() -> String: return "\n".join(ColonyHud.building_lines(s, b))
+	var need := int(Levels.step_cost("sawmill", 3)[R.BRICKS])
+	t.check(String(says.call()).contains("Level 3 waits for") and String(says.call()).contains("%d bricks" % need), "what: %s" % says.call())
+	t.check(String(says.call()).contains("Nobody makes bricks yet. If none is for sale by tomorrow, you can build a kiln."), "before the day is over: %s" % says.call())
+	_later(c, Defs.DAY_TICKS)
+	t.check(String(says.call()).contains("Nobody makes bricks yet. Build a kiln (Industry)."), "after it: %s" % says.call())
+	var p := _spot(s, 2, 2)
+	c._add_building(c._new_building("kiln", posmod(p.x, Defs.WORLD_W), p.y))
+	t.check(String(says.call()).contains("Your kiln is being built."), "while it is built: %s" % says.call())
+	c.stock[R.BRICKS] = 500
+	c.cit.pub[R.BRICKS] = 500
+	t.check(not String(says.call()).contains("bricks yet") and not String(says.call()).contains("Your kiln"), "bricks are there: no word of it: %s" % says.call())
+	b["up_by"] = 5
+	_none(s)
+	t.check(not String(says.call()).contains("Level 3 waits"), "a family raises its own: not the town's worry")

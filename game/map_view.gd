@@ -61,6 +61,7 @@ const KIND_COLORS := {
 	"research_hut": P.CLOTH_TEAL[3], "mine": P.LEAF_AUTUMN[2], "smelter": P.FIRE[2], "machine_shop": P.METAL[2],
 	"coal_generator": P.STONE[1], "wind_turbine": P.WOOL[3], "power_pole": P.WOOD[2], "well": P.WATER[3],
 	"town_hall": P.BRASS[2],   # lane charter
+	"glassworks": P.WATER[4], "cement_works": P.CONCRETE[2], "kiln": P.BRICK[2],
 }
 ## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
 ## map, the minimap and every zoom get them for free): id = dep_tile_id(kind, used): iron/coal DEP_ID + kind - 1,

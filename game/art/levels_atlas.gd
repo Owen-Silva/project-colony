@@ -64,7 +64,8 @@ func resolve(fam: String, l: int, kind: String) -> String:
 				request(name)
 				first = false
 			continue
-	return "building/" + kind
+	var plain := "building/" + kind
+	return plain if art.has(plain) or not LL.NEW_L1.has(kind) else "site/2x2"   # no picture but its level art: a site until that is drawn
 
 ## The sprite a level wants, ready or not.
 static func wanted(fam: String, l: int, kind: String) -> String:

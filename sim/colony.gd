@@ -4784,21 +4784,39 @@ func econ_works_asked(want: PackedInt64Array) -> void:
 ## Why the town may not place a kiln, cement works or glassworks now ("" = it may; every other kind too). One of each.
 ## Without a charter there are no companies to wait for; with one it may once it has asked for a day and got none.
 func works_refused(kind: String) -> String:
-	if not Defs.TOWN_MAKERS.has(kind):
+	var st := works_state(kind)
+	if st == WORKS_MAY:
 		return ""
+	if st == WORKS_OURS or st == WORKS_SITE:
+		return "your town has one already" if st == WORKS_OURS else "your town is building one already"
+	var good := String(Defs.RES_NAMES[int(Defs.BUILDINGS_LEVELS[kind].craft.out)]).to_lower()
+	if st == WORKS_FIRM:
+		return "a company makes %s already, the town buys from it" % good
+	if st == WORKS_WAIT:
+		return "companies build these first. If none sells you %s by tomorrow, you can build your own" % good
+	return "companies build these first. Order a building that needs %s: if none sells you any for a day, you can build your own" % good
+
+## The same as a number (the menus and panels look whether it changed). WORKS_ASK = the town does not ask for the good
+## yet, WORKS_WAIT = it asks, the day is not over.
+const WORKS_MAY := 0
+const WORKS_OURS := 1
+const WORKS_SITE := 2
+const WORKS_FIRM := 3
+const WORKS_ASK := 4
+const WORKS_WAIT := 5
+func works_state(kind: String) -> int:
+	if not Defs.TOWN_MAKERS.has(kind):
+		return WORKS_MAY
 	for b in buildings:
 		if b.kind == kind and int(b.get("own", 0)) == 0 and not b.has("eo"):
-			return "your town has one already" if b.done else "your town is building one already"
+			return WORKS_OURS if b.done else WORKS_SITE
 	if econ == null or not econ.chartered():
-		return ""
-	var good := String(Defs.RES_NAMES[int(Defs.BUILDINGS_LEVELS[kind].craft.out)]).to_lower()
+		return WORKS_MAY
 	if econ.firms.has_works(kind):
-		return "a company makes %s already, the town buys from it" % good
+		return WORKS_FIRM
 	if not works_ask.has(kind):
-		return "companies build these first. Order a building that needs %s: if none sells you any for a day, you can build your own" % good
-	if tick - int(works_ask[kind][0]) < Defs.DAY_TICKS:
-		return "companies build these first. If none sells you %s by tomorrow, you can build your own" % good
-	return ""
+		return WORKS_ASK
+	return WORKS_WAIT if tick - int(works_ask[kind][0]) < Defs.DAY_TICKS else WORKS_MAY
 
 ## The player sent everyone away from public building b: it asks the market for nothing.
 func _sent_home(b: Dictionary) -> bool:

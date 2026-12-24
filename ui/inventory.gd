@@ -94,7 +94,7 @@ var _locked := {}                # id -> "Research X first" for every locked cat
 var _lock_marks := {}            # id -> its tile's lock mark (TextureRect, shown when locked)
 var _lock_whys := {}             # id -> its tile's two tags, "LockNeeds" + "LockWhy" ("Needs" / the tech's name; shown when locked)
 var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when locked)
-var _tech_n := -1                # _tech_key the lock states were computed for (-1 = never)
+var _tech_n := -1                # _menu_key the lock states were computed for (-1 = never)
 var _tip_lock: Label
 var _side: Control               # the stock/pack column (its width is taken off the catalog's)
 var more_note: Label             # lane fs-int (f): header line 2: what lives in Build mode only (ports, outposts)
@@ -337,7 +337,7 @@ func refresh(sim) -> void:
 	_apply_cit(sim)
 	if sim == null:
 		return
-	if _tech_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
+	if _menu_key(sim) != _tech_n or Contract.mines_in_armoury(sim) != _mines_n:   # research done / mines made while open
 		_apply_locks(sim)
 		_restate_chips()
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
@@ -463,10 +463,15 @@ static func _tech_key(sim) -> int:
 		return 0
 	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
 
+## What the two build menus show depends on _tech_key and on whether the town may build its own kiln, cement works or
+## glassworks today: that opens and closes, and its reason changes, without any research.
+static func _menu_key(sim) -> int:
+	return _tech_key(sim) * 512 + Contract.works_key(sim)
+
 ## Recompute which catalog items are locked and restyle the tiles whose state changed. Runs on open()
 ## and when the researched count changes (refresh), never per frame.
 func _apply_locks(sim) -> void:
-	_tech_n = _tech_key(sim) if sim != null else -1
+	_tech_n = _menu_key(sim) if sim != null else -1
 	_mines_n = Contract.mines_in_armoury(sim)
 	_apply_modern(sim)
 	for id in tiles:
@@ -485,6 +490,9 @@ func _apply_locks(sim) -> void:
 		if _lock_whys.has(id):
 			for tag: Control in _lock_whys[id]:
 				tag.visible = txt != ""
+			if Defs.is_town_plant(id):           # researched when it shows: no "Needs Cement", but how it stands
+				(_lock_whys[id][0] as Control).visible = false
+				(_lock_whys[id][1] as Label).text = Contract.works_tag(sim, id)
 		t.mouse_default_cursor_shape = Control.CURSOR_ARROW if txt != "" else Control.CURSOR_POINTING_HAND
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
@@ -608,7 +616,7 @@ func _build_catalog() -> void:
 			var id := String(e.id)
 			ids.append(id)
 			names[id] = String(e.get("name", id))
-			if Defs.is_modern_kind(id):
+			if Defs.is_modern_kind(id) or Defs.is_town_plant(id):
 				_modern[id] = true           # hidden until its era (_apply_modern): not in the packing widths either
 			else:
 				ws.append(tile_width(names[id], id))
@@ -1198,6 +1206,10 @@ static func icon(id: String) -> Texture2D:
 						s.levels.request(want)
 					return tex
 				tex = s.tex(want)
+	if tex == null and Defs.is_town_plant(id) and Art.get_set() != null:   # its only picture is its level 1 art: drawn once, here
+		var im: Image = LevelsLadder.image_for(LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": 1}), id))
+		if im != null:
+			tex = ImageTexture.create_from_image(im)
 	if tex == null:
 		var w := 2
 		var h := 2

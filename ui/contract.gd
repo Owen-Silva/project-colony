@@ -181,7 +181,7 @@ static func entry(id: String) -> Dictionary:
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
-		for e in catalog_defence() + catalog_modern() + catalog_bridges() + catalog_transport():   # lane v021-simp-build: the picker's Defence group + workshops
+		for e in catalog_defence() + catalog_modern() + Defs.catalog_town_plants() + catalog_bridges() + catalog_transport():   # lane v021-simp-build: the picker's Defence group + workshops
 			var k := String(e.get("id", ""))
 			if not _entries.has(k):
 				_entries[k] = e
@@ -191,7 +191,7 @@ static func entry(id: String) -> Dictionary:
 static func is_buildable(id: String) -> bool:
 	return id != "" and (Defs.BUILD_ORDER.has(id) or Defs.BUILD_ORDER_S3.has(id) or Defs.BUILD_ORDER_JOBS.has(id)
 		or Defs.BUILD_ORDER_MODERN.has(id) or id == ROAD or Defs.is_transport_kind(id)   # v0.2.3: dock, harbour, airport
-		or Defs.BUILDINGS_OUTPOST.has(id))   # v0.2.3 outposts UI
+		or Defs.BUILDINGS_OUTPOST.has(id) or Defs.is_town_plant(id))   # v0.2.3 outposts UI; v0.3.1: the kiln's three
 
 # --- Stage 3 (lane s3b): stage 3 kinds + the road tool in the build menu ----------------------
 const Tech = preload("res://sim/tech.gd")
@@ -213,7 +213,7 @@ static func unlock_node(sim, id: String) -> String:
 	if id == ROAD:
 		return "" if tech != null and tech.rule_unlocked("roads") else _rule_node("roads")
 	if not Defs.is_s3_kind(id) and not Defs.is_modern_kind(id) and not Defs.BUILDINGS_ARMY.has(id) \
-			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id):   # v0.2.3: the outpost locks too
+			and not Defs.is_bridge(id) and not Defs.BUILDINGS_OUTPOST.has(id) and not Defs.is_town_plant(id):   # v0.2.3: the outpost locks too
 		return ""
 	if tech != null and tech.kind_unlocked(id):
 		return ""
@@ -246,8 +246,82 @@ static func locked_text(sim, id: String) -> String:
 		return transport_locked_text(sim, id)
 	var n := unlock_node(sim, id)
 	if n == "":
-		return ""
+		return works_text(sim, id) if Defs.is_town_plant(id) else ""
 	return lock_line(n, tech_name(n))
+
+# --- v0.3.1: the kiln, cement works and glassworks ------------------------------------------------------------------
+## Why the town may not build its own `id` today ("Companies build these first. If none sells you bricks by tomorrow, you
+## can build your own."), "" = it may (Colony.works_refused).
+static func works_text(sim, id: String) -> String:
+	var c = colony(sim) if sim != null else null
+	var why := String(c.works_refused(id)) if c != null else ""
+	return "" if why == "" else why[0].to_upper() + why.substr(1) + "."
+
+## The same in a word or two, on a grey tile of E's picker.
+const WORKS_TAGS := ["", "Built", "On its way", "Firm has it", "Not yet", "Not yet"]
+static func works_tag(sim, id: String) -> String:
+	var c = colony(sim) if sim != null else null
+	return WORKS_TAGS[int(c.works_state(id))] if c != null else ""
+
+## A number that changes when any of those reasons does (the two build menus look at it on every refresh). Counted again
+## once a second of game time, or when a building comes or goes: it reads every building.
+static var _works_memo := [0, -1, -1, 0]
+static func works_key(sim) -> int:
+	var c = colony(sim) if sim != null else null
+	if c == null or not ("tech" in c) or c.tech == null:
+		return 0
+	var at := int(c.tick) / Defs.TICK_RATE
+	if _works_memo[0] != c.get_instance_id() or _works_memo[1] != at or _works_memo[2] != c.buildings.size():
+		var key := 0
+		for kind: String in Defs.TOWN_MAKERS:
+			key = key * 8 + (int(c.works_state(kind)) + 1 if c.tech.kind_unlocked(kind) else 0)
+		_works_memo = [c.get_instance_id(), at, c.buildings.size(), key]
+	return _works_memo[3]
+
+## What a public site or level up waits for, and what to do about it: ["Waits for 40 bricks.", "Nobody makes bricks yet.
+## Build a kiln."]. [] = the store has all of it. `who` = the start of the line ("Waits", "Level 3 waits").
+static func wait_lines(c, cost: Array, got: Array, who := "Waits") -> Array:
+	var short: Array = []
+	var maker := ""
+	for r in mini(cost.size(), Defs.RES_COUNT):
+		var left: int = int(cost[r]) - (int(got[r]) if r < got.size() else 0)
+		if left > 0 and int(c.econ_stock(r)) < left:
+			short.append(amount(left, r))
+	for kind: String in Defs.TOWN_MAKERS:          # the last one found counts: bricks before concrete before glass
+		var r := int(Defs.BUILDINGS_LEVELS[kind].craft.out)
+		var left: int = (int(cost[r]) if r < cost.size() else 0) - (int(got[r]) if r < got.size() else 0)
+		if left > 0 and int(c.econ_stock(r)) < left:
+			maker = kind
+	if short.is_empty():
+		return []
+	var out: Array = ["%s for %s." % [who, ", ".join(short)]]
+	if maker != "":
+		out.append(maker_line(c, maker))
+	return out
+
+## Who makes the good of `kind` (kiln, cement works, glassworks) here, and what the player can do.
+static func maker_line(c, kind: String) -> String:
+	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
+	var good := String(Defs.RES_NAMES[int(row.craft.out)]).to_lower()
+	var nm := String(row.name).to_lower()
+	var a := nm if nm == "glassworks" else "a " + nm
+	match int(c.works_state(kind)):
+		1:
+			for b in c.buildings:
+				if b.kind == kind and int(b.get("own", 0)) == 0 and not b.has("eo"):
+					var st := String(c.building_status(b))
+					if st != "":
+						return "Your %s stands still: %s." % [nm, st]
+					return "Your %s has no workers." % nm if int(b.workers) <= 0 else "Your %s makes %s." % [nm, good]
+		2:
+			return "Your %s is being built." % nm
+		3:
+			return "A company makes %s. The town buys from it." % good
+	if not c.tech.kind_unlocked(kind):
+		return "Nobody makes %s yet. Research %s first." % [good, tech_name(String(row.tech))]
+	if String(c.works_refused(kind)) == "":
+		return "Nobody makes %s yet. Build %s (Industry)." % [good, a]
+	return "Nobody makes %s yet. If none is for sale by tomorrow, you can build %s." % [good, a]
 
 # --- Lane v021-simp-build: defences and the v0.2.1 workshops in the Build picker ---------------------------
 ## The Build dock and the E picker show a "Defence" group: the Army -> Defences list (Defs.catalog_army(): walls,
@@ -311,6 +385,7 @@ static func picker_catalog() -> Array:
 			at += 1
 		else:
 			out.append(e)
+	out.append_array(Defs.catalog_town_plants())   # Industry, after the material works
 	out.append_array(catalog_bridges())
 	out.append_array(defence)
 	return out
@@ -391,8 +466,11 @@ static func is_defence(id: String) -> bool:
 	return id == LANDMINE or Defs.BUILDINGS_ARMY.has(id) or Defs.is_bridge(id)   # v0.2.2: bridges use the same tool
 
 ## True if workshop `id` (a Defs.BUILDINGS_MODERN kind) belongs in the picker now: its tech node is researched or
-## researchable (every prerequisite done). Other kinds: always true.
+## researchable (every prerequisite done). The kiln, cement works and glassworks show once researched, grey with the
+## reason while companies come first. Other kinds: always true.
 static func modern_shown(sim, id: String) -> bool:
+	if Defs.is_town_plant(id):
+		return is_unlocked(sim, id)
 	if not Defs.is_modern_kind(id):
 		return true
 	var col = colony(sim) if sim != null else null
