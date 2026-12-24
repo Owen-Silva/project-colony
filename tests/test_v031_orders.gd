@@ -14,6 +14,10 @@ const TestLockstep = preload("res://tests/test_lockstep.gd")
 const Officials = preload("res://sim/econ/officials.gd")
 const Fake = preload("res://tools/econ_ui_fake.gd")
 const TestEconUI = preload("res://tests/test_econ_ui.gd")
+const ArmsMarket = preload("res://sim/army/arms_market.gd")
+const TestMarket = preload("res://tests/test_arms_market.gd")
+const Barracks = preload("res://sim/army/barracks.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
 # --- Contracts ----------------------------------------------------------------------------------------------------
 
@@ -164,6 +168,25 @@ func scene_test_contract_page_says_full(t) -> void:
 			t.check((s.status_label.text == Contracts.FULL % n) == full, "it reads: %s" % s.status_label.text)
 	ui._free(s)
 
+# --- Dates and lists (S6, S7) ----------------------------------------------------------------------------------------
+
+## A date the ledger cannot hold wrapped to one long past. The furthest one taken is kept as asked.
+func test_arms_request_latest_day(t) -> void:
+	var h = TestMarket.Host.new()
+	h.now = 41 * ArmsMarket.DAY + 5
+	var m = ArmsMarket.new(h)
+	var last: int = 41 + ArmsMarket.DUE_DAYS_MAX
+	for d in [last + 1, 119305, 238609, 1 << 31, 1 << 62]:
+		t.check(m.can_post(0, 1, d) == ArmsMarket.E_DUE_FAR and m.post(0, 1, d) == -1 and m.rq.is_empty(), "day %d: %s" % [d, m.can_post(0, 1, d)])
+	t.check(m.can_post(0, 1, last) != ArmsMarket.E_DUE_FAR and (last + 1) * ArmsMarket.DAY < 1 << 31, "day %d fits" % last)
+
+func test_discharge_list_has_an_end(t) -> void:
+	var most: int = Barracks.DISCHARGE_MAX
+	t.check(most >= 4 * AD.SQUAD_MAX, "a whole squad and more: %d" % most)
+	t.check(Barracks.validate(Commands.discharge(0, range(most))) == "", "%d at once" % most)
+	t.check(Barracks.validate(Commands.discharge(0, range(most + 1))) == Barracks.E_MANY, "one more is refused")
+	t.check(Barracks.validate(Commands.discharge(0, range(200000), 1)) == Barracks.E_MANY, "a squad's number does not help")
+
 # --- Costly orders (F3) --------------------------------------------------------------------------------------------
 
 ## What the guest's part of each bundle holds: [turn, commands].
@@ -193,13 +216,19 @@ func _lines(from: int, n: int) -> Array:
 		out.append(Commands.line(0, 1, 2, 2, [], 2, [[5, 900], [40, 900]], from + i))
 	return out
 
+func _patrol(n: int) -> Array:
+	var out: Array = []
+	for i in n:
+		out.append(Commands.army_order(0, [0], "patrol", 5 + i, 900, -1, i > 0))
+	return out
+
 ## 60 water routes at once: at most a turn's worth goes into each bundle, the rest follows in order, with what was
 ## ordered after them; both worlds stay the same.
 func test_costly_orders_wait_their_turn(t) -> void:
 	var b := Bundles.new()
 	var L = _guest(b)
 	var fit: int = Lockstep.COST_PER_TURN / Lockstep.COST_ROUTE
-	t.check(fit >= 3, "three routes fit in one turn: %d" % fit)
+	t.check(fit >= 2, "two routes fit in one turn: %d" % fit)
 	var cmds := _lines(1, 30) + [Commands.set_target(0, 7, 5)] + _lines(31, 30)
 	L.host.host_input(1, L.host.turn + 1, JSON.parse_string(JSON.stringify(cmds)))
 	L.run(60)
@@ -216,12 +245,13 @@ func test_costly_orders_wait_their_turn(t) -> void:
 	t.check(L.desyncs.is_empty(), "both worlds the same: %s" % [L.desyncs])
 	L.dispose()
 
-## A way the simulation has to plan takes a whole turn; the quickest hand (three routes in one turn) never waits.
+## A way the simulation has to plan takes a whole turn; the quickest hand (two routes in one turn, or a patrol
+## of eight points for the army) never waits.
 func test_costly_orders_by_hand_never_wait(t) -> void:
 	var b := Bundles.new()
 	var L = _guest(b)
 	for i in 20:
-		L.host.host_input(1, L.host.turn, JSON.parse_string(JSON.stringify(_lines(1, 3) if i % 2 == 0 else [])))
+		L.host.host_input(1, L.host.turn, JSON.parse_string(JSON.stringify(_lines(1, 2) if i % 2 == 0 else _patrol(8))))
 		L.run(1)
 		t.check(L.host._wait.is_empty(), "turn %d: nothing waits" % i)
 	b.got.clear()

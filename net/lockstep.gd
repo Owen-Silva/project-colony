@@ -72,12 +72,14 @@ const CMD_BURST := 4096
 # orders-hard F3: what one player's orders may cost every machine in one turn, in tenths of a millisecond, measured in a
 # big world by tools/qa/orders_cost.gd. An order that does not fit waits for the next turn with all that came after it:
 # nothing is lost and nobody waits for it but its sender. By hand it never happens: a person gives one such order per
-# click, and three water routes fit in every turn, 90 a second. A way the simulation plans itself is a turn's worth.
+# click, and two water routes fit in every turn, 60 a second. A way the simulation plans itself is a turn's worth.
+# Measured on a slow cloud machine: a route 15 to 20 ms, an order for people 7 to 10 (each far one more), a move of an
+# army 23 for the first of a turn and 1 to 3 for each after it. So a full turn is about 40 to 45 ms.
 const COST_PER_TURN := 420
-const COST := {"order": 60, "army_order": 200, "line": COST_ROUTE, "ship_order": COST_ROUTE, "wall": COST_DRAG,
+const COST := {"order": 105, "army_order": 35, "line": COST_ROUTE, "ship_order": COST_ROUTE, "wall": COST_DRAG,
 	"wall_remove": COST_DRAG, "road": COST_DRAG, "road_remove": COST_DRAG, "trap": COST_DRAG, "trap_remove": COST_DRAG,
 	"bridge": COST_DRAG, "econ_district_paint": COST_DRAG}
-const COST_ROUTE := 140           # a way over water of up to 3000 tiles, checked tile by tile
+const COST_ROUTE := 200           # a way over water of up to 3000 tiles, checked tile by tile
 const COST_DRAG := 15
 const COST_OTHER := 2
 const WAIT_MAX := CMD_BURST       # orders of one player that may wait; more are dropped, and the player reads why
