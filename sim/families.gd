@@ -452,25 +452,16 @@ func clinic_save(c, a: Dictionary, cause: String) -> bool:
 
 func _try_conceive(c, a: Dictionary) -> void:
 	var hid := int(a.get("sh", 0))
-	if hid == 0 or a.down or c.hunger != 0:
-		return
-	var home = c.building(hid)
-	if home == null or not home.done:
-		return
-	if int(Levels.row(home).get("beds", 0)) == 0:
+	if hid == 0 or a.down:
 		return
 	var pop: int = c.population()
-	if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
-		return                                    # no free bed in the colony for a baby (expected ones count)
 	var pend := 0
 	for p in pregnant:
 		if int(p[1]) == hid:
 			pend += 1
-	if c.cit_host != null and c._slots_used(hid) + pend >= int(Levels.row(home).get("beds", 0)):
-		return                                    # citizens (lane cit1): a free bed in the family's own home
 	var meals: int = c.food_meals()
-	if meals < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
-		return                                    # not enough food per head: no children
+	if birth_stop(c, hid, pend, -1, _town_stop(c, pop, meals)) != "":
+		return
 	var fertile := 0
 	for o in c.agents:
 		if int(o.get("sh", 0)) == hid and int(o.get("ls", ADULT)) == ADULT and not o.down:
@@ -486,6 +477,59 @@ func _try_conceive(c, a: Dictionary) -> void:
 	if _roll(SALT_BIRTH, int(a.id), int(c.tick)) >= BIRTH_CHANCE * wb / 100:
 		return
 	pregnant.append([int(c.tick) + PREGNANCY_DAYS * Defs.DAY_TICKS, hid, int(a.id)])
+
+## What the whole town says to a new baby: ["" / "max" (POP_MAX people) / "room" (no free bed; expected babies count),
+## too little food per head?].
+func _town_stop(c, pop: int, meals: int) -> Array:
+	var n: int = pop + pregnant.size()
+	var full := "max" if n >= Defs.POP_MAX else ("room" if n >= int(c.housing_capacity()) else "")
+	return [full, meals < n * BIRTH_MEALS_PER_HEAD]
+
+## Why no child can come in home `hid`: "" = one can, "home" = no finished home, "food", "room" or "max". The births ask
+## this, and so does the Families card (couples_stopped): one rule. pend = babies on the way there, used = people who
+## sleep there (-1 = ask the colony), town = _town_stop.
+func birth_stop(c, hid: int, pend: int, used: int, town: Array) -> String:
+	if c.hunger != 0:
+		return "food"
+	var home = c.building(hid) if hid > 0 else null
+	if home == null or not home.done or int(Levels.row(home).get("beds", 0)) == 0:
+		return "home"
+	if town[0] != "":
+		return town[0]
+	if c.cit_host != null and (used if used >= 0 else int(c._slots_used(hid))) + pend >= int(Levels.row(home).get("beds", 0)):
+		return "room"                             # citizens (lane cit1): a free bed in the family's own home
+	return "food" if town[1] else ""
+
+const STOPS := ["home", "room", "max", "food"]    # the order they are named in when as many couples wait for each
+
+## Lane births (the Families card): the couples who can't have a child now, by reason: {"home": n, "room": n, ...}. A
+## couple is what the births count: two grown-ups under 84 in one home (with no home: in one family), nobody expecting.
+## Read only, one walk over the people and one over the homes; the card asks once a day.
+func couples_stopped(c) -> Dictionary:
+	var used := {}                                # home -> people who sleep there
+	var able := {}                                # home (or minus the family, with no home) -> grown-ups
+	for a in c.agents:
+		var hid := int(a.get("sh", 0))
+		if hid != 0:
+			used[hid] = int(used.get(hid, 0)) + 1
+		elif int(a.get("hh", 0)) > 0:
+			hid = -int(a.hh)
+		if hid != 0 and int(a.get("ls", ADULT)) == ADULT and not a.down:
+			able[hid] = int(able.get(hid, 0)) + 1
+	var pend := {}
+	for p in pregnant:
+		pend[int(p[1])] = int(pend.get(int(p[1]), 0)) + 1
+	var town: Array = _town_stop(c, c.population(), c.food_meals())
+	var out := {}
+	for hid in able:
+		var p: int = int(pend.get(hid, 0))
+		var n: int = int(able[hid]) / 2 - p
+		if n <= 0:
+			continue
+		var why := birth_stop(c, hid, p, int(used.get(hid, 0)), town)
+		if why != "":
+			out[why] = int(out.get(why, 0)) + n
+	return out
 
 func _births_due(c) -> void:
 	var i := 0
