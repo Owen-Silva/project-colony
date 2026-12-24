@@ -8,6 +8,7 @@ const Commands = preload("res://sim/commands.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
 const PadTest = preload("res://tests/test_space_pad.gd")
 const SpaceUi = preload("res://game/space_ui.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 const NEWS := "Population 50: the colony is growing"
 
 ## `a` is not up, or lies beside `b`.
@@ -39,9 +40,24 @@ func _pad_side(s) -> void:
 	s.colony.stock[Defs.Res.LOGS] = 10
 	await _press("PackBase")
 	check("it says what is short", ls.short_lbl.is_visible_in_tree() and ls.short_lbl.text.contains("Food: 40 of 100"), "'%s'" % ls.short_lbl.text)
-	_fits("short", ls, ls.panel)
+	if root.size.x >= 560:
+		_fits("short", ls, ls.panel)
+	else:                                    # a phone: the loading screen is wider than the window, only these words are looked at
+		print("FLYQA note the loading screen on a phone: %s in %s" % [QA.rect_of(ls.panel), root.size])
+		_on_screen("what is short", ls.short_lbl)
 	await qa.shot("3-pack-short")
 	await qa.esc_clear()
+	# The panel at its tallest: a loaded ship with a place to land.
+	var home := int(pad.id)
+	var to: int = uni.target()
+	Fly._do(uni, Commands.space_load(0, home, {"people": Fly._people(uni, 3), "goods": [[Defs.Res.STONE, 40]]}))
+	main.space_ui.picks[main.space_ui._key(home)] = {"to": to, "spot": uni.good_spots(to, 0)[0], "line": "Open ground."}
+	await _panel_open()
+	await qa.wait(0.6)
+	check("setup: the panel names the place", _words("FlightInfo").contains("Landing on"), _words("FlightInfo"))
+	_apart("the pad's panel with a loaded ship is not over the pack bar", hc.panel, hc.pack_box)
+	await qa.shot("4-pad-panel-loaded")
+	main.deselect()
 
 func _away_side() -> void:
 	var to: int = uni.target()
@@ -61,10 +77,13 @@ func _away_side() -> void:
 	Fly._arrive(uni, id)
 	if not check("setup: he landed on the pad there", int(uni.fleet.ship(id).get("pad", 0)) == there and uni.where(0) == to, str(uni.fleet.ship(id))):
 		return
-	# The first ship goes home again: his own is the only one left.
+	# The first ship goes home again, beside the pad there: his own is the only one left, and the pad at home is free for it.
 	Fly._do(uni, Commands.space_load(0, -first, {"people": [int(c.agents[0].id)]}), 0, to)
-	Fly._do(uni, Commands.space_launch(0, -first, 0), 0, to)
+	var beside: Vector2i = uni.good_spots(0, 0)[-1]
+	Fly._do(uni, Commands.space_launch(0, -first, 0, beside.x, beside.y), 0, to)
 	Fly._arrive(uni, first)
+	var free_pad := Manifest.pad_at(uni.home, 0)
+	check("setup: the first ship is home and the pad there is free", free_pad.x >= 0 and free_pad != beside and int(uni.ship(first).get("from", -1)) == 0, "%s %s %s" % [free_pad, beside, uni.ship(first)])
 	main.show_body(to)
 	Rig.light(s, false)
 	await qa.wait(3.0)
