@@ -5,6 +5,9 @@ const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const Help = preload("res://tests/test_play_fix.gd")
 const Hooks = preload("res://tests/test_army_colony_hooks.gd")
+const TCD = preload("res://tests/test_civ_desk.gd")
+const TC = preload("res://tests/test_diplo_civ.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")
 
 # --- row 19: "Sheltered 81/86" with 5 soldiers, while the Sleep card says everyone is sheltered ---
 
@@ -32,3 +35,39 @@ func scene_test_r19_sheltered_counts_who_needs_a_bed(t) -> void:
 	t.check(String(hud._shelter_raw).begins_with("Sheltered %d/%d" % [people - 1, people]), "one out: '%s'" % hud._shelter_raw)
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- row 24: "You share" was cut to "You shar" in the agreement form ---
+
+func scene_test_r24_every_choice_of_a_term_shows_whole(t) -> void:
+	var s = TC._world()
+	var c = TCD._solo(t, s)
+	var cid: int = TC._easy(s)
+	TCD._calm(s, c, cid)
+	TCD._show(t, c, cid)
+	TCD._press(t, c, "OfferAgreement")
+	var f = c.desk.civs.form
+	var seen := 0
+	for k in Diplo.KINDS.size():
+		var q: Dictionary = f._fresh(k, 0)
+		if q.is_empty():
+			continue
+		f.terms = [q]
+		f._build()
+		c.tick()
+		var row = c.find("Row_0")
+		for nm in ["Kind", "Side", "Often"]:
+			var o = row.find_child(nm, true, false) as OptionButton
+			if o == null:
+				continue
+			var room := o.size.x
+			o.clip_text = false          # what it needs to show its words whole
+			var keep: int = o.selected
+			for i in o.item_count:
+				o.select(i)
+				seen += 1
+				t.check(o.get_minimum_size().x <= room, "%s, %s: '%s' needs %d px and has %d" % [Diplo.KINDS[k], nm, o.text, o.get_minimum_size().x, room])
+			o.select(keep)
+			o.clip_text = true
+		t.check(row.get_combined_minimum_size().x <= f.scroll.size.x, "%s: the row fits its list (%d of %d)" % [Diplo.KINDS[k], row.get_combined_minimum_size().x, f.scroll.size.x])
+	t.check(seen > 20, "%d choices looked at" % seen)
+	c.host.queue_free()

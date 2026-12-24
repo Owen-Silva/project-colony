@@ -253,7 +253,7 @@ func _term_row(i: int) -> void:
 	kp.item_selected.connect(func(j):
 		terms[i] = _fresh(j, int(q.s))
 		_changed())
-	var sp := _option(h, "Side", 75)
+	var sp := _option(h, "Side", 98 if k == Diplo.MAP else 75)     # "They share" is the longest, and its row has no amount
 	for t in (SIDES[k] if SIDES[k][0] != SIDES[k][1] else [SIDES[k][0]]):
 		sp.add_item(t)
 	sp.select(int(q.s))
