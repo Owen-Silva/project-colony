@@ -93,6 +93,8 @@ const DEMAND_WINDOW := 2 * DAY
 const CANCEL_LATE := 2 * DAY
 const OFFER_SPAN := 2 * DAY              # an offer is at most what the shop makes in 2 days
 const COUNT_MAX := 999
+const DUE_DAYS_MAX := 3650                 # ten years ahead, as for contracts (R_DUE is a tick in 32 bits)
+const E_DUE_FAR := "latest day is too far away (at most 3650 days)"
 const PRICE_MAX := 1 << 24
 const MARGIN_START := 2000
 const MARGIN_MIN := 500
@@ -852,6 +854,8 @@ func can_post(item: int, count: int, due_day: int) -> String:
 		return "count must be 1-999"
 	if due_day <= day_of(int(h.am_now())):
 		return "latest day must be after today"
+	if due_day > day_of(int(h.am_now())) + DUE_DAYS_MAX:
+		return E_DUE_FAR
 	if requests_n() >= REQUESTS_MAX:
 		return "at most 8 open requests"
 	if _recipe_any(item).is_empty():

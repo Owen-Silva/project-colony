@@ -105,7 +105,7 @@ func _works_day(e, host, d: int) -> void:
 	if d % WORKS_EVERY_D == 0:
 		var spec := {"kind": "build", "budget": int(e.construction.cost_estimate(WORKS_BUILD, 1)) * 2, "bkind": WORKS_BUILD,
 			"cell": -1, "days": 20}
-		e.apply_command(CE.post_contract(0, spec), host)
+		e.contracts.post(spec)          # (a player may order sectors only)
 		var why: String = e.contracts.last_error()
 		if why != "":
 			works_refused[why] = int(works_refused.get(why, 0)) + 1

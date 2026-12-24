@@ -149,6 +149,9 @@ const STATE_PAY_MAX := 20000    # = firms WAGE_MULT_MAX
 const STATE_PAY_STEP := 500     # 5 % of the market wage
 const STATE_JOBS_MAX := 100000  # = exchange JOBS_MAX (the firm's building caps it lower)
 
+const CONTRACT_DAYS_MAX := 3650      # orders-hard N4: ten years; with the quantity it keeps every bid far from an int64
+const CONTRACT_QTY_MAX := 1000000000
+
 ## A copy with every int field recast (JSON makes ints doubles) and nested dicts recast too.
 static func normalize(cmd: Dictionary) -> Dictionary:
 	var c: Dictionary = cmd.duplicate(true)
@@ -171,6 +174,26 @@ static func _bool(c: Dictionary, k: String) -> bool:
 
 static func _range(c: Dictionary, k: String, lo: int, hi: int) -> bool:
 	return _int(c, k) and int(c[k]) >= lo and int(c[k]) <= hi
+
+## The rest of a posted contract (orders-hard N4, N5): known words, a sane quantity and deadline, and a building only by
+## its sector or that sector's map kind ("house", what public works build), with no map cell (the state office picks the
+## site, as the Contracts page sends it).
+static func contract_why(sp: Dictionary) -> String:
+	if not _str(sp, "kind") or not String(sp.kind) in ["supply", "build"]:
+		return "A contract is either \"supply\" or \"build\"."
+	if sp.has("days") and not _range(sp, "days", 0, CONTRACT_DAYS_MAX):
+		return "A contract can run for %d days at most." % CONTRACT_DAYS_MAX
+	if String(sp.kind) == "supply":
+		if not _str(sp, "good"):
+			return "Unknown good."
+		if not _range(sp, "qty", 1, CONTRACT_QTY_MAX):
+			return "A contract can ask for 1 to %d units." % CONTRACT_QTY_MAX
+		return ""
+	if not _str(sp, "bkind") or not (DE.sector(String(sp.bkind)) >= 0 or DE.LEVEL_KIND.values().has(String(sp.bkind))):
+		return "The state cannot order that building."
+	if sp.has("cell") and not _range(sp, "cell", -1, -1):
+		return "The state office picks the site of a building."
+	return ""
 
 ## "" if the command is well formed, else a reason the sim can show. Shape and ranges only; state checks
 ## (does the firm exist, is there money) are the owning module's.
@@ -229,6 +252,9 @@ static func validate(c: Dictionary) -> String:
 				return "A contract needs a kind and a budget."
 			if typeof(sp.budget) != TYPE_INT or int(sp.budget) <= 0 or int(sp.budget) >= DE.MONEY_LIMIT:
 				return "Bad contract budget."
+			var why := contract_why(sp)
+			if why != "":
+				return why
 		"econ_award":
 			if not _range(c, "cid", 0, 1 << 40) or not _range(c, "fid", 0, 1 << 40):
 				return "Bad award."

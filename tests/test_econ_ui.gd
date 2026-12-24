@@ -13,6 +13,7 @@ const Fake = preload("res://tools/econ_ui_fake.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 
 const Econ = preload("res://sim/econ/econ.gd")
 const Host = preload("res://sim/econ/host_stub.gd")
@@ -539,6 +540,8 @@ func scene_test_econ_ui_every_control_emits_its_command(t) -> void:
 			for i in mini(want.size(), s.sent.size()):
 				var got: Dictionary = s.sent[i]
 				t.check(CE.validate(got) == "", "%s/%s: invalid command %s (%s)" % [id, a.name, got, CE.validate(got)])
+				for as_sent in [got, JSON.parse_string(JSON.stringify(got))]:     # orders-hard: also as the wire brings it
+					t.check(CmdCheck.refusal(as_sent) == "", "%s/%s: %s in %s" % [id, a.name, CmdCheck.refusal(as_sent), as_sent])
 				for k in want[i]:
 					t.check(got.has(k) and str(got[k]) == str(want[i][k]), "%s/%s: %s = %s, want %s" % [id, a.name, k, got.get(k), want[i][k]])
 			n += 1

@@ -133,6 +133,7 @@ const RANK_MAX := 3
 const TRAIN_XP := 60                        # graduating = regular
 const KILL_XP := 10                         # == combat.gd / army.gd per kill
 
+const DISCHARGE_MAX := 64                  # per command, as RETRAIN_MAX (the screen sends one squad, 12 at most)
 const RECRUIT_MAX_PER_CMD := 50             # per command only; there is NO army cap (Owen)
 const WORK_FLOOR_MIN := 4                   # the colony always keeps this many able workers
 const WORK_FLOOR_PCT := 0                   # plus this share of pop (0 = none; tune lane knob)
@@ -146,6 +147,7 @@ const E_FLOOR := "too few workers would be left (the colony keeps %d)"
 const E_NO_WORKER := "no free adult to recruit"
 const E_NOT_SOLDIER := "that is not one of your soldiers"
 const E_NONE := "nobody to discharge"
+const E_MANY := "too many soldiers"                  # (as for retrain)
 const E_ARMS := "needs %d %s (%d in the armoury)"     # L5 (army-modern 3.5): no kit in the armoury
 const E_DEPOT := "that is not a finished vehicle depot of yours"
 const E_AIR := "Air force comes later"                       # navy-n5: planes while AIR_RECRUIT is false
@@ -281,6 +283,8 @@ static func validate(cmd: Dictionary) -> String:
 			var ids = cmd.get("ids", [])
 			if not ids is Array:
 				return E_NONE
+			if ids.size() > DISCHARGE_MAX:
+				return E_MANY
 			for v in ids:
 				if not _is_num(v):
 					return E_NOT_SOLDIER

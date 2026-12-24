@@ -111,6 +111,7 @@ func test_server_net2_normal_host_world_requests(t) -> void:
 	var h = _start(t, port, t.tmp_dir + "net2_host/mp.json", false)
 	if h == null:
 		return
+	h.ask_every_ms = 0   # (orders-hard S3's wait between two requests: tests/test_v031_limits.gd)
 	var url := "ws://127.0.0.1:%d" % port
 	var hr := Req.new(h)
 	var s = _client(SAM_KEY)

@@ -39,6 +39,8 @@ const DAY_WEIGHT_BP := 100
 const KEEP_FINISHED := 16            # finished contracts kept for the UI after the quarter prune
 const NOBID_COOLDOWN_D := 3          # the state office does not re-tender a good for 3 days after no bids
 const NS_BID := 211                  # hash namespace of the per-firm bid spread
+const ACTIVE_MAX := 64               # open or signed contracts one colony may have (orders-hard N6); older saves keep more
+const FULL := "You have %d contracts running. Wait for one to finish or cancel one first."
 const WORK_SPREAD_H := 23            # an awarded contract does its day's work in hour cid % 23 (0..22), not at day end
 
 ## Why nobody bid (CONTRACT_FAILED with a = -1 carries it in b): nobody in the colony makes it, no maker can deliver
@@ -76,7 +78,18 @@ func reset() -> void:
 
 ## Post a contract (spec keys in KINDS' comment below). Returns cid, or -1 with the reason in last_error().
 func post(spec: Dictionary, cause: int = DE.Cause.PLAYER) -> int:
-	return _post(spec, cause, false, -1)
+	return _refuse(FULL % active_count()) if active_count() >= ACTIVE_MAX else _post(spec, cause, false, -1)
+
+## Open and signed contracts. A failed one's rest is tendered again whatever the count is (_fail: it takes its place).
+func active_count() -> int:
+	return count_active(items)
+
+static func count_active(list: Array) -> int:
+	var n := 0
+	for it in list:
+		if String(it.state) == "open" or String(it.state) == "awarded":
+			n += 1
+	return n
 
 ## The state office's supply tender for a reserve shortfall (procurement rule: auto-award to the cheapest).
 func post_state(g: int, qty: int, days: int, budget: int) -> int:
@@ -84,6 +97,8 @@ func post_state(g: int, qty: int, days: int, budget: int) -> int:
 		return _refuse("Unknown good.")
 	if _today() - nobid_d[g] < NOBID_COOLDOWN_D:
 		return _refuse("No firm bid on the last tender for %s." % DE.GOOD_NAMES[g])
+	if active_count() >= ACTIVE_MAX:
+		return _refuse(FULL % active_count())
 	return _post({"kind": "supply", "budget": budget, "good": DE.GOOD_IDS[g], "qty": qty, "days": days},
 		DE.Cause.SHORTAGE, true, -1)
 
@@ -254,17 +269,19 @@ func _bids(it: Dictionary) -> Array:
 				dd = (qty - stock + backlog(fid) + cap - 1) / maxi(1, cap)
 			if cap > 0:
 				idle = clampi(F.ratio_bp(free - qty, cap * days), 0, DE.BP)
-			price = qty * unit
+			price = _times(unit, qty)
 		else:
 			var busy: int = busy_h.get(fid, 0)
 			if cap <= 0 or (busy + wh + cap - 1) / cap > days:
 				continue
 			dd = maxi(1, (busy + wh + cap - 1) / cap)
 			idle = clampi(F.ratio_bp(cap * days - busy - wh, cap * days), 0, DE.BP)
-			price = wh * unit + cost
+			price = _times(unit, wh) + cost
 		var margin: int = MARGIN_MAX_BP - (MARGIN_MAX_BP - MARGIN_MIN_BP) * idle / DE.BP \
 			+ F.hash_range(int(e.world_seed), _serial(fid), NS_BID, 0, MARGIN_SPREAD_BP)
-		price = price * (DE.BP + margin) / DE.BP
+		price = _scaled(price, DE.BP + margin)
+		if price <= 0:
+			continue                             # nobody works for nothing
 		if price > int(s.budget):
 			if over < 0 or price < over_p:
 				over = fid
@@ -292,8 +309,8 @@ func _pick(bs: Array, mode: String) -> int:
 		var b: Dictionary = bs[i]
 		var sc := int(b.price)
 		if mode == "best_value":
-			sc = sc * (DE.BP + (REP_START - int(b.rep)) * REP_WEIGHT_BP / REP_START) / DE.BP
-			sc = sc * (DE.BP + int(b.days) * DAY_WEIGHT_BP) / DE.BP
+			sc = _scaled(sc, DE.BP + (REP_START - int(b.rep)) * REP_WEIGHT_BP / REP_START)
+			sc = _scaled(sc, DE.BP + int(b.days) * DAY_WEIGHT_BP)
 		if best < 0 or sc < best_s or (sc == best_s and int(b.days) < best_d):
 			best = i
 			best_s = sc
@@ -405,7 +422,7 @@ func _work(e, it: Dictionary, today: int) -> void:
 		it.late = true
 		_rep_add(it, -REP_LATE)
 		e.news.log(DE.NewsKind.CONTRACT_FAILED, int(it.cid), _why_firm(e, fid), LATE_FEE_BP, fid, 0)
-	var fee := mini(F.mulbp(int(it.price), LATE_FEE_BP), F.mulbp(int(it.price), LATE_CAP_BP) - int(it.penalty))
+	var fee := mini(F.mulbp(int(it.price), LATE_FEE_BP), _bp(int(it.price), LATE_CAP_BP) - int(it.penalty))
 	if fee > 0:
 		it.penalty = int(it.penalty) + int(e.ledger.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, fee, DE.Tag.CONTRACT_PENALTY, DE.Cause.CONTRACT))
 	if today - int(it.due_d) >= FAIL_AFTER_DAYS:
@@ -461,10 +478,29 @@ func _earned(it: Dictionary) -> int:
 func _earned_final(it: Dictionary) -> int:
 	var price := int(it.price)
 	if int(it.kind) == 0:
-		return F.muldiv(price, mini(int(it.delivered), int(it.spec.qty)), maxi(1, int(it.spec.qty)))
-	var adv := F.mulbp(price, ADVANCE_BP)
+		return _share(price, mini(int(it.delivered), int(it.spec.qty)), maxi(1, int(it.spec.qty)))
+	var adv := _bp(price, ADVANCE_BP)
 	var wh := maxi(1, int(it.get("work_h", 1)))
-	return adv + F.muldiv(price - adv, mini(int(it.delivered), wh), wh)
+	return adv + _share(price - adv, mini(int(it.delivered), wh), wh)
+
+# Money x a number without running past 64 bits (orders-hard N4). For a >= 0 each gives exactly what the plain formula
+# in its comment gives wherever that one fits.
+
+## a * n, at most DE.MONEY_LIMIT (more than any budget).
+static func _times(a: int, n: int) -> int:
+	return a * n if n <= 0 or a <= DE.MONEY_LIMIT / n else DE.MONEY_LIMIT
+
+## a * bp / DE.BP, rounded down.
+static func _scaled(a: int, bp: int) -> int:
+	return a / DE.BP * bp + a % DE.BP * bp / DE.BP
+
+## F.mulbp(a, bp).
+static func _bp(a: int, bp: int) -> int:
+	return a / DE.BP * bp + F.mulbp(a % DE.BP, bp)
+
+## F.muldiv(a, part, whole) (part <= whole).
+static func _share(a: int, part: int, whole: int) -> int:
+	return a / whole * part + F.muldiv(a % whole, part, whole)
 
 func _complete(it: Dictionary) -> bool:
 	if int(it.kind) == 0:
