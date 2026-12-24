@@ -98,6 +98,19 @@ const BATCH := [0, 1, 1, 1, 1, 2, 4, 8]
 const OUT_MULT := [0, 1, 2, 4, 8, 16, 32, 64]
 const EXTRA_POWER := [0, 0, 0, 5, 10, 20, 60, 120]
 const LOAD := [0, 1, 1, 2, 4, 8, 16, 32]
+## Farms (doc 2.4, lane farm-levels): L1-L3 work fields (at most FARM_FIELDS within FARM_RADIUS); from FARM_INDOOR a farm
+## grows indoors, on power, with no fields: per worker one
+## field's harvest every FARM_GROW_TICKS, at FARM_SPEED x FARM_BATCH. L1 is Colony.FARM_FIELDS and the Defs row's radius.
+const FARM_FIELDS := [0, 12, 18, 24, 0, 0, 0, 0]
+const FARM_RADIUS := [0, 3, 4, 5, 0, 0, 0, 0]
+const FARM_SPEED := [0, 100, 133, 200, 100, 200, 400, 400]
+const FARM_BATCH := [0, 1, 1, 1, 1, 1, 1, 2]
+const FARM_INDOOR := 4
+## Food a day of a farm with a full crew (and full power), measured in the game (tools/qa/farm_levels.gd, days 2-10, two
+## seeds) and held to it by tests/test_farm_day.gd: the only table the card, the guide and
+## the families read. The crew's nights and walks are in it, so it is below what the fields or beds could give at best.
+const FARM_DAY := [0, 48, 72, 96, 150, 295, 570, 1160]
+const FARM_GROW_TICKS := 600
 
 const BEDS := [4, 6, 12, 24, 48, 100, 300, 900]
 const HOME_POWER := [0, 0, 0, 0, 5, 10, 30, 90]
@@ -427,6 +440,8 @@ static func power_use(kind: String, level: int) -> int:
 		return int(STORE_POWER[level])
 	if fam == "power" or fam == "wind":
 		return 0
+	if fam == "farm" and level < FARM_INDOOR:
+		return 0   # doc 2.4: fields need no power
 	return int(Defs.row_lv(kind).get("power_use", 0)) + int(EXTRA_POWER[level])
 
 ## Power a level makes (the coal plant's L6 solar figure is the daytime one; see SOLAR).
@@ -447,6 +462,23 @@ static func out_mult(kind: String, level: int) -> int:
 	if fam == "homes" or fam == "storage" or fam == "wind" or fam == "power":
 		return 1
 	return int(OUT_MULT[level])
+
+## What a level makes in % of L1, with a full crew: OUT_MULT, but a farm by its fields and ripening, or its indoor cycle.
+static func out_pct(kind: String, level: int) -> int:
+	if family(kind) == "farm" and valid_level(kind, level) and level >= 1:
+		return farm_day(level) * 100 / farm_day(1)
+	return out_mult(kind, level) * 100
+
+## About how much food a farm of a level grows in a day with a full crew (FARM_DAY).
+static func farm_day(level: int) -> int:
+	return int(FARM_DAY[clampi(level, 1, MAX_LV)])
+
+## Fields and radius of a farm of a level (a farm without "lv", or one asked about before it stands, is L1).
+static func farm_fields(level: int) -> int:
+	return int(FARM_FIELDS[clampi(level, 1, MAX_LV)])
+
+static func farm_radius(level: int) -> int:
+	return int(FARM_RADIUS[clampi(level, 1, MAX_LV)])
 
 ## LV-B2 (doc 2.7): what a solar tower (power plant L6) makes right now: storm, else night, else day. `c.cold_now` is
 ## the Sim's is_night() and `c.storm_now` its storm, both set before the colony steps (deterministic).
@@ -544,6 +576,12 @@ static func def_at(kind: String, level: int) -> Dictionary:
 		if fam != "power":   # LV-B2: a plant's stoking runs on STOKERS / FUEL_PS / GEN (doc 2.7), not speed x batch
 			d["speed"] = int(SPEED[level])
 			d["batch"] = int(BATCH[level])
+		if fam == "farm":
+			d["speed"] = int(FARM_SPEED[level])
+			d["batch"] = int(FARM_BATCH[level])
+			d["radius"] = int(FARM_RADIUS[level])
+			if level >= FARM_INDOOR:
+				d["craft"] = {"ins": [], "out": "crop", "out_n": Defs.CROP_YIELD, "ticks": FARM_GROW_TICKS}
 		d["out_mult"] = out_mult(kind, level)
 		d["load"] = int(LOAD[level])
 		if level >= 2:
@@ -834,7 +872,7 @@ static func finish_upgrade(c, b) -> void:
 	c._beds_tick = -1
 	c._bld_epoch += 1   # v024-carry: fs-perf-2's _refuge housing list rebuilds (beds / lot change with the level)
 	if nk == "farm":
-		b.field = c._pick_field(b)
+		c.refield(b)
 	if c.port_host != null and c.port_host.transport != null and Defs.bdef(nk).has("store"):
 		c.port_host.ports_restock(c)   # v0.2.3 transport: more room changes what ports may hold
 	if c.cit != null:
@@ -953,7 +991,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 	c._note_change(b, true, false, crate0)
 	c.ground.displace(c, fresh)
 	if String(b.kind) == "farm":
-		b.field = c._pick_field(b)
+		c.refield(b)
 
 ## Cancel: the lot goes back to up_from; the freed ground stays cleared.
 static func _shrink(c, b: Dictionary) -> void:
@@ -976,4 +1014,4 @@ static func _shrink(c, b: Dictionary) -> void:
 	c._bld_changed()    # lane late-fast: the lot moved
 	c._note_change(big, false, false, crate0)
 	if String(b.kind) == "farm":
-		b.field = c._pick_field(b)
+		c.refield(b)

@@ -195,6 +195,12 @@ static func finish_craft(c, a: Dictionary) -> void:
 					c._event("Research complete: %s." % c.tech.name_of(id))
 			"fuel":
 				b.fuel = mini(Defs.GEN_FUEL_MAX + n, int(b.get("fuel", 0)) + n)
+			"crop":   # lane farm-levels: an indoor farm, one field's harvest a batch, wheat or food as out in the fields
+				var wheat: bool = c.grows_wheat()
+				var cr: int = Defs.Res.WHEAT if wheat else Defs.Res.FOOD
+				var cn: int = (Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * int(a.task.get("bt", 1))
+				b.out[cr] += cn
+				c.produced[cr] += cn
 			_:
 				var r: int = int(rc.out)
 				b.out[r] += n

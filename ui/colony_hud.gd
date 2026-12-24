@@ -2031,8 +2031,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			var tt: int = sim.world.tile(p.x, p.y)
 			grow += int(tt == Defs.Terrain.CROP)
 			ripe += int(tt == Defs.Terrain.RIPE)
-		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
-		var dry := WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
+		var indoor := Levels.lv(b) >= Levels.FARM_INDOOR   # lane farm-levels: a greenhouse and up has no fields
+		lines.append("Grows indoors: no fields, no drought" if indoor else "Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
+		var dry := "" if indoor else WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
 		if dry != "":
 			lines.append(dry)
 		if c.grows_wheat():
@@ -2105,6 +2106,9 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n) * bt, secs])
 			"fuel":
 				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
+			"crop":   # lane farm-levels: an indoor farm
+				var wheat: bool = c.grows_wheat()
+				lines.append("Each worker: %s every %.0f s" % [_nres((Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * bt, Defs.Res.WHEAT if wheat else Defs.Res.FOOD), secs])
 			_:
 				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n) * bt, int(cr.out)), secs])
 		if not waiting.is_empty():

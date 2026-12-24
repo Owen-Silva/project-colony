@@ -3530,6 +3530,7 @@ func _load_end(d: Dictionary) -> void:
 		transport.from_dict(self, d["transport"])
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
 	for p in players:
+		p.colony.refield_old()    # lane farm-levels: a save from before farms grew by level, once
 		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
 		p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
 

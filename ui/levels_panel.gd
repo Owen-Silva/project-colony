@@ -305,8 +305,9 @@ static func badge_text(b: Dictionary, folded: bool = false) -> String:
 		t += " %d%%" % work_pct(b)
 	return t
 
-## What one level gives, as short "name value" pairs (only the stats this family has).
-static func stats(kind: String, level: int) -> Dictionary:
+## What one level gives, as short "name value" pairs (only the stats this family has). `firm`: a company's building; its
+## farm sells by the books (output x2 a level) and its people do not work the fields.
+static func stats(kind: String, level: int, firm := false) -> Dictionary:
 	var out := {}
 	var fam := Levels.family(kind)
 	if fam == "homes":
@@ -317,7 +318,11 @@ static func stats(kind: String, level: int) -> Dictionary:
 		var w := Levels.workers(kind, level)
 		if w > 0:
 			out["Workers"] = str(w)
-		if fam != "power" and fam != "wind":
+		if fam == "farm" and not firm:   # lane farm-levels: what the level's fields or its indoor beds can give
+			var indoor := level >= Levels.FARM_INDOOR
+			out["Most fields"] = "none, it grows indoors" if indoor else str(Levels.farm_fields(level))
+			out["Food a day, about"] = str(Levels.farm_day(level))
+		elif fam != "power" and fam != "wind":
 			out["Output"] = "x%d" % Levels.out_mult(kind, level)
 	var g := Levels.power_gen(kind, level)
 	if g > 0:
@@ -328,9 +333,9 @@ static func stats(kind: String, level: int) -> Dictionary:
 	return out
 
 ## "Beds 12 -> 24" lines from level `at` to `to`: only what changes ("Workers 4 -> 4" says nothing).
-static func stat_lines(kind: String, at: int, to: int) -> Array:
-	var a := stats(kind, at)
-	var n := stats(kind, to)
+static func stat_lines(kind: String, at: int, to: int, firm := false) -> Array:
+	var a := stats(kind, at, firm)
+	var n := stats(kind, to, firm)
 	var out: Array = []
 	var keys: Array = n.keys()
 	for k in a:
@@ -389,7 +394,9 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 	for g in Levels.gate_techs(kind, to):
 		var nm: String = tech.name_of(g) if tech != null else String(g)
 		if tech != null and not tech.stage_open(tech.node_stage(g)):
-			out.append(["Stage %d open (%s)" % [tech.node_stage(g), stage_word(tech.node_stage(g))], false])
+			var shut := ["Stage %d open (%s)" % [tech.node_stage(g), stage_word(tech.node_stage(g))], false]
+			if not out.has(shut):   # two researches of one closed stage: said once
+				out.append(shut)
 		out.append(["%s researched" % nm, tech != null and tech.unlocked(g)])
 	var fk := Levels._family_kind(Levels.family(kind), to)
 	if fk != "" and fk != kind and tech != null:
@@ -477,11 +484,12 @@ static func state(c, b: Dictionary) -> Dictionary:
 		lines.append("Top level: it can't go higher.")
 		return out
 	var to := at + 1
+	var books := Growth.company_of(Growth._econ(c), b) >= 0
 	var own := int(b.get("own", 0))
 	if own > 0:
 		out.mode = "private"
 		lines.append("Family-owned. Next: L%d %s" % [to, Levels.level_name(kind, to)])
-		lines.append_array(stat_lines(kind, at, to))
+		lines.append_array(stat_lines(kind, at, to, books))
 		lines.append("The owners upgrade it when it pays.")
 		var d := Growth.desirability(c, b)
 		lines.append("Land value %d of %d" % [int(d.score), int(d.need)])
@@ -496,7 +504,7 @@ static func state(c, b: Dictionary) -> Dictionary:
 	var who := OwnershipView.owner_kind(b)
 	var firm := who == OwnershipView.COMPANY     # a company's building: it also grows on its own (a closed one's doesn't)
 	lines.append("%s. Next: L%d %s" % ["Company-owned" if firm else ("Closed company" if who == OwnershipView.COMPANY_CLOSED else "Public"), to, Levels.level_name(kind, to)])
-	lines.append_array(stat_lines(kind, at, to))
+	lines.append_array(stat_lines(kind, at, to, books))
 	var s := Levels.size(kind, to)
 	if s.x != int(b.w) or s.y != int(b.h):
 		lines.append("Size %dx%d -> %dx%d" % [int(b.w), int(b.h), s.x, s.y])

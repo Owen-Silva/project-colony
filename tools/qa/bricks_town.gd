@@ -10,7 +10,7 @@ extends SceneTree
 ## finished levels at the end. HASH = the state at the end. It also runs in a v0.3.0 tree (copy it there), to compare.
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
-## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
+## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--farms=2..5] [--diff=chill|hard|peaceful]
 ##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer] [--rock=1: R rows]
 ##   [--outpost=1: he follows the stone warning, O rows]
 ##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
@@ -158,6 +158,7 @@ class TownPlayer extends S3.S3Player:
 	var late_at := -1
 	var late_from := 0           # --late-from=DAY: from that day on he always looks `late_by` ticks later (0 = the one order above)
 	var late_said := false
+	var farm_to := 0              # --farms: he also raises the town's farms, up to this level (0 = never, as before)
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -240,6 +241,8 @@ class TownPlayer extends S3.S3Player:
 					return "wall"
 				_stalled()
 				_rock_rows()
+				if t % (10 * MIN) == 0:
+					_food_day()
 				if t % (trace_min * MIN) == 0:
 					_row()
 			Pathfind.fail_log.clear()
@@ -547,9 +550,57 @@ class TownPlayer extends S3.S3Player:
 			told += int(died_of[why])
 		say("D seed=%d %s people=%d born=%d gone=%d left=%d died=%s" % [seed_v, clock4(s.tick), c.population(),
 			c.families.births_total if c.families != null else -1, deaths, deaths - told, str(died_of)])
+		_farm_row()
 		_site_row()
 		_maker_rows()
 		_town_rows()
+
+	## Lane farm-levels, once a day after the charter: is what people eat near the lowest price the market allows?
+	var food_days := 0
+	var food_low := {"food": 0, "wheat": 0, "bread": 0}
+	func _food_floor(e, g: int) -> int:
+		return maxi(DE.PRICE_MIN, e.market.ref_cost[g] * DE.GUARD_LO_BP / DE.BP)
+	func _food_day() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		food_days += 1
+		for k: String in food_low:
+			var g: int = DE.good(k)
+			food_low[k] += int(c.econ.market.prices[g] * 10 <= _food_floor(c.econ, g) * 11)
+
+	## Lane farm-levels: finished farms by owner and level, and what one can eat in store. Reads only.
+	func _farm_row() -> void:
+		var c = s.colony
+		var n := {}
+		for b in c.buildings:
+			if b.kind == "farm" and b.done:
+				var who := "town" if int(b.get("own", 0)) == 0 else "family"
+				if c.cit_host != null and c.cit_host.firm_rests(b):
+					who = "company"
+				var k := "%s_L%d" % [who, Levels.lv(b)]
+				n[k] = int(n.get(k, 0)) + 1
+		var town := 0
+		for b in c.buildings:
+			town += int(b.workers) if b.kind == "farm" and b.done and not (c.cit_host != null and c.cit_host.firm_rests(b)) else 0
+		var staff := 0
+		var px := ""
+		if c.econ != null and Charter.chartered(c):
+			var fm = c.econ.firms
+			for f in fm.n:
+				if fm.status[f] in [DE.FS_ACTIVE, DE.FS_DISTRESS] and String(DE.SECTORS[fm.kind[f]].kind) == "farm":
+					for k in 4:
+						staff += int(fm.workers_c[f * 4 + k])
+			for k: String in food_low:
+				px += " %s:%d/floor%d/lowdays%d" % [k, c.econ.market.prices[DE.good(k)], _food_floor(c.econ, DE.good(k)), food_low[k]]
+		var line := ""
+		var keys: Array = n.keys()
+		keys.sort()
+		for k: String in keys:
+			line += " %s:%d" % [k, n[k]]
+		say("FARMS seed=%d %s [%s] food=%d wheat=%d flour=%d bread=%d grown=%d farmers[town=%d company=%d] price[%s] days=%d starved=%s" % [seed_v, clock4(s.tick), line.strip_edges(), _have(R.FOOD),
+			_have(R.WHEAT), _have(R.FLOUR), _have(R.BREAD), int(c.produced[R.FOOD]) + int(c.produced[R.WHEAT]),
+			town, staff, px.strip_edges(), food_days, str(died_of).replace(" ", "")])
 
 	## The open public sites with what each still lacks (+ what is on its way), the free crew against the hold, and the
 	## beds and bankruptcies. Reads only.
@@ -822,7 +873,7 @@ class TownPlayer extends S3.S3Player:
 
 	func _tech4() -> void:
 		var t = s.colony.tech
-		for id in (LATE_TECH + HIGH_TECH.slice(4, raising + 1) if Charter.chartered(s.colony) else EARLY_TECH):
+		for id in (LATE_TECH + HIGH_TECH.slice(4, maxi(raising, farm_to) + 1) if Charter.chartered(s.colony) else EARLY_TECH):
 			if not t.unlocked(id) and t.current != id and not t.queue.has(id) and _may("tech " + id, MIN):
 				s.enqueue(Commands.research_queue(s.tick, id, "add"))
 
@@ -1312,6 +1363,8 @@ class TownPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.has("up") and not (int(b.up) >= 3):
 				return
+		if _farms4():
+			return
 		if _raise4():
 			return
 		for kind in kinds:
@@ -1328,6 +1381,22 @@ class TownPlayer extends S3.S3Player:
 				if ok and _may("up %d" % int(b.id), MIN):
 					s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
 					return
+
+	## Lane farm-levels: the town's farms go up to --farms, one at a time, with half the goods in store. True when ordered now.
+	func _farms4() -> bool:
+		for b in pubs:
+			var to_lv: int = Levels.lv(b) + 1
+			if b.kind != "farm" or not b.done or to_lv > farm_to or Levels.can_upgrade(s.colony, b, to_lv) != "":
+				continue
+			var cost: Array = Levels.upgrade_cost("farm", to_lv - 1, to_lv)
+			var ok := true
+			for r in Defs.RES_COUNT:
+				ok = ok and _have(r) >= (int(cost[r]) + 1) / 2
+			if ok and _may("up %d" % int(b.id), MIN):
+				s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
+				mark("farm%d_ordered" % to_lv, "farm%d" % int(b.id))
+				return true
+		return false
 
 	## With bricks known, a public building of level 2 is ordered to level 3 (then on, up to --raise), whatever is in the
 	## store. One at a time. True when it was ordered now.
@@ -1377,6 +1446,7 @@ func _initialize() -> void:
 	var sd := int(_arg("seed", "1"))
 	var p := TownPlayer.new(sd, names[diff])
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
+	p.farm_to = clampi(int(_arg("farms", "0")), 0, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
