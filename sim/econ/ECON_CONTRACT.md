@@ -188,6 +188,8 @@ v0.2.4 LV-C level hooks (optional: the econ reaches each through `has_method`; `
 `DE.level_kind(si)`, e.g. housing -> "house"; `cell` is a tile key, a 3x3 lot's NW tile once zones are painted):
 
 ```
+econ_may_found(kind: String) -> bool           # may companies found this DE.SECTORS kind here (no hook: yes). The map says no
+                                               # to electronics_plant and alloy_foundry outside a sandbox: the town builds them
 econ_level_max(kind: String) -> int            # highest level research allows now (0 = even L1 locked; no ladder: 1)
 econ_desirability(cell: int, kind := "house", lv := 1) -> Dictionary   # LevelsGrowth {score, need, block, parts} of
                                                # the building on cell, else lot_desirability(kind, lv) for an empty lot

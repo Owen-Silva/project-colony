@@ -388,8 +388,8 @@ static func checklist(c, b: Dictionary, to: int) -> Array:
 	var tech = c.get("tech") if c != null else null
 	for g in Levels.gate_techs(kind, to):
 		var nm: String = tech.name_of(g) if tech != null else String(g)
-		if tech != null and not tech.stage_open(tech.node_stage(g)):
-			out.append(["Stage %d open (%s)" % [tech.node_stage(g), stage_word(tech.node_stage(g))], false])
+		if tech != null and not tech.node_open(g):
+			out.append(["Stage %d open (%s)" % [tech.open_stage(g), stage_word(tech.open_stage(g))], false])
 		out.append(["%s researched" % nm, tech != null and tech.unlocked(g)])
 	var fk := Levels._family_kind(Levels.family(kind), to)
 	if fk != "" and fk != kind and tech != null:

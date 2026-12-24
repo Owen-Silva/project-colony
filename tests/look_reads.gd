@@ -347,6 +347,8 @@ func _market(s, pid: int, n: int) -> void:
 	_r(t, "kind_unlocked", ["mine"])
 	_r(t, "rule_unlocked", ["work_orders"])
 	_r(t, "stage_open", [3])
+	_r(t, "open_stage", ["electronics"])
+	_r(t, "node_open", ["electronics"])
 
 func _others(s, pid: int, n: int) -> void:
 	var cv = s.civs

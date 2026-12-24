@@ -4568,6 +4568,14 @@ func econ_level_max(kind: String) -> int:
 		best = l
 	return best
 
+## space-open: plants only the town itself builds. Their research opens for the player's rocket, not for companies: the
+## first launch pad site makes the town ask for electronics, and a company would answer with a plant of its own.
+const TOWN_ONLY := ["electronics_plant", "alloy_foundry"]
+
+## May companies found a business of this kind here? A sandbox keeps the whole economy.
+func econ_may_found(kind: String) -> bool:
+	return tech.sandbox or not TOWN_ONLY.has(kind)
+
 ## The building on econ cell `cell` (the cell itself, or a lot's centre tile: an L1 2x2 sits in a lot corner), or null.
 func econ_building_at(cell: int):
 	if cell < 0:

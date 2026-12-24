@@ -265,7 +265,7 @@ func test_levels_view_tech_stage_pages(t) -> void:
 	t.check(TechScreen.stage_line(tech, 3) == "", "stage 3: no note")
 	t.check(not tech.stage_open(4) and TechScreen.stage_line(tech, 4).begins_with("Town cards open when you sign the town charter"),
 		"stage 4 closed: %s" % TechScreen.stage_line(tech, 4))
-	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "City cards aren't open yet. Read them now, research them later.",
+	t.check(not tech.stage_open(6) and TechScreen.stage_line(tech, 6) == "Open when you sign the town charter (Town Hall): Electronics. Not in the game yet: Skyscrapers.",
 		"stage 6 closed: %s" % TechScreen.stage_line(tech, 6))
 	var ts = TechScreen.new()
 	ts.refresh(s)
@@ -292,7 +292,7 @@ func test_levels_view_tech_stage_pages(t) -> void:
 		tech.unlock(String(n.id))
 	tech.queue_clear()
 	ts.refresh(s)
-	t.check(ts.status.text == "Research complete: every card you can research now is done. More open at later stages.",
+	t.check(ts.status.text == "Research complete: every card you can research now is done. More open when you sign the town charter (Town Hall).",
 		"stage 3 done, 4 shut: %s" % ts.status.text)
 	tech.chartered = true                                # stage 4 opens: its cards can start, so not "complete"
 	ts.refresh(s)

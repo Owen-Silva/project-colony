@@ -223,7 +223,7 @@ static func _bridges() -> String:
 
 static func _levels() -> String:
 	var out: Array = ["## Building levels", ""]
-	out.append("- Many buildings can be upgraded in place: homes, Storage, farms, ranches, mines, gatherers, Research huts, Coal generators, Wind turbines and workshops (Sawmill, Mill, Bakery, Weaver, Mason, Smelter, Machine shop, Kiln and so on). Crates, campfires, wells, power poles, roads, the Town Hall and army buildings have no levels. The top is level 5: levels 6 and 7, electronics and space alloy are not open in this version. Woodcutter and Quarry stop at 4, Forager at 3, Wind turbine at 2.")
+	out.append("- Many buildings can be upgraded in place: homes, Storage, farms, ranches, mines, gatherers, Research huts, Coal generators, Wind turbines and workshops (Sawmill, Mill, Bakery, Weaver, Mason, Smelter, Machine shop, Kiln and so on). Crates, campfires, wells, power poles, roads, the Town Hall and army buildings have no levels. The top is level 5: levels 6 and 7 are not in the game yet. Woodcutter and Quarry stop at 4, Forager and Wind turbine at 3 (the third wind level needs Electronics research).")
 	out.append("- To upgrade: right-click the building, click its level badge (L1, L2...) if that part is folded, and press \"Upgrade to level N\". One level at a time. You pay the difference to the next level; colonists carry the goods and do the work, and the building keeps running at its old level meanwhile. \"Cancel upgrade\" gives the goods back.")
 	out.append("- Who upgrades: you upgrade public buildings only. A family upgrades its own home or workplace (\"The owners upgrade it when it pays.\") and a company upgrades its own (\"The company upgrades it when it pays.\"). They look at how good the spot is: the land value must reach 30 for level 2, 40 for level 3, 55 for level 4 and 65 for level 5, and from level 4 homes and shops also want services close by (a well, school, clinic or Town Hall). The panel shows \"Land value N of M\" and \"Held back:\" with the reason.")
 	out.append("- Research for levels: level 2 needs none. Level 3 needs Brickmaking (60 points, after Mining; also unlocks the Kiln). Level 4 needs Reinforced concrete (250, after Steelmaking and Cement); a farm also needs Glassmaking. Level 5 needs High-rise construction (400, after Reinforced concrete and Glassmaking). Cement and Glassmaking are 150 each, after Brickmaking. All of these except Brickmaking also need the signed town charter.")
@@ -998,7 +998,7 @@ static func _first_trip() -> String:
 	for r in mini((pad.cost as Array).size(), Defs.RES_COUNT):
 		if int(pad.cost[r]) > 0:
 			cost.append([r, int(pad.cost[r])])
-	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). Research of the space age is not open in a normal game yet; a sandbox has it all." % [
+	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: you build them. A sandbox has it all." % [
 		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
 	var steps: Array = []
 	for st in Pad.STEPS:

@@ -488,8 +488,9 @@ func tech_pages() -> void:
 	pr = press(tabs.get(8))
 	await settle()
 	check(pr == "" and ts.page == 8 and ts.cards.has("arcologies"), w, "press Stage 8", "arcologies page", "page %d" % ts.page)
-	check(String(ts.stage_note.text) == "Space age cards aren't open yet. Read them now, research them later.", w, "stage 8 note",
-		"closed", String(ts.stage_note.text))
+	var note8 := "Open now: Space alloys, Rocketry, Space flight. Not in the game yet: Arcologies." if open4 else \
+		"Open when you sign the town charter (Town Hall): Space alloys, Rocketry, Space flight. Not in the game yet: Arcologies."
+	check(String(ts.stage_note.text) == note8, w, "stage 8 note", note8, String(ts.stage_note.text))
 	names_fit(ts, w)
 	await shot("tech_stage8")
 	ts.close()
