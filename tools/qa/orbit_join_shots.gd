@@ -136,6 +136,13 @@ func _put(kind: int, near: Vector2i) -> Vector2i:
 
 func _launcher() -> void:
 	var s = main.sim
+	for y in range(spot.y + 7, spot.y + 24):             # open ground: the town may lie in a wood, and trees hide it all
+		for x in range(spot.x - 8, spot.x + 22):
+			if s.world.tile(x, y) in [Defs.Terrain.FOREST, Defs.Terrain.BUSH, Defs.Terrain.BOULDER]:
+				s.world.set_tile(posmod(x, Defs.WORLD_W), y, Defs.Terrain.GRASS)
+	var goals = main.get_node_or_null(^"GoalCards")
+	if goals != null:
+		goals.visible = false                            # they lie over half of a phone
 	var gun := _put(Walls.SKY_LAUNCHER, spot + Vector2i(4, 9))
 	var post := _put(Walls.RADAR, spot + Vector2i(7, 9))
 	check("a launcher and a radar post stand in the town", gun.x >= 0 and post.x >= 0, "%s %s" % [gun, post])
@@ -150,6 +157,8 @@ func _launcher() -> void:
 	main._set_zoom(2.0)
 	await qa.wait(1.2)
 	await qa.shot("launcher_town_near")
+	if goals != null:
+		goals.visible = true
 	main._set_zoom(1.0)
 
 # --- The question boxes ------------------------------------------------------------------------------------------------
