@@ -666,6 +666,7 @@ func _gift_news() -> void:
 ## Lane first-hour: the market's news as the player reads it. Before the charter the town store sells only what a
 ## family's site lacks (_store_sale; sold = its words, "" = nothing today), so when it sold nothing and the good the
 ## families lack most lies there, the news says what opens it. The town's log keeps the market's own line.
+## Lane rel-032: a good that lies there but is all held back (store_keeps): the news says from how much on the store sells.
 func _store_news(news: String, sold: String) -> String:
 	if _short.is_empty():
 		return news if sold == "" else "%s %s" % [news, sold]
@@ -673,6 +674,11 @@ func _store_news(news: String, sold: String) -> String:
 	var r: int = int(row[0])
 	if sold != "":
 		return "Families are short of %s (want %d, offer %d). %s" % [Defs.RES_NAMES[r], int(row[1]), int(row[2]), sold]
+	if not chartered and int(DC.GOOD_TIER[r]) != DC.Tier.FOOD and int(pub[r]) > 0:
+		var keep: int = store_keeps(r)
+		if int(pub[r]) <= keep:
+			return "Families are short of %s (want %d, offer %d). The town store sells only what it has above %d: make more, or sign the town charter." % [
+				Defs.RES_NAMES[r], int(row[1]), int(row[2]), keep]
 	if int(pub[r]) < int(row[1]) - int(row[2]):
 		return news
 	return "Families are short of %s (want %d, offer %d). A town charter opens the town store to them." % [
@@ -979,22 +985,28 @@ func _store_paid(hid: int, purse: PackedInt64Array, due: int) -> int:
 func _store_spare() -> PackedInt64Array:
 	var out := PackedInt64Array()
 	out.resize(RES)
-	var owed: Array = Defs.bdef("shelter").cost if gov.grants_on() else []
 	for r in RES:
-		if int(DC.GOOD_TIER[r]) == DC.Tier.FOOD:
+		if int(DC.GOOD_TIER[r]) == DC.Tier.FOOD or int(pub[r]) <= DC.store_base(r):
 			continue
-		var over: int = int(pub[r]) - DC.store_base(r)
-		if over <= 0:
-			continue
-		over -= int(host.cit_public_need(r))
-		if r == Defs.Res.LOGS:
-			over -= _woodcutter_keep()
-		if r < owed.size() and int(owed[r]) > 0:
-			for h in hh.ids():
-				if hh.home[h] == 0 and hh.granted[h] != 1:
-					over -= maxi(0, int(owed[r]) - hh.claim(h, r))
-		out[r] = maxi(0, over)
+		out[r] = maxi(0, int(pub[r]) - _keeps(r, int(host.cit_public_need(r))))
 	return out
+
+## What the store holds back of good r (no food), with `need` for the open public sites and level ups.
+func _keeps(r: int, need: int) -> int:
+	var keep: int = DC.store_base(r) + need
+	if r == Defs.Res.LOGS:
+		keep += _woodcutter_keep()
+	var owed: Array = Defs.bdef("shelter").cost if gov.grants_on() else []
+	if r < owed.size() and int(owed[r]) > 0:
+		for h in hh.ids():
+			if hh.home[h] == 0 and hh.granted[h] != 1:
+				keep += maxi(0, int(owed[r]) - hh.claim(h, r))
+	return keep
+
+## The same for the news and a site's card. It counts the public need anew and leaves the once-a-tick answer alone: words
+## must never decide when in a tick the sim counts it.
+func store_keeps(r: int) -> int:
+	return _keeps(r, int(host.cit_public_need_now(r)))
 
 # --- Market day (plan 1.5) --------------------------------------------------------------------------------------
 

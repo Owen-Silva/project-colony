@@ -6,8 +6,8 @@
 - **Your saves carry over.** Everyone needs v0.3.2 to play together, and so does the person or server hosting the world: v0.3.1 and v0.3.2 can't join each other's worlds.
 
 **Your town**
-- After the charter, people marry and full homes get children, so towns keep growing. Relatives never marry, and what a family leaves goes to its heir.
-- Before the charter, families can buy what their building sites lack from the town store, and owe for it if they're short.
+- After the charter, people marry, and families enlarge a full home to make room for children, so towns keep growing. Relatives never marry, and what a family leaves goes to its heir.
+- Before the charter, the town store sells families what their building sites lack when it has plenty. A family building a workshop can pay later.
 - Farms are worth upgrading: levels 1 to 3 work bigger fields, and level 4 and up grow indoors.
 - Empty places in your public buildings fill up every day with people who have no work.
 - Your town tells you before rock, coal or iron ore near home runs out, and what to do next. Quarry crews no longer walk to rock they can't bring home.
@@ -18,7 +18,7 @@
 - Order your guns to shell a spot from the army map.
 
 **With friends**
-- Nobody in your town grows older or dies of old age while you're offline.
+- Once you've been offline for five minutes, nobody in your town grows older or dies of old age.
 - A friend with a slow computer is waited for while the world loads.
 
 **Fixed**

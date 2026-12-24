@@ -1699,39 +1699,44 @@ func _site_need(own: int, r: int) -> int:
 		_need.clear()
 		_need_up.clear()
 		_need_far.clear()
-		var col = c
-		for s in col.buildings:
-			if s.done:
-				continue
-			var far: bool = col._skip_unreachable(s)
-			var so := int(s.get("own", 0)) * Defs.RES_COUNT
-			if far and so != 0:
-				continue
-			var cost: Array = Defs.cost_of(s)
-			for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
-				var rem: int = int(cost[q]) - int(s.delivered[q])
-				if rem > 0 and far:
-					_need_far[q] = int(_need_far.get(q, 0)) + rem
-				elif rem > 0:
-					_need[so + q] = int(_need.get(so + q, 0)) + rem
-		# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
-		# steel put in for a level 4 storage went on the market) and the workshops use them up.
-		for id in col._upg:
-			var u = col.building(int(id))
-			if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered):
-				continue
-			var away: bool = col._skip_unreachable(u)
-			var step: Array = Levels.step_cost(String(u.kind), int(u.up))
-			for q in mini(step.size(), Defs.RES_COUNT):
-				var left: int = int(step[q]) - int(u.up_dl[q])
-				if left > 0 and away:
-					_need_far[q] = int(_need_far.get(q, 0)) + left
-				elif left > 0:
-					_need[q] = int(_need.get(q, 0)) + left
-					_need_up[q] = int(_need_up.get(q, 0)) + left
+		_count_need(_need, _need_up, _need_far)
 	if _need.is_empty():
 		return 0
 	return int(_need.get(own * Defs.RES_COUNT + r, 0))
+
+## Counts that into need (owner * RES_COUNT + good -> units), up_need (the public level ups' part of it) and far_need (the
+## public things nobody can walk to just now). Reads only.
+func _count_need(need: Dictionary, up_need: Dictionary, far_need: Dictionary) -> void:
+	var col = c
+	for s in col.buildings:
+		if s.done:
+			continue
+		var far: bool = col._skip_unreachable(s)
+		var so := int(s.get("own", 0)) * Defs.RES_COUNT
+		if far and so != 0:
+			continue
+		var cost: Array = Defs.cost_of(s)
+		for q in mini(cost.size(), Defs.RES_COUNT):   # cost lists can be shorter than RES_COUNT
+			var rem: int = int(cost[q]) - int(s.delivered[q])
+			if rem > 0 and far:
+				far_need[q] = int(far_need.get(q, 0)) + rem
+			elif rem > 0:
+				need[so + q] = int(need.get(so + q, 0)) + rem
+	# panel-1222: a public level up's goods count too, or the state office sells them as surplus (concrete and
+	# steel put in for a level 4 storage went on the market) and the workshops use them up.
+	for id in col._upg:
+		var u = col.building(int(id))
+		if u == null or not u.has("up") or (int(u.get("own", 0)) != 0 and not cit.chartered):
+			continue
+		var away: bool = col._skip_unreachable(u)
+		var step: Array = Levels.step_cost(String(u.kind), int(u.up))
+		for q in mini(step.size(), Defs.RES_COUNT):
+			var left: int = int(step[q]) - int(u.up_dl[q])
+			if left > 0 and away:
+				far_need[q] = int(far_need.get(q, 0)) + left
+			elif left > 0:
+				need[q] = int(need.get(q, 0)) + left
+				up_need[q] = int(up_need.get(q, 0)) + left
 
 ## Lane cit-idle2 (the full town, measured s1: the public store held 4,700 of 5,745 stored goods (logs, planks, wool,
 ## cut stone) that only public sites use, so the storage stood full, every family's goods went dry and the crew was
@@ -2560,6 +2565,13 @@ func cit_building(bid: int) -> Dictionary:
 ## Lane store-fix: those nobody can walk to just now count too (they are tried again after Defs.UNREACH_RETRY_TICKS).
 func cit_public_need(r: int) -> int:
 	return _site_need(0, r) + int(_need_far.get(r, 0))
+
+## The same number for words (Citizens.store_keeps): counted here and now, no once-a-tick answer read or written.
+func cit_public_need_now(r: int) -> int:
+	var need := {}
+	var far_need := {}
+	_count_need(need, {}, far_need)
+	return int(need.get(r, 0)) + int(far_need.get(r, 0))
 
 ## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
 ## Lane store-fix: a family's site: a load somebody is only walking to storage for still lies in the family's claim

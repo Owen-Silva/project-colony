@@ -144,6 +144,7 @@ func test_the_store_keeps_goods_for_a_public_site_out_of_reach(t) -> void:
 	for away in [false, true]:
 		b.unreach = int(c.tick) + 1000 if away else 0
 		host._need_tick = -1
+		t.check(cost > 0 and host.cit_public_need_now(LOGS) == before + cost and host._need_tick == -1, "out of reach %s: the words' count is the same and leaves the tick's answer alone (%d)" % [away, host.cit_public_need_now(LOGS) - before])
 		t.check(cost > 0 and host.cit_public_need(LOGS) == before + cost, "site, out of reach %s: %d logs kept for it (%d)" % [away, cost, host.cit_public_need(LOGS) - before])
 	t.check(host._site_need(0, LOGS) == before, "nobody is sent there meanwhile, as before (%d)" % host._site_need(0, LOGS))
 	# A level up of a finished public building.
@@ -164,6 +165,7 @@ func test_the_store_keeps_goods_for_a_public_site_out_of_reach(t) -> void:
 	var near: int = host.cit_public_need(r)
 	b.unreach = int(c.tick) + 1000
 	host._need_tick = -1
+	t.check(host.cit_public_need_now(r) == near, "level up: the words count it too (%d)" % host.cit_public_need_now(r))
 	t.check(near >= int(step[r]) and host.cit_public_need(r) == near, "level up: %d kept in reach, %d out of reach" % [near, host.cit_public_need(r)])
 
 # === A load counts once =========================================================================================

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane store-sells, cloud only: each rule of the town store's sale and credit taken out ALONE must turn its test red. Breaks this
 # checkout and puts the file back after each case. Judge by "STORE SELLS RED PROOFS red=N of N" with the same N twice
-# and "whole: 12 passed, 0 failed".
+# and "whole: 15 passed, 0 failed".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 export G=$PWD/Godot_v4.7.2-stable_linux.x86_64 OUT=$PWD/red_out
@@ -21,12 +21,18 @@ CASES = [
     ("free", "worth -= _store_paid(hid, purse, n * int(DC.BASE_VP[r]))", "worth -= 0", "test_store_gives_nothing_away"),
     ("hoard", "var n: int = mini(int(e[1]), mini(int(spare[r]), worth / int(DC.BASE_VP[r])))",
         "var n: int = mini(int(spare[r]), worth / int(DC.BASE_VP[r]))", "test_store_sells_a_building_family_its_logs"),
-    ("base", "int(pub[r]) - DC.store_base(r)", "int(pub[r])", "test_store_keeps_its_floor"),
-    ("public", "\t\tover -= int(host.cit_public_need(r))\n", "", "test_store_keeps_its_floor"),
-    ("woodcutter", "\t\t\tover -= _woodcutter_keep()\n", "\t\t\tpass\n", "test_store_keeps_its_floor"),
-    ("grant", "\t\t\t\t\tover -= maxi(0, int(owed[r]) - hh.claim(h, r))\n", "\t\t\t\t\tpass\n", "test_store_keeps_its_floor"),
-    ("food", "\t\tif int(DC.GOOD_TIER[r]) == DC.Tier.FOOD:\n\t\t\tcontinue\n\t\tvar over", "\t\tvar over", "test_store_keeps_its_floor"),
+    ("base", "DC.store_base(r) + need", "need", "test_store_keeps_its_floor"),
+    ("public", "DC.store_base(r) + need", "DC.store_base(r)", "test_store_keeps_its_floor"),
+    ("woodcutter", "\t\tkeep += _woodcutter_keep()\n", "\t\tpass\n", "test_store_keeps_its_floor"),
+    ("grant", "\t\t\t\tkeep += maxi(0, int(owed[r]) - hh.claim(h, r))\n", "\t\t\t\tpass\n", "test_store_keeps_its_floor"),
+    ("food", "int(DC.GOOD_TIER[r]) == DC.Tier.FOOD or int(pub[r]) <= ", "int(pub[r]) <= ", "test_store_keeps_its_floor"),
     ("news", "host.cit_news(_store_news(news, sold))", "host.cit_news(_store_news(news, \"\"))", "test_store_sale_is_told"),
+    ("news_kept", "int(pub[r]) > 0:\n\t\tvar keep", "false:\n\t\tvar keep", "test_news_says_what_the_store_keeps"),
+    ("news_empty", " and int(pub[r]) > 0:\n\t\tvar keep", ":\n\t\tvar keep", "test_news_says_what_the_store_keeps"),
+    ("news_always", "\t\tif int(pub[r]) <= keep:\n", "\t\tif true:\n", "test_news_says_what_the_store_keeps"),
+    ("home_kept", "\t\t\tif not kept.is_empty():\n", "\t\t\tif false:\n", "test_home_card_says_what_the_store_keeps", V),
+    ("workshop_kept", "\t\tif not kept.is_empty():\n\t\t\treturn head + keeps + \". On", "\t\tif false:\n\t\t\treturn head + keeps + \". On", "test_workshop_card_says_what_the_store_keeps", V),
+    ("home_kept_always", "\t\t\tif int(c.pub[int(e[0])]) <= keep:\n", "\t\t\tif true:\n", "test_home_card_says_what_the_store_keeps", V),
     ("log", "\t\tlog_line(sold)\n", "\t\tpass\n", "test_store_sale_is_told"),
     ("no_credit", "\t\tloaned += _store_loan(hid, spare, lent)\n", "\t\tpass\n", "test_store_lends_a_workshop_what_it_cannot_pay"),
     ("lend_homes", " and DC.is_business(hh.plan_kind[hid]):\n\t\t\tasks", ":\n\t\t\tasks", "test_store_lends_a_workshop_what_it_cannot_pay"),
