@@ -286,6 +286,9 @@ spare, and the family owes its base value: one integer, `hh.debt[hid]`. No new l
   less than one. `redeposit`, `transfer`, wages, rent and swaps never pay.
 - A wedding adds the two debts. A family that ends pays with its goods as far as they go and the rest is written off
   (goods it had on the market table that morning are public already and pay nothing). A site given up keeps the debt.
+- A family's site that is cancelled (`Colony.cancel`, only possible with wage jobs off): the delivered goods go back into
+  the family's claim (`redeposit`), never to the town. What storage has no room for is lost, but pays the debt first
+  (`site_lost`), at base value like a load.
 - The charter lets off what is left, with one news line when there was any.
 - Saved (`hh.debt`) and hashed (row `debt`) only while somebody owes; an old save loads with none. `stats.store_lent`,
   `store_repaid`, `store_written_off`, `store_let_off` count value, not units.

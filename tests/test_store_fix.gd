@@ -208,3 +208,39 @@ func _lack(cit, bid: int) -> int:
 		if int(e[0]) == LOGS:
 			return int(e[1])
 	return 0
+
+# === A family's site is cancelled ===============================================================================
+
+func test_a_cancelled_site_gives_the_family_its_goods_back(t) -> void:
+	for room in [-1, 3]:                       # -1 = as much as there is
+		for debt in [0, 30, 100000]:
+			var s = _world()
+			var c = s.colony
+			var cit = c.cit
+			var h: int = _families(s, 1)[0]
+			var id := _place(s, h, ["forager", "woodcutter"])
+			t.check(id > 0, "the family's site (%d)" % id)
+			if id <= 0:
+				return
+			c.building(id).delivered[LOGS] = 10
+			cit.hh.debt[h] = debt
+			if room >= 0:
+				_holds(s, 0, STONE, int(cit.pub[STONE]) + c.storage_free() - room)
+				t.check(c.storage_free() == room, "room for %d (%d)" % [room, c.storage_free()])
+			else:
+				t.check(c.storage_free() >= 10, "room for all (%d)" % c.storage_free())
+			var fits: int = 10 if room < 0 else room
+			var had: int = cit.held(h, LOGS)
+			var town: int = cit.pub[LOGS]
+			var tag := "room %d, owes %d" % [room, debt]
+			t.check(c.cancel(id), "%s: cancelled" % tag)
+			t.check(cit.held(h, LOGS) == had + fits, "%s: the family has %d logs back (%d)" % [tag, fits, cit.held(h, LOGS) - had])
+			t.check(int(cit.pub[LOGS]) == town, "%s: the town got none (%d)" % [tag, int(cit.pub[LOGS]) - town])
+			var left: int = maxi(0, debt - (10 - fits) * int(VP[LOGS]))
+			t.check(int(cit.hh.debt[h]) == left, "%s: it owes %d (%d)" % [tag, left, int(cit.hh.debt[h])])
+			t.check(cit.check_ledger() == "", "%s: the ledger holds: %s" % [tag, cit.check_ledger()])
+	var p = _world()                           # a public site's goods are the town's, as before
+	var pid := _place(p, 0, WORKSHOPS)
+	p.colony.building(pid).delivered[LOGS] = 10
+	var was: int = p.colony.cit.pub[LOGS]
+	t.check(p.colony.cancel(pid) and int(p.colony.cit.pub[LOGS]) == was + 10, "a public site: 10 logs to the town (%d)" % (int(p.colony.cit.pub[LOGS]) - was))

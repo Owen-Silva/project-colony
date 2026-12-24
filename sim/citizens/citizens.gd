@@ -782,6 +782,14 @@ func _debt_paid(hid: int, r: int, n: int) -> int:
 	_debt_less(hid, x * vp)
 	return x
 
+## Lane store-fix: n units of r out of household hid's cancelled site found no room in storage. They pay what it owes the
+## town store, at the same price as a load brought home, before the rest is lost.
+func site_lost(hid: int, r: int, n: int) -> void:
+	if n <= 0 or hh.debt[hid] <= 0:
+		return
+	var vp: int = int(DC.BASE_VP[r])
+	_debt_less(hid, mini(n, (hh.debt[hid] + vp - 1) / vp) * vp)
+
 func _debt_less(hid: int, v: int) -> void:
 	var paid: int = mini(v, hh.debt[hid])
 	hh.debt[hid] -= paid

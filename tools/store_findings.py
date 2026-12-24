@@ -16,6 +16,8 @@ OLD = [
     ("2b", "a level up out of reach too", P, "\t\t\t\t\t_need_far[q] = int(_need_far.get(q, 0)) + left\n", "\t\t\t\t\tpass\n", T, "test_the_store_keeps_goods_for_a_public_site_out_of_reach"),
     ("3a", "a load not yet picked up is not on the way", P, "\t\tn -= _still_held(_agent(aid), bid, r)\n", "\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
     ("3b", "nor one an ordered builder goes for", P, "\t\t\t\t\tn -= _still_held(w, bid, r)\n", "\t\t\t\t\tpass\n", T, "test_a_picked_out_load_counts_once"),
+    ("4a", "the goods go back to the family", K, "deposit(r, b.delivered[r], back)", "deposit(r, b.delivered[r])", T, "test_a_cancelled_site_gives_the_family_its_goods_back"),
+    ("4b", "what does not fit pays the debt", K, "\t\t\tcit.site_lost(own, r, b.delivered[r] - put)\n", "\t\t\tpass\n", T, "test_a_cancelled_site_gives_the_family_its_goods_back"),
 ]
 
 
