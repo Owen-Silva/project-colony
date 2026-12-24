@@ -4,10 +4,14 @@ extends SceneTree
 ##   "RB second state=S avg_us=A max_us=M old_walk_us=W": one call each on 200 seconds without a look
 ##   "RB look state=S count|place first|again ticks=N all_ms=A max_ms=M": a whole look, and its dearest tick
 ##   "RB out state=S first|again ticks=N all_ms=A max_ms=M at_tick=T out=1|0": the look farther out, everything explored
+##   "RB place seed=S block=B dist=D chunks=C ok=1|0 why=W": the first place in each block of that look, in the look's order
+##       (chunks = the ground its way check reads), "RB order seed=S ...": places tried until one is good, by order
 ##   "RB tick state=S max_ms=M": the dearest single call over one whole day, looks and lines included
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const DevCity = preload("res://sim/dev_city.gd")
+const Outp = preload("res://sim/outposts.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const T := Defs.Terrain
 
 func _old_walk(c) -> int:                      # the walk before the kept list
@@ -115,6 +119,42 @@ func _out(s, state: String) -> void:
 			all += dt
 		print("RB out state=%s %s ticks=%d all_ms=%.2f max_ms=%.2f at_tick=%d out=%s" % [state, turn, n, all / 1000.0, top / 1000.0, top_at, c.rock.get("out")])
 
+## Every place the look farther out would try (the first good spot of a block), and whether one gets there.
+func _places(s, seed_n: int) -> void:
+	var c = s.colony
+	var ex = c._explore()
+	var b: int = c.LOOK_PLACE_B
+	var nb: int = 2 * c.OUT_R / b
+	var o := Vector2i(c.home.x / b * b, c.home.y / b * b)
+	var size: Vector2i = Defs.bdef("outpost").size
+	var start := Vector2i(-1, -1)
+	for g in c._ring_goals(c.buildings[0]):
+		start = Defs.key_tile(g)
+		break
+	var rows: Array = []                       # [distance, block, ok]
+	for bi in nb * nb:
+		var at := bi << 8
+		var p := Vector2i(-1, -1)
+		while at >= 0 and at >> 8 == bi and p.x < 0:
+			var part: Array = c._place_step(o, c.OUT_R, null, at, ex)
+			at = part[0]
+			p = part[1]
+		if p.x < 0:
+			continue
+		var why: String = Outp.site_reach_error(c, "outpost", p.x, p.y, size)
+		var reg: Rect2i = Pathfind._region(start, c._ring_goals({"x": p.x, "y": p.y, "w": size.x, "h": size.y}))
+		rows.append([Defs.tile_dist(p, c.home), bi, why == ""])
+		print("RB place seed=%d block=%d dist=%d region=%s ok=%d why=%s" % [seed_n, bi, rows[-1][0], reg.size, int(why == ""), why])
+	for how in ["block", "near"]:
+		if how == "near":
+			rows.sort()
+		var n := 0
+		for r in rows:
+			n += 1
+			if r[2]:
+				break
+		print("RB order seed=%d by=%s places=%d tried=%d good=%d" % [seed_n, how, rows.size(), n, rows.filter(func(r): return r[2]).size()])
+
 func _initialize() -> void:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
@@ -137,8 +177,18 @@ func _initialize() -> void:
 	_row(s, "none")
 	s.player(0).explore.reveal_disc(s.world, c.home.x, c.home.y, c.OUT_R + 90)
 	_out(s, "seen")
+	_places(s, 7)
 	_clear(s, c.OUT_R + 40, 0)
 	_out(s, "none_seen")
 	c.rock = {}
+	for n in [1, 2, 3, 4]:                     # new towns, the land round them seen
+		var w = Sim.new()
+		w.new_game(n)
+		for i in 60:
+			w.step()
+		var k = w.colony
+		w.player(0).explore.reveal_disc(w.world, k.home.x, k.home.y, k.OUT_R + 90)
+		_out(w, "town%d" % n)
+		_places(w, n)
 	print("RB DONE")
 	quit(0)
