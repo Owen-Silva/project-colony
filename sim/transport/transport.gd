@@ -1371,6 +1371,11 @@ func _recheck(sim, now: int) -> void:
 						v.t1 = now + 1
 			else:
 				l.reason = rc
+				# _depart may have found the block first: whoever still sails towards it turns back now
+				for vid in _sorted(vessels):
+					var v: Dictionary = vessels[vid]
+					if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
+						_turn_back(v, l, rc, now)
 			continue
 		if rc == Lines.R_OK:
 			continue
@@ -1379,6 +1384,14 @@ func _recheck(sim, now: int) -> void:
 			var v: Dictionary = vessels[vid]
 			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
 				_turn_back(v, l, rc, now)
+
+## Is what is left of this vessel's way still open (the block lies behind it)?
+func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
+	var rest: Array = v.pts.slice(maxi(1, Vessel.next_wp(v, now)))
+	var at := Vessel.tile_of(v, now)
+	if rest.is_empty() or rest[0] != at:
+		rest.push_front(at)
+	return rest.size() < 2 or Lines.check_route(sim.world, water, int(l.v), rest) == Lines.R_OK
 
 func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
 	var k := Vessel.next_wp(v, now)
