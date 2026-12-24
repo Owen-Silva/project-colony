@@ -268,6 +268,37 @@ func test_bricks_feeds_the_kiln(t) -> void:
 	for row in Defs.bdef("kiln").craft.ins:
 		t.check(w[int(row[0])] == 0, "enough made, no more %s: %d" % [Defs.RES_NAMES[row[0]], w[int(row[0])]])
 
+## The town keeps the stone it had at its charter for building, so its workshops rest at that line. A kiln whose bricks a
+## building waits for works past it (only the stone open sites wait for stays), or a town that signed with much stone
+## would never burn a brick.
+func test_bricks_past_the_reserve(t) -> void:
+	var s = _asking()
+	var c = s.colony
+	var b := _add(s, "kiln", _spot(s, 2, 2))
+	c.set_workers(int(b.id), 2)
+	c.cit_host.held.erase(int(b.id))
+	c.econ.gov.reserve[R.STONE] = 200
+	c.econ.gov.reserve[R.COAL] = 50
+	var hold := func(r: int, n: int) -> void:
+		c.stock[r] = n
+		c.cit.pub[r] = n
+	hold.call(R.STONE, 150)
+	hold.call(R.COAL, 40)
+	c.cit_host._need_tick = -1
+	t.check(int(c.cit_host._site_need(0, R.STONE)) == 0 and int(c.cit_host._site_need(0, R.BRICKS)) > 0, "setup: bricks are waited for, stone is not")
+	t.check(not c.cit_host.pub_stocked(b), "150 stone, 200 kept: it burns bricks for the order that waits")
+	hold.call(R.BRICKS, int(c.cit_host._site_need(0, R.BRICKS)))
+	t.check(c.cit_host.pub_stocked(b), "the order has its bricks: the kept stone stays")
+	var says := "\n".join(ColonyHud.building_lines(s, b))
+	t.check(says.contains("the town saves its stone") and not says.contains("has enough"), "and the panel says why: %s" % says)
+	hold.call(R.BRICKS, 0)
+	hold.call(R.STONE, 15)
+	var site: Dictionary = c._new_building("barracks", posmod(c.home.x + 20, Defs.WORLD_W), c.home.y)
+	c._add_building(site)
+	c.cit_host._need_tick = -1
+	t.check(int(c.cit_host._site_need(0, R.STONE)) >= 15 and c.cit_host.pub_stocked(b), "a site waits for the last stone: the kiln leaves it")
+	t.check(Contract.maker_line(c, "kiln") == "Your kiln stands still: the town saves its stone for building.", "the building that waits says so: %s" % Contract.maker_line(c, "kiln"))
+
 ## The Works minister orders what the town may build and waits for, one of each, and says so; without one it is the
 ## player's to do.
 func test_bricks_works_minister(t) -> void:

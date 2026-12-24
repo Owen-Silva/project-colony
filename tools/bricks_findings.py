@@ -5,6 +5,7 @@ Run after an import, in a throwaway checkout: python3 tools/bricks_findings.py <
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
 import os, re, subprocess, sys
 
+P = "sim/citizens/host_colony.gd"
 C, G, O, K, H, V, D = "sim/colony.gd", "sim/econ/government.gd", "sim/econ/officials.gd", "ui/contract.gd", "ui/colony_hud.gd", "ui/inventory.gd", "sim/citizens/defs_cit.gd"
 T = "test_bricks"
 OLD = [
@@ -16,6 +17,7 @@ OLD = [
     ("6", "some came: the day starts again", C, "if not works_ask.has(kind) or have > int(works_ask[kind][1]):", "if not works_ask.has(kind):", T, "test_bricks_some_came"),
     ("7", "a company has one", C, "\tif econ.firms.has_works(kind):", "\tif false:", T, "test_bricks_a_company_has_one"),
     ("8", "the kiln's stone and coal are asked for", C, "out[int(row[0])] += int(row[1]) * PLANT_CRAFTS", "pass", T, "test_bricks_feeds_the_kiln"),
+    ("8b", "a kiln that is waited for works past the kept stone", P, "\t\tif wanted:\n", "\t\tif false:\n", T, "test_bricks_past_the_reserve"),
     ("9", "the minister waits for the same day", O, ' or col.works_refused(kind) != ""', "", T, "test_bricks_works_minister"),
     ("10", "the minister's day orders the kiln", O, "\t\t_works_own(e)\n", "", T, "test_bricks_works_minister_day"),
     ("11", "the asking is saved", C, 'out["works_ask"] = works_ask.duplicate(true)', "pass", T, "test_bricks_saved"),
