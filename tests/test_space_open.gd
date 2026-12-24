@@ -74,11 +74,10 @@ func test_space_open_screen(t) -> void:
 	ts.refresh(s)
 	t.check(ts.stage_note.text == "Open now: Electronics. Not in the game yet: Skyscrapers.", "City after it: %s" % ts.stage_note.text)
 	(ts.cards["electronics"] as Button).pressed.emit()
-	t.check(sent.size() == 1 and String(sent[0].type) == "research_set" and String(sent[0].id) == "electronics", "a press on the card: %s" % [sent])
+	t.check(sent.size() == 1 and String(sent[0].type) == "research_set" and String(sent[0].node) == "electronics", "a press on the card: %s" % [sent])
 	s.enqueue(sent[0])
 	s.step()
 	t.check(tc.current == "electronics" or tc.unlocked("electronics"), "the town researches it: '%s'" % tc.current)
-	ts.root.free()
 	ts.free()
 
 ## Companies: a town that misses electronics and alloy badly, and an owner class with money to spend.
