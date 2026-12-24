@@ -135,6 +135,7 @@ func scene_test_a15_hint_lies_on_no_card(t) -> void:
 					continue        # a wide window always shows the card
 				MC._click(rig, keys.get_global_rect().get_center())
 			m.squad_chips.selected = PackedInt32Array(MC._mine(rig))
+			Left._fill(m.sim.colony)    # the STORAGE FULL strip takes room too
 			for i in 3:
 				_frames(rig)
 				var goals = m.get_node_or_null(^"GoalCards")
@@ -151,6 +152,7 @@ func scene_test_a15_hint_lies_on_no_card(t) -> void:
 				over["squad %d" % over.size()] = r
 			print("SAY a15 %s keys %s: %s" % [vp, open, over])
 			t.check(not m.squad_chips.strip_rects().is_empty(), "%s: the squad buttons are up" % vp)
+			t.check(over["banner"].has_area(), "%s: the STORAGE FULL strip is up" % vp)
 			var bad := []
 			var tried := 0
 			for x in 9:

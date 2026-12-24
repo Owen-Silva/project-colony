@@ -1192,7 +1192,7 @@ func _label_block(label: String, hint: String, col: Color) -> void:
 
 ## Where that block stands and how it is broken: {rect, at (first baseline), lines, titles, lh, fs, back}. Draws nothing.
 ## A15: on the map a block that finds no place clear of the cards in one long line is broken shorter.
-const HINT_SHARES := [1.0, 0.6, 0.42]    # of the longest line
+const HINT_SHARES := [1.0, 0.6, 0.42, 0.33]    # of the longest line
 func label_layout(label: String, hint: String) -> Dictionary:
 	var first := _label_try(label, hint, 1.0)
 	if not _in_map() or _off_cards(first.rect):
