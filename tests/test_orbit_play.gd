@@ -7,6 +7,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
@@ -92,6 +93,11 @@ func _world() -> Array:
 	Rig._pad(home).erase("rk")
 	SS._grow(home, 0, 30)
 	var second := _site(home, 0, 0)
+	for i in 6:                                  # room for all that is put into the store by hand below
+		var p := _clear(home, c, 3, 3)
+		var store: Dictionary = c._new_building("warehouse", p.x, p.y)
+		c._add_building(store)
+		c.debug_complete(int(store.id))
 	_parts(c, [FIGHTER, TRANSPORT], 20)
 	c.stock[Defs.Res.BREAD] = 2000
 	var sq := SS._squad(home, 0, 1, MEN, -1, [0, 1])
@@ -135,10 +141,10 @@ func _order(body: int, cmd: Dictionary, what: String) -> void:
 		t.check(no == "", "%s: allowed: '%s'" % [what, no])
 	n.order(0, body, cmd)
 
-func _wait(what: String, ticks: int, until: Callable) -> bool:
+func _wait(what: String, ticks: int, until: Callable, say := _pads_say) -> bool:
 	var from: int = _u().tick
 	var ok: bool = n.run(ticks, func(w): return until.call(w) or w.tick >= from + ticks) and until.call(_u())
-	t.check(ok, "%s: after %d ticks%s" % [what, _u().tick - from, "" if ok else _pads_say()])
+	t.check(ok, "%s: after %d ticks%s" % [what, _u().tick - from, "" if ok else say.call()])
 	return ok
 
 ## What the pads of player 0 wait for, for the words of a failed check.
@@ -149,6 +155,34 @@ func _pads_say() -> String:
 		if b.kind == Pad.KIND:
 			said += "; pad %d: %s, %d workers, '%s'" % [int(b.id), b.get("rk"), int(b.workers), Pad.why_in(c, b)]
 	return said
+
+## Where two saves differ, at most 14 places.
+static func _diff(a, b, path: String, said: Array) -> void:
+	if said.size() >= 14 or (typeof(a) == typeof(b) and a == b):
+		return
+	if a is Dictionary and b is Dictionary:
+		for k in a:
+			_diff(a[k], b.get(k), path + "." + str(k), said)
+		for k in b:
+			if not a.has(k):
+				_diff(null, b[k], path + "." + str(k), said)
+	elif a is Array and b is Array and a.size() == b.size():
+		for i in a.size():
+			_diff(a[i], b[i], "%s[%d]" % [path, i], said)
+	else:
+		said.append("%s: %s / %s" % [path, str(a).left(90), str(b).left(90)])
+
+## Who stands where on planet `id`, for the words of a failed check.
+func _field_say(id: int) -> String:
+	var s = _u().bodies[id]
+	var A = s.army
+	var said: Array = []
+	for pid in 2:
+		for i in Joined._men(s, pid):
+			said.append("%d of %d: state %d hp %d squad %d at %d,%d" % [i, pid, A.state[i], A.hp[i], A.squad[i], A.x[i] / Joined.AD.SUB, A.y[i] / Joined.AD.SUB])
+	return "; %s; attacks %s; hostile %s; landed %s" % ["; ".join(said), _u().orbit.rows,
+		s.relations.hostile(Joined.AD.player_faction(0), Joined.AD.player_faction(1), s.tick),
+		s.drops.rows.map(func(r): return [int(r.pid), int(r.foe), int(r.x), int(r.y), r.men.keys()])]
 
 ## Save and load, and a friend who joins, now.
 func _phase(what: String, turns := 40) -> void:
@@ -161,10 +195,19 @@ func _phase(what: String, turns := 40) -> void:
 	out.append(line)
 	var v = F._copy(u)
 	t.check(F._hash(v) == h, "%s: saved and loaded, the same hash" % what)
-	n.run(turns)
-	while v.tick < u.tick:
-		v.step()
-	t.check(v.tick == u.tick and F._hash(v) == F._hash(u), "%s: and the same %d turns later" % [what, turns])
+	var parts := ""                 # the first moment they part, and in what
+	for i in turns:
+		n.run(1)
+		while v.tick < u.tick:
+			v.step()
+		if parts == "" and F._hash(v) != F._hash(u):
+			var a = JSON.parse_string(SaveSystem.to_json(u, 1))
+			var b = JSON.parse_string(SaveSystem.to_json(v, 1))
+			var said: Array = []
+			_diff(a, b, "", said)
+			parts = "from tick %d on (%d after the load), the game / the loaded one: %s" % [u.tick, i + 1, "; ".join(said)]
+	t.check(v.tick == u.tick and parts == "", "%s: and the same %d turns later: %s" % [what, turns, parts])
+	t.check(n.same() == "", "%s: so has everybody who was there: %s" % [what, n.same()])
 	n.leave(KIM)
 	n.run(2)
 	n.join(KIM, "Kim", KIM)
@@ -272,7 +315,7 @@ func test_orbit_play_whole(tt) -> void:
 	t.check(_u().orbit.marks.size() == 1, "the shot is on its way: %s" % [_u().orbit.marks])
 	_phase("ground fight", 10)
 	_order(0, Commands.orbit_task(0, [fid], Orbit.Task.STAND), "the fighter stops")
-	_wait("the guards are beaten", 6000, func(w): return Joined._men(w.bodies[to], 1).filter(func(i): return w.bodies[to].army.state[i] != Joined.AD.St.DOWNED).is_empty())
+	_wait("the guards are beaten", 6000, func(w): return Joined._men(w.bodies[to], 1).filter(func(i): return w.bodies[to].army.state[i] != Joined.AD.St.DOWNED).is_empty(), _field_say.bind(to))
 	var left: int = Joined._men(_u().bodies[to], 0).size()
 	t.check(left > 0, "%d of %d are left" % [left, MEN])
 	_phase("after the fight", 20)
@@ -283,6 +326,7 @@ func test_orbit_play_whole(tt) -> void:
 	if not _wait("they are back at the place", 3000, func(w): return w.orbit_why(0, lift.duplicate(true)) == ""):
 		t.check(false, "pickup: '%s'" % _u().orbit_why(0, lift.duplicate(true)))
 		return
+	left = Joined._men(_u().bodies[to], 0).size()      # a knocked out man may have died since
 	_order(0, lift, "pickup")
 	t.check(Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load) == left and Joined._men(_u().bodies[to], 0).is_empty(), "all %d are aboard: %d" % [left, Flights.Manifest.soldiers_in(_u().fleet.ship(tid).load)])
 	_phase("picked up", 20)
@@ -298,6 +342,7 @@ func test_orbit_play_whole(tt) -> void:
 	_phase("down")
 	_wait("both stand on their pads", 2000, func(w): return pads.call(w)[0].has("rk") and int(w.fleet.ship(tid).get("ph", -1)) == Ships.Ph.LOADING)
 	if not _ship(TRANSPORT).is_empty():
+		t.check(_u().home.player(0).colony.storage_free() > 100, "there is room in the store: %d" % _u().home.player(0).colony.storage_free())
 		n.order(0, 0, Commands.space_unload(0, g[2]))
 	t.check(_u().fleet.rows.filter(func(r): return int(r.pid) == 0).is_empty(), "nothing is left in the ships: %s" % [_u().fleet.rows])
 	t.check(Joined._men(_u().home, 0).size() == left, "%d soldiers are home: %d" % [left, Joined._men(_u().home, 0).size()])
