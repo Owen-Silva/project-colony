@@ -253,6 +253,11 @@ func test_wed_save_and_same_twice(t) -> void:
 	t.check(hashes[0] == hashes[1], "the same town marries the same people twice")
 
 func test_wed_cost_with_1000_people(t) -> void:
+	_cost(t, "crowded", [1, 1, 2, 4], 5)          # half of them without a home, no bed to spare
+	_cost(t, "old_town", [1, 2, 4, 6, 6, 4], 12)  # most in a home of their own, children and old people
+
+## 12 mornings of a town of 1,000 people in households of these sizes; one home in every `pub` is public.
+func _cost(t, name: String, sizes: Array, pub: int) -> void:
 	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	s.new_game(31)
@@ -263,11 +268,15 @@ func test_wed_cost_with_1000_people(t) -> void:
 	var cit = c.cit
 	var n := 0
 	while c.agents.size() < 1000:                 # singles, couples and families of four
-		var size: int = [1, 1, 2, 4][n % 4]
+		var size: int = sizes[n % sizes.size()]
 		var first := 0
 		for k in size:
 			var a: Dictionary = c._new_agent(c.home)
 			c.agents.append(a)
+			if k >= 2:
+				a["ls"] = 1
+			elif size == 1 and n % 5 != 0:
+				a["ls"] = 2
 			c.cit_host.added(a, first, true)
 			if k == 0:
 				first = int(a.id)
@@ -276,20 +285,20 @@ func test_wed_cost_with_1000_people(t) -> void:
 	var made := 0
 	var next := 0
 	var spots: Array = []                         # rings round the Town Hall (colony._rings stops at 20)
-	for r in range(3, 75, 3):
+	for r in range(3, 75):
 		for k in range(-r, r + 1, 3):
 			spots.append_array([Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)])
 	for off: Vector2i in spots:
-		if made >= 200:
+		if made >= 300:
 			break
 		var q := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
-		var kind: String = "shelter" if made % 3 != 0 else "house"
+		var kind: String = "shelter" if made % 3 == 0 else "house"
 		var id: int = c.place(kind, q.x, q.y)
 		if id == 0:
 			continue
 		c.debug_complete(id)
 		made += 1
-		if made % 5 != 0:                        # four of five are families' homes
+		if made % pub != 0:                      # the others are families' homes
 			while next < hs.size() and cit.hh.home[hs[next]] > 0:
 				next += 1
 			if next < hs.size():
@@ -297,7 +306,7 @@ func test_wed_cost_with_1000_people(t) -> void:
 				cit.hh.home[hs[next]] = id
 				for aid in cit.hh.members[hs[next]]:
 					c.cit_host.cit_set_home(aid, id)
-				next += 2
+				next += 2 if pub == 5 else 1
 	var us: Array = []
 	var weds: Array = []
 	for d in 12:
@@ -306,7 +315,7 @@ func test_wed_cost_with_1000_people(t) -> void:
 		Weddings.day(cit)
 		us.append(Time.get_ticks_usec() - t0)
 		weds.append(int(cit.stats().get("weddings", 0)) - w0)
-	print("WEDCOST people=%d households=%d buildings=%d homes=%d us=%s weddings=%s free_homes=%d" % [c.agents.size(), hs.size(), c.buildings.size(), made, us, weds, int(cit.stats().get("free_homes", 0))])
+	print("WEDCOST %s people=%d households=%d buildings=%d homes=%d us=%s weddings=%s free_homes=%d" % [name, c.agents.size(), hs.size(), c.buildings.size(), made, us, weds, int(cit.stats().get("free_homes", 0))])
 	t.check(c.agents.size() >= 1000 and made >= 100, "a town of %d people and %d homes" % [c.agents.size(), made])
-	t.check(int(us[11]) <= 3000, "a day with nothing left to do costs %d us" % us[11])
+	t.check(int(us[11]) <= 1000, "a day with nothing left to do costs %d us" % us[11])
 	t.check(cit.check_ledger() == "", "ledger: %s" % cit.check_ledger())

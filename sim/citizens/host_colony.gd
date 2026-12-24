@@ -2243,14 +2243,19 @@ func cit_home_beds(bid: int) -> int:
 	var b = c.building(bid) if bid > 0 else null
 	return int(Levels.row(b).get("beds", 0)) if b != null and b.done else 0
 
-## [[id, beds] ...] of the finished public homes, lowest id first.
+## [beds in all finished public buildings, [[id, beds] ...] of the public homes among them, lowest id first].
 func cit_public_homes() -> Array:
+	var beds := 0
 	var out: Array = []
 	for b in c.buildings:
-		if b.done and int(b.get("own", 0)) == 0 and DC.is_home(b.kind):
-			out.append([int(b.id), int(Levels.row(b).get("beds", 0))])
+		if b.done and int(b.get("own", 0)) == 0:
+			var n: int = int(Levels.row(b).get("beds", 0))
+			if n > 0:
+				beds += n
+				if DC.is_home(b.kind):
+					out.append([int(b.id), n])
 	out.sort_custom(func(x, y): return x[0] < y[0])
-	return out
+	return [beds, out]
 
 func cit_bed_balance() -> int:
 	return _bed_balance()

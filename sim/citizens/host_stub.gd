@@ -405,17 +405,17 @@ func cit_home_beds(bid: int) -> int:
 	return int(_b[bid]["beds"]) if _b.has(bid) and bool(_b[bid]["done"]) else 0
 
 func cit_public_homes() -> Array:
+	var beds := 0
 	var out: Array = []
 	for bid in _bids:
 		var b: Dictionary = _b[bid]
 		if int(b["own"]) == 0 and bool(b["done"]) and DefsCit.is_home(str(b["kind"])):
 			out.append([bid, int(b["beds"])])
-	return out
+			beds += int(b["beds"])
+	return [beds, out]
 
 func cit_bed_balance() -> int:
-	var free := 0
-	for r in cit_public_homes():
-		free += int(r[1])
+	var free: int = cit_public_homes()[0]
 	for hid in cit.hh.ids():
 		var home: int = cit.hh.home[hid]
 		var own_beds := cit_home_beds(home) if home > 0 and int(_b[home]["own"]) == hid else 0
