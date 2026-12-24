@@ -331,7 +331,7 @@ func test_down_up_home(t) -> void:
 	# Not in a fight, not somebody else's, not too many.
 	var st0: int = s.army.state[us[0]]
 	s.army.state[us[0]] = AD.St.FIGHT
-	t.check(Drops.up_error(s, 1, 0) == Drops.E_FIGHT and Drops.lift(s, 1, 0).is_empty(), "fighting men stay")
+	t.check(Drops.up_error(s, 1, 0) == Drops.E_FIGHT and Drops.lift(s, 1, 0, {}) == Drops.E_FIGHT and _row_men(s, 0).size() == 8, "fighting men stay")
 	s.army.state[us[0]] = st0
 	t.check(Drops.up_error(s, 0, 0) == Drops.E_ROW and Drops.up_error(s, 1, 1) == Drops.E_ROW and Drops.up_error(s, 1, -1) == Drops.E_ROW, "not yours")
 	t.check(Drops.up_error(s, 1, 0, {"squads": [_made(12)]}) != "", "a full ship")
@@ -341,7 +341,9 @@ func test_down_up_home(t) -> void:
 	s.army.kill(us[0])
 	t.check(_row_men(s, 0).size() == 7, "a dead man left the row")
 	var full := _food([Manifest.squad_out(s, int(s.army.squad[us[1]]), [])])
-	var first := Drops.lift(s, 1, 0, 5)
+	var part := {"squads": [_made(7)]}
+	t.check(Drops.lift(s, 1, 0, part) == "", "room for five")
+	var first: Array = part.squads.slice(1)
 	var dt: int = s.tick - t0
 	t.check(Manifest.soldiers_in({"squads": first}) == 5 and _row_men(s, 0).size() == 2 and s.relations.came_pair(0, 1), "five up, two stay")
 	var rest := _food(first)
@@ -349,7 +351,9 @@ func test_down_up_home(t) -> void:
 	for id in full:
 		t.check(int(rest.get(id, 0)) + int(stay.get(id, 0)) == full[id], "%s: %d aboard, %d with those who stay, %d before" % [id, int(rest.get(id, 0)), int(stay.get(id, 0)), full[id]])
 	_trip(t, s, "two left behind")
-	var second := Drops.lift(s, 1, 0)
+	var last := {}
+	t.check(Drops.lift(s, 1, 0, last) == "", "room for all")
+	var second: Array = last.get("squads", [])
 	t.check(Manifest.soldiers_in({"squads": second}) == 2 and s.drops.is_empty() and s.relations.came == 0, "the last two take the row and the war with them")
 	t.check(_alive(s, AD.player_faction(1)) == 0, "nobody is on the map and aboard at once")
 	t.check(packs.food.size() == was[0].food.size(), "the packs")
@@ -370,6 +374,37 @@ func test_down_up_home(t) -> void:
 	for u in c.mil.sol:
 		var q := int(a.army.squad[u])
 		t.check(not a.army.supply.is_away(q) and a.army.supply.amount(q, "food", a.tick) == a.army.supply.cap_of(q, "food"), "home and fed: man %d" % u)
+
+## One place aboard, two men on the ground, the second seven tiles off on the diagonal (another row): the ship takes one
+## and the other is still there. Nobody is lost, whoever does the counting, and a ship with no room changes nothing.
+func test_pick_up_loses_nobody(t) -> void:
+	var w := _guest()
+	var s = w[0]
+	var spot := NC._land(s, w[1], 60)
+	var off := Vector2i(-1, -1)
+	for d in [Vector2i(7, 7), Vector2i(-7, 7), Vector2i(7, -7), Vector2i(-7, -7)]:
+		if off.x < 0 and s.world.passable(posmod(spot.x + d.x, Defs.WORLD_W), spot.y + d.y):
+			off = Vector2i(posmod(spot.x + d.x, Defs.WORLD_W), spot.y + d.y)
+	t.check(off.x >= 0 and s.world.passable(spot.x, spot.y), "ground for both")
+	Drops.land(s, 1, 0, [_made(1)], spot)
+	Drops.land(s, 1, 0, [_made(1)], off)
+	var one: int = _row_men(s, 0)[0]
+	var two: int = _row_men(s, 1)[0]
+	t.check(_at(s, one) == spot and _at(s, two) == off, "where they were put")
+	t.check(Drops.pick(s, 1, spot.x, spot.y, 12) == [one, two] and Drops.pick(s, 1, spot.x, spot.y, 1) == [one], "both are near enough, one goes: %s" % str(Drops.pick(s, 1, spot.x, spot.y, 12)))
+	t.check(Drops.pick(s, 1, spot.x, spot.y, 0) == [] and Drops.pick(s, 0, spot.x, spot.y, 12) == [], "no room, somebody else's")
+	t.check(Drops.pick(s, 1, posmod(spot.x + 40, Defs.WORLD_W), spot.y, 12) == [], "nobody there")
+	var full := {"squads": [_made(12)]}
+	var h: int = s.state_hash()
+	t.check(Drops.lift(s, 1, 0, full) != "" and Manifest.soldiers_in(full) == 12 and s.state_hash() == h, "a full ship: nothing has changed")
+	var load_ := {"squads": [_made(11)]}
+	var why := Drops.lift(s, 1, 0, load_)
+	t.check(why == "" and Manifest.soldiers_in(load_) == 12, "one goes up: '%s', %d aboard" % [why, Manifest.soldiers_in(load_)])
+	t.check(s.drops.rows.size() == 1 and _row_men(s, 0) == [two] and s.army.is_live(two) and not s.army.is_live(one), "the other is still there")
+	_trip(t, s, "one of two")
+	# From where the first came down nobody is left to ask for; from the other place he goes up too.
+	var rest := {}
+	t.check(Drops.lift(s, 1, 0, rest) == "" and Manifest.soldiers_in(rest) == 1 and s.drops.is_empty(), "the next ship takes him")
 
 ## The rounds in the packs come out of the town's armoury, one for one: nothing is made and nothing is lost.
 func test_rounds_come_from_the_armoury(t) -> void:
@@ -538,7 +573,7 @@ func test_pvp_off_and_pact(t) -> void:
 		t.check(_row_men(s, 0).size() == 4 and Drops.up_error(s, 1, 0) == "", "%s: they wait for the ship" % way)
 		_trip(t, s, way)
 		if way == "peace":                          # it outlasts the soldiers, and either may end it
-			Drops.lift(s, 1, 0)
+			Drops.lift(s, 1, 0, {})
 			t.check(s.drops.is_empty() and rel.pact_of(0, 1) == Rel.PACT_PEACE, "the peace stands when they have gone")
 			_trip(t, s, "peace, nobody down")
 			var b: Dictionary = rel.pact(1, 0, "break", Rel.PACT_PEACE, s.tick)
@@ -618,8 +653,7 @@ func test_robbed_goods(t) -> void:
 	t.check(got == Manifest.MAX_GOODS and c.stock_total() == 8000 - got, "%d with the men, %d left in the town" % [got, c.stock_total()])
 	_trip(t, s, "with robbed goods")
 	var load_ := {"goods": [[0, 390]]}
-	var up := Drops.lift(s, 1, 0)
-	t.check(Manifest.take_up(load_, up) == "" and Manifest.goods_in(load_) == 400 and Manifest.soldiers_in(load_) == 12, "aboard: %d goods, %d men" % [Manifest.goods_in(load_), Manifest.soldiers_in(load_)])
+	t.check(Drops.lift(s, 1, 0, load_) == "" and Manifest.goods_in(load_) == 400 and Manifest.soldiers_in(load_) == 12, "aboard: %d goods, %d men" % [Manifest.goods_in(load_), Manifest.soldiers_in(load_)])
 	t.check(not load_.squads.any(func(x): return x.has("goods")), "the goods are the ship's, not the squad's")
 
 class Guns extends RefCounted:

@@ -16,7 +16,7 @@ const Ships = preload("res://sim/space/ship.gd")
 const MAX_PID := 6
 const MAX_ROWS := 4096
 const FAR := 30                                     # tiles from any building where soldiers may come down
-const LIFT_NEAR := 8                                # tiles from the pick-up place where a ship takes them
+const LIFT_NEAR := 8                                # tiles from the pick-up place, each way, where a ship takes them
 const RINGS := 6                                    # tiles round the place the soldiers may step out on
 const GUNS := 5                                     # guns that hit a fall, at most
 const GUN_PCT := 10                                 # of a soldier's full health, for each
@@ -30,6 +30,7 @@ const E_NEAR := "Too close to a house. Pick a place %d tiles away."
 const E_NEAR_CIV := "Too close to a town. Pick a place %d tiles away."
 const E_NOBODY := "There are no soldiers to drop."
 const E_ROW := "Those soldiers are not yours or are gone."
+const E_AWAY := "Your soldiers are too far away. Send them back to where they came down."
 const E_FIGHT := "Your soldiers are fighting. Call them back first."
 const E_SAFE := "That town is still new. Nobody can attack it yet."
 
@@ -166,71 +167,94 @@ static func _wounded(s: Dictionary, pct: int) -> Dictionary:
 
 # --- Up ----------------------------------------------------------------------------------------------------------------
 
-## Why the soldiers of row `row` can't go up into a ship that holds `load_`, "" = they can. Only looks.
+## The soldiers of player `pid` whom a ship picks up at tile (x, y), ascending, at most `room`: his men from orbit in the
+## square of LIFT_NEAR tiles round it, whichever row they came with (a circle would miss the corners of the ground they
+## step out on). The one answer to who goes: up_error() and lift() ask here, and so does the order to the ship.
+static func pick(sim, pid: int, x: int, y: int, room: int) -> Array:
+	var out := []
+	for r: Dictionary in sim.drops.rows:
+		if int(r.pid) == pid:
+			for u: int in _here(sim, r):
+				if Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR:
+					out.append(u)
+	out.sort()
+	return out.slice(0, maxi(0, room))
+
+## Whom a ship that holds `load_` would take from the place where row `row` came down.
+static func _picked(sim, pid: int, row: int, load_: Dictionary) -> Array:
+	var r: Dictionary = sim.drops.rows[row]
+	return pick(sim, pid, int(r.x), int(r.y), Manifest.MAX_SOLDIERS - Manifest.soldiers_in(load_))
+
+## Why nobody can go up from where row `row` came down into a ship that holds `load_`, "" = they can. Only looks.
 static func up_error(sim, pid: int, row: int, load_ := {}) -> String:
 	if sim.drops == null or row < 0 or row >= sim.drops.rows.size() or int(sim.drops.rows[row].pid) != pid:
 		return E_ROW
-	var us := _at_hand(sim, sim.drops.rows[row], false)
-	if us.is_empty():
-		return E_ROW
 	if Manifest.soldiers_in(load_) >= Manifest.MAX_SOLDIERS:
 		return Manifest.E_SOLDIERS % Manifest.MAX_SOLDIERS
+	var us := _picked(sim, pid, row, load_)
+	if us.is_empty():
+		return E_AWAY
 	return "" if us.all(func(u: int) -> bool: return _calm(sim.army, u)) else E_FIGHT
 
-## The soldiers of row `row` who stand together go back up, at most `room` of them: their squads as a load holds them,
-## taken off the planet, for Manifest.take_up(). [] when up_error() has something to say. Who stands too far away, or has
-## no room, stays in the row. The knocked out are carried aboard. What the row robbed is with the first squad ("goods").
-static func lift(sim, pid: int, row: int, room := Manifest.MAX_SOLDIERS) -> Array:
-	if room <= 0 or up_error(sim, pid, row) != "":
-		return []
-	var r: Dictionary = sim.drops.rows[row]
-	return _take(sim, r, _at_hand(sim, r, false).slice(0, room))
+## The soldiers who stand where row `row` came down go up into the ship's load `load_`, as many as have room: exactly
+## whom pick() names. "" or why not, and then nothing has changed: a man leaves the planet only once he is aboard. The
+## others stay in their rows. The knocked out are carried. What their rows robbed goes along as far as there is room.
+static func lift(sim, pid: int, row: int, load_: Dictionary) -> String:
+	var why := up_error(sim, pid, row, load_)
+	if why != "":
+		return why
+	var us := _picked(sim, pid, row, load_)
+	why = Manifest.take_up(load_, _pack(sim, us))
+	if why != "":
+		return why
+	for r: Dictionary in sim.drops.rows:
+		if r.has("goods") and us.any(func(u: int) -> bool: return r.men.has(u)):
+			for g: Array in r.goods:
+				var n := mini(int(g[1]), Manifest.MAX_GOODS - Manifest.goods_in(load_))
+				if n > 0:
+					Manifest._add_goods(load_, int(g[0]), n)
+					g[1] = int(g[1]) - n
+			r.goods = r.goods.filter(func(g: Array) -> bool: return int(g[1]) > 0)
+			if r.goods.is_empty():
+				r.erase("goods")
+	_leave(sim, us)
+	return ""
 
 static func _calm(A, u: int) -> bool:
 	return int(A.state[u]) != AD.St.FIGHT and int(A.state[u]) != AD.St.ROUT
 
-## The row's soldiers within LIFT_NEAR of the one most of them stand round, or `all` of them. Ascending.
-static func _at_hand(sim, r: Dictionary, all: bool) -> Array:
+## The row's soldiers who are on the map. Ascending.
+static func _here(sim, r: Dictionary) -> Array:
 	var A = sim.army
 	var fac: int = AD.player_faction(int(r.pid))
-	var us := _ids(r.men).filter(func(u: int) -> bool:
+	return _ids(r.men).filter(func(u: int) -> bool:
 		return A.is_live(u) and int(A.faction[u]) == fac and not (r.men[u] as Dictionary).is_empty())
-	if all:
-		return us
-	var best := []
-	for u: int in us:
-		var near := us.filter(func(w: int) -> bool:
-			return maxi(absi(Defs.wrap_delta_sub(A.x[u], A.x[w])), absi(A.y[u] - A.y[w])) <= LIFT_NEAR * AD.SUB)
-		if near.size() > best.size():
-			best = near
-	return best
 
-static func _take(sim, r: Dictionary, us: Array) -> Array:
-	var A = sim.army
-	var by := {}                                    # squad -> its men who go
+## Squad -> those of `us` who are in it.
+static func _by_squad(A, us: Array) -> Dictionary:
+	var by := {}
 	for u: int in us:
 		var sq := int(A.squad[u])
 		if not by.has(sq):
 			by[sq] = []
 		by[sq].append(u)
+	return by
+
+## These soldiers as a load holds them, each squad with its men's share of the packs. Only looks: _leave() takes them
+## off the planet, in the same tick, once whoever asked has them.
+static func _pack(sim, us: Array) -> Array:
+	var A = sim.army
+	var by := _by_squad(A, us)
 	var out := []
 	var now := int(sim.tick)
 	for sq: int in _ids(by):
-		var s := {}
-		if sq >= 0:
-			s = Manifest.squad_out(sim, sq, r.men[by[sq][0]].lo)
-			var size := int(A.squads.size(sq))
-			if by[sq].size() < size:                # some stay: they keep their share of the packs
-				var left := []
-				for f: Array in s.food:
-					var goes: int = int(f[1]) * by[sq].size() / size
-					left.append([f[0], int(f[1]) - goes, f[2]])
-					f[1] = goes
-				Manifest.packs_in(A, sq, left, now)
-		else:
-			s = {"men": [], "food": [], "lo": [], "form": 0, "stance": 0}
+		var s := {"men": [], "food": [], "lo": [], "form": 0, "stance": 0}
 		for u: int in by[sq]:
-			var m: Dictionary = r.men[u]
+			var m := _record(sim, u)
+			if s.men.is_empty() and sq >= 0:
+				s = Manifest.squad_out(sim, sq, m.lo)
+				for f: Array in s.food:
+					f[1] = _share(A, sq, int(f[1]), by[sq].size())
 			var who: Dictionary = m.who.duplicate(true)
 			who["age"] = int(who.get("age", 0)) + now - int(m.down)
 			if who.has("baby"):
@@ -238,17 +262,35 @@ static func _take(sim, r: Dictionary, us: Array) -> Array:
 			var unit := Manifest.unit_out(A, u)
 			unit.hp = maxi(1, int(unit.hp))
 			s.men.append({"cls": m.cls, "ago": now - int(m.t0), "left": -1 if int(m.grad) < 0 else maxi(0, int(m.grad) - now),
-				"kit": m.kit, "unit": unit, "who": who})
+				"kit": (m.kit as Array).duplicate(), "unit": unit, "who": who})
 		out.append(s)
-	if r.has("goods") and not out.is_empty():
-		out[0]["goods"] = r.goods
-		r.erase("goods")
+	return out
+
+static func _record(sim, u: int) -> Dictionary:
+	for r: Dictionary in sim.drops.rows:
+		if r.men.has(u):
+			return r.men[u]
+	return {}
+
+## What `men` of squad sq take along of the n in its packs.
+static func _share(A, sq: int, n: int, men: int) -> int:
+	return n * men / int(A.squads.size(sq))
+
+## These soldiers are gone from the planet and from their rows; the rest of a squad keeps its share of the packs.
+static func _leave(sim, us: Array) -> void:
+	var A = sim.army
+	var by := _by_squad(A, us)
+	for sq: int in _ids(by):
+		if sq >= 0 and by[sq].size() < int(A.squads.size(sq)):
+			var left: Array = Manifest.squad_out(sim, sq, []).food
+			for f: Array in left:
+				f[1] = int(f[1]) - _share(A, sq, int(f[1]), by[sq].size())
+			Manifest.packs_in(A, sq, left, int(sim.tick))
 	for u: int in us:
-		r.men.erase(u)                              # before army.kill: he did not die
+		sim.drops.on_dead(u)                        # before army.kill: he did not die
 		A.kill(u)
 	sim.drops.tidy(sim.relations)
 	sim._rel_sync()
-	return out
 
 # --- Who falls, what they rob ------------------------------------------------------------------------------------------
 
@@ -385,14 +427,15 @@ static func send_home(gal, sims: Dictionary, id: int, row: int) -> String:
 	var to: int = Manifest.nearest_home(gal, sims, pid, id)
 	if to < 0:
 		return Manifest.E_NO_TOWN
-	var us := _at_hand(sim, r, true)
+	var us := _here(sim, r)
 	if us.is_empty():
 		return E_ROW
-	r.erase("goods")
 	var there = sims[to]
 	var home: Vector2i = there.player(pid).colony.home
-	var why: String = Manifest.put(there, pid, {"squads": _take(sim, r, us)}, home, {}, Manifest.SURE | Manifest.ROOM | Manifest.QUIET)
+	var why: String = Manifest.put(there, pid, {"squads": _pack(sim, us)}, home, {}, Manifest.SURE | Manifest.ROOM | Manifest.QUIET)
 	if why == "":
+		r.erase("goods")
+		_leave(sim, us)
 		there.event("Your soldiers are back home.", pid)
 	return why
 

@@ -41,7 +41,9 @@ RULES = [
     ("they rob for the ship", [(SIM, "(pa.colony == null and not relations.came_any(att))", "pa.colony == null", 2)], T, ["robbed_goods"]),
     ("guns stay silent for who is out of the game", [(DROPS, " or not sim.online(pid) or not sim.online(foe)", "", 1)], T, ["guns_on_the_way_down"]),
     ("the fall kills nobody", [(DROPS, "maxi(1, int(v.unit.hp) - ", "maxi(-999999, int(v.unit.hp) - ", 1)], T, ["guns_on_the_way_down"]),
-    ("the food in the packs goes up once", [(DROPS, "int(f[1]) - goes, f[2]", "int(f[1]), f[2]", 1)], T, ["down_up_home"]),
+    ("the food in the packs goes up once", [(DROPS, "f[1] = int(f[1]) - _share(A, sq, int(f[1]), by[sq].size())", "pass", 1)], T, ["down_up_home"]),
+    ("a ship takes no more than it has room for", [(DROPS, "return out.slice(0, maxi(0, room))", "return out", 1)], T, ["pick_up_loses_nobody"]),
+    ("the corners of the landing ground count", [(DROPS, "Defs.tile_dist(Vector2i(int(sim.army.x[u]) / AD.SUB, int(sim.army.y[u]) / AD.SUB), Vector2i(x, y)) <= LIFT_NEAR", "Vector2i(Defs.wrap_dx(int(sim.army.x[u]) / AD.SUB, x), int(sim.army.y[u]) / AD.SUB - y).length_squared() <= LIFT_NEAR * LIFT_NEAR", 1)], T, ["pick_up_loses_nobody"]),
 ]
 
 

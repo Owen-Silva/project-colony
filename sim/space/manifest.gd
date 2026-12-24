@@ -87,21 +87,14 @@ static func goods_in(load_: Dictionary) -> int:
 		n += int(g[1])
 	return n
 
-## Squads that Drops.lift took off a planet (`records`) go into `load_`, and what they robbed (key "goods" of a record)
-## as far as there is room. All of it or nothing: "" or why not.
+## Squads that go up from a planet (Drops.lift, `records` as a load holds them) go into `load_`. All or nothing: "" or why not.
 static func take_up(load_: Dictionary, records: Array) -> String:
 	if records.is_empty():
 		return E_NOTHING
 	if soldiers_in(load_) + soldiers_in({"squads": records}) > MAX_SOLDIERS:
 		return E_SOLDIERS % MAX_SOLDIERS
 	for r: Dictionary in records:
-		var s := r.duplicate(true)
-		for g: Array in s.get("goods", []):
-			var n := mini(int(g[1]), MAX_GOODS - goods_in(load_))
-			if n > 0:
-				_add_goods(load_, int(g[0]), n)
-		s.erase("goods")
-		_list(load_, "squads").append(s)
+		_list(load_, "squads").append(r.duplicate(true))
 	return ""
 
 # --- Off the planet ----------------------------------------------------------------------------------------------------
