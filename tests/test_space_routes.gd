@@ -4,6 +4,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Ships = preload("res://sim/space/ship.gd")
@@ -1208,6 +1209,18 @@ static func _sleep_bare(u, id: int) -> void:
 			return
 		_stock(u, id)[R.STONE] = 0
 		u.step()
+
+## A plan no screen can send is stopped at the gate already, by the same rules the ship goes by.
+func test_routes_plans_at_the_gate(t) -> void:
+	var good := _rt(7, [[R.LOGS, 40, 10]], [[R.STONE, 9, 0]], 30, 1, 3)
+	for rt in [good, {}, _rt(7, [], [[R.STONE, 1, 0]], 0, 0), JSON.parse_string(JSON.stringify(good))]:
+		t.check(CmdCheck.refusal(Commands.space_route(0, 0, 7, rt)) == "", "a sound plan: %s" % [rt])
+	var most := Manifest.MAX_GOODS
+	for rt in [good.merged({"days": 31}, true), good.merged({"days": -1}, true), good.merged({"days": 1.5}, true), good.merged({"on": 2}, true),
+			good.merged({"a": 0}, true), good.merged({"b": "3"}, true), good.merged({"more": 1}), {"a": 7}, _rt(7, []), _rt(7, [[R.LOGS, 2.5, 0]]),
+			_rt(7, [[R.LOGS, 0, 0]]), _rt(7, [[R.LOGS, most + 1, 0]]), _rt(7, [[R.LOGS, most, 0], [R.STONE, 1, 0]]), _rt(7, [[R.LOGS, 1, -1]]),
+			_rt(7, [[R.LOGS, 1, Routes.KEEP_MAX + 1]]), _rt(7, [[Defs.RES_COUNT, 1, 0]]), _rt(7, [[R.LOGS, 1, 0], [R.LOGS, 1, 0]])]:
+		t.check(CmdCheck.refusal(Commands.space_route(0, 0, 7, rt)) == CmdCheck.T_BROKEN, "no such plan: %s" % [rt])
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 
