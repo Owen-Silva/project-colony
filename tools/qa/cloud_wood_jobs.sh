@@ -7,7 +7,8 @@
 # Lane store-sells: mode "old" = the town store sells families nothing (Citizens._store_sale taken out), any other name
 # = as built ("on on2" = the same town twice: "SAME" at the end compares every day's hash). WHATS=play: a player places
 # a building every day (CITPLAY = when each stood). WDAYS = game days a town runs (10). CITDEBT = every loan, payment,
-# write-off and wedding of a family that owes the town store (tick, family, value; tools/qa/store_debts.py reads them). GODOT_BIN = the engine (Windows: the console exe).
+# write-off and wedding of a family that owes the town store, every building done, and every morning a site gets no loan
+# only because of the open debt (tick, family, value; tools/qa/store_debts.py reads them). GODOT_BIN = the engine (Windows: the console exe).
 set -u
 G=${GODOT_BIN:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 OUT=$PWD/woodjobs_out
@@ -26,9 +27,18 @@ cut("sim/citizens/citizens.gd", "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0
     "\t\tprint(\"CITSALE day %d f%d lacks %s worth %d spare logs %d store logs %d\" % [_tick / 18000, hid, str(lacks), worth, int(spare[0]), int(pub[0])])\n"
     "\t\tfor e in lacks:\n\t\t\tvar r: int = int(e[0])\n\t\t\tvar n: int = mini(int(e[1]), mini(int(spare[r])")
 p = "tests/test_citizens_jobs_balance.gd"
-cut("sim/citizens/citizens.gd", "\t\thh.debt[hid] += v\n", "\t\thh.debt[hid] += v\n\t\tprint(\"CITDEBT %d f%d lent %d %s\" % [_tick, hid, v, hh.plan_kind[hid]])\n")
+cut("sim/citizens/citizens.gd", "\t\thh.debt[hid] += v\n", "\t\thh.debt[hid] += v\n\t\tprint(\"CITDEBT %d f%d lent %d %s site %d left %s\" % [_tick, hid, v, hh.plan_kind[hid], hh.plan_site[hid], str(site_lacks(hh.plan_site[hid])).replace(\" \", \"\")])\n")
 cut("sim/citizens/citizens.gd", "\thh.debt[hid] -= paid\n", "\thh.debt[hid] -= paid\n\tprint(\"CITDEBT %d f%d paid %d\" % [_tick, hid, paid])\n")
 cut("sim/citizens/citizens.gd", "\t\t\thh.debt[heir] += hh.debt[hid]\n", "\t\t\thh.debt[heir] += hh.debt[hid]\n\t\t\tprint(\"CITDEBT %d f%d wed %d f%d\" % [_tick, hid, hh.debt[hid], heir])\n")
+# a workshop site that lacks something the store could spare this morning, and gets no loan only because of the open debt
+cut("sim/citizens/citizens.gd", "\tif units == 0 and loaned == 0:\n",
+    "\tfor hid in _mk_ids:\n\t\tif spare.is_empty() or not hh.is_alive(hid) or hh.plan_site[hid] <= 0 or hh.debt[hid] == 0 or not DC.is_business(hh.plan_kind[hid]) \\\n"
+    "\t\t\t\tor (hh.plan_state[hid] != DC.Plan.SUPPLYING and hh.plan_state[hid] != DC.Plan.BUILDING):\n\t\t\tcontinue\n"
+    "\t\tvar can := []\n\t\tvar lk: Array = site_lacks(hh.plan_site[hid])\n\t\tfor e in lk:\n\t\t\tif spare[int(e[0])] > 0:\n\t\t\t\tcan.append([e[0], mini(int(e[1]), spare[int(e[0])])])\n"
+    "\t\tif not can.is_empty():\n\t\t\tprint(\"CITDEBT %d f%d blocked %d site %d lacks %s can %s\" % [_tick, hid, hh.debt[hid], hh.plan_site[hid], str(lk).replace(\" \", \"\"), str(can).replace(\" \", \"\")])\n"
+    "\tif units == 0 and loaned == 0:\n")
+cut("sim/citizens/citizens.gd", "\tvar kind: String = str(b.get(\"kind\", \"\"))\n\tif kind == \"campfire\" and not _campfires.has(bid):\n",
+    "\tvar kind: String = str(b.get(\"kind\", \"\"))\n\tprint(\"CITDEBT %d f%d done 0 site %d\" % [_tick, int(b.get(\"own\", 0)), bid])\n\tif kind == \"campfire\" and not _campfires.has(bid):\n")
 cut("sim/citizens/citizens.gd", "\tif rest > 0:\n", "\tif rest > 0:\n\t\tprint(\"CITDEBT %d f%d off %d\" % [_tick, hid, rest])\n")
 one = "static var SEEDS := [int(OS.get_environment(\"WSEED\"))]\nconst FLOOR := 1\n"   # one town a run
 cut(p, "const SEEDS := [12, 13, 14, 15, 16, 17, 18, 19]\nconst FLOOR := 2\n", one)
