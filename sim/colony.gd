@@ -835,7 +835,7 @@ func downed_count() -> int:
 	return n
 
 ## Colonists with a bed in this housing. Counted once per tick (O(pop)), then kept current by
-## _go as beds are taken and by drop_bed as they come free, so the dusk rush costs O(pop) not O(pop x housing x pop).
+## move_bed as beds are taken and come free, so the dusk rush costs O(pop) not O(pop x housing x pop).
 func _slots_used(shelter_id: int) -> int:
 	if _beds_tick != tick:
 		_beds_tick = tick
@@ -849,10 +849,18 @@ func _slots_used(shelter_id: int) -> int:
 ## Lane kept-fix: a's trip to its bed failed (no way there, or a night on the island). The bed is free again, in this
 ## tick's count too, so whoever asks next gets it.
 func drop_bed(a: Dictionary) -> void:
-	if a.sh != 0 and _beds_tick == tick:
-		_beds[a.sh] = maxi(0, int(_beds.get(a.sh, 0)) - 1)
-		_beds_gen += 1          # houses marked full are looked at again
-	a.sh = 0
+	move_bed(a, 0)
+
+## a's bed is in building `to` from now on (0 = none). Every change of a.sh inside a tick goes through here, so the
+## tick's count stays right for the old house and the new one; one int test while nobody has counted yet.
+func move_bed(a: Dictionary, to: int) -> void:
+	if _beds_tick == tick and a.sh != to:
+		if a.sh != 0:
+			_beds[a.sh] = maxi(0, int(_beds.get(a.sh, 0)) - 1)
+			_beds_gen += 1      # houses marked full are looked at again
+		if to != 0:
+			_beds[to] = int(_beds.get(to, 0)) + 1
+	a.sh = to
 
 ## The end of a step (sim.gd _forget_tick): every answer kept for one tick is asked anew from here on. A new memo
 ## stamped with colony.tick belongs in this list (tests/test_mirror.gd).
@@ -3444,10 +3452,8 @@ func _go(a: Dictionary) -> void:
 				a.wait = 30
 				return
 			t.dest = b.id
-			if is_housing_kind(b.kind) and a.sh != b.id:
-				a.sh = b.id
-				if _beds_tick == tick:
-					_beds[b.id] = int(_beds.get(b.id, 0)) + 1
+			if is_housing_kind(b.kind):
+				move_bed(a, int(b.id))
 			gb = b
 			aim = center(b)
 		"wupg":                                    # v0.2.1 L11: stand next to the wall piece
@@ -4158,7 +4164,7 @@ func _release(a: Dictionary) -> void:
 			"craft":
 				Industry.release_craft(self, a)
 			"shelter":
-				a.sh = 0 if cit_host == null else cit_host.home_bid(a)   # citizens: a family keeps its own home
+				move_bed(a, 0 if cit_host == null else int(cit_host.home_bid(a)))   # citizens: a family keeps its own home
 				a.inside = false
 			"arm":                                 # army wave 1 (defences H9 / supply H5): death, recruit, a dropped job (last: perf)
 				if t.has("it"):
