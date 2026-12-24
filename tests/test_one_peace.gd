@@ -410,8 +410,11 @@ func test_one_peace_ends_the_war_it_sleeps_with(t) -> void:
 			continue
 		var v = Apart._again(t, u, "asleep, peace")
 		for w in [u, v]:
-			Z._steps(w, 2 * Rest.LOOK + Rest.CALL)
-			t.check(w.naps.has(to), "a war that is over wakes nobody")
+			var up := false
+			for i in 2 * Rest.LOOK + Rest.CALL:
+				w.step()
+				up = up or w.bodies.has(to)
+			t.check(not up, "a war that is over wakes nobody")
 		_pact(u, 1, 0, "break", "peace")
 		_soon(u, Rel.S_END, 0, 1, 2)
 		var woke := false

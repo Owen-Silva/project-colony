@@ -287,9 +287,10 @@ static func _pacts_over(u, n: Dictionary) -> void:
 				n.war.append(pid)
 		n.war.sort()
 
-## A pact between a and b, at war here, while this planet sleeps: the pair is written down.
-static func pact_made(u, n: Dictionary, a: int, b: int) -> void:
-	if n.has("bad") or not _nap_town(n, a) or not _nap_town(n, b) or not n.war.has(a) or not n.war.has(b):
+## A pact between a and b while this planet sleeps: the pair is written down, and their war wakes nobody any more. `old` =
+## a save from before pairs were written down: they may have fallen asleep in peace, so the list of wars says nothing.
+static func pact_made(u, n: Dictionary, a: int, b: int, old := false) -> void:
+	if n.has("bad") or not _nap_town(n, a) or not _nap_town(n, b) or not (old or (n.war.has(a) and n.war.has(b))):
 		return
 	var pairs: Array = []
 	var l: Array = n.get("pact", [])
@@ -302,9 +303,23 @@ static func pact_made(u, n: Dictionary, a: int, b: int) -> void:
 	n["pact"] = []
 	for p: Array in pairs:
 		n.pact.append_array(p)
+	for pid: int in pair:
+		if n.war.has(pid) and not n.war.any(func(q): return q != pid and _nap_town(n, q) and u.home.relations.pact_of(pid, q) == 0) \
+				and not _civ_war(n, pid):
+			n.war.erase(pid)
 
 static func _nap_town(n: Dictionary, pid: int) -> bool:
 	return n.books.towns.any(func(t): return int(t.pid) == pid)
+
+## Did this planet fall asleep with a civ at war with him, or about to be? (at_war, from its text.)
+static func _civ_war(n: Dictionary, pid: int) -> bool:
+	if not String(n.text).contains("\"diplo\""):
+		return false
+	var d = Books.read(n.text).get("sim")
+	if not d is Dictionary or not d.get("diplo") is Dictionary:
+		return false
+	return d.diplo.get("decl", []).any(func(r): return int(r[0]) % 8 == pid) or d.diplo.get("rows", []).any(func(r):
+		return int(r[0]) % 8 == pid and (int(r[1 + Diplo.WAR]) == 1 or int(r[1 + Diplo.WARN]) > 0))
 
 ## The pacts in the text of a planet that fell asleep with a table of its own: {rows, tick}, {} = none.
 static func old_pacts(n: Dictionary) -> Dictionary:

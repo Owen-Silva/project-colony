@@ -782,10 +782,12 @@ func _load_space(sp: Dictionary) -> void:
 func _one_table() -> void:
 	if home.relations == null:
 		return
+	var old := false
 	for id: int in ids:
 		var s = bodies[id]
 		if id != HOME and s.relations != null and not s.relations.pacts.is_empty():
 			home.relations.take_over(s.relations._pact_flat(), s.tick, home.tick)
+			old = true
 	for id: int in Rest.nap_ids(self):
 		var n: Dictionary = naps[id]
 		if not n.has("led"):
@@ -793,6 +795,13 @@ func _one_table() -> void:
 			if not rel.is_empty():
 				home.relations.take_over(rel.rows, rel.tick, home.tick)
 				n["led"] = true
+				old = true
+	if old:                          # that build wrote down nothing for the planets that sleep in such a peace
+		for a in home.players.size():
+			for b in range(a + 1, home.players.size()):
+				if home.relations.pact_of(a, b) != 0:
+					for id: int in Rest.nap_ids(self):
+						Rest.pact_made(self, naps[id], a, b, true)
 
 # --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
 # Every call here is a look: it changes nothing a step reads.
