@@ -84,6 +84,10 @@ func scene_test_news_same_words_are_one_message(t) -> void:
 	for e in ["A", "B", "A", "B", "B"]:
 		m.sim.event(e)
 	t.check(_texts(_watch(m, 8000)) == ["A", "B"], "each once")
+	for e in ["A", "B", "C", "B", "C"]:      # not side by side: _watch cannot tell a repeat of the one before it
+		m.sim.event(e)
+	var seen := _texts(_watch(m, 12000))
+	t.check(seen == ["A", "B", "C"], "nothing comes round again: %s" % [seen])
 	_drop(m, keep)
 
 ## Red without the SAY_MAX loop in ui/hud.gd news().
@@ -219,6 +223,10 @@ static func _lay(c: Node) -> void:
 	for k in c.get_children():
 		_lay(k)
 
+## The card is up with this button (no card was ever made: no box either).
+static func _go_up(m, text: String) -> bool:
+	return m.hud.notice_box != null and m.hud.notice_box.visible and m.hud._notice_btn.visible and m.hud._notice_btn.text == text
+
 ## A real mouse click on the card's button.
 static func _press_go(m) -> void:
 	var box: Control = m.hud.notice_box
@@ -263,8 +271,13 @@ func scene_test_news_war_each_step_is_one_card(t) -> void:
 		for c in _cards(m):
 			got.append(c)
 		if not m.hud._card.is_empty():
-			lines[m.hud._card.title] = m.hud._notice_raw
 			t.check(m.hud.toast_text() != "", "the small message is up beside the card")
+		for j in 4:                               # two in one step: each has its turn on the screen
+			if m.hud._card.is_empty():
+				break
+			lines[m.hud._card.title] = m.hud._notice_raw
+			_tick_card(m.hud, 4000)
+			m._update_hud()
 		_no_cards(m)
 		_quiet(m)
 		if TW._state(s, cid) == CivWar.St.MARCH:
@@ -443,17 +456,25 @@ func scene_test_news_war_button_opens_the_desk(t) -> void:
 		row[Diplo.WARN] = s.tick
 		m.get_node("Alerts").poll()
 		m._update_hud()
-		t.check(m.hud.notice_box.visible and m.hud._notice_btn.visible and m.hud._notice_btn.text == "Diplomacy", "%s: the card with its button" % vp)
+		var up := _go_up(m, "Diplomacy")
+		t.check(up, "%s: the card with its button" % vp)
+		if not up:
+			_drop(m, keep)
+			continue
 		_press_go(m)
-		t.check(m.civ_desk != null and m.civ_desk.is_open() and m.civ_desk.civs.cid == cid, "%s: the desk at that civ" % vp)
+		var desk: bool = m.civ_desk != null and m.civ_desk.is_open()
+		t.check(desk and m.civ_desk.civs.cid == cid, "%s: the desk at that civ" % vp)
+		if not desk:
+			_drop(m, keep)
+			continue
 		m._update_hud()
 		t.check(_cards(m).is_empty() and not m.hud.notice_box.visible, "%s: and the card is done" % vp)
 		m.hud.card("later", "waits")
 		m._update_hud()
 		t.check(not m.hud.notice_box.visible, "%s: no card over the open desk" % vp)
-		_tick_card(m.hud, 20000)
 		m.civ_desk.close()
 		m._update_hud()
+		t.check(m.hud.notice_box.visible and _cards(m) == ["later"], "%s: it comes up when the desk closes: %s" % [vp, _cards(m)])
 		_drop(m, keep)
 
 ## "Show" on the army card: the map with the army in the middle. Red without show_on_map in game/main.gd.
@@ -474,7 +495,11 @@ func scene_test_news_war_button_shows_the_army(t) -> void:
 	if not String(m.hud._card.get("title", "")).contains("army is coming"):
 		_tick_card(m.hud, 5000)
 	m._update_hud()
-	t.check(m.hud._notice_btn.visible and m.hud._notice_btn.text == "Show", "the army card is up: %s" % m.hud.notice_text)
+	var up := _go_up(m, "Show")
+	t.check(up, "the army card is up: %s" % m.hud.notice_text)
+	if not up:
+		_drop(m, keep)
+		return
 	_press_go(m)
 	var at := CivHosts.column_at(h, float(s.tick))
 	t.check(m.map_view.visible, "the map is open")
