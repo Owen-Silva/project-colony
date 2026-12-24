@@ -241,6 +241,10 @@ static func _site_on_way(c, st: Dictionary) -> Array:
 const STAMPS := ["host_colony.gd:_lit_tick", "host_colony.gd:_need_tick", "host_colony.gd:_need_tick2",
 	"host_colony.gd:_fr_tick", "host_colony.gd:_fr_tick2"]
 
+## Not a stamp: ticks since the hero was last hurt, the same number as the clock while nobody has hurt him. The live count
+## is sim.hero_calm, which is saved; Hero.calm is its copy, brought up to date (_flush_hero) before anything reads it.
+const COUNTS := ["hero.gd:calm"]
+
 ## {"file.gd:name": true} of tests/mirror_known.gd.
 static func _known() -> Dictionary:
 	var out := {}
@@ -262,7 +266,9 @@ static func _name(key: String) -> String:
 static func _news(h, l, known: Dictionary) -> Array:
 	var names := {}
 	var stamps := {}
-	var clocks := [str(h.tick), str(h.tick - 1), str(h.army.now)]
+	var clocks := [str(h.tick), str(h.tick - 1)]
+	if h.army.now > 0:   # 0 = no army has ticked yet: not a clock, and every plain 0 would look like one
+		clocks.append(str(h.army.now))
 	var rows: Dictionary = Walk.diff(h, l)
 	for key in rows:
 		var r: Dictionary = rows[key]
@@ -270,7 +276,7 @@ static func _news(h, l, known: Dictionary) -> Array:
 		var row := "%s (%s: host %s, loaded %s)" % [n, r.at, r.host, r.load]
 		if not known.has(n) and not names.has(n):
 			names[n] = row
-		if h.tick > 1000 and String(r.host) in clocks and not STAMPS.has(n):
+		if h.tick > 1000 and String(r.host) in clocks and not STAMPS.has(n) and not COUNTS.has(n):
 			stamps[n] = row
 	return [names, stamps]
 
@@ -337,6 +343,8 @@ func test_mirror_check_can_go_red(t) -> void:
 			name = _name(key)
 			break
 	known.erase(name)
-	t.check(name != "" and _news(h, l, known)[0].has(name), "a name that is not on the list is told: '%s'" % name)
+	var before := _news(h, l, known)
+	t.check(name != "" and before[0].has(name), "a name that is not on the list is told: '%s'" % name)
+	t.check(before[1].is_empty(), "no tick is told before one is put there: %s" % [before[1].values()])
 	h.colony.cit_host._bank_tick = h.colony.tick
 	t.check(_news(h, l, known)[1].has("host_colony.gd:_bank_tick"), "a tick only the host remembers is told")

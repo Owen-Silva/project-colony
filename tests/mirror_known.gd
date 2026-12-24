@@ -23,7 +23,7 @@ const KNOWN := [
 		"squads.gd": "auto faction food form front lead_t leader lod mid_x mid_y op otarget ox oy post_r post_x post_y "
 			+ "rally_x rally_y rear_t span stance",
 		"supply.gd": "_sq _tu amt away_t cap h_key h_kind req req_t",
-		"walls.gd": "_slot _sorted_ver flags hp key kind",
+		"walls.gd": "_slot flags hp key kind",
 	}],
 	["an answer kept to save work: asked again it is worked out from saved things and comes out the same", {
 		"arms_market.gd": "_idle_due _idle_n _mv _mv_n _of_due _of_n _rq_due _rq_n",
@@ -48,6 +48,8 @@ const KNOWN := [
 		"supply.gd": "stamp",
 		"town_solid.gd": "boxes",
 		"trade.gd": "_sites _ver version",
+		"transport.gd": "vessels",   # only _cum on a vessel: Vessel._cum_cached makes it from the saved pts and tpt
+		"walls.gd": "_sorted_ver",   # compared with nav_version at every use (walls.gd), then sorted again
 		"world.gd": "_cache _dep_cache _diff_by_chunk",
 	}],
 	["the same things in another order; the rules sort them, look one up, or only ask how many", {
@@ -76,7 +78,7 @@ const KNOWN := [
 	["only drawn, logged, counted for the bench or listed in a panel", {
 		"army.gd": "fx fx_head log_why",
 		"citizens.gd": "_stats pantry_eaten pantry_in",
-		"civ_life.gd": "_front_pid _ri _ring event_counts player_names player_trades",
+		"civ_life.gd": "event_counts player_names player_trades",
 		"civs.gd": "work_count",
 		"colony.gd": "event_to events fx instant_build",
 		"contracts.gd": "_err",
@@ -89,7 +91,7 @@ const KNOWN := [
 		"planner.gd": "cheap_last cheap_max full_calls full_min_gap warm_calls",
 		"sim.gd": "event_to events fx view_rev wx_gen",
 		"trade.gd": "ap_log work",
-		"transport.gd": "_view_ev last_reason vessels",
+		"transport.gd": "_view_ev last_reason",
 		"world.gd": "dirty_chunks gen_count last_gen_usec map_dirty",
 	}],
 	["scratch space: filled anew each time before it is read", {
@@ -98,17 +100,25 @@ const KNOWN := [
 			+ "home_pos lack levy n_members need_2d need_day need_r own_cap own_done own_ids own_kind "
 			+ "own_workers prod_day project_gain sell_cap site site_left site_on_hand v want wjob wjt wls "
 			+ "workers",
+		"civ_life.gd": "_front_pid",   # _frontier_leave sets it just before _frontier reads it, the same day
 		"colony_army.gd": "sq",
 		"creatures.gd": "_acol _fires _hero_s _hero_t _home_s _home_t _pres _warm_ready",
 		"defences.gd": "_buf",
 		"entry.gd": "_bsi _build_n _capx _capx_d _chosen _drv _ent _guard _idle _in_units _left _others _pipe _pool "
 			+ "_prod_n _rnd _tax _unstaffed _wmx _wtp",
 		"exchange.gd": "_pcur _s n_alive n_priv",
-		"hero.gd": "air attack_on calm cd cold gait gather guard hp move_dx move_dy pack prev_x prev_y stuck swing "
-			+ "work x y",
 		"market.gd": "fl load_goods sel selq",
 		"planner.gd": "_gather _ph _pw _rx _ry _tc_g _tc_gen _tc_v _tc_x0 _tc_y0 _used",
 		"raids.gd": "cols",
+	}],
+	["the round of civs in the order of their next day: _build_ring (civ_life.gd) makes it on a load from the saved days, the "
+			+ "same round begun at the next one due", {
+		"civ_life.gd": "_ri _ring",
+	}],
+	["player 0's copy of his hero: the live values are sim.hero_* (saved), and _flush_hero (sim.gd) copies them here before "
+			+ "another player acts, the army ticks or a save is made", {
+		"hero.gd": "air attack_on calm cd cold gait gather guard hp move_dx move_dy pack prev_x prev_y stuck swing "
+			+ "work x y",
 	}],
 	["a mark or a version: a load says 'count again', and the count comes out the same", {
 		"army.gd": "_lists_dirty",
