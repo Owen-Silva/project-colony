@@ -236,6 +236,7 @@ func test_space_plants_town_asks(t) -> void:
 	var c = s.colony
 	var e = c.econ
 	t.check(e != null and e.chartered(), "setup: a town with its charter")
+	_roomy(s)
 	t.check(c.econ_works_want().is_empty(), "no plant, no pad: the town asks for nothing")
 	var g: int = DE.good_of_res(R.GLASS)
 	t.check(e.gov._build_want(e, c, R.GLASS) == 0, "and the state office buys no glass")
@@ -245,7 +246,7 @@ func test_space_plants_town_asks(t) -> void:
 	var w: PackedInt64Array = c.econ_works_want()
 	t.check(not w.is_empty() and w[R.GLASS] == 5 and w[R.CONCRETE] >= 10, "a site asks for its own goods: %s" % [w])
 	c.debug_complete(int(b.id))
-	c.stock[R.ELECTRONICS] = 0                       # the sandbox town starts with 9999 of everything
+	c.stock[R.ELECTRONICS] = 0
 	c.cit.pub[R.ELECTRONICS] = 0
 	w = c.econ_works_want()
 	t.check(w[R.GLASS] == c.PLANT_CRAFTS and w[R.PARTS] >= c.PLANT_CRAFTS, "a standing plant for a small stock: %s" % [w])
