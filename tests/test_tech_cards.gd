@@ -60,3 +60,15 @@ func _every_card(t, ts, tech, what: String) -> void:
 		t.check(ts.cards.size() == nodes.size(), "%s: %d cards for %d nodes on stage %d" % [what, ts.cards.size(), nodes.size(), st])
 		seen += nodes.size()
 	t.check(seen == tech.nodes().size(), "%s: the pages hold %d of %d nodes" % [what, seen, tech.nodes().size()])
+
+## Every research has a name wherever a name is asked for by id. title_of (lane nits-2, used by a contract's card) walks its
+## own list of lists: this goes red at that join when the space research is not in it.
+func test_tech_cards_know_every_name(t) -> void:
+	var Tech = load("res://sim/tech.gd")
+	var s = load("res://sim/sim.gd").new()
+	s.new_game(4242)
+	var tech = s.colony.tech
+	for n in Tech.NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES:
+		t.check(tech.name_of(n.id) == String(n.name), "%s has its name" % n.id)
+		if tech.has_method("title_of"):
+			t.check(tech.call("title_of", n.id) == String(n.name), "%s has its title" % n.id)
