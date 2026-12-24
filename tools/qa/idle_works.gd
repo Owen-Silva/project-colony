@@ -16,6 +16,9 @@ extends SceneTree
 ##   JX   some people without work, one by one       EC   the economy's people and posts (after the charter)
 ##   JN   (lane v032-join) the join's table: people, children, deaths so far, companies closed so far, hires so far, food
 ##        gatherers and meals in the store, finished buildings of level 3, 4 and 5 (the town's own | everybody's)
+##   CL   one company closed: its age, the cause the economy gives, the group (what ran out), its hands against the hands
+##        it asked for on its last days, and its books of the evening before
+##   CS   companies so far: founded, open, closed by group, and the closed and open ones by kind
 ## --neutral=N (town): the scripted player's first order after the charter goes out N ticks later and nothing else differs,
 ## so two such games show how far equal games drift apart.
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
@@ -74,6 +77,12 @@ class Probe extends RefCounted:
 	var firm_v := [0, 0]         # value companies made since the charter: [family workplaces, all others]
 	var prices := DE.base_prices()
 	var day0 := [0, 0, 0, 0, 0, 0]   # split, people without work and snapshots at the last DY line
+	var co := {}                 # company (firm id) -> its books at the last day end
+	var co_seq := 0              # first cause-log record not read yet
+	var co_founded := 0
+	var co_by := {}              # group -> companies closed
+	var co_kind := {}            # kind -> companies closed
+	var co_lost := 0             # cause-log records that had left the ring before they were read
 
 	func _add(d: Dictionary, k: String, n: int) -> void:
 		d[k] = int(d.get(k, 0)) + n
@@ -114,6 +123,109 @@ class Probe extends RefCounted:
 				sd, day, "charter" if c.cit.chartered else "before", c.population(), o[4], c.cit.crew_ids().size(),
 				c.cit.crew_places(), o[0], o[1], o[2], o[3]])
 		day0 = now
+		_companies(c, day)
+
+	## The companies that closed since the last day end, each with its books of that evening; then today's books.
+	func _companies(c, day: int) -> void:
+		if c.econ == null or not c.econ.chartered():
+			return
+		var e = c.econ
+		var f = e.firms
+		var now: int = e.news.seq()
+		var recs: Array = e.news.since(co_seq)
+		co_lost += maxi(0, now - co_seq - recs.size())
+		co_seq = now
+		for rec in recs:
+			if int(rec.kind) == DE.NewsKind.FIRM_OPEN:
+				co_founded += 1
+			elif int(rec.kind) == DE.NewsKind.FIRM_BANKRUPT and int(rec.subject) < f.n:   # (above: a foreign one)
+				_closed(c, rec, day)
+		var fam := {}
+		for row in e.handover_firms():
+			fam[int(row[1])] = int(row[2])
+		var next := {}
+		for fid in f.n:
+			var st: int = int(f.status[fid])
+			if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
+				continue
+			var was: Dictionary = co.get(fid, {})
+			var hands: Array = []
+			if int(was.get("serial", -1)) == int(f.serial[fid]):
+				hands = was.hands.duplicate()
+			hands.append([_workers(f, fid, f.workers_c), _workers(f, fid, f.want_c)])
+			if hands.size() > 5:
+				hands.pop_front()
+			var g: int = int(f.s_g[int(f.kind[fid])])
+			next[fid] = {"serial": int(f.serial[fid]), "st": st, "age": int(f.age_d[fid]), "hands": hands,
+				"family": int(fam.get(fid, 0)), "sold": int(f.sales_ema[fid]),
+				"stock": int(f.last_off[fid]) + int(f.inv_out[fid]), "price": int(e.market.prices[g]),
+				"cost": int(f.vc_unit[fid]), "profit": int(f.profit_ema[fid]),
+				"cash": int(e.ledger.bal(DE.ACC_FIRM + fid)), "loan": int(e.ledger.loan(DE.ACC_FIRM + fid))}
+		co = next
+
+	func _closed(c, rec: Dictionary, day: int) -> void:
+		var kind := String(DE.SECTORS[int(rec.a)].kind) if int(rec.a) >= 0 and int(rec.a) < DE.SECTORS.size() else "unknown"
+		var cause := int(rec.cause)
+		var row: Dictionary = co.get(int(rec.subject), {})
+		var have := 0
+		var want := 0
+		for h in row.get("hands", []):
+			have += int(h[0])
+			want += int(h[1])
+		var group := "money_other"
+		if cause == DE.Cause.VACANT:
+			group = "no_tenants"
+		elif cause == DE.Cause.FIRE or cause == DE.Cause.STORM or cause == DE.Cause.RAID:
+			group = "building_lost"
+		elif row.is_empty():
+			group = "opened_and_closed_within_a_day"
+		elif int(row.st) == DE.FS_BUILDING:
+			group = "never_built"
+		elif want > 0 and have * 2 < want:
+			group = "no_workers"
+		elif cause == DE.Cause.DEMAND_DOWN or cause == DE.Cause.COMPETITION or cause == DE.Cause.GLUT:
+			group = "no_buyers"
+		elif cause == DE.Cause.INPUT_COST:
+			group = "dear_inputs"
+		elif cause == DE.Cause.WAGE_COST:
+			group = "dear_wages"
+		elif cause == DE.Cause.RATE or cause == DE.Cause.CREDIT_TIGHT:
+			group = "no_credit"
+		_add(co_by, group, 1)
+		_add(co_kind, kind, 1)
+		var hid := int(row.get("family", 0))
+		var owner := "nobody" if hid <= 0 else ("family" if c.cit.hh.is_alive(hid) else "family_gone")
+		print("CL seed=%d day=%d kind=%s company=%d group=%s cause=%s age=%d owner=%s hands=%s sold_day=%d stock=%d price=%d cost=%d profit=%d cash=%d loan=%d" % [
+			sd, day, kind, int(rec.subject), group, String(DE.CAUSE_IDS[cause]), int(row.get("age", 0)), owner,
+			str(row.get("hands", [])).replace(" ", ""), int(row.get("sold", 0)), int(row.get("stock", 0)),
+			int(row.get("price", 0)), int(row.get("cost", 0)), int(row.get("profit", 0)), int(row.get("cash", 0)),
+			int(row.get("loan", 0))])
+
+	func _companies_line(c, head: String) -> void:
+		var f = c.econ.firms
+		var open := {}
+		var open_n := 0
+		var heads := 0
+		for fid in f.n:
+			var st: int = int(f.status[fid])
+			if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
+				continue
+			open_n += 1
+			heads += (_workers(f, fid, f.workers_c) + HostColony.ECON_SCALE - 1) / HostColony.ECON_SCALE
+			_add(open, String(DE.SECTORS[int(f.kind[fid])].kind), 1)
+		var closed_n := 0
+		for k in co_by:
+			closed_n += int(co_by[k])
+		print("CS %s founded_later=%d open=%d people_shown=%d closed=%d records_lost=%d by=%s closed_kinds=%s open_kinds=%s" % [head,
+			co_founded, open_n, heads, closed_n, co_lost, _pairs(co_by), _pairs(co_kind), _pairs(open)])
+
+	func _pairs(d: Dictionary) -> String:
+		var ks: Array = d.keys()
+		ks.sort()
+		var o := PackedStringArray()
+		for k in ks:
+			o.append("%s:%d" % [k, int(d[k])])
+		return "[" + ",".join(o) + "]"
 
 	## What an open public site can use now: "build" (all its goods are there), "carry" (the public holds some of them),
 	## "coming" (the rest is on its way), "hand" (short of a good people can gather), "made" (short of a made one).
@@ -601,6 +713,7 @@ class Probe extends RefCounted:
 				open += 0 if int(f.status[fid]) == DE.FS_FREE else 1
 			last += " companies=%d ever=%d family_rows=%d family_open=%d" % [open, int(f.next_serial),
 				c.econ.cit_hand.get("rows", []).size(), c.econ.handover_firms().size()]
+			_companies_line(c, head)
 		print("SUM %s %s" % [head, last])
 		_join_line(c, head)
 		_val_line(c, head)

@@ -36,6 +36,7 @@ for side in $SIDES; do
 	sed -i "s/^\(func $F(.*:\)\$/\1\n\tif true:\n\t\treturn$R/" "/tmp/w_$side/sim/citizens/citizens.gd"
 	git -C "/tmp/w_$side" diff --stat | tail -1
 	[ "$(git -C "/tmp/w_$side" diff --numstat | cut -f1)" = 2 ] || { echo "WORKS GATE BAD $side changed nothing"; exit 1; }
+	cp tools/qa/bricks_town.gd tools/qa/idle_works.gd "/tmp/w_$side/tools/qa/"
 	bash tools/godot_import.sh "$G" "/tmp/w_$side" "$OUT/import_$side.log" || { echo "WORKS GATE BAD import $side"; exit 1; }
 done
 one() {   # side seed probe days log
@@ -65,7 +66,7 @@ wait
 for s in $SEEDS; do for side in $SIDES; do
 	f=$OUT/${side}_$s.log
 	echo "$side $(grep -a "^WORKS " "$f") errors=$(errs "$f")"
-	grep -aE "^(CHARTER|TOT|NEUTRAL|VAL|JN|JM|HASH) " "$f" | sed "s/^/$side /"
+	grep -aE "^(CHARTER|TOT|NEUTRAL|VAL|JN|CL|JM|HASH) " "$f" | sed "s/^/$side /"
 	[ "$(errs "$f")" = 0 ] && grep -aqE "^WORKS .* OK$" "$f" || bad=1
 done; done
 echo "WORKS GATE $([ $bad = 0 ] && echo OK || echo BAD)"
