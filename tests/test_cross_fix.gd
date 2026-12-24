@@ -129,3 +129,16 @@ func test_cross_till_only_its_own_ground(t) -> void:
 	t.check(c._farm_job(b) == [road, "till"], "without the road they are: %s" % [c._farm_job(b)])
 	var gone := {"id": 999999}
 	t.check(_tilled(c, gone, plain) == T.GRASS, "the farm is gone: the ground stays as it is")
+
+func test_cross_raising_the_home_is_work(t) -> void:
+	var w: Array = load("res://tests/test_cit_home_growth.gd").new()._real()
+	var c = w[0].colony
+	var aid := int(c.cit.hh.members[int(w[1])][0])
+	var a = c.agent(aid)
+	c.cit.set_job(aid, DC.Job.NONE, 0)
+	c._release(a)
+	a.b = 0
+	a.task = {}
+	t.check(c.cit_host.cit_jobless_adults().has(aid), "nothing to do: on the list of idle people")
+	a.task = {"k": "build", "s": "go", "b": int(w[2]), "up": true}
+	t.check(not c.cit_host.cit_jobless_adults().has(aid), "building at the family's home: not idle")

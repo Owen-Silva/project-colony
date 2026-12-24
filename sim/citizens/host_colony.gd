@@ -1164,6 +1164,7 @@ func cit_idle_adults() -> PackedInt32Array:
 ## Lane crew-fix: the idle grown-ups (above) who do no work without a building either: whoever gathers by hand for the
 ## family, builds its site, fills a bounty or studies is not idle. Free all the same: hungry_hands' gatherers (out of
 ## work, "hg"), a gatherer who finds nothing (commons_dry) and a job whose site or bounty is gone. Ascending id.
+## Cross-fix a4: whoever is raising the family's home a level right now is at work too.
 func cit_jobless_adults() -> PackedInt32Array:
 	var out := PackedInt32Array()
 	for aid in cit_idle_adults():
@@ -1180,7 +1181,7 @@ func cit_jobless_adults() -> PackedInt32Array:
 				busy = cit.gov.bounty_res(jt) >= 0
 			DC.Job.STUDY:
 				busy = true
-		if not busy:
+		if not busy and not a.task.has("up"):
 			out.append(int(aid))
 	return out
 
