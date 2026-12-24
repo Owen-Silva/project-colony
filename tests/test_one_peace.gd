@@ -333,6 +333,12 @@ static func _masks(s) -> Array:
 		out.append([] if p.colony == null else [p.colony.walls.shield_mask, p.colony.walls.friend_mask, p.colony.walls.shut_mask])
 	return out
 
+## Planet `to` falls asleep, and nothing but its war may wake it: Sam's ship landed there a while ago.
+static func _nap(u, to: int) -> void:
+	for r in u.fleet.rows:
+		r.t0 = u.tick - Rest.SOON
+	Rest.put_to_sleep(u, to)
+
 ## Sam founds a town on the planet while a pact stands and nobody is at war yet: the machine that saw it land and a guest
 ## who joins now know the same, and his gate lets a soldier of player 0 through on both.
 func test_one_peace_a_town_founded_later(t) -> void:
@@ -372,7 +378,7 @@ func test_one_peace_made_and_over_while_it_slept(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	var x := _siege(u.bodies[to])
-	Rest.put_to_sleep(u, to)
+	_nap(u, to)
 	_make(u, "peace")
 	_pact(u, 1, 0, "break", "peace")
 	_soon(u, Rel.S_END, 0, 1, 2)
@@ -396,7 +402,7 @@ func test_one_peace_ends_the_war_it_sleeps_with(t) -> void:
 		var to: int = g[1]
 		if civ:
 			Z._quarrel(u, to, true)
-		Rest.put_to_sleep(u, to)
+		_nap(u, to)
 		t.check(u.naps[to].war == [0, 1], "setup: it fell asleep at war: %s" % [u.naps[to].war])
 		_make(u, "peace")
 		t.check(u.naps[to].war == ([0] if civ else []), "civ %s: whose war is left: %s" % [civ, u.naps[to].war])
@@ -420,12 +426,14 @@ func test_one_peace_an_old_alliance_asleep(t) -> void:
 	var u = g[0]
 	var to: int = g[1]
 	_own(u.bodies[to], [[0, 1, Rel.S_KIND, 2]])
-	Rest.put_to_sleep(u, to)
+	_nap(u, to)
 	u.naps[to].erase("pact")          # that build knew no such record
 	u.naps[to].war = []
 	var two := Z._reload(u)
 	var v = two[1]
 	t.check(two[0] == "" and _says(v.home)[0] == Rel.PACT_ALLY and v.naps.has(to), "it loads, allies at home too: %s" % two[0])
+	Z._steps(v, 2 * Rest.LOOK + Rest.CALL)
+	t.check(v.naps.has(to), "setup: it sleeps on while they are allies")
 	_pact(v, 1, 0, "break", "ally")
 	_soon(v, Rel.S_END, 0, 1, 2)
 	var w = Apart._again(t, v, "loaded once more")
@@ -447,7 +455,7 @@ func test_one_peace_the_notice_is_homes(t) -> void:
 			u.bodies[id].relations.pvp_setting = false
 		u.step()
 		if u.bodies.has(to):
-			Rest.put_to_sleep(u, to)
+			_nap(u, to)
 		F._do(u, Commands.pvp(0, true), -1)
 		var r = u.home.relations
 		t.check(r.pvp_on() and r.notice_left(u.home.tick) > 0, "setup: PvP on, %d ticks of notice" % r.notice_left(u.home.tick))
