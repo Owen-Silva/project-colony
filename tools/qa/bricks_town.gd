@@ -635,12 +635,80 @@ class TownPlayer extends S3.S3Player:
 	# --- Stone from an outpost (--outpost=1): the player follows the warning ---
 
 	## Once the town is told that rock near home runs low: an outpost at the nearest rock outside, two quarries on its
-	## land, and the next one when that rock is gone. _staff4 fills the porters and the crews as any other.
+	## land, and the next one when that rock is gone. _staff4 fills the porters and the crews as any other. An outpost
+	## stands on explored land only: while the rock he sees is not, the hero walks there and back home.
 	const OUT_SEE := 176         # tiles from home he looks
 	const OUT_ROCK := 150        # rock tiles in a square of 30 round an outpost worth building
 	var out_on := false
 	var out_next := 0
 	var out_rows := 0
+	var scout := Vector2i(-1, -1)      # where the hero is walking to
+	var scout_till := 0                # he gives a target up at this tick
+	var scouted: Array = []            # targets he gave up
+	var scouts := 0
+
+	func _hero() -> void:
+		if scout.x < 0 or s.hero_down > 0:
+			super._hero()
+			return
+		var h: Vector2i = s.hero_tile()
+		var home: bool = scout == s.colony.home
+		var there: bool = Defs.tile_dist(h, scout) <= 6 if home \
+			else int(s.tick) % 30 == 0 and s.placement_error("outpost", scout.x, scout.y) != Outp.E_UNEXPLORED
+		if there or int(s.tick) >= scout_till:
+			if home:
+				scout = Vector2i(-1, -1)
+				_move(Vector2i.ZERO)
+				return
+			if there:
+				mark("rock_seen", "at=%s" % scout)
+				wait_till.erase("outpost")
+			else:
+				scouted.append(scout)
+			scout = s.colony.home
+			scout_till = int(s.tick) + 2 * MIN
+		var dx := wrapi(scout.x - h.x, -Defs.WORLD_W / 2, Defs.WORLD_W / 2)
+		var dy := scout.y - h.y
+		_unstick(Vector2i(signi(dx) if absi(dx) > 1 else 0, signi(dy) if absi(dy) > 1 else 0))
+
+	## The place on outpost b's land with the most rock in a quarry's range (every second tile looked at).
+	func _best_quarry(b: Dictionary) -> Vector2i:
+		var c = s.colony
+		var o: Vector2i = c.center(b)
+		var q := int(Defs.bdef("quarry").radius)
+		var m := Defs.OUTPOST_R + q
+		var w := 2 * m + 1
+		var sum := _rock_sum(o, m)
+		var v := w + 1
+		var spots: Array = []
+		for y in range(0, 2 * Defs.OUTPOST_R, 2):
+			for x in range(0, 2 * Defs.OUTPOST_R, 2):
+				var a := y * v + x
+				var n := sum[a + (2 * q + 1) * v + 2 * q + 1] - sum[a + (2 * q + 1) * v] - sum[a + 2 * q + 1] + sum[a]
+				if n >= Defs.GATHER_MIN_TILES:
+					spots.append([-n, y, x])
+		spots.sort()
+		for e in spots.slice(0, 300):
+			var p := Vector2i(posmod(o.x - Defs.OUTPOST_R + int(e[2]), Defs.WORLD_W), o.y - Defs.OUTPOST_R + int(e[1]))
+			if s.placement_error("quarry", p.x, p.y) == "":
+				return p
+		return c.quarry_place(o, Defs.OUTPOST_R, b)
+
+	## sum[y * v + x] = the rock tiles above and left of (x, y) in the square of m tiles round o (v = 2 * m + 2).
+	func _rock_sum(o: Vector2i, m: int) -> PackedInt32Array:
+		var w := 2 * m + 1
+		var terr: PackedByteArray = s.colony._tile_rect(o.x - m, o.y - m, w, w)
+		var v := w + 1
+		var sum := PackedInt32Array()
+		sum.resize(v * v)
+		for y in w:
+			var row := 0
+			for x in w:
+				var tt := terr[y * w + x]
+				row += int(tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER)
+				sum[(y + 1) * v + x + 1] = sum[y * v + x + 1] + row
+		return sum
+
 	func _outpost4() -> void:
 		var c = s.colony
 		if not out_on or c.rock.is_empty():
@@ -667,7 +735,7 @@ class TownPlayer extends S3.S3Player:
 					if q.done:
 						mark("outpost_quarry_done", "id=%d" % int(q.id))
 			if live < 2 and _may("outq %d" % int(b.id), RETRY):
-				var p: Vector2i = c.quarry_place(c.center(b), Defs.OUTPOST_R, b)
+				var p := _best_quarry(b)
 				if p.x >= 0:
 					var no: String = s.placement_error("quarry", p.x, p.y)
 					said["outpost quarry"] = no
@@ -689,17 +757,8 @@ class TownPlayer extends S3.S3Player:
 	func _out_spot() -> Vector2i:
 		var c = s.colony
 		var m := OUT_SEE + 30
-		var w := 2 * m + 1
-		var terr: PackedByteArray = c._tile_rect(c.home.x - m, c.home.y - m, w, w)
-		var v := w + 1
-		var sum := PackedInt32Array()
-		sum.resize(v * v)
-		for y in w:
-			var row := 0
-			for x in w:
-				var tt := terr[y * w + x]
-				row += int(tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER)
-				sum[(y + 1) * v + x + 1] = sum[y * v + x + 1] + row
+		var v := 2 * m + 2
+		var sum := _rock_sum(c.home, m)
 		var spots: Array = []
 		for oy in range(-OUT_SEE, OUT_SEE + 1, 4):
 			for ox in range(-OUT_SEE, OUT_SEE + 1, 4):
@@ -711,6 +770,7 @@ class TownPlayer extends S3.S3Player:
 					spots.append([ox * ox + oy * oy, ox, oy])
 		spots.sort()
 		var no := {}
+		var dark := Vector2i(-1, -1)
 		for e in spots:
 			var x := posmod(c.home.x + int(e[1]), Defs.WORLD_W)
 			var y: int = c.home.y + int(e[2])
@@ -720,7 +780,14 @@ class TownPlayer extends S3.S3Player:
 			if err == "":
 				return Vector2i(x, y)
 			no[err.left(40)] = int(no.get(err.left(40), 0)) + 1
-		said["outpost"] = "%d spots with rock: %s" % [spots.size(), no]
+			if dark.x < 0 and err == Outp.E_UNEXPLORED \
+					and scouted.all(func(p): return Defs.tile_dist(p, Vector2i(x, y)) > 24):
+				dark = Vector2i(x, y)
+		if dark.x >= 0 and scout.x < 0:
+			scout = dark
+			scout_till = int(s.tick) + 2 * MIN
+			scouts += 1
+		said["outpost"] = "%d spots with rock: %s scouts=%d given up=%d" % [spots.size(), no, scouts, scouted.size()]
 		return Vector2i(-1, -1)
 
 	## O row, twice a day: each outpost with its store and porters, each quarry on its land, what the town has.
