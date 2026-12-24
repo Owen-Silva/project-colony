@@ -297,7 +297,7 @@ func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
 				t.check(not hi.get_global_rect().intersects(lo.get_global_rect()), "%s: the numbers stand apart: %s and %s" % [what, hi.get_global_rect(), lo.get_global_rect()])
 				var img: Image = ch._tex.get_image()
 				var line: Array = ch.colors.map(func(c): return (c as Color).to_html(false))
-				var k := Vector2(img.get_size()) / ch.size
+				var k: Vector2 = Vector2(img.get_size()) / ch.size
 				var under := 0
 				for l: Label in [hi, lo]:
 					var r := Rect2i(Rect2(l.position * k, l.size * k)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
