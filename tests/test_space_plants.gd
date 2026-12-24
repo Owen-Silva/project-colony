@@ -215,7 +215,11 @@ func test_space_plants_town_asks(t) -> void:
 	var w: PackedInt64Array = c.econ_works_want()
 	t.check(not w.is_empty() and w[R.GLASS] == 5 and w[R.CONCRETE] >= 10, "a site asks for its own goods: %s" % [w])
 	c.debug_complete(int(b.id))
-	c.stock[R.ELECTRONICS] = 0                       # the sandbox town starts with a full store of everything
+	for r in Defs.RES_COUNT:                         # the sandbox town starts with a store over full of everything: no room to buy
+		if not c.is_food(r):
+			c.withdraw(r, 1000000)
+	t.check(c.econ_room(R.GLASS) >= c.PLANT_CRAFTS, "setup: room in the store: %d" % c.econ_room(R.GLASS))
+	c.stock[R.ELECTRONICS] = 0
 	c.cit.pub[R.ELECTRONICS] = 0
 	w = c.econ_works_want()
 	t.check(w[R.GLASS] == c.PLANT_CRAFTS and w[R.PARTS] >= c.PLANT_CRAFTS, "a standing plant for a small stock: %s" % [w])

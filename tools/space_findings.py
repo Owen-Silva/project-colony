@@ -111,6 +111,11 @@ def red(log, name):
     return [l.strip()[:220] for l in log.splitlines() if "FAIL" in l and re.search(name + r"\b", l)]
 
 
+def said(log, name=""):
+    """the checks that failed, in their own words (of test `name`, or of all)"""
+    return [l.strip()[:260] for l in log.splitlines() if re.match(r"  \[\S*%s\] " % name, l)]
+
+
 def summary(log):
     return re.findall(r"\d+ passed, \d+ failed", log)
 
@@ -122,7 +127,7 @@ for test in sorted({o[5] for o in OLD}):
     broke = [l.strip()[:220] for l in log.splitlines() if "Parse Error" in l or "SCRIPT ERROR" in l or "Error calling method" in l]
     fails = [l.strip()[:220] for l in log.splitlines() if "FAIL" in l]
     ok = bool(summary(log)) and not broke and " 0 failed" in summary(log)[-1]
-    print("CLEAN %s %s: %s %s" % (test, "ok" if ok else "BAD", (summary(log) or ["no summary"])[-1], "; ".join((broke + fails)[:4])), flush=True)
+    print("CLEAN %s %s: %s %s" % (test, "ok" if ok else "BAD", (summary(log) or ["no summary"])[-1], "; ".join((broke + fails + said(log))[:8])), flush=True)
 for n, what, path, now, old, test, name in OLD:
     first = clean[test]
     if red(first, name) or not summary(first) or "Parse Error" in first or not re.search(r"PASS \S*:%s\b" % name, first):
@@ -144,6 +149,6 @@ for n, what, path, now, old, test, name in OLD:
     ran = summary(log)
     ok = bool(hit) and bool(ran) and "Parse Error" not in log
     bad += not ok
-    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join(hit or fails[:3])), flush=True)
+    print("FINDING %s %s %s (%s): %s | %s" % (n, "caught" if ok else "MISSED", name, what, ran[-1] if ran else "no summary", "; ".join((said(log, name) or hit or fails)[:3])), flush=True)
 print("FINDINGS %s %d of %d caught" % ("BAD" if bad else "OK", len(OLD) - bad, len(OLD)))
 sys.exit(1 if bad else 0)
