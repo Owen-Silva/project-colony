@@ -43,12 +43,19 @@ func _init() -> void:
 	var to := _env("AWAY_TO", 288)
 	var every := _env("AWAY_EVERY", 12)
 	var cap := _env("AWAY_MAX_MIN", 300) * 60000
+	var was := [Sim.citizens_new_worlds, Sim.gen_new_worlds]
+	Sim.citizens_new_worlds = true         # the world the game makes: citizens on, the game's land
+	Sim.gen_new_worlds = Sim.GEN_GAME
 	var r: Array = WB._duo(self, _env("AWAY_SEED", 7311))
+	Sim.citizens_new_worlds = was[0]
+	Sim.gen_new_worlds = was[1]
 	if r.is_empty():
 		print("AWAY DAYS FAIL no world ", " ".join(why))
 		quit(1)
 		return
 	s = r[0]
+	if s.players[1].colony.cit == null:
+		why.append("no_citizens")
 	for p in s.players:                    # five days of a player who built a small town
 		for k in ["storage", "farm", "farm", "forager", "house", "house"]:
 			_place(p.colony, k)
