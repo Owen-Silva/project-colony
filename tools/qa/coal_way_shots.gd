@@ -70,6 +70,14 @@ func _run() -> void:
 	main.select_building(gen)
 	print("CW CARD %s" % [T.CH.s3_lines(s, c.building(gen), Defs.bdef("coal_generator"))])
 	await qa.wait(0.6)
+	var info: Label = main.hud_colony._info              # its first line, read without scrolling
+	var first := info.text.get_slice("\n", 0)
+	var end := info.get_character_bounds(first.length() - 1)
+	end.position += info.global_position
+	var whole: bool = info.is_visible_in_tree() and first.begins_with("No coal in the store.") and end.has_area() \
+			and [main.hud_colony._info_box, main.hud_colony._mid_box, main.hud_colony.panel].all(func(b): return b.get_global_rect().grow(1).encloses(end)) \
+			and root.get_visible_rect().encloses(end)
+	print("CW FIRST %s rows=%d '%s'" % [whole, roundi((end.end.y - info.global_position.y) / info.get_line_height()), first])
 	await qa.shot("2_generator")
 	T._leave(c, rows[0], 0)
 	main.select_building(mine)

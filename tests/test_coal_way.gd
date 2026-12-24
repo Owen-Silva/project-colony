@@ -306,13 +306,20 @@ func test_words_of_a_generator_without_coal(t) -> void:
 	c.debug_complete(int(g.id))
 	TW._set_town(c, R.COAL, 5)
 	t.check(Industry.status(c, g) == "no fuel", "'%s'" % Industry.status(c, g))
-	t.check(CH.status_words(c, g, "no fuel") == "no fuel", "coal in the store: '%s'" % CH.status_words(c, g, "no fuel"))
+	var card := func() -> Array: return CH.building_lines(w.s, g)
+	var lines: Array = card.call()
+	t.check(String(lines[0]).begins_with("Fuel ") and lines.back() == "Status: no fuel", "coal in the store: as before: %s" % [lines])
 	TW._set_town(c, R.COAL, 0)
-	t.check(CH.status_words(c, g, "no fuel") == "no fuel: no coal in the store", "'%s'" % CH.status_words(c, g, "no fuel"))
+	lines = card.call()
+	t.check(lines[0] == "No coal in the store." and not "\n".join(lines).contains("Status:"), "why it stands still comes first, once: %s" % [lines])
 	_day(t, w.s)
 	TW._set_town(c, R.COAL, 0)
-	var lines: Array = CH.s3_lines(w.s, g, Defs.bdef("coal_generator"))
-	t.check(lines.has("Status: no fuel: no coal in the store - " + GO), "with the way out: %s" % [lines])
+	lines = card.call()
+	var way := "No coal in the store. " + _cap(GO) + "."
+	t.check(c._op_lock().begins_with(" Research ") and lines[0] == way + c._op_lock(), "with the way out and what it needs first: %s" % [lines])
+	c.tech.done[String(Defs.bdef(c.Outp.KIND).tech)] = true
+	lines = card.call()
+	t.check(lines[0] == way, "researched: %s" % [lines])
 
 func test_words_of_a_used_up_mine(t) -> void:
 	var w := _town(t, 0, 250)

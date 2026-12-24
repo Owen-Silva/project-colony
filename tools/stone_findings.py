@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) and coal-way (C1-C23) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) and coal-way (C1-C25) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -64,7 +64,9 @@ OLD = [
     ("C19", "the note is compared", C, "\t\tk.append(\"ways\")", "\t\tpass", "test_coal_way", "test_the_note_is_saved_and_compared"),
     ("C20", "one town a tick", C, "\t\telif _my_turn():", "\t\telif _my_turn() or true:", "test_coal_way", "test_two_towns_look_for_stone_and_coal_in_turns"),
     ("C16", "a mine's last coal goes to the shared line", "sim/industry.gd", "\t\t\t\t\t\tc.deposit_ended(r)", "\t\t\t\t\t\tc._event(\"A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.\")", "test_coal_way", "test_a_mine_digs_the_last_coal_of_its_deposit"),
-    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "\t\tst += \": no coal in the store\"", "\t\tpass", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "if st != \"no fuel\" or c._town_held(Defs.Res.COAL) > 0:", "if true:", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C24", "why it stands still comes first", "ui/colony_hud.gd", "lines.insert(int(fire > 0), dry)", "lines.append(dry)", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C25", "the card names the research", "ui/colony_hud.gd", "else c._way_line(Defs.Res.COAL)", "else c.way_out(Defs.Res.COAL)", "test_coal_way", "test_words_of_a_generator_without_coal"),
     ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "var way: String = \"\" if c._way_note(good).is_empty() else c.way_out(good)", "var way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
     ("C23", "a mine at home is no outpost's mine", C, "\t\t\t\t\telif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:", "\t\t\t\t\telse:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
     ("C22", "not to be built twice", C, "\t\tif _dug(k).has(int(n.dep)):", "\t\tif false:", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
