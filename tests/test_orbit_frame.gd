@@ -49,6 +49,9 @@ func test_orbit_old_games_stay_as_they_were(t) -> void:
 func test_orbit_ship_survives_the_save(t) -> void:
 	var g := R._away(true)
 	var u = g[0]
+	for s in u.bodies.values():                     # the towns of these tests are Peaceful, but their relations were never told, as
+		s.difficulty = s.relations.difficulty       # the real order does: only a load would find out, and end the blockade
+		s.colony.difficulty = s.difficulty
 	var to: int = g[1]
 	var before := F._hash(u)
 	var r := _up(u, 0, to, Ships.Kind.FIGHTER)
@@ -65,7 +68,8 @@ func test_orbit_ship_survives_the_save(t) -> void:
 	t.check(v.fleet.ship(int(r.id)) == r and v.orbit.to_dict() == u.orbit.to_dict(), "every number: %s" % [v.fleet.ship(int(r.id))])
 	R._steps(u, 90)
 	R._steps(v, 90)
-	t.check(F._hash(v) == F._hash(u) and int(v.fleet.ship(int(r.id)).ph) == Ships.Ph.ORBIT, "both play on alike, the ship stays up")
+	t.check(F._hash(v) == F._hash(u), "both play on alike: %s, %s" % [u.canonical(), v.canonical()])
+	t.check(int(v.fleet.ship(int(r.id)).ph) == Ships.Ph.ORBIT and v.orbit.rows.size() == 1, "the ship stays up, its warning runs on")
 
 func test_orbit_quiet_ship_lets_the_planet_sleep(t) -> void:
 	var g := R._away()

@@ -112,6 +112,7 @@ static func _steps(u, twin, n: int) -> void:
 ## what    the row's name
 ## stage   what goes on over the planet, stage.call(u, planet)
 ## first   ticks before anybody leaves
+## before  what must be so just before that, before.call(t, u, planet)
 ## gone    who leaves then, and for how many `ticks`
 ## safe    whose things must not change in that time (those who are gone, if it is not said)
 ## then    more to look at afterwards, then.call(t, u, planet)
@@ -123,7 +124,7 @@ static func _table() -> Array:
 		{"what": "2 the defender is back soon", "stage": _duel, "first": 60, "gone": [0], "safe": [0, 1], "ticks": 3000, "then": _goes_on.bind([0])},
 		{"what": "2 the defender leaves with a shot and soldiers in the air", "stage": _in_the_air, "first": 1, "gone": [0], "safe": [0, 1],
 			"ticks": 200, "then": _nothing_in_the_air},
-		{"what": "2 the defender's stopped ship may land", "stage": _stopped, "first": 0, "gone": [0], "ticks": 0, "then": _not_stopped},
+		{"what": "2 the defender's stopped ship may land", "stage": _stopped, "first": 0, "gone": [0], "ticks": 0, "before": _is_stopped, "then": _not_stopped},
 		{"what": "3 the defender is on another planet", "stage": _asleep_warning, "first": 0, "gone": [], "safe": [0, 1], "ticks": 870, "then": _woken},
 		{"what": "4 the defender is aboard a ship on its way", "stage": _aboard, "first": 0, "gone": [], "ticks": 60, "then": _only_there},
 		{"what": "5 both leave", "stage": _duel, "first": 60, "gone": [0, 1], "ticks": 3000, "then": _one_alone},
@@ -149,6 +150,8 @@ static func _play(t, row: Dictionary) -> int:
 	_steps(u, twin, row.first)
 	if row.first >= 60:
 		t.check(_up_there(u, 0)[1] < whole[1], "%s: the fight was real (%s, %s)" % [row.what, whole, _up_there(u, 0)])
+	if row.has("before"):
+		row.before.call(t, u, to)
 	for pid: int in row.gone:
 		_leave(u, pid)
 		_leave(twin, pid)
@@ -176,8 +179,13 @@ static func _in_the_air(u, to: int) -> void:
 static func _stopped(u, to: int) -> void:
 	_ship(u, 1, to, Ships.Kind.FIGHTER, Orbit.Task.BLOCK, 0)
 	u.orbit.rows.append(Frame._row(to, 1, 0))
+	_waiting(u, to)
+
+## A transport of player 0 has just come to planet `to` and wants to land.
+static func _waiting(u, to: int) -> Dictionary:
 	var r: Dictionary = u.fleet.ship(u.fleet.add(0, Ships.Kind.TRANSPORT, u.HOME, u.tick))
 	r.merge({"to": to, "ph": Ships.Ph.WAY, "t1": u.tick}, true)
+	return r
 
 static func _sleep(u, to: int) -> void:
 	for i in 5 * Rest.LOOK:
@@ -246,11 +254,16 @@ static func _new_warning(t, u, _to: int) -> void:
 static func _nothing_in_the_air(t, u, _to: int) -> void:
 	t.check(u.orbit.falls.is_empty() and u.orbit.marks.is_empty(), "nothing is in the air any more")
 
-static func _not_stopped(t, u, _to: int) -> void:
+static func _not_stopped(t, u, to: int) -> void:
 	var r: Dictionary = u.fleet.rows[-1]
 	t.check(not Orbit.blocked(u, r), "nobody stops the ship of a player who is away")
 	_back(u, 0)
-	t.check(Orbit.blocked(u, r), "it was stopped before he left")
+	t.check(not Orbit.blocked(u, r), "nor in the 30 quiet seconds after he is back")
+	R._steps(u, Orbit.BACK_PAUSE + 2 * Orbit.ROUND)
+	t.check(Orbit.blocked(u, _waiting(u, to)), "then his ships are stopped again: %s" % [u.orbit.rows])
+
+static func _is_stopped(t, u, _to: int) -> void:
+	t.check(Orbit.blocked(u, u.fleet.rows[-1]), "it is stopped before he leaves")
 
 static func _woken(t, u, to: int) -> void:
 	t.check(u.awake(to) and u.where(0) == u.HOME, "the warning woke the planet, he is at home")
