@@ -488,7 +488,8 @@ func _place() -> void:
 	var w := minf(PANEL_ART.x, art.x - EDGE_ART - MAP_ART)
 	var x := maxf(EDGE_ART, floorf((art.x - MAP_ART - w) / 2.0))
 	var tall := PANEL_ART.y
-	var narrow := w < PANEL_ART.x
+	# under 320 px (the smallest window the game is made for) it is a test window: the desktop page, as in colony_hud.gd
+	var narrow := w < PANEL_ART.x and art.x >= 320.0
 	if narrow:                        # no room beside the minimap: the desk stands over it, as tall as the window lets it
 		w = minf(PANEL_ART.x, art.x - 2.0 * EDGE_ART)
 		x = floorf((art.x - w) / 2.0)
