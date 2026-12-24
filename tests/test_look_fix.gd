@@ -362,11 +362,13 @@ func _at_scale(s, k: int) -> void:
 func _layout(n: Control, wr) -> void:
 	if n is PanelContainer:
 		n.size = n.get_combined_minimum_size()
-	for i in 2:                      # a new list's scroll bar learns its length from the first sort
+	for i in 2:                      # the second sort is for boxes whose size the first one changed
 		_sort_all(n)
 	_drawn(wr)
 
 func _sort_all(n: Node) -> void:
+	if n is ScrollContainer:         # its bar learns the list's length only when its least size is asked, which
+		n.get_minimum_size()         # the engine does in an idle frame: without it the bar is 0 long and nothing scrolls
 	if n is Container:
 		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
 		n.sort_children.emit()
