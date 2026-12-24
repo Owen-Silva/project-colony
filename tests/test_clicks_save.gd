@@ -2,10 +2,13 @@ extends RefCounted
 ## Lane v030-clicks item 12: on Hard a host whose own colony is lost keeps saving the world his friends still play in
 ## (autosave, closing the window, Save & Quit). A lost single player world never overwrites its last good save, and a
 ## guest never saves. Red before: main.gd _process / _notification / quit_to_title asked my_defeated(), not lost_alone().
+## The save before an update from inside the game follows the same rule. Red before: updater.gd save_running_game asked
+## sim.game_over.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
+const Updater = preload("res://game/updater.gd")
 
 const VP := Vector2i(1280, 720)
 
@@ -70,7 +73,31 @@ func scene_test_clicks_lost_host_closes_the_window(t) -> void:
 	_friend_as_it_was(t, m, m.world_id, "closing the window")
 	Rig.done(m)
 
-## The session a guest has: main reads only its role to save (the host owns the world).
+## The updater out of the tree: no _ready, no network.
+func scene_test_clicks_updater_saves_a_lost_host(t) -> void:
+	var m = _world(t, "hostupdate", 2)
+	var before := FileAccess.get_file_as_string(_path(m))
+	m.sim.game_over = true
+	var u = Updater.new()
+	t.check(u.save_running_game(m) == "", "the save before the update went well")
+	u.free()
+	t.check(FileAccess.get_file_as_string(_path(m)) != before, "the update saved the world first")
+	_friend_as_it_was(t, m, m.world_id, "update")
+	Rig.done(m)
+
+func scene_test_clicks_updater_leaves_a_lost_world_alone(t) -> void:
+	var m = _world(t, "aloneupdate", 1)
+	var before := FileAccess.get_file_as_string(_path(m))
+	m.sim.game_over = true
+	var u = Updater.new()
+	t.check(u.save_running_game(m) == "", "nothing to save is no error")
+	t.check(FileAccess.get_file_as_string(_path(m)) == before, "the last good save is untouched")
+	m.sim.game_over = false
+	t.check(u.save_running_game(m) == "" and FileAccess.get_file_as_string(_path(m)) != before, "a living world is saved")
+	u.free()
+	Rig.done(m)
+
+## The session a guest has:main reads only its role to save (the host owns the world).
 class GuestNet extends RefCounted:
 	var role := "client"
 
