@@ -1560,7 +1560,7 @@ func _small_window_spots() -> void:
 		if was >= 0.0:
 			minimap._layout()
 		return
-	var k := float(GameTheme.scale_for(view))
+	var k := float(GTheme.scale_for(view))
 	var tools := Rect2()
 	if command.active and command.card.is_visible_in_tree():
 		tools = command.tools_rect()
