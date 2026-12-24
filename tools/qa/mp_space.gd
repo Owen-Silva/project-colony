@@ -11,6 +11,7 @@ extends "res://tools/qa/mp_real.gd"
 const Rig = preload("res://tools/qa/space_rig.gd")
 const Commands = preload("res://sim/commands.gd")
 const FrameRec = preload("res://tools/qa/frame_rec.gd")
+const LandProbe = preload("res://tools/qa/land_probe.gd")     # LAND_PROBE=1: what is in the longest picture of the first landing
 
 const TARGET_MS := 100.0
 var rec                               # the time of every frame (frame_rec.gd)
@@ -180,6 +181,7 @@ func _sp_host() -> void:
 	main.select_building(int(pad.id))
 	await qa.wait(0.6)
 	flag("launching")
+	var probe = LandProbe.attach(main) if OS.get_environment("LAND_PROBE") == "1" else null
 	rec_on()
 	if not await _tap("FlightLaunch"):
 		return
@@ -197,11 +199,16 @@ func _sp_host() -> void:
 	await _until_tick(end - 270, 420.0)
 	rec_off("flight there")
 	rec_on()
+	if probe != null:
+		probe.start()
 	for at in [-75, 60, 120]:            # no picture near the landing itself: its frames are what is measured
 		await _until_tick(end + at, 30.0)
 		await shot("sp_down_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("my hero landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0))
 	await qa.wait(5.0)
+	if probe != null:
+		probe.stop("first landing")
+		probe.set_process(false)
 	rec_off("first landing")
 	await shot("sp_landed")
 	check("the name top left is this planet's", main.uni.body_name(to), main.hud_survival.planet_label.text, main.hud_survival.planet_label.text == main.uni.body_name(to))

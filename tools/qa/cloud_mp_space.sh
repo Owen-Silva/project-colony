@@ -10,7 +10,8 @@ if [ ! -x "$G" ]; then
 fi
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 URL=ws://127.0.0.1:41730   # net/session.gd PORT: a host always listens there
-run() {   # run <role> <profile>
+run() {   # run <role> <profile>; with LAND_PROBE=1 each game has its own cache of driver programs, one file each, so they can be counted
+	[ "${LAND_PROBE:-}" = 1 ] && export MESA_DISK_CACHE_MULTI_FILE=true MESA_SHADER_CACHE_DIR=/tmp/mesa_$1 && mkdir -p "/tmp/mesa_$1"
 	xvfb-run -a -s "-screen 0 2560x1600x24" "$G" --path . --rendering-driver opengl3 --resolution 1280x720 \
 		-s tools/qa/mp_space.gd -- --role="$1" --mode=story --out="$OUT" --profile="$2" --mp-url="$URL" \
 		--cap=2400 >"$OUT/$1.log" 2>&1 &
@@ -33,6 +34,7 @@ echo "=== checks ==="
 grep -h "MPQA CHECK\|MPQA FAIL\|MPQA DONE" "$OUT"/*.log
 echo "=== notes ==="
 grep -h "MPQA NOTE" "$OUT"/*.log | grep -v " flag " | cut -c1-500
+[ "${LAND_PROBE:-}" = 1 ] && echo "=== the first landing ===" && grep -h "^LANDP" "$OUT/host.log" | cut -c1-900 | head -60
 echo "=== errors ==="
 grep -h "SCRIPT ERROR\|ERROR:\|Parse Error" "$OUT"/*.log | sort | uniq -c | sort -rn | head -30
 CHK=$(grep -ho "MPQA CHECK .*" "$OUT"/*.log)
