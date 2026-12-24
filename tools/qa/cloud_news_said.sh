@@ -11,7 +11,7 @@ for f in ${FILES:-test_news_said test_mp_view test_qol test_letters_ui test_mp_u
 	XDG_DATA_HOME="$PWD/xdg-$f" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$f timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > one.log
 	echo "== $f: $(grep -iE '[0-9]+ (tests|passed|checks)|passed|failed' one.log | tail -1)"
 	grep -E "^FAIL|SCRIPT ERROR|Parse Error|Error calling|^ +at: .*res://" one.log | head -40
-	grep -A4 -E "^FAIL" one.log | head -60
+	grep -E "^ +\[test_" one.log | cut -c1-400 | head -60      # what each failed check said
 	cat one.log >> units.log
 done
 echo "NEWS UNITS fails=$(grep -cE '^FAIL' units.log) script_errors=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling' units.log)"

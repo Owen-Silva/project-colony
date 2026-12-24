@@ -178,6 +178,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const Contract = preload("res://ui/contract.gd")
 const TW = preload("res://tests/test_civ_war.gd")
 const TV = preload("res://tests/test_mp_view.gd")
+const TVU = preload("res://tests/test_mp_view_ui.gd")
 const DAY := Defs.DAY_TICKS
 
 ## The game on the world `s`, its alerts polled by hand and primed.
@@ -389,7 +390,8 @@ func scene_test_news_war_guest_sees_his_own(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var s = TV._mp_sim(2)
 	var m = _main_at(t)
-	m.net = TV._fake_net("client", 1)
+	var fake = TVU._fake_net("client", 1)      # (with players_info(), as every session has)
+	m.net = fake
 	m._net_attached(s, true)
 	var a = _by_hand(m)
 	t.check(m.me == 1 and a.me == 1, "I am the guest")
@@ -420,6 +422,9 @@ func scene_test_news_war_guest_sees_his_own(t) -> void:
 	a.poll()
 	a.poll()
 	t.check(_cards(m).size() == 1 and String(_cards(m)[0]).ends_with(" broke your peace"), "the host broke it: %s" % [_cards(m)])
+	m.net = null
+	Contract.unbind_net()                     # else the next test's HUD follows this session
+	fake.free()
 	_drop(m, keep)
 
 ## The card's real button, clicked: the Diplomacy desk at that civ. Red without _press_card in ui/hud.gd.

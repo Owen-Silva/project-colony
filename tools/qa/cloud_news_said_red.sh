@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lane news-said, cloud only: each new test must FAIL when its own repair is taken out. One repair at a time: break this
 # checkout (never commit the result), run tests/test_news_said.gd, list the tests that went red, put the file back.
-# Judge by "NEWS RED PROOFS red=N of N".
+# Judge by "NEWS RED PROOFS red=N of N". A pair counts only if its test is green on the whole tree and fails on a check of
+# its own (its message is printed), not on a script error.
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -31,13 +32,16 @@ s = open(p, encoding="utf-8", newline="").read()
 assert s.count(a) == 1, (sys.argv[1], p, s.count(a))
 open(p, "w", encoding="utf-8", newline="").write(s.replace(a, b))
 PY
+run() { XDG_DATA_HOME="$PWD/home_$1" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_news_said timeout 300 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "red_$1.log"; }
+run whole
+echo "whole tree: $(grep -cE '^PASS ' red_whole.log) green, $(grep -cE '^FAIL ' red_whole.log) red"
 red=0; n=0
 while read -r c t; do
 	n=$((n + 1))
 	python3 /tmp/cut.py "$c" || { echo "GREEN $t ($c: the cut did not fit)"; continue; }
-	XDG_DATA_HOME="$PWD/home_$c" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=test_news_said timeout 300 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "red_$c.log"
+	run "$c"
 	git checkout -q -- game ui
-	if grep -qE "^FAIL [a-z0-9_.]*:$t( |\$)" "red_$c.log" && ! grep -qE "Parse Error|SCRIPT ERROR" "red_$c.log"; then
+	if grep -qE "^PASS [a-z0-9_.]*:$t( |\$)" red_whole.log && grep -qE "^FAIL [a-z0-9_.]*:$t( |\$)" "red_$c.log" && grep -qF ":$t]" "red_$c.log" && ! grep -qE "Parse Error|SCRIPT ERROR" "red_$c.log"; then
 		red=$((red + 1)); echo "RED   $c -> $t: $(grep -m1 -F ":$t]" "red_$c.log" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-170)"
 	else
 		echo "GREEN $c -> $t"
