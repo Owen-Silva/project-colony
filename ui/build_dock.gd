@@ -585,6 +585,8 @@ func refresh(sim) -> void:
 			else:
 				_locked.erase(Contract.LANDMINE)
 			_restate(Contract.LANDMINE)
+	if sim != null and rows.has("outpost"):
+		_sync_outpost(sim)
 	for id in rows:
 		# merge lv-port: v024's is_locked (level rows lock too) + main's fs-rc short tooltip text
 		var short: bool = not is_locked(id) and not can_afford(sim, _cost_raw[id])
@@ -605,6 +607,18 @@ func refresh(sim) -> void:
 		cat_strip.add_theme_constant_override(&"h_separation", 5 * _k)
 		_gutter()
 	_sync_chips()
+
+## stone-dry: the outpost's price is the town's own answer (its stone may be due in logs), and its tooltip says why.
+func _sync_outpost(sim) -> void:
+	var cost = Contract.price(sim, "outpost", _cost_raw["outpost"])
+	var txt := Contract.cost_text(cost)
+	if txt == String(_cost_text["outpost"]):
+		return
+	var why := Contract.price_why(sim, "outpost")
+	_cost_raw["outpost"] = cost
+	_cost_text["outpost"] = txt
+	_tips["outpost"] = "%s\n%s" % [Contract.entry("outpost").name, txt] + ("\n" + why if why != "" else "")
+	_restate("outpost")
 
 ## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
 func _restate(id: String) -> void:

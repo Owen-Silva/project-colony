@@ -2633,12 +2633,19 @@ func _update_ghost_at(mp: Vector2) -> void:
 	colony_view.ghost_lv = build_lv
 	colony_view.ghost_tile = ghost_tile
 	colony_view.ghost_ok = ghost_ok
-	var text := "%s: %s" % [bd.name, ColonyHud.cost_text(bd.cost)]
-	if build_lv >= 0:
-		text = "%s (L%d): %s" % [Levels.level_name(build_kind, build_lv), build_lv, ColonyHud.cost_text(Levels.cost(build_kind, build_lv))]
+	var text := ghost_price(build_kind, build_lv)
 	if err != "":
 		text += "\n" + err
 	hud_colony.set_tip(text, mp, ghost_ok, map_labels())
+
+## The line beside the building in hand: its name and price ("Outpost: 40 logs, 20 stone"), and under it why an
+## outpost's price is not the usual one (stone-dry).
+func ghost_price(kind: String, lv: int) -> String:
+	if lv >= 0:
+		return "%s (L%d): %s" % [Levels.level_name(kind, lv), lv, ColonyHud.cost_text(Levels.cost(kind, lv))]
+	var bd: Dictionary = Defs.bdef(kind)
+	var why := Contract.price_why(sim, kind)
+	return "%s: %s" % [bd.name, ColonyHud.cost_text(Contract.price(sim, kind, bd.cost))] + ("\n" + why if why != "" else "")
 
 ## nits-1224: the words drawn on the world now (waypoint pins, the bandit and army labels), screen px.
 func map_labels() -> Array:

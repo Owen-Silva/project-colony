@@ -1111,11 +1111,33 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 func outpost_short() -> String:
 	if sandbox:
 		return ""
-	var cost: Array = Defs.bdef(Outp.KIND).cost
+	var cost := outpost_cost()
 	for r in cost.size():
-		if int(cost[r]) > 0 and int(stock[r] if cit_host == null else cit_host.cit.held(0, r)) <= 0:
+		if int(cost[r]) > 0 and _town_held(r) <= 0:
 			return "no %s, an outpost needs %d" % [Defs.RES_NAMES[r], int(cost[r])]
 	return ""
+
+func _town_held(r: int) -> int:
+	return int(stock[r] if cit_host == null else cit_host.cit.held(0, r))
+
+const LOGS_PER_STONE := 2    # stone-dry: what an outpost's stone costs in logs when the town can get none
+
+## stone-dry: what an outpost started now costs. Its stone part is paid in logs while the town's store lacks that stone
+## and no place for a quarry is left near home (`rock.none`): without this a town at 0 stone could never reach rock
+## again. The one answer for the placement check, the site and every price the player reads.
+func outpost_cost() -> Array:
+	var base: Array = Defs.bdef(Outp.KIND).cost
+	if sandbox or not rock.has("none") or _town_held(R.STONE) >= int(base[R.STONE]):
+		return base
+	var out := base.duplicate()
+	out[R.LOGS] = int(base[R.LOGS]) + LOGS_PER_STONE * int(base[R.STONE])
+	out[R.STONE] = 0
+	return out
+
+## Why that price is not the usual one ("" = it is).
+func outpost_cost_why() -> String:
+	var n := int(Defs.bdef(Outp.KIND).cost[R.STONE])
+	return "" if int(outpost_cost()[R.STONE]) == n else "No rock left near home: logs replace the %d stone." % n
 
 # --- v0.2.3 transport (sim/transport/API.md 2, 6) ----------------------------------------------------------------
 
@@ -1348,6 +1370,8 @@ func place_checked(kind: String, x: int, y: int, lv: int = -1) -> int:
 		b.h = s.y
 		b.cost = Levels.cost(kind, lv).duplicate()
 		b.bt = Levels.work(kind, lv)
+	elif kind == Outp.KIND and outpost_cost_why() != "":
+		b.cost = outpost_cost()              # stone-dry: the price it was started at stays its price
 	for t in footprint(b):
 		var p := Defs.key_tile(t)
 		world.set_tile(p.x, p.y, T.DIRT)     # cleared ground: part of the world-change layer
