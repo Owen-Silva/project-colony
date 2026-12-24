@@ -548,7 +548,7 @@ func _poll_host() -> void:
 		st = ws.get_ready_state()
 		# net-left: CLOSING for a player still in the world = its game said goodbye and our answer has no room to go out:
 		# it left, nobody waits for it. A peer let go before ("closing") was logged then: its end is not news.
-		var gone := st == WebSocketPeer.STATE_CLOSED or (st == WebSocketPeer.STATE_CLOSING and p.state != "closing")
+		var gone: bool = st == WebSocketPeer.STATE_CLOSED or (st == WebSocketPeer.STATE_CLOSING and p.state != "closing")
 		if (gone or peer_late(p, now)) and p.state == "closing":
 			_drop(id, "left")
 		elif gone or peer_late(p, now):

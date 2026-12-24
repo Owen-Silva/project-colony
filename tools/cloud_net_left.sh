@@ -3,11 +3,14 @@
 # then the leak probe. RED=0: no second pass. Same setup line as tools/cloud_exit_leak.sh, --artifacts "unit_out/**".
 set -u
 bash tools/cloud_unit_files.sh test_net_left test_net_freed test_net_send test_net_rejoin 2>&1
+grep -aq "Parse Error" unit_out/*.log && { echo "NET LEFT: a script does not load, nothing below would prove anything"; exit 1; }
 grep -ah "STILL HERE" unit_out/test_net_freed.log | cut -c1-260 | head -120
 if [ "${RED:-1}" = 1 ]; then
 	cp net/session.gd leak_session.bak
 	sed -i -e 's/ok = full > 0 or ws.get_ready_state() != WebSocketPeer.STATE_OPEN/ok = full > 0/' \
-		-e 's/if (gone or peer_late(p, now)) and p.state == "closing":/if false:/' net/session.gd
+		-e 's/ or (st == WebSocketPeer.STATE_CLOSING and p.state != "closing")$//' \
+		-e 's/if (gone or peer_late(p, now)) and p.state == "closing":/if false:/' \
+		-e 's/^\t\t\tif gone:$/\t\t\tif gone or String(p.state) == "closing":/' net/session.gd
 	echo "== RED (session.gd without the repairs: $(cmp net/session.gd leak_session.bak | wc -l) = changed)"
 	mv unit_out unit_green
 	bash tools/cloud_unit_files.sh test_net_left 2>&1
