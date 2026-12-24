@@ -784,7 +784,7 @@ class TownPlayer extends S3.S3Player:
 		var all := mine.duplicate()
 		var wait := 0
 		for b in s.colony.buildings:
-			var own := int(b.get("own", 0)) == 0 and not b.has("eo")
+			var own: bool = int(b.get("own", 0)) == 0 and not b.has("eo")
 			if b.done:
 				all[mini(Levels.lv(b), 9)] += 1
 				mine[mini(Levels.lv(b), 9)] += int(own)
