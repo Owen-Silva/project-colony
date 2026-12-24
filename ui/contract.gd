@@ -320,6 +320,19 @@ static func saved_input(c, b: Dictionary) -> String:
 	var r: int = c.cit_host.input_kept(b)
 	return String(Defs.RES_NAMES[r]).to_lower() if r >= 0 else ""
 
+## Lane brick-first: public workshop b rests so that the town's kiln, cement works or glassworks gets its input: the whole
+## sentence, "" = that is not why it rests.
+static func left_for(c, b: Dictionary) -> String:
+	if saved_input(c, b) == "":
+		return ""
+	var r: int = c.cit_host.input_kept(b)
+	var kind: String = c.cit_host.kept_for(b, r)
+	if kind == "":
+		return ""
+	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
+	return "Leaves the %s for the %s: public buildings are waiting for %s." % [String(Defs.RES_NAMES[r]).to_lower(),
+		String(row.name).to_lower(), String(Defs.RES_NAMES[int(row.craft.out)]).to_lower()]
+
 ## Who makes the good of `kind` (kiln, cement works, glassworks) here, and what the player can do.
 static func maker_line(c, kind: String) -> String:
 	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
