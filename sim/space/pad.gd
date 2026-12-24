@@ -308,6 +308,18 @@ static func missing(c, b: Dictionary) -> int:
 			return r
 	return -1
 
+## The goods built into a whole rocket, without the fuel: [[res, n], ...] in resource order.
+static func parts() -> Array:
+	var got := Defs.zeros()
+	for i in FUEL_STEP:
+		for e in STEPS[i]["in"]:
+			got[e[0]] += int(e[1]) * int(STEPS[i].n)
+	var out: Array = []
+	for r in Defs.RES_COUNT:
+		if int(got[r]) > 0:
+			out.append([r, int(got[r])])
+	return out
+
 ## True while the crew has something to do here (staffing asks).
 static func busy(b: Dictionary) -> bool:
 	var st := state(b)

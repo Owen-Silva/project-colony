@@ -158,12 +158,20 @@ func _act(op: String, what: Callable, gone := {}) -> bool:
 	var slept := {}
 	for id: int in Rest.nap_ids(u):
 		slept[id] = u.tick - int(u.naps[id].since)
+	for id: int in u.ids:               # (lines for the screen, no part of the world)
+		u.bodies[id].events.clear()
+		u.bodies[id].event_to.clear()
 	for m in ms:
 		what.call(m)
 	known = {}
 	var now := _known()
 	var before: Dictionary = was.count
 	var after := Census.add(now.count, gone)
+	for id: int in u.ids:               # a ship that came down off a pad at home is taken apart: its parts are goods again
+		for line: String in u.bodies[id].events:
+			if line.begins_with(Flights.APART.get_slice("%", 0)):
+				before = Census.add(before, Census.of_load({"goods": Pad.parts()}))
+				_did("taken apart")
 	var woke: Array = slept.keys().filter(u.awake)
 	for id: int in woke:                # his hero stands on it, or a ship is there: what its towns did asleep is booked with it
 		before = Census.add(before, _news_of(id, slept[id]))
@@ -405,6 +413,10 @@ func _supply() -> void:
 				var left: int = [-1, 900][rng.randi_range(0, 1)]
 				var kit: Array = [] if rng.randi_range(0, 1) == 0 else [rng.randi_range(0, 5), rng.randi_range(0, 2)]
 				_edit(func(m): ShipTest._squad(m.bodies[id], pid, cls, men, left, kit))
+			if rng.randi_range(0, 19) == 0:      # somebody buys what the ships taken apart left, or storage stays full for good
+				_edit(func(m):
+					for g: Array in Pad.parts():
+						m.bodies[id].player(pid).colony.withdraw(int(g[0]), 100000))
 			if rng.randi_range(0, 3) == 0 and (id == u.HOME or rng.randi_range(0, 5) == 0):
 				if Pad.of(u.bodies[id], pid).is_empty():
 					_edit(func(m): _build(m.bodies[id], pid, "warehouse"))

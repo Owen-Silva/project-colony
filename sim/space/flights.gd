@@ -7,6 +7,7 @@ extends RefCounted
 ##   pad    the launch pad it stands on (the building's id); minus the ship's id when it stands in the open; 0 in flight
 ##   name   what its player called it
 ##   fuel   1 = it came down away from home and can fly back once, whatever the pad under it holds
+##   apart  1 = its rocket is gone already (its parts were given back, or it was lost with its pad): never given twice
 ## While it stands, `at` is the tile it stands on and t0 the tick it was last loaded or unloaded.
 ## A rocket on a pad is the pad's own until somebody loads it: then there is a row too, and the rocket goes at launch.
 
@@ -32,6 +33,9 @@ const E_TOO_FAR := "This ship can't fly that far yet."
 const E_OFF_MAP := "That place is not on the map."
 const E_NAME := "Give the ship a name first."
 const E_STORE := "Storage is full. The rest stays aboard."
+const APART := "Your ship did not land on a launch pad, so it can't fly again. It was taken apart: %s."
+const APART_IN := " All of it went to storage."
+const APART_WAIT := " Storage has no room for %d of these. They wait in the ship: make room and unload it."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
 const ALL_WAIT := "Your ship waits over %s because the town there is full."
@@ -207,10 +211,23 @@ static func _put_back(u, r: Dictionary) -> String:
 	_used_up(u, r)
 	return why
 
-## An empty ship that can't fly again by itself is no ship any more (on a pad the rocket stays, as the pad's own).
+## An empty ship that can't fly again by itself is no ship any more. On a pad the rocket stays, as the pad's own. In the
+## open it is taken apart: what it was built of (not the fuel, that is burnt) goes to storage, and what has no room stays
+## aboard until there is some.
 static func _used_up(u, r: Dictionary) -> void:
-	if (r.load as Dictionary).is_empty() and int(r.get("fuel", 0)) == 0:
-		u.fleet.drop(int(r.id))
+	if not (r.load as Dictionary).is_empty() or int(r.get("fuel", 0)) != 0:
+		return
+	if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:
+		r["apart"] = 1
+		var parts := Pad.parts()
+		r.load = {"goods": parts}
+		var names: Array = parts.map(func(g): return Defs.amount(int(g[1]), int(g[0])))
+		Manifest.unload(u.bodies[int(r.from)], int(r.pid), r.load)
+		var left := Manifest.goods_in(r.load)
+		tell(u, int(r.pid), int(r.from), APART % ", ".join(names) + (APART_WAIT % left if left > 0 else APART_IN))
+		if left > 0:
+			return
+	u.fleet.drop(int(r.id))
 
 ## His hero is on planet `body` again; an offline player's waits there unseen.
 static func _stands(u, pid: int, body: int) -> void:
@@ -393,6 +410,7 @@ static func _check_pad(u, r: Dictionary) -> void:
 	if b != null and b.has("rk"):
 		return
 	r["pad"] = -int(r.id)
+	r["apart"] = 1                       # nothing is left of it to take apart
 	r.erase("fuel")                      # it was in that rocket
 	if (r.load as Dictionary).is_empty():
 		_used_up(u, r)

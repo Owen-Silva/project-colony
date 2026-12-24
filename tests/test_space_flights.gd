@@ -310,11 +310,66 @@ func test_flights_full_town_and_no_hero(t) -> void:
 	t.check(u.ship(1).phase_name == "waiting" and u.ship(1).at == near, "a place he picks stays picked: %s" % [u.ship(1)])
 	t.check(Census.diff(was, _count(u)).is_empty(), "it waits: %s" % [Census.diff(was, _count(u))])
 	c._kill(c.agents.back(), "a test")
-	was = _count(u)
+	was = Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))      # no pad under it: it is taken apart
 	u.tick += 1
 	Flights.fly(u)
 	t.check(c.agents.size() == Defs.POP_MAX + 3 and u.ship(1).get("people", 0) == 0, "room again: it lands by itself, %d in town" % c.agents.size())
 	t.check(Census.diff(was, _count(u)).is_empty(), "landed: %s" % [Census.diff(was, _count(u))])
+
+# --- Home off a pad --------------------------------------------------------------------------------------------------
+
+## The hero flies home alone and lands on the ground near his town. -> [universe, the ship's id].
+static func _home_off_a_pad(t) -> Array:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	_do(u, Commands.space_launch(0, g[1], to, spot.x, spot.y))
+	_arrive(u, 1)
+	_do(u, Commands.space_load(0, -1, {"hero": true}), 0, to)
+	var ground := Vector2i(-1, -1)
+	for q: Vector2i in u.good_spots(0, 0):
+		if Manifest.pad_under(u.home, 0, q) == 0:
+			ground = q
+	t.check(ground.x >= 0, "home has a place that is no pad")
+	_do(u, Commands.space_launch(0, -1, 0, ground.x, ground.y), 0, to)
+	t.check(u.ship(1).get("phase_name") == "on the way", "on the way home: %s" % [u.ship(1)])
+	return [u, 1]
+
+## The whole rocket used to be gone without a word.
+func test_flights_a_ship_off_a_pad_is_taken_apart(t) -> void:
+	var u = _home_off_a_pad(t)[0]
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.BREAD] = 0            # room for all of it
+	t.check(c.storage_free() >= 120, "there is room: %d" % c.storage_free())
+	var was := Census.add(_count(u), Census.of_load({"goods": [[Defs.Res.STEEL, 48], [Defs.Res.ALLOY, 40], [Defs.Res.ENGINE, 8], [Defs.Res.ELECTRONICS, 24]]}))
+	u.home.events.clear()
+	_arrive(u, 1)
+	t.check(u.fleet.rows.is_empty() and _here(u, 0) == [0], "down, the hero is home: %s" % [u.fleet.rows])
+	t.check(Census.diff(was, _count(u)).is_empty(), "all it was built of is in storage: %s" % [Census.diff(was, _count(u))])
+	t.check(u.home.events.any(func(e): return e.begins_with(Flights.APART.get_slice("%", 0)) and e.ends_with(Flights.APART_IN)), "and he is told: %s" % [u.home.events])
+
+func test_flights_parts_wait_for_room(t) -> void:
+	var u = _home_off_a_pad(t)[0]
+	var c = u.home.player(0).colony
+	c.stock[Defs.Res.STONE] += c.storage_free() - 7
+	var was := Census.add(_count(u), Census.of_load({"goods": Pad.parts()}))
+	u.home.events.clear()
+	_arrive(u, 1)
+	t.check(Manifest.goods_in(u.fleet.ship(1).get("load", {})) == 113, "7 fit, 113 stay aboard: %s" % [u.ship(1)])
+	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+	t.check(u.home.events.any(func(e): return e.ends_with(Flights.APART_WAIT % 113)), "and he is told: %s" % [u.home.events])
+	var w = _copy(u)
+	t.check(_hash(w) == _hash(u), "saved as it is")
+	for m in [u, w]:
+		var mc = m.home.player(0).colony
+		mc.stock[Defs.Res.STONE] = 0
+		var before := _count(m)
+		_do(m, Commands.space_unload(0, -1))
+		t.check(m.fleet.rows.is_empty(), "now all of it, and the ship is gone: %s" % [m.fleet.rows])
+		t.check(Census.diff(before, _count(m)).is_empty(), "and not a second time: %s" % [Census.diff(before, _count(m))])
+	t.check(_hash(w) == _hash(u), "alike after a load")
 
 # --- A full store ----------------------------------------------------------------------------------------------------
 
