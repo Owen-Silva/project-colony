@@ -1,0 +1,70 @@
+extends SceneTree
+## Lane farm-levels: a farm of levels 1 to 5 with its fields, and its window with the next level's card, in the real game.
+## Prints "FS ..." facts and ends with "FS DONE <WxH> shots=N". Run: tools/qa/cloud_farm_shots.sh
+
+const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const QaLib = preload("res://tools/qa/qa_lib.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const B = preload("res://tests/test_bricks.gd")
+const TB = preload("res://tests/test_bridges.gd")
+const TF = preload("res://tests/test_farm_levels.gd")
+const T = Defs.Terrain
+
+var main
+var qa
+var out := "shots"
+var size := Vector2i(1280, 720)
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.substr(6)
+		elif a.begins_with("--size="):
+			var p := a.substr(7).split("x")
+			size = Vector2i(int(p[0]), int(p[1]))
+	DirAccess.make_dir_recursive_absolute(out)
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = true
+	_run.call_deferred()
+
+func _run() -> void:
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	qa = QaLib.new(self, out)
+	qa.main = main
+	await qa.set_window(size)
+	await qa.wait(4.0)
+	var s = main.sim
+	var c = s.colony
+	for i in 1200:
+		s.step()
+	if main.hud_survival.help.visible:
+		main.hud_survival.help_close.pressed.emit()
+	B._techs(c)
+	s.paused = true
+	var at := Vector2i(c.home.x + 16, c.home.y)
+	TB.paint(s.world, at.x - 9, at.y - 8, at.x + 11, at.y + 10, T.GRASS)
+	await qa.wait(1.0)
+	var b: Dictionary = B._add(s, "farm", at)
+	for lv in range(1, 6):
+		TF._raise(c, b, lv)
+		for i in b.field.size():
+			var p := Defs.key_tile(int(b.field[i]))
+			s.world.set_tile(p.x, p.y, [T.RIPE, T.CROP, T.FARMLAND][i % 3])
+		print("FS level %d lot=%dx%d fields=%d" % [Levels.lv(b), b.w, b.h, b.field.size()])
+		s.hero_x = int(b.x) * Defs.SUB + Defs.SUB
+		s.hero_y = (int(b.y) + int(b.h) + 1) * Defs.SUB + Defs.SUB / 2
+		s.prev_x = s.hero_x
+		s.prev_y = s.hero_y
+		main.deselect()
+		await qa.wait(1.5)
+		await qa.shot("map_L%d_%d" % [lv, size.x])
+		main.select_building(int(b.id))
+		await qa.wait(0.8)
+		print("FS window L%d: %s" % [lv, " | ".join(ColonyHud.building_lines(s, b))])
+		await qa.shot("card_L%d_%d" % [lv, size.x])
+	print("FS DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
+	quit()

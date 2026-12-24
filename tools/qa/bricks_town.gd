@@ -547,9 +547,29 @@ class TownPlayer extends S3.S3Player:
 			told += int(died_of[why])
 		say("D seed=%d %s people=%d born=%d gone=%d left=%d died=%s" % [seed_v, clock4(s.tick), c.population(),
 			c.families.births_total if c.families != null else -1, deaths, deaths - told, str(died_of)])
+		_farm_row()
 		_site_row()
 		_maker_rows()
 		_town_rows()
+
+	## Lane farm-levels: finished farms by owner and level, and what one can eat in store. Reads only.
+	func _farm_row() -> void:
+		var c = s.colony
+		var n := {}
+		for b in c.buildings:
+			if b.kind == "farm" and b.done:
+				var who := "town" if int(b.get("own", 0)) == 0 else "family"
+				if c.cit_host != null and c.cit_host.firm_rests(b):
+					who = "company"
+				var k := "%s_L%d" % [who, Levels.lv(b)]
+				n[k] = int(n.get(k, 0)) + 1
+		var line := ""
+		var keys: Array = n.keys()
+		keys.sort()
+		for k: String in keys:
+			line += " %s:%d" % [k, n[k]]
+		say("FARMS seed=%d %s [%s] food=%d wheat=%d flour=%d bread=%d grown=%d" % [seed_v, clock4(s.tick), line.strip_edges(), _have(R.FOOD),
+			_have(R.WHEAT), _have(R.FLOUR), _have(R.BREAD), int(c.produced[R.FOOD]) + int(c.produced[R.WHEAT])])
 
 	## The open public sites with what each still lacks (+ what is on its way), the free crew against the hold, and the
 	## beds and bankruptcies. Reads only.

@@ -320,7 +320,7 @@ static func stats(kind: String, level: int, firm := false) -> Dictionary:
 			out["Workers"] = str(w)
 		if fam == "farm" and not firm:   # lane farm-levels: what the level's fields or its indoor beds can give
 			var indoor := level >= Levels.FARM_INDOOR
-			out["Fields"] = "none, it grows indoors" if indoor else "up to %d" % Levels.farm_fields(level)
+			out["Most fields"] = "none, it grows indoors" if indoor else str(Levels.farm_fields(level))
 			var tk: int = Levels.FARM_GROW_TICKS * 100 / int(Levels.FARM_SPEED[level]) if indoor \
 				else Defs.CROP_GROW_TICKS * int(Levels.FARM_GROW_PCT[level]) / 100
 			out["Ripe in"] = "%d s" % (tk / Defs.TICK_RATE)

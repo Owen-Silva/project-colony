@@ -39,6 +39,7 @@ func _init() -> void:
 	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.PEACEFUL))
 	s.step()
 	TB.paint(s.world, h.x + 8, h.y - 20, h.x + 40, h.y + 20, T.GRASS)
+	c.tech.unlock("power")
 	var b = _put(c, "farm", h.x + 20, h.y)
 	_put(c, "storage", h.x + 15, h.y + 8)
 	_put(c, "storage", h.x + 20, h.y + 8)
