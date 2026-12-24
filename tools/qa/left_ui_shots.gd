@@ -1,0 +1,361 @@
+extends SceneTree
+## Lane left-ui: the places it looks at, in the running game (main.tscn), opened with real keys and clicks where a key
+## opens them. Pictures <out>/<step>.png; every measured overlap is a "LU ROW BAD" line, the rest "LU ROW ok".
+##   godot --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/left_ui_shots.gd --no-title --seed=424242 -- --size=1280x720 --out=shots
+## Last line: "LU DONE <size> shots=N bad=N errors=N". The same tool runs on an older tree (before pictures).
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const CmdArmy = preload("res://sim/army/commands_army.gd")
+const AS = preload("res://tests/test_army_screen.gd")
+const QaLib = preload("res://tools/qa/qa_lib.gd")
+const Sandbox = preload("res://sim/econ/sandbox.gd")
+const WaterRoute = preload("res://sim/transport/water_route.gd")
+const Fake = preload("res://tools/econ_ui_fake.gd")
+const NEWS := "The town charter is signed. The town's money is the crown. Your families can now earn, spend and save it, and the Economy screen shows where it goes."
+
+class Errs extends Logger:
+	var count := 0
+	func _log_error(_f: String, file: String, line: int, code: String, why: String, _e: bool, kind: int,
+			_bt: Array[ScriptBacktrace]) -> void:
+		if kind == ERROR_TYPE_ERROR or kind == ERROR_TYPE_SCRIPT:
+			count += 1
+			print("LU error: %s:%d: %s" % [file, line, why if why != "" else code])
+
+var main
+var qa
+var s
+var c
+var out := "shots"
+var size := Vector2i(1280, 720)
+var errs := Errs.new()
+var bad := 0
+var nshot := 0
+
+func _initialize() -> void:
+	OS.add_logger(errs)
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			out = a.substr(6)
+		elif a.begins_with("--size="):
+			var p := a.substr(7).split("x")
+			size = Vector2i(int(p[0]), int(p[1]))
+	DirAccess.make_dir_recursive_absolute(out)
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	_run.call_deferred()
+
+func row(step: String, good: bool, got) -> void:
+	if not good:
+		bad += 1
+	print("LU ROW %s | %s | %s" % ["ok " if good else "BAD", step, str(got).replace("\n", " / ")])
+
+func info(step: String, got) -> void:
+	print("LU INFO | %s | %s" % [step, str(got).replace("\n", " / ")])
+
+func settle() -> void:
+	await qa.frames(3)
+	await qa.wait(0.6)
+	await qa.frames(3)
+
+func shot(name: String) -> void:
+	await qa.frames(3)
+	nshot += 1
+	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
+
+func apart(step: String, a: Rect2, b: Rect2) -> void:
+	if a.has_area() and b.has_area():
+		row(step, not a.intersects(b), "%s and %s" % [a, b])
+
+func storm(on: bool) -> void:
+	s.storm_t = 0
+	s.storm_next = s.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)
+
+func rect(n) -> Rect2:
+	return n.get_global_rect() if n is Control and n.is_visible_in_tree() else Rect2()
+
+func _run() -> void:
+	qa = QaLib.new(self, out)
+	qa.main = main
+	await qa.set_window(size)
+	await qa.frames(30)
+	Sim.citizens_new_worlds = true
+	s = AS._with_barracks(4242)[0]
+	Sim.citizens_new_worlds = false
+	c = s.colony
+	c.tech.unlock_all(true)
+	var kinds := ["militia", "archer", "mortar"]
+	for i in 3:
+		AS._apply_now(s, [CmdArmy.army_spawn(s.tick, kinds[i], AD.player_faction(0), posmod(c.home.x + 8 + i, Defs.WORLD_W), c.home.y, 5)])
+	info("charter", Sandbox.charter(s))
+	main._attach(s)
+	if main.title != null and main.title.visible:
+		main.title.visible = false
+	if main.landing_laws != null and main.landing_laws.is_open():
+		main.landing_laws.close()
+	main.playing = true
+	main.set_hand("")
+	s.paused = true
+	storm(false)
+	main.mouse_override = Vector2(4, 4)
+	await settle()
+	if main.hud_survival.help.visible:
+		main.hud_survival.help_close.pressed.emit()
+	await settle()
+	await step_desk()
+	await step_map()
+	await step_trade()
+	await step_zones()
+	await step_stone()
+	await step_econ()
+	print("LU DONE %dx%d shots=%d bad=%d errors=%d" % [size.x, size.y, nshot, bad, errs.count])
+	quit(0)
+
+func desk_rows() -> Array:
+	var ys: Array = []
+	for l in main.civ_desk.panel.find_children("*", "Label", true, false):
+		if l.is_visible_in_tree() and l.text != "":
+			ys.append([l.text.left(24), roundi(l.global_position.y)])
+	return ys
+
+## A14: the Diplomacy desk: Close, a storm warning that starts over it, news over it.
+func step_desk() -> void:
+	var ids: Array = s.civs.civ_ids()
+	for i in mini(3, ids.size()):
+		s.players[0].trade.meet(s, ids[i], "test")
+	await qa.tap(KEY_L)
+	await settle()
+	var desk = main.civ_desk
+	if desk == null or not desk.panel.is_visible_in_tree():
+		main.open_diplomacy()
+		await settle()
+		desk = main.civ_desk
+	var cl: Vector2 = desk.close_btn.get_global_rect().size
+	info("desk Close size", cl)
+	if size.x < 620 or size.y < 620:
+		row("desk Close is 44 high and wide on a phone", cl.x >= 43.5 and cl.y >= 43.5, cl)
+	var calm := desk_rows()
+	info("desk panel", desk.panel.get_global_rect())
+	await shot("a14_desk_calm")
+	storm(true)
+	await settle()
+	await shot("a14_desk_storm")
+	var banner: Rect2 = main.hud_survival.banner_rect()
+	info("storm warning", "%s clock card %s" % [banner, main.hud_survival.card_rect()])
+	apart("storm warning and desk", desk.panel.get_global_rect(), banner)
+	apart("clock card and desk", desk.panel.get_global_rect(), main.hud_survival.card_rect())
+	main.hud.toast(NEWS)
+	await settle()
+	await shot("a14_desk_storm_news")
+	var moved := 0
+	var now := desk_rows()
+	for a in calm:
+		for b in now:
+			if a[0] == b[0]:
+				moved = maxi(moved, absi(int(a[1]) - int(b[1])))
+				break
+	row("news leaves the desk's rows in place", moved <= 1, "rows moved %d px" % moved)
+	info("news", "box %s desk %s" % [rect(main.hud.toast_box), desk.panel.get_global_rect()])
+	storm(false)
+	await qa.wait(1.0)
+	desk.close_btn.pressed.emit()
+	main.hud.clear_news()
+	await settle()
+
+## A15, A16: the map: a tool's hint and the key card, the ARMY list and the top bar, the squad strip and the hint.
+func step_map() -> void:
+	await qa.tap(KEY_M)
+	await settle()
+	var mv = main.map_view
+	if not mv.visible:
+		row("M opens the map", false, "closed")
+		return
+	mv.center_on(c.home.x, c.home.y)
+	await settle()
+	var ov = main.army_overlay
+	info("army panel", "%s top bar %s" % [rect(ov.panel), main.hud_colony.top_rect()])
+	apart("ARMY list and top bar", rect(ov.panel), main.hud_colony.top_rect())
+	apart("ARMY list and squad strip", rect(ov.panel), rect(main.squad_chips._row))
+	await shot("a16_map")
+	await qa.tap(KEY_A, false, true)
+	await settle()
+	await shot("a16_squads")
+	apart("ARMY list (squads) and top bar", rect(ov.panel), main.hud_colony.top_rect())
+	await qa.tap(KEY_R)
+	await settle()
+	info("tool", ov.active_tool())
+	var btn = mv.find_child("MapKeysBtn", true, false)
+	for open in [false, true]:
+		if btn != null and btn.is_visible_in_tree() and btn.button_pressed != open:
+			btn.button_pressed = open
+			btn.pressed.emit()
+			await settle()
+		var keys = mv.find_child("MapKeys", true, false)
+		var k := rect(keys)
+		if not k.has_area():
+			info("key card", "not shown (asked open=%s)" % open)
+			if open:
+				continue
+		var card := k if k.has_area() else Rect2(Vector2(size) * 0.7, Vector2(size) * 0.2)
+		var spots := {"left": card.position + Vector2(-30, 24), "above": card.position + Vector2(30, -20),
+			"corner": card.position + Vector2(-20, -16), "low": Vector2(card.position.x - 40, card.end.y - 10),
+			"mid": Vector2(size) * 0.5}
+		for name in spots:
+			var p: Vector2 = spots[name].clamp(Vector2(6, 60), Vector2(size) - Vector2(6, 6))
+			qa.point(p)
+			main.mouse_override = p
+			await qa.frames(4)
+			await qa.wait(0.2)
+			var h: Rect2 = ov.hint_rect
+			for r in mv.key_rects():
+				apart("Patrol hint (%s, keys open=%s) and key card" % [name, open], h, r)
+			apart("Patrol hint (%s, keys open=%s) and squad strip" % [name, open], h, rect(main.squad_chips._row))
+			apart("Patrol hint (%s, keys open=%s) and ARMY list" % [name, open], h, rect(ov.panel))
+			apart("Patrol hint (%s, keys open=%s) and top bar" % [name, open], h, main.hud_colony.top_rect())
+			if h.has_area():
+				row("Patrol hint (%s) on screen" % name, Rect2(Vector2.ZERO, size).grow(1).encloses(h), h)
+			if name in ["left", "mid"]:
+				await shot("a15_patrol_%s_%s" % [name, "keys" if open else "nokeys"])
+	main.mouse_override = Vector2(4, 4)
+	ov.escape()
+	await qa.frames(3)
+	if mv.visible:
+		await qa.tap(KEY_M)
+	await settle()
+
+## A16, A17: the trade screen: how much of its civ list shows.
+func step_trade() -> void:
+	main.trade_screen.open(s)
+	await settle()
+	await shot("a16_trade")
+	var sc = main.trade_screen.civ_scroll
+	info("civ list", "%s in %s" % [rect(sc), rect(main.trade_screen.panel)])
+	if rect(sc).has_area():
+		row("civ list is 120 px high or holds all its rows", rect(sc).size.y >= 120 or sc.get_child(0).size.y <= rect(sc).size.y + 1, rect(sc))
+	main.trade_screen.close()
+	await settle()
+
+## The sea tile nearest home with a 10x6 box half on land beside it.
+func coast() -> Vector2i:
+	for d in range(4, 160):
+		for a in 48:
+			var t := Vector2i(c.home) + Vector2i(roundi(cos(TAU * a / 48) * d), roundi(sin(TAU * a / 48) * d))
+			if WaterRoute.is_deep(s.world, posmod(t.x, Defs.WORLD_W), t.y):
+				return t
+	return Vector2i(-1, -1)
+
+func zone_drag(name: String, a: Vector2, b: Vector2) -> void:
+	main.mouse_override = a
+	qa.press(a)
+	await qa.frames(3)
+	for i in 6:
+		var p := a.lerp(b, (i + 1) / 6.0)
+		qa.point(p)
+		main.mouse_override = p
+		await qa.frames(2)
+	await settle()
+	info(name + " tag", main.command.tag_rect)
+	apart(name + ": tag and goals card", main.command.tag_rect, main.hud._goal_cards_rect())
+	apart(name + ": tag and tool strip", main.command.tag_rect, main.command.tools_rect())
+	await shot("a18_" + name)
+	qa.release()
+	await settle()
+
+## A18: a zone over the shore, a zone on sea only, and a drag that ends beside the goals card.
+func step_zones() -> void:
+	main.open_command()
+	await settle()
+	var cm = main.command
+	if not cm.active:
+		row("Command mode opens", false, cm.active)
+		return
+	if not cm.zones_open:
+		s.paused = false              # the button comes with the town's charter
+		await qa.wait(1.0)
+		s.paused = true
+	info("zones", "open %s kinds %s goals %s" % [cm.zones_open, cm.zone_buttons.keys(), main.hud._goal_cards_rect()])
+	if not cm.zone_buttons.is_empty():
+		cm.zone_buttons[cm.zone_buttons.keys()[0]].pressed.emit()
+	await settle()
+	var mid := Vector2(size) * 0.5
+	await zone_drag("home", mid - Vector2(60, 40), mid + Vector2(60, 40))
+	var g: Rect2 = main.hud._goal_cards_rect()
+	if g.has_area():
+		await zone_drag("goals", mid, Vector2(clampf(g.get_center().x, 10, size.x - 10), clampf(g.end.y + 8, 10, size.y - 10)))
+	var t := coast()
+	info("coast", "%s home %s" % [t, c.home])
+	if t.x != -1:
+		cm.centre_on(Vector2(t) * Defs.TILE_PX)
+		await settle()
+		await zone_drag("shore", mid - Vector2(70, 50), mid + Vector2(70, 50))
+		await shot("a18_shore_after")
+	if cm.tool != "":
+		await qa.tap(KEY_ESCAPE)
+	await qa.tap(KEY_ESCAPE)
+	await settle()
+	if main.command.active:
+		main.command.leave(true)
+	await settle()
+
+## Item 7: the stone lines: the early warning, no place near home, the outpost's price in logs.
+func step_stone() -> void:
+	c.stock[Defs.Res.STONE] = 0
+	c.rock = {"low": 1, "none": 1, "out": 1, "ox": posmod(c.home.x + 40, Defs.WORLD_W), "oy": c.home.y - 30}
+	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c.rock_way(),
+			"No place for another quarry is left near home. " + c._rock_way_line()]:
+		main.hud.clear_news()
+		main.hud.toast(l)
+		await settle()
+		info("stone line", "%s | box %s" % [l, rect(main.hud.toast_box)])
+		for lb in main.hud.toast_box.find_children("*", "Label", true, false):
+			if lb.is_visible_in_tree():
+				row("stone line is whole", lb.get_visible_line_count() >= lb.get_line_count(), "%d of %d lines, %s" % [lb.get_visible_line_count(), lb.get_line_count(), lb.get_global_rect()])
+		apart("stone line and top bar", rect(main.hud.toast_box), main.hud_colony.top_rect())
+		apart("stone line and clock card", rect(main.hud.toast_box), main.hud_survival.card_rect())
+		apart("stone line and goals card", rect(main.hud.toast_box), main.hud._goal_cards_rect())
+		await shot("a7_line_" + ("low" if l.begins_with("Rock") else "none"))
+	main.hud.clear_news()
+	await qa.tap(KEY_1)
+	await settle()
+	var dock = main.build_mode.dock
+	dock.refresh(s)
+	var r = dock.rows.get("outpost")
+	if r != null:
+		await qa.scroll_into_view(r, 200)
+		await settle()
+		info("outpost row", "%s cost '%s' tip '%s'" % [rect(r), dock._cost_text.get("outpost"), r.tooltip_text])
+	else:
+		row("the dock lists the outpost", false, dock.rows.keys())
+	await shot("a7_dock_outpost")
+	await qa.tap(KEY_ESCAPE)
+	await settle()
+
+## Item 8: the exchange page's width and the arrows of the overview.
+func step_econ() -> void:
+	var e = main.econ_screen
+	e.use_fake(Fake.make("boom"))
+	e.open(null)
+	await settle()
+	for want in ["overview", "exchange"]:
+		var id = null
+		for i in e.PAGES.size():
+			if want in str(e.PAGES[i]).to_lower():
+				id = e.PAGES[i][0]
+				break
+		if id == null:
+			row("page " + want, false, e.PAGES)
+			continue
+		e.show_page(id)
+		e.refresh_current()
+		await settle()
+		var page: Rect2 = rect(e.panel)
+		var right := 0.0
+		for n in e.panel.find_children("*", "PanelContainer", true, false):
+			if n.is_visible_in_tree() and n.size.x < page.size.x * 0.95:
+				right = maxf(right, n.get_global_rect().end.x)
+		info("page " + want, "%s cards end at %d (%d left empty)" % [page, right, page.end.x - right])
+		if want == "exchange" and size.x >= 1000:
+			row("exchange uses its width", page.end.x - right <= 60, page.end.x - right)
+		await shot("a8_" + want)
+	e.close()
