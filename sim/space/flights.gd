@@ -502,7 +502,7 @@ static func _arrive(u, r: Dictionary) -> void:
 			sure | (Manifest.QUIET if Routes.on(r) else 0))
 	if why != "":
 		r.at = []
-		tell(u, pid, -1, why + " Pick another place for your ship.")
+		tell(u, pid, -1, why + (" Stop its route to pick a place." if Routes.on(r) else " Pick another place for your ship."))
 		return
 	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
 		r.load.erase("hero")

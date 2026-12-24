@@ -488,6 +488,25 @@ func test_routes_parts_that_have_no_room(t) -> void:
 	t.check(_said(u, "so its route is over") == 1, "told once: %d" % _said(u, "so its route is over"))
 	t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
 
+## A landing that is refused: the map's button opens the route of a ship that flies one, so the words say to stop it.
+func test_routes_a_refused_landing(t) -> void:
+	for stopped in [false, true]:
+		var g := _two()
+		var u = g[0]
+		_stock(u, 0)[R.LOGS] = 40
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		if stopped:
+			F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+		var r: Dictionary = u.fleet.ship(id)
+		var home: Vector2i = u.bodies[g[2]].player(0).colony.home
+		r.at = [posmod(home.x + Defs.WORLD_W / 2, Defs.WORLD_W), home.y]       # nothing of his is near there
+		_jump(u, int(r.t1) - u.tick)
+		t.check(int(r.ph) == Ships.Ph.WAY and r.at.is_empty() and r.load.goods == [[R.LOGS, 40]], "it stays up there: %s" % [r])
+		t.check(_said(u, "Stop its route to pick a place.") == (0 if stopped else 1) and _said(u, "Pick another place for your ship.") == (1 if stopped else 0),
+			"stopped %s: %s" % [stopped, u.home.events.slice(-2)])
+
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
 	var u = g[0]
