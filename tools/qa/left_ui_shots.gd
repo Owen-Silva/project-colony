@@ -150,11 +150,10 @@ func step_desk() -> void:
 	await shot("a14_desk_storm_news")
 	var moved := 0
 	var now := desk_rows()
-	for a in calm:
-		for b in now:
-			if a[0] == b[0]:
-				moved = maxi(moved, absi(int(a[1]) - int(b[1])))
-				break
+	if now.size() != calm.size():
+		row("the desk keeps its rows", false, "%d, were %d" % [now.size(), calm.size()])
+	for i in mini(calm.size(), now.size()):
+		moved = maxi(moved, absi(int(calm[i][1]) - int(now[i][1])))
 	row("news leaves the desk's rows in place", moved <= 1, "rows moved %d px" % moved)
 	info("news", "box %s desk %s" % [rect(main.hud.toast_box), desk.panel.get_global_rect()])
 	storm(false)
@@ -208,9 +207,10 @@ func step_map() -> void:
 			await qa.frames(4)
 			await qa.wait(0.2)
 			var h: Rect2 = ov.hint_rect
-			for r in mv.key_rects():
-				apart("Patrol hint (%s, keys open=%s) and key card" % [name, open], h, r)
-			apart("Patrol hint (%s, keys open=%s) and squad strip" % [name, open], h, rect(main.squad_chips._row))
+			for r in ov.map_cards():
+				apart("Patrol hint (%s, keys open=%s) and a card" % [name, open], h, r)
+			for r in main.squad_chips.strip_rects():
+				apart("Patrol hint (%s, keys open=%s) and a squad button" % [name, open], h, r)
 			apart("Patrol hint (%s, keys open=%s) and ARMY list" % [name, open], h, rect(ov.panel))
 			apart("Patrol hint (%s, keys open=%s) and top bar" % [name, open], h, main.hud_colony.top_rect())
 			if h.has_area():
@@ -236,13 +236,18 @@ func step_trade() -> void:
 	main.trade_screen.close()
 	await settle()
 
-## The sea tile nearest home with a 10x6 box half on land beside it.
+## The middle of a 16x10 box that is part land, part ocean (test_zone_tool_ui.shore).
 func coast() -> Vector2i:
-	for d in range(4, 160):
-		for a in 48:
-			var t := Vector2i(c.home) + Vector2i(roundi(cos(TAU * a / 48) * d), roundi(sin(TAU * a / 48) * d))
-			if WaterRoute.is_deep(s.world, posmod(t.x, Defs.WORLD_W), t.y):
-				return t
+	for d in range(8, 900, 4):
+		for q in [Vector2i(d, 0), Vector2i(-d, 0), Vector2i(0, d), Vector2i(0, -d), Vector2i(d, d), Vector2i(-d, -d)]:
+			var p: Vector2i = Vector2i(c.home) + q
+			if p.y < 200 or p.y > Defs.WORLD_H - 220:
+				continue
+			var n := 0
+			for i in 160:
+				n += int(s.world.gen.is_ocean(p.x - 8 + i % 16, p.y - 5 + i / 16))
+			if n > 30 and n < 130:
+				return p
 	return Vector2i(-1, -1)
 
 func zone_drag(name: String, a: Vector2, b: Vector2) -> void:
@@ -302,7 +307,7 @@ func step_zones() -> void:
 func step_stone() -> void:
 	c.stock[Defs.Res.STONE] = 0
 	c.rock = {"low": 1, "none": 1, "out": 1, "ox": posmod(c.home.x + 40, Defs.WORLD_W), "oy": c.home.y - 30}
-	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c.rock_way(),
+	for l in ["Rock near home is running low: about 60 stone left. Keep 20 stone for an outpost at %s, and build a quarry there." % c._rock_seen(),
 			"No place for another quarry is left near home. " + c._rock_way_line()]:
 		main.hud.clear_news()
 		main.hud.toast(l)
@@ -316,6 +321,9 @@ func step_stone() -> void:
 		apart("stone line and goals card", rect(main.hud.toast_box), main.hud._goal_cards_rect())
 		await shot("a7_line_" + ("low" if l.begins_with("Rock") else "none"))
 	main.hud.clear_news()
+	c.rock = {"low": 1, "none": 1}
+	c.stock[Defs.Res.LOGS] = 100
+	c.tech.done["logistics"] = true
 	await qa.tap(KEY_1)
 	await settle()
 	var dock = main.build_mode.dock
@@ -354,6 +362,8 @@ func step_econ() -> void:
 		for n in e.panel.find_children("*", "PanelContainer", true, false):
 			if n.is_visible_in_tree() and n.size.x < page.size.x * 0.95:
 				right = maxf(right, n.get_global_rect().end.x)
+		if want == "exchange" and e.phone:
+			right = e.pages[id].idx_chart.get_global_rect().end.x
 		info("page " + want, "%s cards end at %d (%d left empty)" % [page, right, page.end.x - right])
 		if want == "exchange" and size.x >= 1000:
 			row("exchange uses its width", page.end.x - right <= 60, page.end.x - right)
