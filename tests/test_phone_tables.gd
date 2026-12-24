@@ -306,3 +306,26 @@ func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
 			t.check(seen > 0, "%s economy %s: has a chart with numbers (%d)" % [vp, id, seen])
 			pair[0].free()
 	GameTheme.ui_scale = was
+
+# --- The economy window's tabs and words --------------------------------------------------------------------------
+
+## The last line of tabs holds more than one tab, and no word of any page is broken.
+func scene_test_pt_no_tab_alone_and_no_broken_word(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in UPRIGHT:
+		var pair: Array = _econ(t, vp, "overview")
+		var e = pair[1]
+		var lines := {}
+		for b: Button in e.tabs_grid.get_children().filter(func(c): return c.visible):
+			var y := snappedf(b.get_global_rect().position.y, 1.0)
+			lines[y] = int(lines.get(y, 0)) + 1
+		t.check(lines.size() > 1 and lines[lines.keys().max()] > 1, "%s: tabs on each line: %s" % [vp, lines.values()])
+		for pg in e.PAGES:
+			var id := String(pg[0])
+			if not e.tab_shown(id):
+				continue
+			e.show_page(id)
+			_lay_econ(e)
+			_none(t, Look.broken(e.panel), "%s economy %s: no word broken" % [vp, id])
+		pair[0].free()
+	GameTheme.ui_scale = was

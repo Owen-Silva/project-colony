@@ -735,6 +735,10 @@ func fit_phone() -> void:
 	for i in 4:
 		if EconPhone.fit(tabs_grid, inner) == 0:
 			break
+	if _tight:                                # no tab alone on the last line
+		var n: int = tabs_grid.get_children().filter(func(b): return b.visible).size()
+		while tabs_grid.columns > 2 and n % tabs_grid.columns == 1:
+			tabs_grid.columns -= 1
 	EconPhone.fit(close_btn, inner)
 	EconPhone.fit(status_label, inner)     # the status line wraps instead of clipping on a phone
 	var w := phone_page_w()
