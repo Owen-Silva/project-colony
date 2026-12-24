@@ -14,6 +14,7 @@ const TP = preload("res://tests/test_pacts.gd")
 const TD = preload("res://tests/test_deals.gd")
 const Deals = preload("res://sim/deals.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
 const DAY := Defs.DAY_TICKS
 
 static func _host(s, cmds: Array) -> void:
@@ -91,6 +92,39 @@ func test_away_new_player_on_an_empty_server(t) -> void:
 	_host(s, [Commands.player_join(0, 2, "Mia", "Free Folk", 2)])
 	t.check(_safe(s, 0) == [true, true] and _safe(s, 1) == [true, true],
 		"a new player came to an empty server: %s %s" % [_safe(s, 0), _safe(s, 1)])
+
+## away-fix 6: a save from before the clocks stood still: an offer to who was offline keeps what it had left at the load
+## (it got a whole new day, or was gone one tick after his return).
+func test_away_old_save_offers_keep_their_time(t) -> void:
+	var s = TD._stocked(t, WB.SEED_B)
+	if s == null:
+		return
+	TP._open(s)
+	TP._pact(s, 0, 1, "offer", "peace")
+	TD._offer(s)
+	TD._walk_all(s)
+	var d: Dictionary = s.deals.deals[-1]
+	t.check(String(d.state) == "waiting" and s.relations.offer_of(0, 1) != 0, "two offers wait: " + String(d.state))
+	_host(s, [Commands.player_offline(0, 1)])
+	var o: int = (0 * Rel.PLAYERS + 1) * Rel.S_N + Rel.S_UNTIL
+	d.until = s.tick + 700                                # the clocks as the old version kept them
+	s.relations.pacts[o] = s.tick + 900
+	s.relations._pact_derive()
+	s.deals._reschedule()
+	var q = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), q) == "", "it loads")
+	for i in 2:
+		var e: Dictionary = q.deals.deals[-1]
+		t.check(Deals.rests(e) and Deals.left(e, q.tick) == 700, "load %d: the deal has %d of 700 ticks left" % [i, Deals.left(e, q.tick)])
+		t.check(q.relations.offer_rests(0, 1) and q.relations.offer_left(0, 1, q.tick) == 900, "load %d: the peace offer has %d of 900" % [i, q.relations.offer_left(0, 1, q.tick)])
+		if i == 0:
+			_steps(q, 40)
+			var again = Sim.new()
+			SaveSystem.from_json(SaveSystem.to_json(q, 1), again)
+			t.check(again.state_hash() == q.state_hash(), "a newer save is changed by the load")
+			q = again
+	_host(q, [Commands.player_online(0, 1)])
+	t.check(int(q.deals.deals[-1].until) == q.tick + 700 and q.relations.offer_left(0, 1, q.tick) == 900, "back: the clocks go on")
 
 # --- 3. Tribute rests while you are away --------------------------------------------------------------------------
 

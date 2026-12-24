@@ -96,6 +96,13 @@ func presence(pid: int, online: bool, now: int) -> void:
 			d.until = now - 1 - int(d.until)                 # until <-> -1 - ticks left: the same sum both ways
 	_reschedule()
 
+## After a load: in a world from before v0.3.1 the clock of an offer ran on while its receiver was offline. It stands
+## still from here, with what it had left. (An offer that rests already is left alone: a newer save is unchanged.)
+func load_rest(sim) -> void:
+	for p in sim.players:
+		if not p.present:
+			presence(p.pid, false, sim.tick)
+
 static func mine(d: Dictionary, pid: int) -> Dictionary:
 	for q in d.get("parties", []):
 		if int(q.pid) == pid:

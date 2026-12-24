@@ -438,6 +438,11 @@ func _rest_offers(pid: int, online: bool, t: int) -> void:
 			pacts[o] = t - 1 - pacts[o]                     # until <-> -1 - ticks left: the same sum both ways
 	_pact_derive()
 
+## After a load, as Deals.load_rest: a world from before v0.3.1 kept these clocks running for who was offline.
+func load_rest(t: int) -> void:
+	for pid in PLAYERS:
+		if cols[pid * K_N + K_ONLINE] == 0 and _ok(pid): _rest_offers(pid, false, t)
+
 ## The "pact" command, `from` = the sender the session stamped. Returns {"err": why} and changes nothing, or
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
 ## withdraw only ever takes back the sender's own open offer; break only ever gives notice on a pact that stands.

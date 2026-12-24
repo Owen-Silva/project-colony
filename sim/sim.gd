@@ -3472,6 +3472,8 @@ func _load_end(d: Dictionary) -> void:
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
 		deals.from_dict(d["deals"])
+		deals.load_rest(self)
+	relations.load_rest(tick)
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
 		diplo = Diplo.new()
 		diplo.from_dict(self, d["diplo"])
