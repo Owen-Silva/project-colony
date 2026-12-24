@@ -2699,6 +2699,8 @@ func cit_set_home(aid: int, bid: int) -> void:
 	var a = _agent(aid)
 	if a != null:
 		c.move_bed(a, bid)          # lane kept-fix: the tick's bed count follows
+	if cit.chartered:               # births-fix: a baby on the way moves with its parent (weddings, a free or bought home)
+		c.families.moved(aid, bid)
 
 func cit_set_hh(aid: int, hid: int) -> void:
 	var a = _agent(aid)

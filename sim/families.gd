@@ -478,6 +478,12 @@ func _try_conceive(c, a: Dictionary) -> void:
 		return
 	pregnant.append([int(c.tick) + PREGNANCY_DAYS * Defs.DAY_TICKS, hid, int(a.id)])
 
+## Person aid lives in home hid now (0 = none), and so will the baby.
+func moved(aid: int, hid: int) -> void:
+	for p in pregnant:
+		if int(p[2]) == aid:
+			p[1] = hid
+
 ## What the whole town says to a new baby: ["" / "max" (POP_MAX people) / "room" (no free bed; expected babies count),
 ## too little food per head?].
 func _town_stop(c, pop: int, meals: int) -> Array:

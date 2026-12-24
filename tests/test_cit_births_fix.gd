@@ -129,3 +129,24 @@ func test_open_card_counts_again(t) -> void:
 	t.check(l.text == before, "opened again it says at once '%s' (want '%s')" % [l.text, before])
 	t.root.remove_child(sv)
 	sv.free()
+
+# --- 4. A baby on the way moves with its parent -----------------------------------------------------------------------
+
+func test_baby_moves_with_its_parent(t) -> void:
+	var p: Array = GrowTest.new()._real()
+	var c = p[0].colony
+	var cit = c.cit
+	var fam: int = p[1]
+	var other := 0
+	for h in cit.hh.ids():
+		if h != fam and cit.hh.size_of(h) == 2 and int(c.agent(cit.hh.members[h][1]).ls) == 0:
+			other = h
+	var aid: int = cit.hh.members[other][1]
+	var was: int = int(c.agent(aid).sh)
+	c.families.pregnant.append([int(c.tick) + 99999999, was, aid])
+	Weddings._wed_child(cit, fam, aid)
+	t.check(int(c.agent(aid).sh) == p[2] and was != p[2], "#%d married from home %d into home %d" % [aid, was, p[2]])
+	t.check(int(c.families.pregnant.back()[1]) == p[2], "the baby is expected in home %d" % int(c.families.pregnant.back()[1]))
+	c.families.pregnant.append([int(c.tick) + 99999999, p[2], int(cit.hh.members[fam][0])])
+	cit.leave_family(aid)
+	t.check(int(c.families.pregnant[-2][1]) == 0 and int(c.families.pregnant[-1][1]) == p[2], "moved out again: %s" % [c.families.pregnant])
