@@ -381,6 +381,8 @@ func _occ_dec(k: int) -> void:
 ## (front_x/front_y, a raw SUB vector; `front` is its Los.dir8, -1 = not met a foe yet). Unchanged while nobody
 ## fights. From it: where the line's back is (_behind_line), which foe squads stand on another squad's back, and
 ## whether this squad is caught between two fires.
+## A target that fell since his last think is no foe any more: its row is free, a save does not hold where it lay, and a
+## loaded world read (0, 0) there and turned the squad's front to the corner of the map.
 func _squad_front(sq: int) -> void:
 	var cnt := 0
 	var sx := 0
@@ -397,7 +399,7 @@ func _squad_front(sq: int) -> void:
 	var hy: int = squads.front_y[sq]
 	for w in squads.members[sq]:
 		var v := target[w]
-		if state[w] != AD.St.FIGHT or v < 0:
+		if state[w] != AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:
 			continue
 		if x0 < 0:
 			x0 = x[w]
@@ -438,7 +440,7 @@ func _squad_front(sq: int) -> void:
 	# head on who slipped round an end or through its ranks are not that (their squad's middle is in front).
 	for w in squads.members[sq]:
 		var v := target[w]
-		if state[w] != AD.St.FIGHT or v < 0:
+		if state[w] != AD.St.FIGHT or v < 0 or state[v] == AD.St.FREE:
 			continue
 		var t := squad[v]
 		if t < 0 or t == sq or now - squads.rear_t[t] < AD.MORALE_TICKS:
@@ -471,7 +473,7 @@ func _squad_front(sq: int) -> void:
 			if state[w] != AD.St.FIGHT:
 				continue
 			var v := target[w]
-			if v >= 0:
+			if v >= 0 and state[v] != AD.St.FREE:
 				var dvx := Defs.wrap_delta_sub(x[v], x[w])
 				var dvy := y[v] - y[w]
 				var p := Defs.wrap_delta_sub(x[v], mx) * fx + (y[v] - my) * fy
