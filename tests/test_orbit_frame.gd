@@ -55,9 +55,9 @@ func test_orbit_ship_survives_the_save(t) -> void:
 	r.merge({"hp": 1700, "sh": 2, "stay": u.tick, "task": Orbit.Task.BLOCK, "foe": 1, "aim": 1})
 	t.check(F._hash(u) != before, "the hash sees the ship")
 	before = F._hash(u)
-	u.orbit.rows.append(_row(to, 0, 1, 900))
+	u.orbit.rows.append(_row(to, 0, 1, u.tick + 900))
 	u.orbit.falls.append({"ship": int(r.id), "body": to, "x": 40, "y": 20, "t": 150})
-	u.orbit.marks.append({"body": to, "by": 0, "x": -3, "y": 21, "t": 60})
+	u.orbit.marks.append({"body": to, "by": 0, "foe": 1, "x": -3, "y": 21, "t": 60})
 	t.check(F._hash(u) != before, "and what goes on over the planet")
 	var two := R._reload(u)
 	var v = two[1]
@@ -75,7 +75,7 @@ func test_orbit_quiet_ship_lets_the_planet_sleep(t) -> void:
 	t.check(Rest.why_awake(u, to) == "", "a ship that stands by wakes nobody: '%s'" % Rest.why_awake(u, to))
 	u.orbit.rows.append(_row(to, 1, 0, 0, 0))
 	t.check(Rest.why_awake(u, to) == "", "a quiet blockade neither")
-	u.orbit.rows[0].warn = 900
+	u.orbit.rows[0].warn = u.tick + 9000
 	t.check(Rest.why_awake(u, to) == "a fight above it", "a warning does: '%s'" % Rest.why_awake(u, to))
 	R._steps(u, Rest.LOOK)
 	t.check(u.awake(to), "so it stays awake")
@@ -102,7 +102,7 @@ func test_orbit_save_version(t) -> void:
 	t.check(SaveSystem.save_version_for(u) == old, "on its way again: the old version")
 	var g := R._away()
 	u = g[0]
-	for part in [[u.orbit.rows, _row(g[1])], [u.orbit.marks, {"body": g[1], "by": 0, "x": 1, "y": 1, "t": 9}]]:
+	for part in [[u.orbit.rows, _row(g[1])], [u.orbit.marks, {"body": g[1], "by": 0, "foe": 1, "x": 1, "y": 1, "t": 9}]]:
 		part[0].append(part[1])
 		t.check(SaveSystem.save_version_for(u) == 11, "something goes on over a planet: 11")
 		part[0].clear()
@@ -115,7 +115,7 @@ func test_orbit_broken_saves_are_refused(t) -> void:
 	var id := int(_up(u, 0, to, Ships.Kind.FIGHTER).id)
 	u.orbit.rows.append(_row(to, 0, 1, 900))
 	u.orbit.falls.append({"ship": id, "body": to, "x": 40, "y": 20, "t": 150})
-	u.orbit.marks.append({"body": to, "by": 0, "x": 3, "y": 21, "t": 60})
+	u.orbit.marks.append({"body": to, "by": 0, "foe": 1, "x": 3, "y": 21, "t": 60})
 	t.check(_broken(u, func(_sp): pass) == "", "whole it loads: %s" % _broken(u, func(_sp): pass))
 	for v in [6, -1, 1.5, "5", null]:
 		t.check(_broken(u, func(sp): sp.fleet.rows[-1].ph = v) != "", "phase %s" % [v])
@@ -124,8 +124,8 @@ func test_orbit_broken_saves_are_refused(t) -> void:
 		t.check(_broken(u, func(sp): sp.fleet.rows[-1][e[0]] = e[1]) != "", "a ship with %s = %s" % e)
 	for e in [["hp", 2400], ["hp", 1], ["sh", 6], ["task", 2], ["foe", -1], ["foe", 5], ["aim", 1], ["exit", 77], ["go", 5]]:
 		t.check(_broken(u, func(sp): sp.fleet.rows[-1][e[0]] = e[1]) == "", "but %s = %s is fine" % e)
-	for e in [["rows", "body", 999], ["rows", "by", 6], ["rows", "by", 1], ["rows", "warn", Orbit.WARN + 1], ["rows", "end", -1], ["rows", "off", 1.5],
-			["falls", "ship", 999], ["falls", "body", 0], ["falls", "t", -1], ["falls", "x", "a"], ["marks", "body", -1], ["marks", "by", 9], ["marks", "t", null]]:
+	for e in [["rows", "body", 999], ["rows", "by", 6], ["rows", "by", 1], ["rows", "warn", -1], ["rows", "end", 899], ["rows", "end", 900 + Orbit.ATTACK_MAX + 1], ["rows", "end", -1], ["rows", "off", 1.5],
+			["falls", "ship", 999], ["falls", "body", 0], ["falls", "t", -1], ["falls", "x", "a"], ["marks", "body", -1], ["marks", "by", 9], ["marks", "foe", 6], ["marks", "foe", 0], ["marks", "t", null]]:
 		t.check(_broken(u, func(sp): sp.orbit[e[0]][0][e[1]] = e[2]) != "", "%s with %s = %s" % e)
 	t.check(_broken(u, func(sp): sp.orbit.rows[0].erase("rest")) != "" and _broken(u, func(sp): sp.orbit.rows[0]["more"] = 1) != "", "a key missing, a key more")
 	t.check(_broken(u, func(sp): sp.orbit.rows.append(sp.orbit.rows[0])) != "", "the same row twice")
@@ -219,7 +219,7 @@ func test_orbit_what_the_screen_asks(t) -> void:
 	_up(u, 1, to, Ships.Kind.PLATFORM)
 	_up(u, 1, 0)
 	u.orbit.rows.append(_row(to, 1, 0, 900))
-	u.orbit.marks.append({"body": to, "by": 1, "x": 3, "y": 21, "t": 60})
+	u.orbit.marks.append({"body": to, "by": 1, "foe": 0, "x": 3, "y": 21, "t": 60})
 	var v: Dictionary = u.orbit_view(0, to)
 	t.check(v.ships.size() == 1 and v.foes.size() == 1 and v.rows.size() == 1 and v.ground.size() == 1 and v.why == "", "over that planet: %s" % [v])
 	var a: Dictionary = v.ships[0]

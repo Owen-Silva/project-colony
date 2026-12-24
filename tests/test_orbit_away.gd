@@ -43,8 +43,8 @@ static func _laden(r: Dictionary) -> Dictionary:
 	r.load = {"goods": [[Defs.Res.BREAD, 40]], "squads": [{"men": [{}, {}], "food": [], "lo": 0, "form": 0, "stance": 0}]}
 	return r
 
-static func _attack(u, to: int, by: int, foe: int, warn := 0) -> void:
-	u.orbit.rows.append(Frame._row(to, by, foe, warn, u.tick + warn + Orbit.ATTACK_MAX))
+static func _attack(u, to: int, by: int, foe: int) -> void:
+	u.orbit.rows.append(Frame._row(to, by, foe, 0, u.tick + Orbit.ATTACK_MAX))
 	u.orbit.rows.sort_custom(func(a, b): return [a.body, a.by, a.foe] < [b.body, b.by, b.foe])
 
 ## Sam's three fighters attack player 0, who has a loaded transport and a fighter up there.
@@ -80,6 +80,27 @@ static func _leave(u, pid: int) -> void:
 
 static func _back(u, pid: int) -> void:
 	F._do(u, Commands.player_online(0, pid), -1)
+
+## Gone and back again before the ships shoot the next time: the quiet half minute comes all the same.
+func test_orbit_away_and_back_between_two_shots(t) -> void:
+	for pid in 2:
+		for ticks in [0, 1, 5]:
+			var g := _war()
+			var u = g[0]
+			_duel(u, g[1])
+			R._steps(u, 60)
+			while u.tick % Orbit.ROUND != 10:
+				u.step()
+			var was := [_up_there(u, 0), _up_there(u, 1)]
+			var t0: int = u.tick
+			_leave(u, pid)
+			R._steps(u, ticks)
+			_back(u, pid)
+			while u.tick < t0 + Orbit.BACK_PAUSE:
+				u.step()
+			t.check([_up_there(u, 0), _up_there(u, 1)] == was, "%d gone for %d ticks: 30 quiet seconds" % [pid, ticks])
+			R._steps(u, 4 * Orbit.ROUND)
+			t.check(_up_there(u, 0)[1] < was[0][1], "then it goes on")
 
 static func _steps(u, twin, n: int) -> void:
 	R._steps(u, n)
@@ -150,7 +171,7 @@ static func _in_the_air(u, to: int) -> void:
 	var r := _laden(_ship(u, 1, to, Ships.Kind.TRANSPORT, 0, 0))
 	_attack(u, to, 1, 0)
 	u.orbit.falls.append({"ship": int(r.id), "body": to, "x": 40, "y": 20, "t": u.tick + 100})
-	u.orbit.marks.append({"body": to, "by": 1, "x": 41, "y": 20, "t": u.tick + 80})
+	u.orbit.marks.append({"body": to, "by": 1, "foe": 0, "x": 41, "y": 20, "t": u.tick + 80})
 
 static func _stopped(u, to: int) -> void:
 	_ship(u, 1, to, Ships.Kind.FIGHTER, Orbit.Task.BLOCK, 0)
@@ -166,7 +187,7 @@ static func _sleep(u, to: int) -> void:
 static func _asleep_warning(u, to: int) -> void:
 	_sleep(u, to)
 	_duel(u, to)
-	u.orbit.rows[0].warn = 900
+	u.orbit.rows[0].warn = u.tick + 900
 	u.orbit.rows[0].end += 900
 
 static func _quiet(u, to: int) -> void:
