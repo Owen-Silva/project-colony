@@ -130,6 +130,46 @@ static func _fades(p) -> Array:
 				out.append(c)
 	return out
 
+func scene_test_prewarm_draws_the_dusk_mask(t) -> void:
+	var m = _main(t, "dusk")
+	var p = _start(m)
+	if p == null:
+		t.check(false, "no Prewarm node")
+		m.queue_free()
+		return
+	var live: ShaderMaterial = m.night.mat
+	var before = live.get_shader_parameter("key_mask")
+	t.check(m.night.get_node_or_null("PrewarmGrade") == null, "stage 0: no dusk patch")
+	p.step()
+	var pieces := []
+	for r in p._swatch:
+		for c in r.get_children():
+			if c is ColorRect and c.material is ShaderMaterial and c.material.shader == live.shader:
+				pieces.append(c)
+	t.check(pieces.size() == 1, "stage 1: one patch with the night shader (%d)" % pieces.size())
+	if pieces.size() == 1:
+		var patch: ColorRect = pieces[0]
+		var mat: ShaderMaterial = patch.material
+		var mask: Texture2D = mat.get_shader_parameter("key_mask")
+		t.check(patch.is_visible_in_tree() and m.night.is_ancestor_of(patch) and patch.size == Vector2.ONE * Prewarm.SWATCH_PX, "a few pixels in the night layer")
+		t.check(mat != live and mat.get_shader_parameter("keyed_on") == 1 and mat.get_shader_parameter("darkness") > 0.006, "dusk on its own material")
+		t.check(patch.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and mask != null, "nearest with a mask")
+		if mask != null:
+			var im := mask.get_image()
+			var w := im.get_width()
+			var h := im.get_height()
+			t.check(im.get_format() == Image.FORMAT_L8 and not im.has_mipmaps() and (w & (w - 1)) == 0 and (h & (h - 1)) != 0, "like the 2x light mask")
+		var a: float = (patch.get_parent() as CanvasItem).modulate.a
+		t.check(a > 0.0 and a < 0.06 and p.cover.layer > m.night.layer, "dimmed under the cover")
+		p.step()
+		t.check(p.stage == 2 and p.cover != null and not patch.is_visible_in_tree() and patch.get_parent().is_queued_for_deletion(), "gone before the map draws")
+	t.check(live.get_shader_parameter("key_mask") == before, "the real mask is untouched")
+	while p.stage != Prewarm.DONE_STAGE:
+		p.step()
+	p.queue_free()
+	Prewarm.done = false
+	m.queue_free()
+
 func scene_test_prewarm_player_open_wins(t) -> void:
 	var m = _main(t, "player")
 	var z0: float = m.zoom

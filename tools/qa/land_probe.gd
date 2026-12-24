@@ -1,8 +1,8 @@
 extends Node
-## QA: what is in the longest picture after a landing? Looks at every picture between start() and stop(what) and says of the
+## QA: what is in the longest picture after a landing? Looks at every picture between start(tick) and stop(what) and says of the
 ## long ones (LANDP lines): how long the engine drew, what the game's own parts took, how many squares of ground came, how
 ## much texture and mesh memory was added, which kinds of item were on the screen for the first time ever, which were drawn
-## anew, which side pictures (SubViewport) were made, and how many programs the software driver wrote into its cache (needs
+## anew, which side pictures (SubViewport) were made, and which cache files appeared or grew (Mesa needs
 ## MESA_SHADER_CACHE_DIR and MESA_DISK_CACHE_MULTI_FILE=true; another thread writes them, up to a few pictures later).
 ## A kind of item = script, class, shader, texture filter, the window it is in.
 ## LAND_SPLIT=1: a new kind of item is held back, the picture is drawn without it, then with it, twice: the first time less
@@ -11,6 +11,7 @@ extends Node
 
 const Bake = preload("res://game/art/biome_bake.gd")
 const DrawProbe = preload("res://tools/qa/draw_probe.gd")
+const LandCache = preload("res://tools/qa/land_cache.gd")
 const PARTS := ["view", "sim", "chunks", "layers", "sprites", "night", "hud"]
 const INFO := {"texture": RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED, "mesh": RenderingServer.RENDERING_INFO_BUFFER_MEM_USED}
 const LONG_MS := 60.0                 # so much over the middle picture = a long one
@@ -30,7 +31,11 @@ var _t := 0
 var _draw := 0
 var _mine := false                    # my own pictures (split) are not the game's
 var _n := 0
-var _dir := OS.get_environment("MESA_SHADER_CACHE_DIR")
+var _cache := LandCache.new()
+var _before := {}
+var _landing := -1
+var _down_ms := -1
+var _mask := ""
 var _vps := {}
 
 static func attach(p_main) -> Node:
@@ -53,11 +58,28 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_names.free()
 
-func start() -> void:
+func start(landing: int) -> void:
 	rows.clear()
 	_row = {}
+	_landing = landing
+	_down_ms = -1
+	_mask = ""
+	_before = _cache.scan()
 	_was = _numbers()
 	on = true
+
+## Keep both views still for the whole window, even if one game is running slowly.
+func finish_window() -> void:
+	var until := Time.get_ticks_msec() + 30000
+	while _down_ms < 0 or Time.get_ticks_msec() - _down_ms < 12000 or main.uni.tick < _landing + 360:
+		if Time.get_ticks_msec() >= until:
+			print("LANDP window incomplete at tick ", main.uni.tick)
+			break
+		await get_tree().process_frame
+	for i in 6:                       # late writes
+		await get_tree().process_frame
+	stop("first landing")
+	set_process(false)
 
 # ---------------------------------------------------------------- one picture
 
@@ -67,20 +89,12 @@ func _process(_d: float) -> void:
 		(func(): (func(): _look.call_deferred()).call_deferred()).call_deferred()
 
 func _numbers() -> Dictionary:
-	var d := {"files": _files(_dir) if _dir != "" else 0, "built": int(main.chunks.built_total)}
+	var d := {"built": int(main.chunks.built_total)}
 	for k in INFO:
 		d[k] = RenderingServer.get_rendering_info(INFO[k])
 	for k in PARTS:
 		d["ms " + k] = int(main.prof.get(k, 0))
 	return d
-
-static func _files(dir: String) -> int:
-	var n := 0
-	for f in DirAccess.get_files_at(dir):
-		n += int(not f.ends_with(".tmp") and f != "index" and f != "marker")
-	for d in DirAccess.get_directories_at(dir):
-		n += _files(dir + "/" + d)
-	return n
 
 func _frame() -> void:
 	if not on:
@@ -89,6 +103,8 @@ func _frame() -> void:
 	var now := _numbers()
 	if not _row.is_empty():
 		_row.draw = _draw / 1000.0
+		_row.cache = _cache.changes()
+		_row.files = _row.cache.size()
 		for k: String in now:
 			_row[k] = int(now[k]) - int(_was[k])
 		_row.cpu = RenderingServer.viewport_get_measured_render_time_cpu(get_tree().root.get_viewport_rid())
@@ -110,9 +126,17 @@ func _look() -> void:
 	for k in items:
 		_again[k] = true
 	if on:
+		var ms := Time.get_ticks_msec()
+		if _down_ms < 0 and main.uni.tick >= _landing:
+			_down_ms = ms
+		var tex: Texture2D = main.night.mat.get_shader_parameter("key_mask")
+		var mask := "default" if tex == null else "%dx%d" % [tex.get_width(), tex.get_height()]
 		var tile := "%s squares, %d waiting" % [main.chunks._live.size(), main.chunks.objects.pending() if main.chunks.objects != null else 0]
 		_row = {"tick": int(main.uni.tick), "planet": int(main.space_ui.here()), "fresh": fresh.keys().map(func(k): return "%s x%d" % [k, fresh[k].size()]),
+			"ms": ms, "frame": Engine.get_frames_drawn(), "day": main.sim.day_time, "mask": mask, "changed": mask != _mask,
+			"keyed": main.night.mat.get_shader_parameter("keyed_on"),
 			"anew": anew, "ground": tile, "vps": vps.keys().filter(func(k): return not _vps.has(k)), "split": "", "stale": main.chunks._stale.size()}
+		_mask = mask
 		if split and not (fresh.is_empty() and items.is_empty()):
 			for k in items:
 				if not fresh.has(k):
@@ -210,18 +234,24 @@ func stop(what: String) -> Dictionary:
 	var all: Array = rows.map(func(r): return r.draw)
 	all.sort()
 	var mid: float = all[all.size() / 2]
-	var down := -1                       # the tick at which another planet was shown
+	var shown := -1
 	for i in range(1, rows.size()):
 		if rows[i].planet != rows[i - 1].planet and rows[i].planet >= 0:
-			down = rows[i].tick
+			shown = rows[i].tick
 	var looks: Array = rows.map(func(r): return r.look)
 	looks.sort()
 	print("LANDP %s: %d pictures, drawing: middle %.1f ms, longest %.1f ms; %d programs written; my own look %.1f ms a picture; planet shown at tick %d" % [what, rows.size(), mid,
-		all[-1], rows.reduce(func(a, r): return a + r.files, 0), looks[looks.size() / 2], down])
+		all[-1], rows.reduce(func(a, r): return a + r.files, 0), looks[looks.size() / 2], shown])
+	print("LANDP touchdown tick=%d" % _landing)
+	for path in _before:
+		print("LANDP BEFORE %s %d" % [path, _before[path]])
 	var long := 0
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var is_long: bool = r.draw > mid + LONG_MS
+		var stamp := "frame=%d tick=%d wall=%+.3fs planet=%d day=%d keyed=%s mask=%s" % [r.frame, r.tick, (r.ms - _down_ms) / 1000.0, r.planet, r.day, r.keyed, r.mask]
+		if r.changed:
+			print("LANDP MASK %s draw=%.1fms" % [stamp, r.draw])
 		var parted: bool = r.split != "" and r.split.contains(" ms with ")
 		if not is_long and r.fresh.is_empty() and r.files == 0 and not parted:
 			continue
@@ -230,8 +260,12 @@ func stop(what: String) -> Dictionary:
 		for j in range(i, mini(rows.size(), i + 6)):
 			later.append(rows[j].files)
 		print("LANDP %s %s: %+.1f s, tick %d, draw %.0f ms (window %.0f ms), look %.0f ms; %s; ground: %d built, %s, %d stale; memory: texture %+d KB, mesh %+d KB; programs written now and after: %s" % [
-			"LONG" if is_long else "new", what, (r.tick - down) / 30.0 if down >= 0 else 0.0, r.tick, r.draw, rows[mini(rows.size() - 1, i + 1)].cpu, r.look,
+			"LONG" if is_long else "new", what, (r.tick - _landing) / 30.0, r.tick, r.draw, rows[mini(rows.size() - 1, i + 1)].cpu, r.look,
 			", ".join(PARTS.map(func(k): return "%s %.1f" % [k, r["ms " + k] / 1000.0])), r.built, r.ground, r.stale, r.texture / 1024, r.mesh / 1024, later])
+		if is_long and r.cache.is_empty():
+			print("LANDP CACHE none ", stamp)
+		for e: Array in r.cache:
+			print("LANDP CACHE %s %s %d -> %d %s" % ["new" if e[3] else "grew", e[0], e[1], e[2], stamp])
 		if not r.vps.is_empty():
 			print("LANDP   side pictures: ", " | ".join(r.vps))
 		for k in r.fresh:

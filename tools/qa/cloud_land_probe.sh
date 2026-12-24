@@ -23,7 +23,7 @@ RUNS="cold warm split"
 [ "${1:-}" = ab ] && RUNS="old1_cold old1_warm new1_cold new1_warm new2_cold new2_warm old2_cold old2_warm"
 for W in $RUNS; do
 	case $W in
-	old*) export LAND_PREWARM=1 COLONY_PREWARM_LOG=1 COLONY_PREWARM_SWATCH=toswlb ;;
+	old*) export LAND_PREWARM=1 COLONY_PREWARM_LOG=1 COLONY_PREWARM_SWATCH=toswlbg ;;
 	new*) export LAND_PREWARM=1 COLONY_PREWARM_LOG=1; unset COLONY_PREWARM_SWATCH ;;
 	esac
 	case $W in ???[12]_cold)
@@ -39,7 +39,7 @@ for W in $RUNS; do
 	MESA_SHADER_CACHE_DIR=$D LAND_SPLIT=$([ $W = split ] && echo 1 || echo 0) timeout 1500 "$G" --path . --resolution 1280x720 \
 		--rendering-driver opengl3 -s tools/qa/land_probe_qa.gd --no-title -- --out="$O" 2>&1 | head -c 20000000 > "$O/log.txt"
 	echo "programs in the cache after: $(find $D -type f | wc -l)"
-	grep -aE "FLYQA (FAIL|note|summary|GATE)|LANDP [^ ].*: [0-9]+ pictures|LANDP LONG|LANDP start-up|^SWATCH|SCRIPT ERROR|Parse Error|Error calling method" "$O/log.txt" | cut -c1-600 | head -60
+	grep -aE "FLYQA (FAIL|note|summary|GATE)|LANDP [^ ].*: [0-9]+ pictures|LANDP (LONG|MASK|CACHE|start-up)|^SWATCH|SCRIPT ERROR|Parse Error|Error calling method" "$O/log.txt" | cut -c1-600 | head -60
 	grep -aq "FLYQA GATE OK" "$O/log.txt" || bad=1
 	grep -aqE "SCRIPT ERROR|Error calling method" "$O/log.txt" && bad=1
 done

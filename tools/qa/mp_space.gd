@@ -200,16 +200,15 @@ func _sp_host() -> void:
 	rec_off("flight there")
 	rec_on()
 	if probe != null:
-		probe.start()
+		probe.start(end)
 	for at in [-75, 60, 120]:            # no picture near the landing itself: its frames are what is measured
 		await _until_tick(end + at, 30.0)
 		await shot("sp_down_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("my hero landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0))
 	await qa.wait(5.0)
-	if probe != null:
-		probe.stop("first landing")
-		probe.set_process(false)
 	rec_off("first landing")
+	if probe != null:
+		await probe.finish_window()
 	await shot("sp_landed")
 	check("the name top left is this planet's", main.uni.body_name(to), main.hud_survival.planet_label.text, main.hud_survival.planet_label.text == main.uni.body_name(to))
 	_steady("host, over there")
@@ -297,6 +296,7 @@ func _sp_late() -> void:
 	flag("late_quiet")
 	await _busy("the friend")
 	await wait_flag("launching", 300.0)
+	var probe = LandProbe.attach(main) if OS.get_environment("LAND_PROBE") == "1" else null
 	rec_on()
 	if not check("I see his ship leave", "phase 1", str(_ship()), await _phase(1, 60.0)):
 		return
@@ -312,12 +312,17 @@ func _sp_late() -> void:
 	await shot("sp_list_ship")
 	await clear_ui()
 	var to: int = main.uni.target()
-	await _until_tick(int(_ship().end) - 270, 420.0)
+	var landing := int(_ship().end)
+	await _until_tick(landing - 270, 420.0)
 	rec_on()
+	if probe != null:
+		probe.start(landing)
 	if not check("he landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0)):
 		return
 	await qa.wait(5.0)
 	rec_off("his first landing, seen by the friend")
+	if probe != null:
+		await probe.finish_window()
 	said = await _place_of(0)
 	check("the list names his planet", "On " + main.uni.body_name(to), said, said.contains("On " + main.uni.body_name(to)))
 	await shot("sp_list_planet")

@@ -21,7 +21,7 @@ func _way(what: String, id: int, to: int) -> bool:
 	var t1 := int(r.t1)
 	await qa.until(func(): return uni.tick >= t1 - 6 * 30, 30.0)
 	_rec_on()
-	probe.start()
+	probe.start(t1)
 	var ok := check(what + ": he is there", await qa.until(func(): return uni.where(0) == to and main.space_ui.here() == to, 60.0), "%d" % uni.where(0))
 	await qa.until(func(): return uni.tick >= t1 + int(AFTER * 30), 90.0)
 	var p: Dictionary = probe.stop(what)
