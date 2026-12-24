@@ -1067,7 +1067,7 @@ func _swap(sim, cv: Dictionary, t: int) -> void:
 	var colony = _col(sim)
 	var c = _cs(sim, cid)
 	var load: Dictionary = cv.load
-	if c == null:
+	if c == null or not bool(c.alive):   # fallen while they were on the road: nobody to trade for, they leave with what they brought
 		return
 	var tech := int(c.tech)
 	var pct := _civ_pct(sim, cid)
