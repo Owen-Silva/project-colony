@@ -21,6 +21,7 @@ class NoArmy:
 	var live := 0
 	var squads := {"n": 0}
 	var sim = null
+	var _era_t := -1       # Army's per-tick memo: Sim._forget_tick clears it
 	func tick(_s) -> void:
 		pass
 	func canonical() -> PackedInt32Array:
