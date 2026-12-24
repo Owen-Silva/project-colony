@@ -123,6 +123,7 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 	if why != "":
 		return why
 	# Nothing below can fail.
+	var lived: int = c.population() if c != null else 0
 	if hero:
 		load_["hero"] = _lift_hero(sim, p)
 	for s in sqs:                             # before the people: their families may leave together
@@ -133,6 +134,8 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 		ColonyArmy._draft(c, a)
 		_leave(sim, c, a)
 		_list(load_, "people").append(row)
+	if c != null:
+		c.note_moved(Defs.RES_COUNT, lived - int(c.population()))   # who flies away or comes by ship is not how fast the town grows
 	for g in goods:
 		_add_goods(load_, int(g[0]), int(c.hand_out(int(g[0]), int(g[1]))))
 	return ""
@@ -471,6 +474,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 		var fam := {}                           # family number aboard -> a colonist of it already here
 		var tiles := _tiles(c, spot, (load_.get("people", []) as Array).size() + soldiers_in(load_))
 		var i := 0
+		var lived: int = c.population()
 		for e in load_.get("people", []):
 			var a := _arrive(sim, c, e, tiles[i % tiles.size()], fam)
 			a.task = {"k": "wander", "s": "go", "t": Defs.tkey(c.home.x, c.home.y)}
@@ -480,6 +484,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 			i = _put_squad(sim, c, pid, s, tiles, i, fam)
 		load_.erase("squads")
 		sim.note_away(pid, "came", i, "")
+		c.note_moved(Defs.RES_COUNT, lived - int(c.population()))
 		unload(sim, pid, load_)
 	if how & QUIET == 0:
 		sim.event("Your ship has landed.", pid)

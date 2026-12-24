@@ -183,7 +183,7 @@ static func _rates(t: Dictionary, rows: Array) -> void:
 		t.eat = maxi(int(t.eat), MEALS_A_DAY * K)            # they went hungry: they would eat more than they got
 	var kids := maxi(0, int(b[made + Defs.RES_COUNT]) - int(a[made + Defs.RES_COUNT]))
 	t.born = kids * K / days
-	t.grow = maxi(0, (int(b[1]) - int(a[1]) - kids) * K / days)
+	t.grow = maxi(0, (int(b[1]) - int(a[1]) + _moved(b, a, Defs.RES_COUNT) - kids) * K / days)
 
 ## Carried out of the town between two rows of the diary, less what was carried in (rows of an older save: nothing).
 static func _moved(b: Array, a: Array, r: int) -> int:
