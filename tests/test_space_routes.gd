@@ -50,6 +50,7 @@ static func _jump(u, n: int) -> void:
 		u.bodies[id].tick += n
 	Flights.fly(u)
 	u._sync_afar()
+	Rest.gather(u)
 
 ## On to the next tick this ship looks at its route (`k` such ticks).
 static func _look(u, id: int, k := 1) -> void:
@@ -1029,6 +1030,100 @@ func test_routes_too_many_planets(t) -> void:
 	r.load = home[2]
 	_look(u, id)
 	t.check(int(r.ph) == Ships.Ph.WAY, "off: %s" % _line(u, id))
+
+# --- A save changes nothing ----------------------------------------------------------------------------------------------
+
+## What a ship brought into a town goes into the diary of its planet with the tick that brought it. When only a save or a
+## hash took it over, a town that fell before the next one was counted on the computer that saved and nowhere else.
+func test_routes_a_town_falls_after_a_save(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	RestTest._steps(u, 2)
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_load(0, g[1], {"goods": [[R.LOGS, 40]]}))
+	F._do(u, Commands.space_launch(0, g[1], to))
+	t.check(u.fleet.rows.size() == 1 and int(u.fleet.rows[0].ph) == Ships.Ph.WAY and u.bodies.has(to), "off by hand: %s" % [u.fleet.rows])
+	if u.fleet.rows.is_empty():
+		return
+	u.fleet.rows[0].t1 = u.tick + 1
+	var logs: int = _stock(u, to)[R.LOGS]
+	var got := RestTest._reload(u)
+	var v = got[1]
+	t.check(got[0] == "" and F._hash(v) == F._hash(u), "two computers, one world (%s)" % got[0])
+	for i in 3:
+		u.step()
+		v.step()
+		F._hash(u)
+		SaveSystem.to_json(u, 1)                 # this one saves, the other does not
+	t.check(_stock(u, to)[R.LOGS] == logs + 40 and _stock(v, to)[R.LOGS] == logs + 40, "the logs are in both towns")
+	for w in [u, v]:
+		var p = w.bodies[to].player(0)
+		w.bodies[to]._town_gone(p, p.colony)
+		RestTest._steps(w, 5)
+	t.check(F._hash(u) == F._hash(v), "the town fell, still one world")
+
+## Routes, a town at war and a ship in every phase: hashes and saves only read, and a world that is saved all the time goes
+## the same way as one that never is.
+func test_routes_a_save_changes_nothing(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	for i in 3:
+		TripsTest._build(u.home, 0, Pad.KIND)
+	TripsTest._fill(u, 0, 0)
+	var pads: Array = Pad.of(u.home, 0)
+	t.check(pads.size() == 4, "four pads at home: %s" % [pads])
+	if pads.size() != 4:
+		return
+	_stock(u, 0)[R.LOGS] = 80
+	_stock(u, 0)[R.IRON] = 0
+	_stock(u, to)[R.STONE] = 0
+	F._do(u, Commands.space_route(0, 0, pads[0], _rt(pads[0], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	_land(u, one)                              # stands there and waits for stone
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], [[R.IRON, 400, 0]])))      # waits at home
+	TripsTest._build(u.bodies[to], 0, Pad.KIND)
+	TripsTest._fill(u, to, 0)
+	var far: Array = Pad.of(u.bodies[to], 0)
+	t.check(far.size() == 1, "a pad there, with a rocket on it: %s" % [far])
+	if far.is_empty():
+		return
+	F._do(u, Commands.space_route(0, 0, pads[2], _rt(pads[2], [[R.LOGS, 40, 0]], [], 0, 1, far[0])))   # waits over that pad
+	var three: int = u.fleet.rows[-1].id
+	_look(u, three)
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_load(0, pads[3], {"goods": [[R.LOGS, 20]]}))                 # by hand, on its way
+	F._do(u, Commands.space_launch(0, pads[3], to))
+	RestTest._quarrel(u, to, true)
+	t.check(u.fleet.rows.size() == 4, "four ships: %s" % [u.fleet.rows])
+	if u.fleet.rows.size() != 4:
+		return
+	u.fleet.rows[2].t1 = u.tick + 1
+	u.fleet.rows[3].t1 = u.tick + 900
+	RestTest._steps(u, 3)
+	var ph: Array = u.fleet.rows.map(func(r): return [u.fleet.phase(r, u.tick), int(r.from)])
+	t.check(ph == [[Ships.Ph.LOADING, to], [Ships.Ph.LOADING, 0], [Ships.Ph.WAITING, 0], [Ships.Ph.WAY, 0]], "a ship in every phase: %s" % [ph])
+	t.check(u.bodies.has(to) and Rest.why_awake(u, to) != "", "the town at war is awake")
+	var was := F._hash(u)
+	var text := JSON.stringify(u.to_dict())
+	for i in 3:
+		t.check(F._hash(u) == was and JSON.stringify(u.to_dict()) == text, "hash and save %d change nothing" % i)
+	var got := RestTest._reload(u)
+	var v = got[1]
+	t.check(got[0] == "" and F._hash(v) == was, "a joiner has the same world (%s)" % got[0])
+	for i in 2000:
+		u.step()
+		v.step()
+		if i % 50 == 0:
+			F._hash(u)
+			SaveSystem.to_json(u, 1)
+		if i == 1000:                             # the pad is free: the one above it comes down
+			for w in [u, v]:
+				w.bodies[to].player(0).colony.building(far[0]).erase("rk")
+	t.check(u.fleet.rows.all(func(r): return int(r.ph) == Ships.Ph.LOADING or int(r.id) == three), "the ships landed: %s" % [u.fleet.rows])
+	t.check(F._hash(u) == F._hash(v), "2000 ticks later, saved 40 times or never: one world")
 
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
 

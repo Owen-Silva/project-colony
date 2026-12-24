@@ -98,8 +98,9 @@ static func _note(u, id: int) -> void:
 	if w.diary._day != d:
 		w.sum = w.diary.canonical()
 
-## What was carried in and out of the towns since the last look belongs to the diaries: before every hash and save.
-static func _gather(u) -> void:
+## What was carried in and out of the towns belongs to the diaries. At the end of every tick and of every turn's orders
+## (universe.gd), never in a hash or a save: those only read, or a computer that saves would play another game.
+static func gather(u) -> void:
 	for id: int in u.awake_rows:
 		if u.bodies.has(id) and u.awake_rows[id].diary.gather(u.bodies[id]):
 			u.awake_rows[id].sum = u.awake_rows[id].diary.canonical()
@@ -400,7 +401,6 @@ static func copy(u, id: int):
 # --- Saved and hashed --------------------------------------------------------------------------------------------------
 
 static func canonical(u) -> Array:
-	_gather(u)
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
@@ -413,7 +413,6 @@ static func canonical(u) -> Array:
 	return out
 
 static func to_save(u, sp: Dictionary) -> void:
-	_gather(u)
 	if not u.naps.is_empty():
 		sp["naps"] = nap_ids(u).map(func(id): return [id, {"text": u.naps[id].text, "hash": u.naps[id].hash,
 			"books": u.naps[id].books.duplicate(true), "since": u.naps[id].since, "wake": u.naps[id].wake,
