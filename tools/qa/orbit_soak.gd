@@ -195,7 +195,7 @@ func _orders(gone: int) -> void:
 		var spot := _spot(u, int(r.to), pid)
 		var dice := rng.randi() % 100
 		var busy: bool = u.orbit.rows.any(func(q): return int(q.by) == pid and int(q.body) == int(r.to) and int(q.warn) > 0)
-		if busy and dice < 66 and rng.randi() % 60 > 0:
+		if busy and dice < 66 and rng.randi() % 400 > 0:
 			dice = 66 + rng.randi() % 34                         # his attack is announced or on: he sees it through
 		if dice < 22:
 			what = "go"
