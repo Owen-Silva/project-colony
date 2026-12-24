@@ -28,7 +28,9 @@ func scene_test_phone_hud2_players_list_keeps_its_place_when_turned(t) -> void:
 		p.open(PT.hosts(12))
 		PT._lay(p)
 		var what := "%s -> %s" % turn
-		if not t.check(p.page_scroll != null and p.list_box.get_child_count() >= 12, what + ": the list scrolls"):
+		var scrolls: bool = p.page_scroll != null and p.list_box.get_child_count() >= 12
+		t.check(scrolls, what + ": the list scrolls")
+		if not scrolls:
 			PE._done(sv, was)
 			continue
 		var line := mini(4, p.list_box.get_child_count() - 1)

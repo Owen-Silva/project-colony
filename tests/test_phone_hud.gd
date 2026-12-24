@@ -163,7 +163,8 @@ func scene_test_phone_hud_paused_line_clear_of_the_squad_buttons(t) -> void:
 			var r: Rect2 = line.get_global_rect()
 			var strips: Array = m.squad_chips.strip_rects()
 			t.check(strips.size() == {"squads": 3, "one picked": 6, "four, one picked": 7}.get(step, 4), "%s %s: %d squad buttons" % [vp, step, strips.size()])
-			print("SAY phone-hud paused %s %s: '%s' %s (%s), strip %s, map %s" % [vp, step, line.text, r, line.is_visible_in_tree(), strips, m.minimap.get_global_rect()])
+			print("SAY phone-hud paused %s %s: '%s' %s (%s), strip %s, map %s, moved to %s (due %s, own spot %s), resource box %s, steps %s" % [vp, step, line.text, r, line.is_visible_in_tree(), strips, m.minimap.get_global_rect(),
+				m.get("_badge_at"), m.get("_spots_due"), m.hud_colony.status_spot(), m.hud_colony.top_rect(), m.get_node("GoalCards").placed])
 			t.check(line.is_visible_in_tree() and line.text.contains("PAUSED"), "%s %s: the line says PAUSED: '%s'" % [vp, step, line.text])
 			t.check(_view_of(vp).encloses(r), "%s %s: the line %s is on the screen" % [vp, step, r])
 			for s: Rect2 in strips:
@@ -193,6 +194,7 @@ func _page_calm(m, scr) -> void:
 		ul._settle(m, [scr.root], true)
 		if scr.has_method("_process"):
 			scr._process(0.016)
+		UL._refit(scr)
 		UL._sort(scr.root)
 	m.hud._place_toast()
 	UL._sort(scr.root)
@@ -229,7 +231,7 @@ func scene_test_phone_hud_news_covers_no_words_on_a_full_page(t) -> void:
 						moved.append("%s -> %s" % [was[i], now[i]])
 				stood += int(m.hud.toast_over)
 				var who := "%s %s %s" % [vp, pg[0], "long" if news == UL.LONG else "short"]
-				print("SAY phone-hud news %s: %s news %s up %s over %s, %d words, covers %d %s, moved %d %s" % [who, "FAULT" if not covers.is_empty() else "clear", tr,
+				print("SAY phone-hud news %s: page %s, %s news %s up %s over %s, %d words, covers %d %s, moved %d %s" % [who, scr.panel.get_global_rect(), "FAULT" if not covers.is_empty() else "clear", tr,
 					m.hud.toast_box.is_visible_in_tree(), m.hud.toast_over, was.size(), covers.size(), covers.slice(0, 4), moved.size(), moved.slice(0, 2)])
 				t.check(scr.is_open() and was.size() >= 3 and was.size() == now.size(), "%s: open, the same %d words, now %d" % [who, was.size(), now.size()])
 				t.check(m.hud.toast_box.is_visible_in_tree(), "%s: the news is up" % who)

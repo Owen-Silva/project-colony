@@ -156,7 +156,8 @@ func step_squads() -> void:
 	# A fourth squad: with three the row of buttons ends just where the line begins at 568x320.
 	AS._apply_now(s, [CmdArmy.army_spawn(s.tick, "militia", AD.player_faction(0), posmod(c.home.x + 12, Defs.WORLD_W), c.home.y, 5)])
 	await settle()
-	await qa.tap(KEY_A, false, true)
+	main.squad_chips.set_selection([main.squad_chips._ids[0]])
+	main.squad_chips.refresh()
 	await settle()
 	info("squad buttons", main.squad_chips.strip_rects())
 	row("four squads and Hold / Stop / Retreat", main.squad_chips.strip_rects().size() >= 7, main.squad_chips.strip_rects().size())

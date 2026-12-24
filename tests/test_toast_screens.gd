@@ -40,6 +40,9 @@ func _settle(m, scr) -> void:
 	for i in 4:
 		for r in [m.hud_colony.root, m.hud_survival.root, m.hud.root, scr.root]:
 			_sort(r)
+		if scr == m.trade_screen:
+			UL._refit(scr)      # phone-hud: its height is measured from wrapped lines
+			_sort(scr.root)
 		m.hud._place_toast()
 
 ## name -> [screen node, open callable]

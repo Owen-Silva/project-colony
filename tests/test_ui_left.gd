@@ -539,12 +539,20 @@ static func _words(n: Control) -> Array:
 		var r := c.get_global_rect()
 		var p := c.get_parent()
 		while p != null and p != n:
-			if p is ScrollContainer:
+			if p is ScrollContainer or (p is Control and p.clip_contents):      # what is cut off is not on the screen
 				r = r.intersection((p as Control).get_global_rect())
 			p = p.get_parent()
 		if r.has_area():
 			out.append([String(c.get("text")), r])
 	return out
+
+## A page measures itself again once its wrapped lines have their width, as the running game's refreshes do. A headless
+## test opens a page in one frame: the first measure sees lines one word wide, and the page stays far too tall.
+static func _refit(scr) -> void:
+	for f in ["_relayout", "_fit"]:
+		if scr.has_method(f):
+			scr.call(f)
+			return
 
 ## Lane nits-2: long news on the open Diplomacy desk covered the desk's first line of words. The desk keeps an empty
 ## strip for it, and takes it back when the news ends.
