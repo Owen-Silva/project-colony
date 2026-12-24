@@ -75,7 +75,7 @@ static func _rows() -> Dictionary:
 			"unload_at": [[7, 2, 50, 90], [7, 2, 50, 90, WAY]], "ship_board": [[7, 2]], "return_to_base": [[7, 2], [7, 2, WAY]],
 			"recruit": [[7, 12, "militia", 5]], "discharge": [[7, [1, 2]], [7, [], 2]], "pvp": [[7, true]],
 			"pact": [[7, 1, "offer", "peace"], [7, 1, "break", "ally"]],
-			"held_town": [[7, "keep", 5], [7, "tax", 5, 2], [7, "back", 5]],
+			"held_town": [[7, "keep", 5], [7, "tax", 5, 2], [7, "back", 5]], "towns_home": [[7, 1]],
 			"space_rocket": [[7, 12, true], [7, 12, false, 1]],   # SPACE: the pad and the ships
 			"space_load": [[7, 12, {"hero": true, "people": [3, 4], "squads": [0], "goods": [[1, 5]]}], [7, 12, {}]], "space_unload": [[7, 12]],
 			"space_launch": [[7, 12, 3], [7, 12, 3, 50, 90]], "space_land": [[7, 2, 50, 90]], "space_name": [[7, 2, "Star of the East"]],
