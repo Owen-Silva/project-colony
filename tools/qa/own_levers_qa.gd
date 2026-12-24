@@ -101,6 +101,7 @@ func gov_button(name: String) -> Button:
 
 ## On a phone the page is one long list: wheel it until the button's middle is inside the list. qa.scroll_into_view stops
 ## once it is inside the window, which below the list is a place where nothing can be clicked.
+## A row the list's edge would cut is not drawn and takes no click (ui/whole_rows.gd): then it is wheeled on until it is whole.
 func gov_scroll(b: Control) -> bool:
 	var g = main.cit_ui.gov
 	if not g.phone:
@@ -108,11 +109,20 @@ func gov_scroll(b: Control) -> bool:
 	var list: Rect2 = QaLib.rect_of(g.page_scroll).intersection(Rect2(Vector2.ZERO, vp()))
 	for i in 40:
 		var y := QaLib.rect_of(b).get_center().y
-		if y > list.position.y + 14.0 and y < list.end.y - 14.0:
+		if y > list.position.y + 14.0 and y < list.end.y - 14.0 and _drawn(b):
 			return true
 		await qa.wheel(list.get_center(), y < list.get_center().y, 1)
 		await qa.frames(3)
 	return false
+
+## No box around the control is hidden by the list (its alpha is 0 then).
+func _drawn(c: Control) -> bool:
+	var p: Node = c
+	while p is Control:
+		if (p as Control).modulate.a <= 0.0:
+			return false
+		p = p.get_parent()
+	return true
 
 ## The labels of the Laws page that stand far taller than their words (a wrap at a width the page no longer has).
 func too_tall() -> Array:
