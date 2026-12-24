@@ -107,10 +107,11 @@ func test_planet_shore_the_move(t) -> void:
 					var dark := Look.apart(PlanetWater.moved(c, by), land, Look.MIDNIGHT)
 					if absf(w.x - PlanetWater.lab(land).x) < PlanetWater.GAP_L - 0.02 or dark.x < NIGHT.x or dark.y < NIGHT.y:
 						bad.append("%s %s, at night %s" % [c.to_html(false), w, dark])
-				if PlanetWater.night(c).distance_to(Look.lab(Look.on_screen(c, Look.MIDNIGHT))) > 0.03:
+				if PlanetWater.night(c).distance_to(Look.lab(Look.on_screen(c, Look.MIDNIGHT, 2))) > 0.005 \
+						or PlanetWater.day(c).distance_to(Look.lab(Look.on_screen(c, Look.NOON, 1, 2))) > 0.005:
 					off.append(c.to_html(false))
 	t.check(bad.is_empty(), "every water ends up off its land (%d do not, e.g. %s)" % [bad.size(), "" if bad.is_empty() else bad[0]])
-	t.check(off.is_empty(), "the rule's night is the screen's night (grade.gdshader; not for %d colours: %s)" % [off.size(), ", ".join(off.slice(0, 5))])
+	t.check(off.is_empty(), "the rule's day and night are the screen's (grade.gdshader; not for %d colours: %s)" % [off.size(), ", ".join(off.slice(0, 5))])
 	var by := PlanetWater.shift(sand, sand, grass)
 	var ramp := ["#382a2e", "#553a3a", "#744f45", "#946b56"]
 	var last := -1.0

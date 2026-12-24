@@ -13,8 +13,10 @@ const Kind = Biomes.Kind
 
 const GAP_L := 0.14            # OKLab lightness the water keeps from the land beside it: also what a colour-blind eye gets
 const GAP := 0.15              # OKLab distance (lightness and hue together)
-const NIGHT_L := 0.035         # the same two on the night screen, where every step is about a quarter of the day's
-const NIGHT_GAP := 0.045
+const DAY_L := 0.095           # the same two on the screen of the hardest day (day()): a red sun takes a third of the step
+const DAY_GAP := 0.125
+const NIGHT_L := 0.027         # and of the hardest night (night()), where every step is about a quarter of the day's
+const NIGHT_GAP := 0.041
 const FOAM_GAP := 0.10         # the foam line's lightness over the shore and over the shallows, on a moved water
 const DARKEST := 0.30          # the water's mean lightness stays in here: no black pit, no white sheet
 const LIGHTEST := 0.88
@@ -48,13 +50,28 @@ static func from_lab(v: Vector3, alpha := 1.0) -> Color:
 		clampf(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * n, 0.0, 1.0)).linear_to_srgb()
 	return Color(c.r, c.g, c.b, alpha)
 
-## A ground colour as the night screen shows it (grade.gdshader at full darkness, plain sky and sun), in OKLab.
+## A ground colour on the screen (grade.gdshader), in OKLab. day: under the reddest sky and sun a planet has, night: full
+## darkness under the bluest sky. There land and water are hardest to tell apart; every other sky shows them further.
+static func day(c: Color) -> Vector3:
+	return _screen(c, DAY_TINT, 0.0)
+
 static func night(c: Color) -> Vector3:
-	var r := (c.r + 0.042 * c.r * (1.0 - c.r) + 0.015) * 0.3337
-	var g := (c.g + 0.042 * c.g * (1.0 - c.g) + 0.002) * 0.4059
-	var b := (c.b + 0.042 * c.b * (1.0 - c.b) + 0.015) * 0.6945
-	var l := r * 0.299 + g * 0.587 + b * 0.114
-	return lab(Color(0.468 * r + 0.118 * l, 0.492 * g + 0.142 * l, 0.594 * b + 0.244 * l))
+	return _screen(c, NIGHT_TINT, 0.65)
+
+const LUM := Vector3(0.299, 0.587, 0.114)
+const DAY_TINT := Vector3(1.0, 0.8547, 0.7486)         # night_overlay.gd's tint at noon * SKY_TINT[1] * SUN_TINT[2]
+const NIGHT_TINT := Vector3(0.3070, 0.3937, 0.6945)    # and at midnight * SKY_TINT[2]
+const NIGHT_CAST := Vector3(0.27, 0.36, 0.66)          # SKY_NIGHT[2]
+
+static func _screen(c: Color, tint: Vector3, dark: float) -> Vector3:
+	var g := Vector3(c.r, c.g, c.b)
+	var l := g.dot(LUM)
+	g = g * Vector3(1.03, 1.0, 0.96) + Vector3(0.008, 0.004, 0.0) + (1.0 - smoothstep(0.0, 0.42, l)) * Vector3(0.028, 0.0, 0.04)
+	g = Vector3(l, l, l).lerp(g, 1.08)
+	g = (g + 0.12 * g * (Vector3.ONE - g) * (1.0 - dark)) * tint
+	l = g.dot(LUM)
+	g = g.lerp(Vector3(l, l, l).lerp(g, 0.5) * NIGHT_CAST * 1.25, dark)
+	return lab(Color(clampf(g.x, 0.0, 1.0), clampf(g.y, 0.0, 1.0), clampf(g.z, 0.0, 1.0)))
 
 static func stands_off(w: Vector3, land: Vector3, light := GAP_L, gap := GAP) -> bool:
 	return absf(w.x - land.x) >= light and w.distance_to(land) >= gap
@@ -66,9 +83,8 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 	var w := lab(water)
 	var s := lab(shore)
 	var o := lab(open)
-	var ns := night(shore)
-	var no := night(open)
-	if stands_off(w, s) and stands_off(w, o) and _night_off(water, ns, no):
+	var lands: Array[Vector3] = [day(shore), day(open), night(shore), night(open)]
+	if stands_off(w, s) and stands_off(w, o) and _day_off(water, lands) and _night_off(water, lands):
 		return Vector3.ZERO
 	var best := Vector3.ZERO
 	var cost := INF
@@ -87,9 +103,9 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 					continue
 				var c := from_lab(to)              # as the screen can show it
 				to = lab(c)
-				if not (stands_off(to, s) and stands_off(to, o)):
+				if not (stands_off(to, s) and stands_off(to, o) and _day_off(c, lands)):
 					continue
-				var dark := _night_off(c, ns, no)
+				var dark := _night_off(c, lands)
 				var k := base + d * step + (0.0 if dark else NO_NIGHT)
 				if k < cost:
 					cost = k
@@ -98,9 +114,14 @@ static func shift(water: Color, shore: Color, open: Color) -> Vector3:
 					break
 	return best
 
-static func _night_off(c: Color, shore: Vector3, open: Vector3) -> bool:
+## lands = the shore and the open ground on the day screen, then on the night screen.
+static func _day_off(c: Color, lands: Array[Vector3]) -> bool:
+	var n := day(c)
+	return stands_off(n, lands[0], DAY_L, DAY_GAP) and stands_off(n, lands[1], DAY_L, DAY_GAP)
+
+static func _night_off(c: Color, lands: Array[Vector3]) -> bool:
 	var n := night(c)
-	return stands_off(n, shore, NIGHT_L, NIGHT_GAP) and stands_off(n, open, NIGHT_L, NIGHT_GAP)
+	return stands_off(n, lands[2], NIGHT_L, NIGHT_GAP) and stands_off(n, lands[3], NIGHT_L, NIGHT_GAP)
 
 ## Colour c of a moved water (`by` = shift()): the ramp keeps its steps in proportion.
 static func moved(c: Color, by: Vector3) -> Color:
