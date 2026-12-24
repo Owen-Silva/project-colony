@@ -50,9 +50,18 @@ func _part(cid: int) -> Dictionary:
 			return p
 	return {}
 
-## Scrolls the card's three buttons and the words under them into view, prints them, takes the picture.
+## Scrolls the card's three buttons and the words under them into view (_show), prints them, takes the picture.
 func _card(name: String, cid: int) -> void:
 	var p := _part(cid)
+	await _show(p)
+	var bs: Array = []
+	for m in p.ways:
+		var b: Button = p.ways[m]
+		bs.append("[%s%s%s]" % ["*" if b.button_pressed else "", b.text, " grey" if b.disabled else ""])
+	print("TW %s %dx%d | %s | %s | %s | %s" % [name, size.x, size.y, p.name.text, " ".join(bs), p.times.text, p.note.text])
+	await qa.shot("trade_%s_%dx%d" % [name, size.x, size.y])
+
+func _show(p: Dictionary) -> void:
 	for c in [p.name, p.note, p.wrow_ways]:
 		var n: Node = c
 		while n != null:
@@ -61,14 +70,9 @@ func _card(name: String, cid: int) -> void:
 				await qa.wait(0.1)
 			n = n.get_parent()
 	await qa.wait(0.4)
-	var bs: Array = []
-	for m in p.ways:
-		var b: Button = p.ways[m]
-		bs.append("[%s%s%s]" % ["*" if b.button_pressed else "", b.text, " grey" if b.disabled else ""])
-	print("TW %s %dx%d | %s | %s | %s | %s" % [name, size.x, size.y, p.name.text, " ".join(bs), p.times.text, p.note.text])
-	await qa.shot("trade_%s_%dx%d" % [name, size.x, size.y])
 
 func _press(cid: int, m: int) -> void:
+	await _show(_part(cid))
 	var b: Button = _part(cid).ways[m]
 	if b.disabled:
 		return _fail("%s is grey: %s" % [b.text, _part(cid).note.text])
@@ -148,7 +152,7 @@ func _run() -> void:
 		await _card("land", cid)
 		await _press(cid, DT.M_SHIP)
 		await _card("ship", cid)
-		await _press(cid, DT.M_PLANE)
-		await _card("plane", cid)
+		await _press(ids[0], DT.M_PLANE)   # the nearest: a plane's range is short
+		await _card("plane", ids[0])
 	print("TW DONE %dx%d shots=%d fail=%d" % [size.x, size.y, qa.shots.size(), fails])
 	quit()
