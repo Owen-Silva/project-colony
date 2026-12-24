@@ -273,7 +273,7 @@ var _beds_tick: int:
 	get: return _beds_tick2[Look.on]
 	set(v): Look.put(_beds_tick2, v)
 var _upg: Array = []              # v0.2.4 LV-B (derived from the saved "up" keys): ids of upgrading buildings, sorted
-## fs-perf-2 (derived): bumped on every _beds recount; between recounts counts only go up
+## fs-perf-2 (derived): bumped on every _beds recount and when a bed comes free (drop_bed); between bumps counts only go up
 var _beds_gen2 := [0, 0]
 var _beds_gen: int:
 	get: return _beds_gen2[Look.on]
@@ -835,7 +835,7 @@ func downed_count() -> int:
 	return n
 
 ## Colonists with a bed in this housing. Counted once per tick (O(pop)), then kept current by
-## _go as beds are taken, so the dusk rush costs O(pop) not O(pop x housing x pop).
+## _go as beds are taken and by drop_bed as they come free, so the dusk rush costs O(pop) not O(pop x housing x pop).
 func _slots_used(shelter_id: int) -> int:
 	if _beds_tick != tick:
 		_beds_tick = tick
@@ -845,6 +845,14 @@ func _slots_used(shelter_id: int) -> int:
 			if a.sh != 0:
 				_beds[a.sh] = int(_beds.get(a.sh, 0)) + 1
 	return int(_beds.get(shelter_id, 0))
+
+## Lane kept-fix: a's trip to its bed failed (no way there, or a night on the island). The bed is free again, in this
+## tick's count too, so whoever asks next gets it.
+func drop_bed(a: Dictionary) -> void:
+	if a.sh != 0 and _beds_tick == tick:
+		_beds[a.sh] = maxi(0, int(_beds.get(a.sh, 0)) - 1)
+		_beds_gen += 1          # houses marked full are looked at again
+	a.sh = 0
 
 ## The end of a step (sim.gd _forget_tick): every answer kept for one tick is asked anew from here on. A new memo
 ## stamped with colony.tick belongs in this list (tests/test_mirror.gd).
@@ -3481,7 +3489,7 @@ func _go(a: Dictionary) -> void:
 	else:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
 	if path == null and t.k == "shelter":
-		a.sh = 0                 # can't get there: huddle where you are until the call ends
+		drop_bed(a)              # can't get there: huddle where you are until the call ends
 		t.w = true
 		return
 	if path == null:
