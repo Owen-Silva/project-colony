@@ -766,7 +766,7 @@ class _AwayHud extends Node:
 
 class _AwaySim extends RefCounted:
 	var colony := {}
-	var players := [{"defeated": false}]
+	var players := [{"defeated": false, "colony": {}}]     # (the cards ask for the player's own town: space)
 
 class _AwayMain extends RefCounted:
 	var sim
