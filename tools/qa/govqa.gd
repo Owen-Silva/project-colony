@@ -237,7 +237,7 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			var b: Control = leaves[j][0]
 			if a.is_ancestor_of(b) or b.is_ancestor_of(a):
 				continue
-			var x: Rect2 = (leaves[i][1] as Rect2).intersection(leaves[j][1])
+			var x: Rect2 = _drawn(a).intersection(_drawn(b))
 			if x.size.x > 3 and x.size.y > 3:
 				ov += 1
 				if ov <= 6:
@@ -256,6 +256,16 @@ func _scrolled_out(c: Node) -> bool:
 			return not srect(p).grow(2).intersects(srect(c))
 		p = p.get_parent()
 	return false
+
+## The part of c that is drawn: a list cuts the row at its foot, so the rest of that row covers nothing below the list.
+func _drawn(c: Control) -> Rect2:
+	var r := srect(c)
+	var p = c.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			r = r.intersection(srect(p))
+		p = p.get_parent()
+	return r
 
 ## A row its list's edge would cut is not drawn: WholeRows sets its alpha to 0 and leaves it visible.
 func _undrawn(c: Node) -> bool:
