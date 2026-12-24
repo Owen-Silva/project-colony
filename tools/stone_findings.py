@@ -8,9 +8,9 @@ import os, re, subprocess, sys
 C, P, S, D = "sim/colony.gd", "sim/citizens/host_colony.gd", "ui/survival_hud.gd", "ui/build_dock.gd"
 T = "test_stone_dry"
 OLD = [
-    ("1", "an empty quarry is said without a crew", C, "\t\t\t\t_check_exhausted(b)\n\t\t\t\tif int(b.workers) > 0:", "\t\t\t\tif int(b.workers) > 0:", T, "test_empty_quarry_without_a_crew_says_so_once"),
+    ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
     ("2", "no 'another one' without a place", C, "\t\t_dry_line(b, _dry_end(found))", "\t\t_dry_line(b, _dry_end(true))", T, "test_empty_quarry_with_no_rock_near_home"),
-    ("3", "the last worker goes free", C, "\t\t\t\t\tset_workers(int(b.id), 0)\n\tif sandbox", "\t\t\t\t\tpass\n\tif sandbox", T, "test_empty_quarry_lets_its_crew_go"),
+    ("3", "the last worker goes free", C, "\t\t\t\tset_workers(int(b.id), 0)\n\tif sandbox", "\t\t\t\tpass\n\tif sandbox", T, "test_empty_quarry_lets_its_crew_go"),
     ("4", "the early warning", C, "\t\tif daily and int(produced[R.STONE]) > 0:", "\t\tif false:", T, "test_warning_before_the_rock_is_gone"),
     ("5", "rock enough: nothing noted", C, "\t\tif int(l[3]) >= ROCK_LOW:", "\t\tif false:", T, "test_rich_town_keeps_no_trace"),
     ("6", "rock again: the note goes", C, "\t\trock.erase(\"none\")\n", "\t\tpass\n", T, "test_place_comes_back"),
