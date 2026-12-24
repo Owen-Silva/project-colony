@@ -17,7 +17,7 @@ const HP_MAX := [5000, 2400, 8000]                  # by kind; a row without "hp
 const SHOTS := [0, 6, 0]                            # shots at the ground, by kind; "sh" counts the used ones
 ## What an ORBIT row (over planet `to`) may carry while it stays there: gone when it leaves or comes down.
 ## "down" (1) is on a WAY row that comes down out of orbit: it goes back up when its place is taken back or refused.
-const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go", "down"]
+const ORBIT_KEYS := ["stay", "task", "foe", "aim", "exit", "go", "fled", "down"]
 
 const TRIP_MIN := 2 * 60 * 30                       # 2 minutes at normal speed (Owen: trips take 2 to 4)
 const TRIP_MAX := 4 * 60 * 30

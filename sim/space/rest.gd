@@ -275,9 +275,16 @@ static func put_to_sleep(u, id: int) -> void:
 	s.net_out = null
 	var got: Dictionary = Books.sleep(s, w.diary, w.last)
 	u.naps[id] = {"text": got.text, "hash": int(got.hash), "books": got.books, "sum": Books.books_hash(got.books),
-		"since": u.tick, "wake": -1, "held": [], "war": Drops.wake_for(s, at_war(s)), "home": []}
+		"since": u.tick, "wake": -1, "held": [], "war": Drops.wake_for(s, at_war(s)), "home": [], "new": _new_towns(u, s)}
 	u.awake_rows.erase(id)
 	u.take_body(id)
+
+## The players whose town here is still new and safe (relations.gd). That time goes by the planet's own clock, so it stands
+## still while the planet sleeps: who is in this list when it falls asleep stays safe until it is awake again.
+static func _new_towns(u, s) -> Array:
+	if s.relations == null:
+		return []
+	return range(u.home.players.size()).filter(func(pid: int) -> bool: return _town(s, pid) != null and s.relations.protected(pid, s.tick))
 
 ## Planet `id` is back, `now - since` ticks older, with home's rules and players. "" or why it can't be read (its save was
 ## checked when it was loaded, so that never happens to a sound game).
@@ -410,7 +417,8 @@ static func canonical(u) -> Array:
 	var out: Array = []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
-		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []))
+		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []) \
+				+ ([["new", n["new"]]] if not n["new"].is_empty() else []))
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
@@ -427,6 +435,8 @@ static func to_save(u, sp: Dictionary) -> void:
 		for e: Array in sp["naps"]:
 			if not u.naps[e[0]].home.is_empty():
 				e[1]["home"] = u.naps[e[0]].home.duplicate()
+			if not u.naps[e[0]]["new"].is_empty():
+				e[1]["new"] = u.naps[e[0]]["new"].duplicate()
 	if not u.awake_rows.is_empty():
 		var ids: Array = u.awake_rows.keys()
 		ids.sort()
@@ -452,7 +462,8 @@ static func from_save(u, sp: Dictionary) -> void:
 		var books: Dictionary = Books.from_save(e[1].books)
 		u.naps[int(e[0])] = {"text": String(e[1].text), "hash": int(e[1].hash), "books": books, "sum": Books.books_hash(books),
 			"since": int(e[1].since), "wake": int(e[1].wake), "held": _ints(e[1].held),
-			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", []))}
+			"war": _ints(e[1].get("war", [])), "home": _ints(e[1].get("home", [])),
+			"new": _ints(e[1].get("new", []))}
 	for e: Array in sp.get("beside", []):
 		var w := _row(u, int(e[0]))
 		w.stay = int(e[1].stay)
@@ -507,7 +518,7 @@ static func problem(sp: Dictionary, most: int) -> String:
 		var n: Dictionary = e[1]
 		if typeof(n.get("text")) != TYPE_STRING or not ["hash", "since", "wake"].all(func(k): return _whole(n.get(k))) \
 				or not _orders_ok(n.get("held"), HELD_MAX) or not _books(n.get("books"), false) or not _pids_ok(n.get("war", [])) \
-				or not _pids_ok(n.get("home", [])):
+				or not _pids_ok(n.get("home", [])) or not _pids_ok(n.get("new", [])):
 			return BAD
 		var why := String(Books.read(n.text).why)
 		if why != "":
