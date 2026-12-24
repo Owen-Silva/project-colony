@@ -801,7 +801,10 @@ func test_they_take_it_back(t) -> void:
 	TF._troops(b, 1, at.x, at.y)
 	t.check(not b.held_towns.retake(b, br) and int(bh.foe) == 0, "one soldier of his stops it")
 	b.players[0].present = false
-	t.check(b.civ_war.siege.here(b, b.civ_war, br, at, 5) and b.held_towns.rows.has(sid), "he is away: they leave")
+	b.raids.set_presence(0, false, b.tick)
+	t.check(not b.civ_war.siege.here(b, b.civ_war, br, at, 5) and b.held_towns.rows.has(sid), "his line dropped: they stay")
+	b.raids.past_grace(0, b.tick)
+	t.check(b.civ_war.siege.here(b, b.civ_war, br, at, 5) and b.held_towns.rows.has(sid), "away past the five minutes: they leave")
 	b.held_towns.give_back(b, sid)
 	b.civ_war.siege.launch(b, b.civ_war, br)
 	t.check(int(br.aim) == CivWar.Aim.RAID, "it is theirs already: they come for goods")
