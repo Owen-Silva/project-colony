@@ -28,6 +28,7 @@ const PANEL_ART := Vector2(600, 284)
 const LIST_ART := Vector2(184, 214)
 const LIST_THIN := 140              # nits-3: the list's width in a page under THIN_ART art px across (a phone)
 const THIN_ART := 440
+const TALL_ART := 600              # nits-3: a phone page in a window this tall (art px) shows every line of Work and Doing next
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
@@ -252,6 +253,10 @@ func _fit() -> void:
 		for sc: Control in [list_box.get_parent(), notables.list_box.get_parent()]:
 			GameTheme.set_min(sc, Vector2(lw, LIST_ART.y - 18))
 		GameTheme.set_min(why_box.get_parent(), Vector2(0, _why_art))
+	# a phone's thin column needs more lines for the same words, and an upright phone has the height for them
+	var whole := w > 0.0 and w < THIN_ART and root.get_viewport().get_visible_rect().size.y >= TALL_ART * k
+	d.work.max_lines_visible = -1 if whole else WORK_LINES
+	d.plan.max_lines_visible = -1 if whole else PLAN_LINES
 	if w <= 0.0:
 		return
 	var sb := panel.get_theme_stylebox(&"panel")

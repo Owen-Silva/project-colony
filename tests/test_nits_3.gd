@@ -154,7 +154,36 @@ func scene_test_n3_research_stands_in_a_small_window(t) -> void:
 
 func scene_test_n3_people_stand_in_a_small_window(t) -> void:
 	_page(t, "People", func(m): return m.cit_ui.people, func(m): m.cit_ui.people.open(),
-		[func(m): m.cit_ui.people.show_side("families"), func(m): m.cit_ui.people.show_side("notables")], func(m): m.cit_ui.people.refresh())
+		[func(m): m.cit_ui.people.show_side("families"), func(m): m.cit_ui.people.show_side("notables")], func(m): m.cit_ui.people.refresh(),
+		[Vector2i(393, 852)])
+
+## An upright phone has the height for every line of a family's Work and Doing next (the wide page stops at 5 and 2).
+func scene_test_n3_people_show_every_line_on_a_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t, WIDE)
+	var p = m.cit_ui.people
+	p.open()
+	var caps := [p.d.work.max_lines_visible, p.d.plan.max_lines_visible]
+	t.check(caps[0] > 0 and caps[1] > 0, "the wide page keeps its caps: %s" % [caps])
+	_resize(m, Vector2i(393, 852))
+	for k: String in ["work", "plan"]:
+		var l: Label = p.d[k]
+		for i in 6:
+			p.refresh()
+			l.get_parent().visible = true
+			l.text = "Adult: looking for work, Crafting 20 Novice, School\n".repeat(4).strip_edges()    # 4 people, 2 lines each
+			if p.has_method("_fit"):                      # the page before the lane has none
+				p.call("_fit")
+			_lay(p.root)
+		t.check(l.get_line_count() > 5, "%s: long enough to be cut: %d lines" % [k, l.get_line_count()])
+		t.check(l.get_visible_line_count() == l.get_line_count(), "%s shows %d of its %d lines" % [k, l.get_visible_line_count(), l.get_line_count()])
+		var r: Rect2 = p.panel.get_global_rect()
+		t.check(r.end.y <= 852 - GameMenuBar.reserve_px(Vector2(393, 852)) + 1.0, "%s: the page %s lies over the menu bar" % [k, Rect2i(r)])
+	_resize(m, WIDE)
+	p.refresh()
+	t.check([p.d.work.max_lines_visible, p.d.plan.max_lines_visible] == caps, "wide again: the caps are back")
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
 
 func scene_test_n3_picker_stands_in_a_small_window(t) -> void:
 	_page(t, "Build", func(m): return m.inventory, func(m): m.inventory.open(m.sim), [func(_m): pass], func(m): m.inventory.refresh(m.sim))

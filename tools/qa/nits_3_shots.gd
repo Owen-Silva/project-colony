@@ -133,6 +133,8 @@ func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String
 		need = maxf(need, f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
 	if need > room + 1.5 and (wraps or c is Button or c.clip_text or c.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
 		_fault(shot, "%s %s: needs %d, has %d" % [what, "breaks a word" if wraps else "is cut", need, room])
+	if c is Label and c.max_lines_visible > 0 and c.get_line_count() > c.max_lines_visible:    # by design on a wide page
+		print("N3 LINES %s %s shows %d of its %d lines" % [shot, what, c.max_lines_visible, c.get_line_count()])
 
 func _run() -> void:
 	main = load("res://main.tscn").instantiate()
