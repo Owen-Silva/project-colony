@@ -24,6 +24,7 @@ static func _art():
 		var t0 := Time.get_ticks_msec()
 		_set = ArtSet.new()
 		CJ.build(_set, SEED)
+		Icons.build(_set, SEED)
 		print("    art jobs: 3 buildings + icons built in %d ms" % (Time.get_ticks_msec() - t0))
 	return _set
 

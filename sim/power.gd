@@ -247,6 +247,8 @@ static func wear_pct(b: Dictionary) -> int:
 ## A consumer counts in demand while staffed, not burning and below its production target.
 static func wants_power(c, b: Dictionary) -> bool:
 	const Automation = preload("res://sim/automation.gd")
+	if b.kind == "launch_pad" and (not b.has("rk") or int(b.rk.s) > 4):   # SPACE pad: no rocket to build or fill
+		return false
 	if b.has("lv") and int(b.get("fire", 0)) <= 0:   # LV-B2: a home or store at L4+ draws power with nobody working there
 		var fam := Levels.family(String(b.kind))
 		if fam == "homes" or fam == "storage":

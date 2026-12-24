@@ -13,6 +13,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Hauling = preload("res://sim/hauling.gd")
 const MeView = preload("res://game/me_view.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
 
 const CORR_TAU := 0.08            # seconds: a correction fades by e each CORR_TAU
 const CORR_SNAP_SUB := 4 * 256    # a correction over 4 tiles snaps (respawn, unstick teleport)
@@ -38,7 +39,7 @@ var _h_low := 0
 func offset(sim, ls, pid: int, alpha: float, dt: float, sub_per_px: float) -> Vector2:
 	active = false
 	moving = false
-	if sim == null or ls == null or ls.sim != sim or String(ls.stopped) != "" or pid < 0 or pid >= sim.players.size() \
+	if sim == null or ls == null or _body(sim, ls) < 0 or String(ls.stopped) != "" or pid < 0 or pid >= sim.players.size() \
 			or not MeView.present(sim, pid) or MeView.hero_down(sim, pid) > 0:
 		_reset()
 		return Vector2.ZERO
@@ -102,6 +103,13 @@ static func _wrap_dx(d: float) -> float:
 	var w := float(Defs.WORLD_W_SUB)
 	return fposmod(d + w * 0.5, w) - w * 0.5
 
+## Which planet of the session's game `sim` is (0 = home), -1 = none of them.
+static func _body(sim, ls) -> int:
+	if ls.sim == sim:
+		return 0
+	var u = ls.get("uni")
+	return u.id_of(sim) if u != null else -1
+
 ## Step a copy of hero `pid` over turns ls.turn .. ls.turn + win with my pending inputs: [x, y, prev_x, prev_y] (sub).
 ## Each turn first applies my due "move" commands (the sim applies commands, then steps), then sim.speed ticks.
 func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
@@ -118,6 +126,7 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 		var h = sim.players[pid].hero
 		dx = int(h.move_dx); dy = int(h.move_dy); gait = String(h.gait)
 	var pend: Array = ls.my_pending()
+	var body := _body(sim, ls)
 	var first: int = int(ls.turn)
 	var turns := mini(win + 1, MAX_TURNS)
 	if sim.paused or turns <= 0:
@@ -134,12 +143,15 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 	var cold: bool = MeView.hero_cold(sim, pid) > 0
 	var pack: Dictionary = MeView.pack(sim, pid)
 	var pack_pct: int = 100 if pack.is_empty() else Hauling.hero_pct(pack)
+	var walk: int = sim.pl_walk        # lane planet-rules: gravity
 	var world = sim.world
 	var pi := 0
 	for k in turns:
 		var t := first + k
 		while pi < pend.size() and (int(pend[pi][0]) <= t or k == turns - 1):   # later ones: the last turn
 			for cmd in pend[pi][1]:
+				if int(cmd.get("body", 0)) != body:
+					continue   # SPACE: for another planet
 				if String(cmd.get("type", "")) == "move":
 					dx = clampi(int(cmd.get("dx", 0)), -1, 1)
 					dy = clampi(int(cmd.get("dy", 0)), -1, 1)
@@ -155,6 +167,8 @@ func _forecast(sim, ls, pid: int, x0: int, y0: int, win: int) -> Array:
 			# Sim._move_hero, same integer math in the same order.
 			var v: int = Defs.HERO_SPEED if (dx == 0 or dy == 0) else Defs.HERO_SPEED_DIAG
 			v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100
+			if walk != 100:
+				v = PlanetRules.part(v, walk)
 			if not roads.is_empty() and roads.has(Defs.tkey(x / Defs.SUB, y / Defs.SUB)):
 				v = v * Defs.ROAD_SPEED_PCT / 100
 			if move_pct != 100:

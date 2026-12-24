@@ -186,12 +186,13 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 ## come back on leaving; the rest of the HUD stays. main._update_hud calls this after its refresh (which re-shows the
 ## pack bar every 0.25 s); enter() and leave() call it at once.
 func sync_hero_bars() -> void:
+	var off: bool = active or main.hero_away()   # SPACE: and while he is not on the planet I look at
 	var hs = main.get("hud_survival")
 	var hc = main.get("hud_colony")
 	if hs != null and hs.hp_bar != null:
-		hs.set_hp_hidden(active)       # the HUDs also hide them while the map is up (lane polish)
+		hs.set_hp_hidden(off)       # the HUDs also hide them while the map is up (lane polish)
 	if hc != null and hc.pack_box != null:
-		hc.set_pack_hidden(active)
+		hc.set_pack_hidden(off)
 
 ## The dock's framed row follows the hand (main._sync_hand).
 func sync_hand() -> void:
@@ -212,7 +213,8 @@ func cancel_site_at(sp: Vector2) -> bool:
 	var bid: int = int(main.building_under(sp)[0])   # v030-clicks 9: a tall building counts where it is drawn
 	if bid == 0:
 		return false
-	var b = my_colony().building(bid)
+	var mc = my_colony()
+	var b = mc.building(bid) if mc != null else null
 	if b == null and MeView.is_mp(main.sim):
 		main.hud.toast("That site is not yours")   # MP-VIEW: another colony's building (no cancel for others)
 		return false
@@ -292,10 +294,11 @@ func _draw_key() -> String:
 	var k := "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
 	if main.build_kind == Outposts.KIND:          # v0.2.3: the claim ring follows the ghost
 		k += ",%s,%s,%s" % [main.ghost_tile, main.ghost_ok, main.colony_view.ghost_kind]
-	return k + ",%d" % Outposts.claims_of(my_colony()).size()
+	var mc = my_colony()
+	return k + ",%d" % (Outposts.claims_of(mc).size() if mc != null else 0)
 
 func _draw_preview() -> void:
-	if not active or main.sim == null:
+	if not active or main.sim == null or my_colony() == null:
 		return
 	var cv = main.colony_view
 	var z: float = main.zoom
@@ -327,7 +330,7 @@ func _draw_preview() -> void:
 func _collect_spots() -> void:
 	_hl.clear()
 	var kind: String = main.build_kind
-	if active and main.sim != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
+	if active and main.sim != null and my_colony() != null and kind != "" and Defs.has_kind(kind) and Defs.bdef(kind).get("deposit", false):
 		var c = my_colony()
 		var vs: Vector2 = main.get_viewport().get_visible_rect().size
 		var tl: Vector2i = main.screen_to_tile(Vector2.ZERO)
@@ -451,5 +454,5 @@ func _layout_dock(follow_clock: bool) -> void:
 	var moved := follow_clock and old_card.position == _dock_card.position and old_card.size.y != _dock_card.size.y
 	dock.follow_clock(roundi(top - dock.position.y) if moved else 0)
 	dock.position = Vector2(6.0 * k, top)
-	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k))
+	dock.size = Vector2(wmin, maxf(bottom - top, 40.0 * k) if main.sim == null or my_colony() != null else 0.0)   # no colony: a card round its one line
 	frame.queue_redraw()

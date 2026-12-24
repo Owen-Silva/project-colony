@@ -6,6 +6,7 @@ extends RefCounted
 ## Static helpers over the colony; the colony calls them from its thinking hooks.
 
 const Defs = preload("res://sim/defs.gd")
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: buffers and workers by level
 const R = Defs.Res
 
@@ -260,6 +261,8 @@ static func _can_work(c, b: Dictionary) -> bool:
 		return false
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return false
+	if b.kind == Pad.KIND and not Pad.busy(b):
+		return false             # SPACE pad: no rocket to build or fill
 	if d.has("craft") and str(d.craft.out) == "research" and c.tech.current == "":
 		return false
 	return true

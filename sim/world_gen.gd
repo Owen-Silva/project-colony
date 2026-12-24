@@ -510,11 +510,7 @@ func generate_chunk2(cx: int, cy: int, eq_out: PackedInt32Array = PackedInt32Arr
 ## (biomes are taken before both). A tile whose candidates (luts[c], luts[24 + c], luts[48 + c], the disc's biome) are
 ## all one biome samples no noise. Gen 1: zeros. Pure: thread-safe. Pinned by tests/test_landing_perf.gd.
 func biome_chunk2(cx: int, cy: int) -> PackedByteArray:
-	if _id256.is_empty():
-		_id256.resize(256)
-		for b in 256:
-			_id256[b] = b
-	return _bio2(cx, cy, _id256)
+	return _bio2(cx, cy, same_ids())
 
 ## JOINBIOME: km[generate_chunk2(cx, cy)[1][i]] per tile (km: 256 bytes, e.g. Biomes.land_mild_table()), exact, and
 ## cheaper than mapping biome_chunk2: a tile whose candidate biomes all map to one value samples no noise.
@@ -522,6 +518,11 @@ func mapped_chunk2(cx: int, cy: int, km: PackedByteArray) -> PackedByteArray:
 	return _bio2(cx, cy, km)
 
 static var _id256 := PackedByteArray()
+
+static func same_ids() -> PackedByteArray:
+	if _id256.is_empty():
+		_id256 = PackedByteArray(range(256))
+	return _id256
 
 ## biome_chunk2's body: every output is one of the tile's candidate biomes (lp / lh / ls / the disc's), written mapped
 ## through km and compared mapped (so a tile settles as soon as its candidates' km values agree); the river widths

@@ -212,9 +212,13 @@ func attach(saved: Dictionary = {}) -> void:
 				if typeof(e) == TYPE_ARRAY and e.size() == 2:
 					skip_commons(int(e[0]), int(e[1]))
 		var ps = hs.get("posts", {})
-		if typeof(ps) == TYPE_DICTIONARY:
+		if typeof(ps) == TYPE_DICTIONARY:      # saves before net-small: the order they were left in is lost
 			for k in ps:
 				posts[int(k)] = int(ps[k])
+		elif typeof(ps) == TYPE_ARRAY:
+			for e in ps:
+				if typeof(e) == TYPE_ARRAY and e.size() == 2:
+					posts[int(e[0])] = int(e[1])
 		var hd = hs.get("held", {})
 		if typeof(hd) == TYPE_DICTIONARY:
 			for k in hd:
@@ -470,7 +474,7 @@ func to_save() -> Dictionary:
 	if not _commons_skip.is_empty():
 		d["host"]["commons_skip"] = _commons_skip.duplicate(true)
 	if not posts.is_empty():
-		d["host"]["posts"] = posts.duplicate()
+		d["host"]["posts"] = _posts_rows()     # rows, not a dictionary: saving sorts a dictionary's keys, and _take_post goes by order
 	if not held.is_empty():
 		d["host"]["held"] = held.duplicate()
 	if not pins.is_empty():
@@ -493,7 +497,19 @@ func canonical() -> Array:
 		for k in pk:
 			pv.append([int(k), int(pins[k])])
 		out.append(pv)
+	# Lane net-small: tagged, and only when set (older hashes unchanged). Both in their own order: it decides what happens.
+	if not posts.is_empty():
+		out.append(["posts", _posts_rows()])
+	if not _commons_skip.is_empty():
+		out.append(["commons_skip", _commons_skip])
 	return out
+
+## The jobs left open, oldest first: [[building id, jobs], ...].
+func _posts_rows() -> Array:
+	var rows: Array = []
+	for k in posts:
+		rows.append([int(k), int(posts[k])])
+	return rows
 
 ## Once per sim tick, after colony.step (CITIZENS_CONTRACT section 2).
 func step(tick: int) -> void:
@@ -775,10 +791,10 @@ static func no_crew_reason(col) -> String:
 			return ""
 	return NO_CREW
 
-## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise.
+## Crew kept off the public jobs for the public sites: half the crew (rounded up) while hands can do something for an
+## open public site, so its goods are fetched or gathered and it gets built; none otherwise.
 func staff_keep() -> int:
-	return (cit.crew_ids().size() + 1) / 2 if _public_site_open() else 0
+	return (cit.crew_ids().size() + 1) / 2 if _public_site_work() else 0
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -1549,7 +1565,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		keep += _state_keep(r)
+		if String(b.kind) != "launch_pad":   # SPACE pad: a rocket is the state's own work, so it may use the state's reserve
+			keep += _state_keep(r)
 	return have - keep
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
@@ -2069,6 +2086,33 @@ func _public_site_open() -> bool:
 		if u != null and int(u.get("own", 0)) == 0:
 			return true
 	return false
+
+## Lane space-open: an open public site (or level up) free hands can serve now: its goods are all there or on their way,
+## or the public store has one of them, or hands gather it. A site that only waits for goods somebody must make first held
+## half the crew free for ever, and the empty quarries and mines never made them.
+func _public_site_work() -> bool:
+	for b in c.buildings:
+		if not b.done and int(b.get("own", 0)) == 0 and not c._skip_unreachable(b) \
+				and _hands_serve(b, Defs.cost_of(b), b.delivered, b.incoming, false):
+			return true
+	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
+		var u = c.building(int(id))
+		if u != null and u.has("up") and int(u.get("own", 0)) == 0 and not c._skip_unreachable(u) \
+				and _hands_serve(u, Levels.step_cost(String(u.kind), int(u.up)), u.up_dl, u.up_inc, true):
+			return true
+	return false
+
+func _hands_serve(b: Dictionary, cost: Array, got: Array, inc: Array, up: bool) -> bool:
+	var waits := false
+	for r in cost.size():
+		if int(got[r]) >= int(cost[r]):
+			continue
+		waits = true
+		if int(inc[r]) > 0 or (not up and COMMONS_KIND.has(r) and not cit.commons_dry(0, r)):
+			return true                    # _crew_gather gathers for sites, never for a level up
+		if mini(int(c.stock[r]) - int(c.stock_reserved[r]), avail_up(b, r) if up else avail_for(b, r)) > 0:
+			return true
+	return not waits
 
 func skip_commons(tk: int, until: int) -> void:
 	if _commons_skip.size() >= COMMONS_SKIP_MAX:

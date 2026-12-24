@@ -27,6 +27,9 @@ extends RefCounted
 ## world (they would play it on the shared clock and desync). This build reads v8 only with a "sun" key.
 ## v9 (lane sun-l3, live weather): written ONLY when live weather is on (or switching on): the "sim" carries "wx".
 ## Pre-weather builds read 1..8, so they refuse it. This build reads v9 only with a "wx" key.
+## v10 (SPACE): written ONLY when the game has an away planet: the "sim" then carries "space" (sim/space/universe.gd),
+## so older builds refuse it (they would lose the planets). With home alone the text is what it always was.
+## Every function here takes a Universe or a lone Sim; a lone Sim cannot load a v10 save.
 
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
@@ -35,42 +38,56 @@ const SAVE_FORMAT := "project-colony-save"
 const SAVE_VERSION := 7
 const SUN_SAVE_VERSION := 8   # a sun world's version; see the v8 note above
 const WEATHER_SAVE_VERSION := 9   # lane sun-l3: a live-weather world (sun on or off); see the v9 note above
+const SPACE_SAVE_VERSION := 10   # SPACE: a game with an away planet (home's sun and weather on or off); see the v10 note
+const MAX_PID := 6         # Player.MAX
+const MAX_BODY := 1000000   # a planet's id is below this
 const QUICK_PATH := "user://saves/quick.json"
 
-static func to_json(sim, settings_version: int) -> String:
-	return to_text(to_save(sim, settings_version, true))
+## The home Sim of a Universe, or the lone Sim itself.
+static func _home(w):
+	return w.home if w.has_method("add_body") else w
+
+static func to_json(w, settings_version: int) -> String:
+	return to_text(to_save(w, settings_version, true))
 
 ## The save as data. Parts of it are the sim's own arrays, not copies: make the text before the sim steps again, or take
 ## to_save_copy. lend: the buildings and people are the live ones too (nobody may write into it).
-static func to_save(sim, settings_version: int, lend := false) -> Dictionary:
+static func to_save(w, settings_version: int, lend := false) -> Dictionary:
+	var sim = _home(w)
 	return {
-		"format": SAVE_FORMAT, "version": save_version_for(sim), "settings_version": settings_version,
-		"saved_at": int(Time.get_unix_time_from_system()), "sim": sim.to_dict(lend),
+		"format": SAVE_FORMAT, "version": save_version_for(w), "settings_version": settings_version,
+		"saved_at": int(Time.get_unix_time_from_system()), "sim": w.to_dict(lend),
 		"info": {"day": sim.day, "day_time": sim.day_time, "difficulty": sim.difficulty, "seed": str(sim.seed),
-			"colonists": sim.colony.population()},   # for the Load list only; never read back into the sim
+			"colonists": sim.colony.population() if sim.colony != null else 0},   # for the Load list only; never read back into the sim
 	}
 
 ## to_save with nothing of the sim's own in it: for a thread, while the sim steps on or is looked at. Copied once.
-static func to_save_copy(sim, settings_version: int) -> Dictionary:
-	return to_save(sim, settings_version, true).duplicate(true)
+static func to_save_copy(w, settings_version: int) -> Dictionary:
+	return to_save(w, settings_version, true).duplicate(true)
 
 static func to_text(d: Dictionary) -> String:
 	return JSON.stringify(d)   # compact (lane perf-late: half the bytes of the tab-indented form; keys still sorted)
 
 ## v8 only for a sun world, so pre-sun builds refuse it; every other world stays v7.
-static func save_version_for(sim) -> int:
+static func save_version_for(w) -> int:
+	if w.has_method("add_body") and w.has_away():   # SPACE
+		return SPACE_SAVE_VERSION
+	var sim = _home(w)
 	if sim.weather_on or sim.wx_pending:   # lane sun-l3
 		return WEATHER_SAVE_VERSION
 	return SUN_SAVE_VERSION if (sim.sun_on or sim.sun_pending) else SAVE_VERSION
 
-## Returns "" on success, else an error message. sim is filled in place.
+## Returns "" on success, else an error message. sim (a Universe or a lone Sim) is filled in place.
 static func from_json(text: String, sim) -> String:
 	var got := unpack(JSON.parse_string(text))
+	if got[0] == "" and got[1].has("space") and not sim.has_method("add_body"):
+		return "this save has other planets"
 	if got[0] == "":
 		sim.from_dict(got[1])
 	return got[0]
 
-## A parsed save -> [why it can not be loaded ("" = it can), the sim's part of it, for Sim.from_dict / load_step].
+## A parsed save -> [why it can not be loaded ("" = it can), the sim's part of it, for from_dict / load_step].
+## A save with a "space" part is the whole game's: only a Universe loads it.
 static func unpack(parsed) -> Array:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return ["not a JSON object", {}]
@@ -80,20 +97,61 @@ static func unpack(parsed) -> Array:
 	var v := int(d.get("version", 0))
 	var sun_save: bool = v == SUN_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("sun")
 	var wx_save: bool = v == WEATHER_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("wx")   # lane sun-l3
-	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save:
+	var space_save: bool = v == SPACE_SAVE_VERSION and typeof(d.get("sim")) == TYPE_DICTIONARY and d["sim"].has("space")
+	if (v < 1 or v > SAVE_VERSION) and not sun_save and not wx_save and not space_save:
 		return ["unsupported save version %d (this build reads 1..%d)" % [v, SAVE_VERSION], {}]
 	if typeof(d.get("sim")) != TYPE_DICTIONARY:
 		return ["no sim data in the save", {}]     # checked before from_dict: a script error there would leave a half-loaded sim
 	d = _migrate(d, v)
 	var ds: Dictionary = d["sim"]
-	if ds.has("params"):   # SPACE: checked before from_dict too
-		if typeof(ds["params"]) != TYPE_DICTIONARY:
-			return ["bad planet settings in the save", {}]
-		var why: String = WorldGen.refusal(int(ds.get("gen", 1)),
-				WorldGen.params_from_save(String(ds.get("biomes", "")).hex_decode(), ds["params"]))
+	var why := _planet_problem(ds)   # SPACE: checked before from_dict too
+	if why == "" and ds.has("space"):
+		why = _space_problem(ds["space"])
+	return [why, ds if why == "" else {}]
+
+## SPACE: a planet's own settings, "" = fine.
+static func _planet_problem(ds: Dictionary) -> String:
+	if not ds.has("params"):
+		return ""
+	if typeof(ds["params"]) != TYPE_DICTIONARY:
+		return "bad planet settings in the save"
+	return WorldGen.refusal(int(ds.get("gen", 1)),
+			WorldGen.params_from_save(String(ds.get("biomes", "")).hex_decode(), ds["params"]))
+
+## SPACE: the away planets, [[id, planet], ...] with rising ids, "" = fine.
+static func _space_problem(sp) -> String:
+	if typeof(sp) != TYPE_DICTIONARY or typeof(sp.get("bodies")) != TYPE_ARRAY:
+		return "bad planets in the save"
+	var last := 0
+	for e in sp["bodies"]:
+		if typeof(e) != TYPE_ARRAY or e.size() != 2 or typeof(e[1]) != TYPE_DICTIONARY or not (e[0] is int or e[0] is float) \
+				or not (e[0] > last and e[0] < MAX_BODY and e[0] == int(e[0])):
+			return "bad planets in the save"
+		last = int(e[0])
+		var why := _planet_problem(e[1])
 		if why != "":
-			return [why, {}]
-	return ["", ds]
+			return why
+	for e in _list(sp, "away"):   # who is not at home: [[pid, planet or minus ship, 1 / 0], ...]
+		if typeof(e) != TYPE_ARRAY or e.size() != 3 or not e.all(_whole) or e[0] < 0 or e[0] >= MAX_PID or absi(int(e[1])) >= MAX_BODY:
+			return "bad heroes in the save"
+	var f = sp.get("fleet", {})
+	if typeof(f) != TYPE_DICTIONARY or not _whole(f.get("next", 1)):
+		return "bad ships in the save"
+	for r in _list(f, "rows"):
+		if typeof(r) != TYPE_DICTIONARY or typeof(r.get("load")) != TYPE_DICTIONARY \
+				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
+				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or not _whole(r.get("apart", 0)) or r.pid < 0 or r.pid >= MAX_PID \
+				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole):
+			return "bad ships in the save"
+	return load("res://sim/space/rest.gd").problem(sp, MAX_BODY)   # the planets asleep
+
+## d[key] when it is a list, [] when it is missing, [null] (refused by every check above) when it is anything else.
+static func _list(d: Dictionary, key: String) -> Array:
+	var v = d.get(key, [])
+	return v if typeof(v) == TYPE_ARRAY else [null]
+
+static func _whole(v) -> bool:
+	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v) and absf(v) < 9.0e15)
 
 static func _migrate(d: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 2:

@@ -61,6 +61,8 @@ const KIND_COLORS := {
 	"research_hut": P.CLOTH_TEAL[3], "mine": P.LEAF_AUTUMN[2], "smelter": P.FIRE[2], "machine_shop": P.METAL[2],
 	"coal_generator": P.STONE[1], "wind_turbine": P.WOOL[3], "power_pole": P.WOOD[2], "well": P.WATER[3],
 	"town_hall": P.BRASS[2],   # lane charter
+	"launch_pad": P.CONCRETE[3],   # SPACE
+	"electronics_plant": P.STAMINA[2], "alloy_foundry": P.SCIFI[2],
 }
 ## Ore deposits: each region has a second R8 layer drawn over the terrain with the same palette (so the
 ## map, the minimap and every zoom get them for free): id = dep_tile_id(kind, used): iron/coal DEP_ID + kind - 1,
@@ -123,6 +125,8 @@ var chunks_built: int:         # debug/bench
 
 var power_overlay := false    # stage 3: networks / wires / short machines (toggle_power_overlay; P in main)
 var _power_btn: Button
+var space_btn: Button             # SPACE: "Space map" beside it, shown by show_space (game/space_ui.gd answers it)
+var show_space := Callable()      # () -> bool, asked when the map opens
 var _power_legend: Label
 const DEFAULT_ZI := 3            # ZOOMS[3] = 3 px per tile: the zoom every open starts at
 var _zi := DEFAULT_ZI
@@ -138,6 +142,7 @@ var _keys_panel: PanelContainer     # the map's key list card, bottom right (V-9
 var _key_labels: Array[Label] = []  # key | action labels, row by row
 var army_keys := false              # main, every frame: squads are picked on the map, so the card lists ARMY_KEYS
 var _keys_army := false             # what the labels show now
+var _no_colony := false             # lane space2: I have no colony in this world (_sync_colony)
 var _power_box: PanelContainer      # the power legend's card (holds _power_legend + the colour key)
 var _power_swatches: Array[Control] = []
 var _legend_src := ""               # PowerOverlay.summary the legend was last built from
@@ -259,6 +264,13 @@ func _ready() -> void:
 	_power_btn.theme_type_variation = &"GameButton"
 	_power_btn.toggled.connect(set_power_overlay)
 	pui.add_child(_power_btn)
+	space_btn = Button.new()
+	space_btn.name = "SpaceMapButton"
+	space_btn.text = "Space map"
+	space_btn.focus_mode = Control.FOCUS_NONE
+	space_btn.theme_type_variation = &"GameButton"
+	space_btn.visible = false
+	pui.add_child(space_btn)
 	# Its legend (uifix-map V-9): a parchment card under the toggle, the summary in lines + a colour key, in the
 	# game's pixel font (was one long 13 px default-font line over the dimmed map).
 	_power_box = PanelContainer.new()
@@ -342,7 +354,8 @@ static var _palette_img: Image
 static var _pal_planet = null                   # the BiomeBake planet the palette rows follow (null: fallbacks)
 static var _pal_todo: Array = []                # biome ids whose rows wait for their baked looks
 static var _pal_work: Array = []                # [biome, next kind, colours so far] of the row being measured
-static var _pal_avg := {}                       # ground image instance id / tree list -> mean Color
+static var _pal_drawn := PackedByteArray()      # biome id -> the palette value its row was last painted for (PlanetParams.pal)
+static var _pal_avg := {}                       # ground image instance id / tree image ids -> mean Color
 
 ## A ShaderMaterial for the fog passes (map.gdshader mode 1), colours from the art palette.
 static func make_fog_material() -> ShaderMaterial:
@@ -407,14 +420,19 @@ static func palette_texture() -> ImageTexture:
 	return _palette_tex
 
 ## Terrain id -> colour (MAP_COLORS.size() entries) for biome b before its looks are baked: row 0's colours with
-## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS).
-static func palette_row_fallback(b: int) -> Array:
+## the biome's kinds tinted by its MAP_RGB (TEMPERATE, BARREN and unknown ids: MAP_COLORS). pal (planet-look): the
+## planet's palette value for the biome; each kind shifts the way the recipe's colours do (BiomeBake.map_tints).
+static func palette_row_fallback(b: int, pal: int = 0) -> Array:
 	var out: Array = MAP_COLORS.duplicate()
 	if b <= 0 or b >= Biomes.COUNT:
 		return out
 	var c := Color.hex((Biomes.map_rgb(b) << 8) | 0xff)
 	var by_kind := [c, c.darkened(0.38).lerp(P.LEAF[1], 0.2), P.STONE[2].lerp(c, 0.25), P.SAND[2].lerp(c, 0.3),
 		P.WATER[2].lerp(c, 0.12), P.MOUNTAIN[2].lerp(c, 0.2), P.ICE[2], c]
+	if pal != 0:
+		var by := BiomeBake.map_tints(b, pal)
+		for k in by_kind.size():
+			by_kind[k] = BiomeBake.shifted(by_kind[k], by[k])
 	return _row_from_kinds(by_kind)
 
 ## A palette row from one colour per Biomes.Kind: the kind terrains take their kind's colour; the objects on open
@@ -444,7 +462,8 @@ static func _palette_row(b: int, cols: Array) -> void:
 ## Follow the planet's baked looks (main thread; the map and the minimap call it before Regions.update). A new
 ## planet resets every row to its fallback and queues its biome rows; then each call measures at most
 ## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
-## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too.
+## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too. A biome in
+## another palette than its row was painted in (planet-look) gets the shifted fallback at once, not the last planet's.
 ## budget_usec > 0 (under the landing cover): more steps, for about that long. One a frame shows a joiner the fallback
 ## colours (an orange autumn plain) for a second and more after the cover is gone.
 static func refresh_palette(budget_usec := 0) -> void:
@@ -456,16 +475,24 @@ static func refresh_palette(budget_usec := 0) -> void:
 		_pal_todo.clear()
 		_pal_work = []
 		var dirty := false
+		if _pal_drawn.is_empty():
+			_pal_drawn.resize(PAL_ROWS)
 		for b in PAL_ROWS:
 			var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
 			if row > 0 and row < p.baked.size():
+				var pv: int = p.row_pal[row]
 				if p.baked[row]:
 					_pal_todo.append(b)
+					if pv != _pal_drawn[b]:
+						_palette_row(b, palette_row_fallback(b, pv))
+						dirty = true
 				else:
 					_palette_row(b, MAP_COLORS)
 					dirty = true
+				_pal_drawn[b] = pv
 			else:
 				_palette_row(b, palette_row_fallback(b))
+				_pal_drawn[b] = 0
 				dirty = true
 		if dirty:
 			_palette_tex.update(_palette_img)
@@ -480,7 +507,7 @@ static func refresh_palette(budget_usec := 0) -> void:
 		var mt: int = p.mat(row, TM.KIND_REP[k])
 		var ground: Color = _layer_avg(p.rows[mt][0] if mt < p.rows.size() else "")
 		if ground.a <= 0.0:
-			ground = palette_row_fallback(b)[TM.KIND_REP[k]]
+			ground = palette_row_fallback(b, p.row_pal[row])[TM.KIND_REP[k]]
 		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
 			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
 			if tree.a > 0.0:
@@ -534,14 +561,22 @@ static func _sum(a: PackedFloat32Array) -> float:
 		t += v
 	return t
 
-## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the list; alpha 0 = none.
+## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the images (two
+## planets draw the same names in different palettes); alpha 0 = none.
 static func _trees_avg(names: Array) -> Color:
 	if names.is_empty():
 		return Color(0, 0, 0, 0)
-	var key := ",".join(PackedStringArray(names.slice(0, 3)))
+	var set = Art.get_set()
+	var ims: Array = []
+	var key := ""
+	for nm in names.slice(0, 3):
+		var im = set.images.get(nm)
+		if im == null:
+			im = set.images.get(String(nm) + "#0")
+		ims.append(im)
+		key += "%d," % (im.get_instance_id() if im is Image else 0)
 	if _pal_avg.has(key):
 		return _pal_avg[key]
-	var set = Art.get_set()
 	# The canopy reads by its dominant hue (an autumn wood is red-orange in the world, but a plain RGB mean of
 	# its red, orange and green trees is mud brown): sum the sampled pixels into 12 hue buckets weighted by
 	# saturation squared (vivid leaves over shade), take the heaviest bucket's mean colour, leaning it a tenth toward
@@ -550,10 +585,7 @@ static func _trees_avg(names: Array) -> Color:
 	var bg := PackedFloat32Array(); bg.resize(12)
 	var bb := PackedFloat32Array(); bb.resize(12)
 	var bw := PackedFloat32Array(); bw.resize(12)
-	for nm in names.slice(0, 3):
-		var im = set.images.get(nm)
-		if im == null:
-			im = set.images.get(String(nm) + "#0")
+	for im in ims:
 		if not (im is Image) or (im as Image).is_compressed():
 			continue
 		var d: Image = im
@@ -606,6 +638,10 @@ func open(p_sim, center_x: float, center_y: float) -> void:
 	# (main.gd) sets its own zoom right after this.
 	set_zoom_index(DEFAULT_ZI)
 	visible = true
+	var sky: bool = show_space.is_valid() and show_space.call()
+	if space_btn.visible != sky:
+		space_btn.visible = sky
+		_layout_ui()
 
 func center_on(x: float, y: float) -> void:
 	mcx = x
@@ -666,12 +702,22 @@ func set_zoom_index(i: int) -> void:
 func at_closest_zoom() -> bool:
 	return _zi >= ZOOMS.size() - 1
 
+## My colony exists and keeps a power grid (false for a player with no colony).
+func has_power() -> bool:
+	var c = _my_colony()
+	return c != null and "power" in c
+
+func _my_colony():
+	return MeView.colony(sim, me) if is_mp(sim) else sim.colony
+
 ## The building under a screen point (exact footprint, else the nearest icon within 6 px), or 0.
 func pick_building(sp: Vector2) -> int:
 	var t := screen_to_tile(sp)
 	var bid = sim.world.blocked.get(Defs.tkey(t.x, t.y))
 	var mp := is_mp(sim)
 	var c = MeView.colony(sim, me) if mp else sim.colony
+	if c == null:
+		return 0                     # no colony: nothing of mine to open
 	if bid != null and (not mp or c.building(int(bid)) != null):   # MP: only my colony's buildings open
 		return bid
 	var best := 0
@@ -700,6 +746,8 @@ static func building_rect(v, b: Dictionary) -> Rect2:
 
 ## Power overlay on/off (the map's button, or main's P key in part B).
 func set_power_overlay(on: bool) -> void:
+	if _no_colony:
+		on = false                         # lane space2: the overlay shows my own grid
 	power_overlay = on
 	if _power_btn != null:
 		_power_btn.set_pressed_no_signal(on)
@@ -712,14 +760,39 @@ func set_power_overlay(on: bool) -> void:
 func toggle_power_overlay() -> void:
 	set_power_overlay(not power_overlay)
 
+## Lane space2: a player with no colony has no power grid and no colony to centre on: their button and key lines hide.
+func _sync_colony() -> void:
+	_no_colony = not _no_colony
+	_power_btn.visible = not _no_colony
+	if _no_colony:
+		set_power_overlay(false)
+	_key_rows()
+	_laid_for = Vector2.ZERO                   # lay out again below
+
+## The key list's words (the map's own keys, or the army's while squads are picked).
+func _key_rows() -> void:
+	if _key_labels.size() != MAP_KEYS.size() * 2:
+		return
+	var rows: Array = ARMY_KEYS if _keys_army else MAP_KEYS
+	for i in rows.size():
+		var gone: bool = _no_colony and not _keys_army and rows[i][0] == "P"
+		for j in 2:
+			_key_labels[i * 2 + j].text = rows[i][j]
+			_key_labels[i * 2 + j].visible = not gone
+		if _no_colony and rows[i][0] == "C / H":
+			_key_labels[i * 2].text = "H"
+			_key_labels[i * 2 + 1].text = "hero"
+
 func update_frame(_delta: float) -> void:
+	if sim != null and _power_btn != null and _no_colony != (_my_colony() == null):
+		_sync_colony()
 	refresh_palette()
 	regions.update(mcx, mcy, BUILD_BUDGET_USEC)
 	set_fog_view(_fog_mat, _fog_last, size, mcx, mcy, ppt, float(maxi(1, GameTheme.scale_for(size) - 1)))
 	_fogbg.queue_redraw()
 	_fog.queue_redraw()
 	_sun.update(sim, mcx, mcy, ppt, size, _delta, _terrain.get_global_transform())
-	if power_overlay and _power_legend != null and sim != null and "power" in (MeView.colony(sim, me) if is_mp(sim) else sim.colony):
+	if power_overlay and _power_legend != null and sim != null and has_power():
 		var src := PowerOverlay.summary(sim, me)
 		if src != _legend_src:
 			_legend_src = src
@@ -727,10 +800,7 @@ func update_frame(_delta: float) -> void:
 			_laid_legend = not _power_legend.visible    # the card's height may change: lay out again
 	if army_keys != _keys_army and _key_labels.size() == MAP_KEYS.size() * 2:
 		_keys_army = army_keys
-		var rows: Array = ARMY_KEYS if army_keys else MAP_KEYS
-		for i in rows.size():
-			for j in 2:
-				_key_labels[i * 2 + j].text = rows[i][j]
+		_key_rows()
 	# lane worldview2: also when the key card's minimum size moved after its last layout. A window resize lays out
 	# with the new theme before the labels' new font size reaches the card's minimum, and a Control never shrinks
 	# on its own: at 1080 -> 720 the card kept its 1080 size and slid left under the Pack bar.
@@ -797,7 +867,11 @@ func _layout_ui() -> void:
 	_power_btn.theme = th
 	_power_btn.position = Vector2(x, y)
 	_power_btn.reset_size()
-	y += _power_btn.size.y + 4.0 * k
+	space_btn.theme = th
+	space_btn.reset_size()
+	space_btn.position = Vector2(x + (_power_btn.size.x + 4.0 * k if _power_btn.visible else 0.0), y)
+	if _power_btn.visible or space_btn.visible:
+		y += _power_btn.size.y + 4.0 * k
 	var w := maxf(0.0, minf(WP_PANEL_W * k, vs.x * 0.5 - 131.0 * k - 8.0 - x))
 	_power_box.theme = th
 	for sw in _power_swatches:
@@ -881,6 +955,9 @@ func _update_wp_list() -> void:
 	var mp := is_mp(sim)
 	var hx := floorf((MeView.hero_x(sim, me) if mp else sim.hero_x) / float(Defs.SUB)) + 0.5
 	var hy := floorf((MeView.hero_y(sim, me) if mp else sim.hero_y) / float(Defs.SUB)) + 0.5
+	if MeView.eye.x >= 0:   # SPACE: my hero is on another planet: from where I look
+		hx = MeView.eye.x + 0.5
+		hy = MeView.eye.y + 0.5
 	var wps: Array = ex.waypoints
 	for i in _row_ids.size():
 		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
@@ -1036,6 +1113,9 @@ func _on_wp_new() -> void:
 		var mp := is_mp(sim)
 		var hx: int = MeView.hero_x(sim, me) if mp else sim.hero_x
 		var hy: int = MeView.hero_y(sim, me) if mp else sim.hero_y
+		if MeView.eye.x >= 0:
+			hx = MeView.eye.x * Defs.SUB
+			hy = MeView.eye.y * Defs.SUB
 		wp_dialog.open_new(sim, posmod(floori(hx / float(Defs.SUB)), Defs.WORLD_W), floori(hy / float(Defs.SUB)))
 
 func _on_wp_row(id: int) -> void:
@@ -1174,8 +1254,9 @@ class Regions extends RefCounted:
 		dep.fill_rect(Rect2i(ox, oy, n, n), Color(DEP_NONE / 255.0, 0, 0))
 		if not sim.world.has_method("deposits_in_rect"):
 			return rects
+		var dc = _dep_colony()
 		for d in sim.world.deposits_in_rect(x0 - Defs.DEPOSIT_CELL, y0 - Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL, n + 2 * Defs.DEPOSIT_CELL):
-			var used: bool = _dep_colony().deposit_left(int(d.id)) <= 0
+			var used: bool = dc != null and dc.deposit_left(int(d.id)) <= 0
 			if used:
 				spent[int(d.id)] = true
 			var dk := int(d.kind)   # = MapView.dep_tile_id(dk, used), inlined (inner class)
@@ -1253,7 +1334,7 @@ class Regions extends RefCounted:
 	func _queue_spent() -> void:
 		_spent_tick += 1
 		var col = _dep_colony()
-		if _spent_tick < SPENT_CHECK_FRAMES or not ("mined" in col):
+		if _spent_tick < SPENT_CHECK_FRAMES or col == null or not ("mined" in col):
 			return
 		_spent_tick = 0
 		var wc := Defs.WORLD_WIDTH_CHUNKS
@@ -1797,6 +1878,8 @@ func colony_outline_rect() -> Rect2:
 	if sim == null or ghost.is_empty():
 		return Rect2()
 	var c = MeView.colony(sim, me) if is_mp(sim) else sim.colony
+	if c == null:
+		return Rect2()
 	var r := float(Defs.COLONY_RADIUS)
 	var p0 := tile_pos_to_screen(c.home.x + 0.5 - r, c.home.y + 0.5 - r).round()
 	var p1 := tile_pos_to_screen(c.home.x + 0.5 + r, c.home.y + 0.5 + r).round()
@@ -1814,7 +1897,7 @@ func _draw_overlay() -> void:
 		o.draw_rect(cr, Color(1, 1, 1, 0.25), false, 1.0)
 	_draw_borders(o)   # v0.2.3 outposts: every player's land (mine always; others' where I explored it)
 	draw_marks(o, self, sim, selected_id, ppt >= 1.0, _wp_px(), Rect2(), false, wp_label_scale())
-	if power_overlay and "power" in c:
+	if power_overlay and c != null and "power" in c:
 		var th := GameTheme.get_theme(GameTheme.scale_for(get_viewport_rect().size))
 		PowerOverlay.draw(o, self, sim, size, th.default_font, GameTheme.scale_for(get_viewport_rect().size) * 9, me)
 	if not ghost.is_empty():
@@ -1990,6 +2073,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 	for pid in np:
 		if mp:
 			c = sim.players[pid].colony
+		if c == null:
+			continue                             # a player with no colony has only a hero
 		for b in c.buildings:
 			if b.done and b.kind == "campfire":
 				if mp and pid != me and not sees_built_b(ex, b):
@@ -2001,6 +2086,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 		if mp:
 			c = sim.players[pid].colony
 			oc = MeView.color(sim, pid)
+		if c == null:
+			continue
 		for b in c.buildings:
 			if mp and pid != me and not sees_built_b(ex, b):
 				continue                         # MP (PvP fog): a rival's building only where I have explored
@@ -2030,6 +2117,8 @@ static func draw_marks(o, v, sim, selected: int = 0, wp_labels: bool = false, wp
 			c = sim.players[pid].colony
 			if not mine:
 				oc = MeView.color(sim, pid)
+		if c == null:
+			continue
 		for a in c.agents:
 			if a.inside:
 				continue
@@ -2070,6 +2159,8 @@ static func draw_hero(o, v, sim) -> void:
 	if is_mp(sim):
 		_draw_heroes_mp(o, v, sim, hs, hh)
 		return
+	if not MeView.present(sim, 0):
+		return   # SPACE: my hero is on another planet
 	var hp: Vector2 = v.tile_pos_to_screen(sim.hero_x / float(Defs.SUB), sim.hero_y / float(Defs.SUB))
 	o.draw_set_transform(hp, 0.0, Vector2(hh, hh))
 	o.draw_colored_polygon(_hero_poly, Color(1.0, 0.96, 0.85))   # light halo: reads on dark forest and on water
@@ -2519,7 +2610,7 @@ func _update_civ_tip() -> void:
 	if sid != _civ_tip_sid or (sid >= 0 and int(m.seen) != _civ_tip_seen):
 		_civ_tip_sid = sid
 		_civ_tip_seen = int(m.get("seen", -2))
-		var line: String = CivMarks.note(sim, m) if sid >= 0 else ""
+		var line: String = CivMarks.note(sim, m, me) if sid >= 0 else ""
 		if sid >= 0 and m.known and not m.ruins:      # war-l2: how many of that nation could fight
 			var fit := CivHosts.strength_line(sim, me, int(m.civ))
 			line += "\n" + fit if fit != "" else ""

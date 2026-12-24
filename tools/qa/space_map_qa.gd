@@ -8,6 +8,8 @@ extends SceneTree
 const SpaceMap = preload("res://ui/space_map.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Params = preload("res://sim/space/planet_params.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")
+const AIR := 4                          # its row in Params.MOD_TEXT
 
 class Errs extends Logger:
 	var count := 0
@@ -325,6 +327,32 @@ func _run() -> void:
 	await wheel(m.screen_pos(gas), false, 4)
 	await _every_world("gas giant's system", full, Galaxy.system_of(gas))
 
+	# ---- a toxic planet: its Air line is the longest on any card and wraps
+	var bad_air := -1
+	for sys in g.size:
+		for id in g.body_ids(sys):
+			var b := g.body(id)
+			if bad_air < 0 and b.landable and int(b.parent) < 0 and PlanetRules.of_mods(b.params.mods).air == PlanetRules.TOXIC:
+				bad_air = id
+	check(bad_air >= 0, "there is a toxic planet", bad_air)
+	if bad_air >= 0:
+		m.open(g, full, HOME_NAME)
+		await _frames(2)
+		await double_click(m.screen_pos(Galaxy.system_of(bad_air)))
+		await click(m.screen_pos(bad_air))
+		c = card_shown()
+		check(c.title == g.body_name(bad_air) and line(c, "Air") == Params.MOD_TEXT[AIR][PlanetRules.TOXIC], "toxic planet: the card says the whole Air line", c)
+		await fits("toxic planet")
+		await shot("5c_toxic_air")
+		for l: Label in m.card_grid.get_children():
+			if l.is_visible_in_tree() and l.text == line(c, "Air"):
+				m.card_scroll.ensure_control_visible(l)
+				await _frames(2)
+				check(l.get_line_count() > 1 and l.get_visible_line_count() == l.get_line_count(), "toxic planet: the Air line wraps and all of it shows",
+					"%d lines, %d shown, %s" % [l.get_line_count(), l.get_visible_line_count(), l.get_global_rect()])
+				check(m.card_scroll.get_global_rect().encloses(l.get_global_rect()), "toxic planet: the Air line can be scrolled into view", m.card_scroll.scroll_vertical)
+		await shot("5d_toxic_air_line")
+
 	# ---- the fullest system, and an uncharted one with a single scanned world
 	var big := 1
 	for sys in range(1, g.size):
@@ -359,7 +387,7 @@ func _every_world(what: String, k: Dictionary, sys: int) -> void:
 			var b := g.body(id)
 			ok = ok and c.title == g.body_name(id, HOME_NAME) and c.sub == Galaxy.KIND_TEXT[b.kind] and line(c, "Size") == Galaxy.SIZE_TEXT[b.size]
 			for l in Params.lines(b.params):
-				ok = ok and (line(c, l[0]) == l[1] or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])) \
+				ok = ok and (line(c, l[0]) == l[1] or SpaceMap.NOT_SHOWN.has(l[0]) or (b.kind == Galaxy.Kind.GAS and SpaceMap.NOT_FOR_GAS.has(l[0])) \
 					or (id == Galaxy.HOME and SpaceMap.NOT_FOR_HOME.has(l[0])))
 		else:
 			ok = ok and c.sub == "Not scanned yet" and c.lines.is_empty()

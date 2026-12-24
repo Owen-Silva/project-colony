@@ -67,6 +67,7 @@ var _hidden := {}               # wrapped tile key -> true: lifted out by game/b
 var _hide_n := 0
 var worst_build_ms := 0.0
 var _planet = null              # the biome_bake Planet the species were taken from
+var _still := {}                # gen 2: sprite name -> true for the strange biomes' stone "trees" and pebbles (no wind)
 var _sp: Array = []             # gen 2: slot -> species {"tree", "boulder", "stump", "tuft", "flower", "bush"}; gen 1 empty
 
 func setup(p_world) -> void:
@@ -84,8 +85,16 @@ func _sync_planet() -> void:
 	var had: bool = _planet != null or not _sp.is_empty()
 	_planet = p
 	_sp = []
+	_still = {}
 	if p != null and not p.gen1:
 		_sp = p.species
+		var st := {}
+		for sp: Dictionary in _sp:
+			for c: String in ["tree", "tuft", "bush"]:
+				for n: String in sp.get(c, []):
+					if Bake.is_stone(n):
+						st[n] = true
+		_still = st
 		_index_sprites()
 	elif had:
 		_index_sprites()
@@ -375,19 +384,19 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 			sp = _sp[so[bio[base + lx]]]
 		match t:
 			T.FOREST:
-				var trees: Array = sp.tree if g2 else _trees
-				var name: String = trees[h % trees.size()]
+				var name: String = Bake.tree_at(sp, wx, wy, h) if g2 else _trees[h % _trees.size()]
 				var foot := Vector2(fx + (h % 7) - 3, fy + ((h >> 4) % 5) - 2)
 				_put(decor, _shadow_of.get(name, "shadow/xl"), foot, false, STILL)
 				if not hid:
-					_put(row, name, foot - Vector2(0, row_y), (h >> 8) % 2 == 0, _sway(wx, wy, 1.6, 80.0, foot.y - row_y))
+					_put(row, name, foot - Vector2(0, row_y), (h >> 8) % 2 == 0,
+							_sway(wx, wy, 0.0 if _still.has(name) else 1.6, 80.0, foot.y - row_y))   # still, but it fades
 			T.BUSH, T.BUSH_PICKED:
 				var name2: String = ("bush/berries" if t == T.BUSH else "bush/picked") if not g2 \
 						else sp.bush[0 if t == T.BUSH else 1]
 				var foot2 := Vector2(fx, fy + 2)
 				_put(decor, _shadow_of.get(name2, "shadow/l"), foot2, false, STILL)
 				if not hid:
-					_put(row, name2, Vector2(fx, 2), h % 2 == 0, _sway(wx, wy, 1.0, 24.0, 2.0))
+					_put(row, name2, Vector2(fx, 2), h % 2 == 0, _sway(wx, wy, 0.0 if _still.has(name2) else 1.0, 24.0, 2.0))
 			T.BOULDER:
 				var boulders: Array = sp.boulder if g2 else _boulders
 				var name3: String = boulders[h % boulders.size()]
@@ -411,7 +420,8 @@ func _fill_row(k: Vector2i, job: Dictionary) -> void:
 					# tufts sort with the row (grass in front of feet) and sway; flowers lie flat
 					var tf := Vector2(lx * TPX + 4 + h % 24, ly * TPX + 8 + (h >> 5) % 22)
 					var tufts: Array = sp.tuft if g2 else _tufts
-					_put(row, tufts[h % tufts.size()], tf - Vector2(0, row_y), false, _sway(wx, wy, 1.0, 10.0, tf.y - row_y))
+					var tn: String = tufts[h % tufts.size()]
+					_put(row, tn, tf - Vector2(0, row_y), false, _sway(wx, wy, 0.0 if _still.has(tn) else 1.0, 10.0, tf.y - row_y))
 				elif r < TUFT_CHANCE + FLOWER_CHANCE:
 					var flowers: Array = sp.flower if g2 else _flowers
 					_put(decor, flowers[h % flowers.size()], Vector2(lx * TPX + 6 + h % 20, ly * TPX + 10 + (h >> 5) % 18), false, STILL)
@@ -449,8 +459,9 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 	var boulders := _boulders
 	var stumps := _stumps
 	var bush := ["bush/berries", "bush/picked"]
+	var sp := {}
 	if not _sp.is_empty():
-		var sp: Dictionary = _sp[_planet.row_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
+		sp = _sp[_planet.row_of[world.biome(posmod(wx, Defs.WORLD_W), wy)]]
 		trees = sp.tree
 		boulders = sp.boulder
 		stumps = sp.stump
@@ -459,7 +470,8 @@ func object_sprite(wx: int, wy: int, t: int) -> Array:
 		T.FOREST:
 			if trees.is_empty():
 				return []
-			return [trees[h % trees.size()], Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
+			var tree: String = trees[h % trees.size()] if sp.is_empty() else Bake.tree_at(sp, posmod(wx, Defs.WORLD_W), wy, h)
+			return [tree, Vector2(16 + (h % 7) - 3, ROW_FOOT + ((h >> 4) % 5) - 2), (h >> 8) % 2 == 0]
 		T.BUSH, T.BUSH_PICKED:
 			return [bush[0] if t == T.BUSH else bush[1], Vector2(16, ROW_FOOT + 2), h % 2 == 0]
 		T.BOULDER:

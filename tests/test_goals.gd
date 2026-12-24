@@ -19,6 +19,8 @@ const Goals = preload("res://sim/goals.gd")
 const Tech = preload("res://sim/tech.gd")
 const EC = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
+const Levels = preload("res://sim/levels.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
 const Res = Defs.Res
 const DE_TAX_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_START_BP
 const DE_CLS_START: Array = preload("res://sim/econ/defs_econ.gd").TAX_INCOME_CLS_START_BP
@@ -142,6 +144,11 @@ static func _pick(s, id: String) -> void:
 	s.enqueue(Commands.goal_pick(s.tick, id))
 	s.step()
 
+## Sign the town charter (a sandbox world needs no Town Hall for it).
+static func _charter(s) -> void:
+	s.enqueue(load("res://sim/econ/commands_econ.gd").charter(s.tick))
+	_steps(s, 2)
+
 static func _op(s, op: String) -> void:
 	s.enqueue(Commands.goal_op(s.tick, op))
 	s.step()
@@ -174,6 +181,12 @@ func test_goals_tier_rule(t) -> void:
 	t.check(g.can_pick(rc, "homes") == "" and g.can_pick(rc, "iron") == "not yet", "tier 2 open, tier 3 not")
 	rc.tech.done["surveying"] = true
 	t.check(Goals.tier(rc) == 3 and g.can_pick(rc, "iron") == "", "a tech done: tier 3, iron pickable")
+	var cs = _sbx()
+	cs.colony.tech.done["surveying"] = true
+	var cg = cs.players[0].goals
+	t.check(Goals.tier(cs.colony) == 3 and cg.can_pick(cs.colony, "faster") == "not yet", "no charter: tier 3, the tier 4 card locked")
+	_charter(cs)
+	t.check(Goals.tier(cs.colony) == 4 and cg.can_pick(cs.colony, "faster") == "", "the charter signed: tier 4, its card open")
 
 func test_goals_offer_tiers_and_fill(t) -> void:
 	var g = Goals.new()
@@ -508,13 +521,14 @@ static func _made_by(r: int) -> Array:
 func test_goals_cards_static(t) -> void:
 	var ids := {}
 	var techs := {}
-	for n in Tech.NODES:
+	for n in Tech.NODES + Tech.LEVELS_NODES + Tech.SPACE_NODES + Tech.JOBS_NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES:
 		techs[String(n.id)] = true
+		t.check(Goals.tech_name(String(n.id)) == String(n.name), "a goal calls %s by its name: %s" % [n.id, Goals.tech_name(String(n.id))])
 	for cd in Goals.CARDS:
 		var id := String(cd.id)
 		t.check(not ids.has(id), "duplicate card id %s" % id)
 		ids[id] = true
-		t.check(int(cd.tier) >= 1 and int(cd.tier) <= 3, "%s: tier %d" % [id, int(cd.tier)])
+		t.check(int(cd.tier) >= 1 and int(cd.tier) <= 4, "%s: tier %d" % [id, int(cd.tier)])
 		t.check(String(cd.get("name", "")) != "" and String(cd.get("desc", "")) != "", "%s: name and desc" % id)
 		t.check(not cd.steps.is_empty() and cd.steps.size() <= 30, "%s: %d steps" % [id, cd.steps.size()])
 		for st in cd.steps:
@@ -535,6 +549,8 @@ func test_goals_cards_static(t) -> void:
 					t.check(st.size() == 2 and int(st[1]) >= 1, "%s: %s" % [id, st])
 				"charter":
 					t.check(st.size() == 1, "%s: %s" % [id, st])
+				"lv":
+					t.check(st.size() == 3 and Levels.has_levels(String(st[1])) and Levels.valid_level(String(st[1]), int(st[2])), "%s: level step %s" % [id, st])
 				_:
 					t.check(false, "%s: unknown step kind %s" % [id, st])
 					continue
@@ -542,7 +558,7 @@ func test_goals_cards_static(t) -> void:
 			t.check(tx != "?" and tx != "", "%s: step text for %s" % [id, st])
 			var sh := Goals.step_short(st)
 			t.check(sh != "?" and sh != "" and sh.length() <= 24, "%s: short text '%s'" % [id, sh])
-	t.check(Goals.CARDS.size() == 14, "14 cards (%d)" % Goals.CARDS.size())
+	t.check(Goals.CARDS.size() == 15, "15 cards (%d)" % Goals.CARDS.size())
 	for tr in [1, 2, 3]:
 		var n := 0
 		for cd in Goals.CARDS:
@@ -580,6 +596,16 @@ static func _do_card(s, id: String) -> String:
 			"firm":
 				if c.econ.firms.count() < int(st[1]) and c.econ.firms.create("forager", -1, DE.ACC_HH + DE.Cls.OWN) < 0:
 					return "no company"
+			"lv":
+				for b in c.buildings.filter(func(x): return x.done and String(x.kind) == String(st[1])):
+					while Levels.lv(b) < int(st[2]):
+						var at := Levels.lv(b)
+						s.enqueue(Commands.upgrade(s.tick, int(b.id), at + 1))
+						s.step()
+						if Levels.lv(b) == at:
+							break              # this one can't (a family owns it, or no room to grow): the next
+				if not Goals.step_met(c, st):
+					return "could not upgrade a %s" % st[1]
 	return ""
 
 ## first-hour row 3: the charter card comes up with the finished Town Hall, the company card with the charter.
@@ -611,6 +637,8 @@ func test_goals_every_card_completable(t) -> void:
 		var id := String(cd.id)
 		if g.done.has(id):
 			continue
+		if int(cd.tier) == 4 and Goals.tier(c) < 4:
+			_charter(s)
 		var why: String = g.can_pick(c, id)
 		t.check(why == "", "%s pickable in list order (tier %d): '%s'" % [id, Goals.tier(c), why])
 		if why != "":
@@ -823,3 +851,81 @@ func test_goals_first_steps_after_charter(t) -> void:
 	t.check(shown.size() == 3 and bool(shown[0][1]) and bool(shown[1][1]) and bool(shown[2][1]), "all three ticked: shown done")
 	t.check(g._first_rows(c).is_empty() and g._first_over, "after first_done_s the card is gone for good")
 	g.free()
+
+## Choosing "Faster research" with its own button: it is offered once the charter is signed (red without the `return 4`
+## in Goals.tier: then no card shows and the command says "not yet"), and its three steps finish it.
+func scene_test_goals_faster_research_by_the_choose_button(t) -> void:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new()
+	s.new_game(SEED)
+	Sim.citizens_new_worlds = false
+	Sandbox.setup_new(s, Sandbox.START_TOWN)
+	s.step()
+	s.colony.tech.done.erase("brickmaking")
+	var keep: int = GameTheme.ui_scale
+	var m = load("res://game/main.gd").new()
+	m.show_title = false
+	m.save_dir = t.tmp_dir + "goals_faster/saves/"
+	m.worlds_dir = t.tmp_dir + "goals_faster/worlds/"
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(m)
+	m.quick_path = m.save_dir + "quick.json"
+	m._attach(s)
+	m._process(0.016)
+	var g = load("res://ui/goal_cards.gd").attach(m)
+	g.auto_refresh = false
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
+	_faster(t, m, g)
+	sv.queue_free()
+	GameTheme.ui_scale = keep
+
+## The goal cards as the player opens them: the "Goals" button is pressed when it stands in for them.
+static func _open_cards(g) -> void:
+	g.hide_first()                               # the first steps after the charter are their own card
+	if g.shown == "wait":
+		g.wait_btn.pressed.emit()
+
+func _faster(t, m, g) -> void:
+	var s = m.sim
+	var c = s.colony
+	var goals = s.players[0].goals
+	_open_cards(g)
+	t.check(not g.offered.has("faster") and goals.can_pick(c, "faster") == "not yet", "before the charter it is not offered: %s" % [g.offered])
+	_charter(s)
+	t.check(c.econ != null and c.econ.chartered(), "setup: the charter is signed")
+	_open_cards(g)
+	var card = g.root.find_child("Card_faster", true, false)
+	t.check(card != null and card.is_visible_in_tree(), "the card shows after the charter: %s, %s" % [g.shown, g.offered])
+	if card == null:
+		return
+	var said := ""
+	for l in card.find_children("*", "Label", true, false):
+		said += l.text.replace("\n", " ") + "|"
+	for w in ["Faster research", "Research Brickmaking", "Build 3 research huts", "Upgrade a research hut to a laboratory"]:
+		t.check(said.contains(w), "the card says '%s': %s" % [w, said])
+	var choose = null
+	for b in card.find_children("*", "Button", true, false):
+		if b.text == "Choose":
+			choose = b
+	t.check(choose != null and choose.is_visible_in_tree() and not choose.disabled, "its Choose button can be pressed")
+	if choose == null:
+		return
+	choose.pressed.emit()
+	s.step()
+	t.check(goals.active == "faster", "chosen: '%s'" % goals.active)
+	g.refresh()
+	var list = g.root.find_child("Checklist", true, false)
+	t.check(g.shown == "check" and list != null, "the checklist stands there: %s" % g.shown)
+	if list != null:
+		for i in 3:
+			var l = list.find_child("Step%d" % i, true, false)
+			t.check(l != null and not l.text.begins_with("[x]"), "step %d is open: %s" % [i, l.text if l != null else "none"])
+	var e := _do_card(s, "faster")
+	t.check(e == "", "a player can do its steps: %s" % e)
+	_through_check(s)
+	t.check(goals.done.has("faster") and goals.active == "", "done: %s (steps %d)" % [goals.done, goals.steps])
+	_open_cards(g)
+	t.check(g.root.find_child("Card_faster", true, false) == null, "and not offered again: %s" % [g.offered])

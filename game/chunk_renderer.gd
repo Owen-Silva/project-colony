@@ -228,7 +228,7 @@ func setup(p_world, keep := false) -> void:
 ## chunk material to it in one frame when it is ready (see async_bake).
 func _sync_planet() -> void:
 	var t0 := Time.get_ticks_usec()
-	var p = Bake.begin(world.biome_set(), PackedByteArray(), async_bake)   # home planet: neutral palette (no PlanetParams yet)
+	var p = Bake.begin_for(world, async_bake)   # planet-look: the planet's own palette (zeros at home)
 	if p == _bake:
 		return                                        # already baking for this set
 	_bake = null
@@ -345,14 +345,17 @@ func _switch(p) -> bool:
 	else:
 		_base = TM.make(Art.get_set(), zoom, p.rows, p.kinds, p.extras)
 	for spr: Sprite2D in _pool:
-		spr.material = _base.duplicate()
-		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
+		spr.material = null                        # it gets its own when it is used again (_build)
 	for k: Vector2i in _live.keys():
 		var spr: Sprite2D = _live[k]
 		spr.material = _base.duplicate()
 		(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
 		_fill(k, spr)
 	return true
+
+## At the start of the game: the shaders of the other planets are ready before he lands on one.
+func warm() -> void:
+	TM.warm(self, _base)
 
 func clear() -> void:
 	for k in _live.keys():
@@ -381,7 +384,8 @@ func set_zoom(z: float) -> void:
 	for k in _live:
 		(_live[k].material as ShaderMaterial).set_shader_parameter("zoom", z)
 	for spr: Sprite2D in _pool:
-		(spr.material as ShaderMaterial).set_shader_parameter("zoom", z)
+		if spr.material != null:
+			(spr.material as ShaderMaterial).set_shader_parameter("zoom", z)
 	if objects != null:
 		objects.set_zoom(z)
 
@@ -473,7 +477,7 @@ func refresh_dirty() -> void:
 	var dirty: Dictionary = world.dirty_chunks.duplicate()
 	world.dirty_chunks.clear()
 	_road_idx_n = -1                               # roads change only through dirty chunks (sim/industry.gd _dirty)
-	if _pn > 1 and colony != null:                 # MP: refill the merged roads before objects rebuild
+	if _pn > 1:                 # MP: refill the merged roads before objects rebuild
 		_mp_roads_n = -1
 		_roads()
 	for k: Vector2i in _live.keys():
@@ -501,7 +505,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 	if _colony_world != world or (colony != null and colony.world != world) or (_sim != null and _sim.players.size() != _pn):
 		_find_colony()
 	refresh_dirty()
-	if _pn > 1 and colony != null:
+	if _pn > 1:
 		_road_fog_step()
 		if _fog_ex != null:
 			_terrain_fog_step()
@@ -1091,6 +1095,9 @@ func _build(k: Vector2i) -> void:
 		add_child(spr)
 	else:
 		spr = _pool.pop_back()
+		if spr.material == null:
+			spr.material = _base.duplicate()
+			(spr.material as ShaderMaterial).set_shader_parameter("zoom", zoom)
 		spr.visible = true
 	_live[k] = spr
 	spr.position = _chunk_pos(k)
@@ -1136,6 +1143,12 @@ func _release(k: Vector2i) -> void:
 
 # --- Ground overlay: ore deposits + roads ---------------------------------------------------------
 
+## The world a sim plays in (stand-in sims in tests carry it only on their colony).
+func _sim_world(s):
+	if s.colony != null:
+		return s.colony.world
+	return s.world if "world" in s else null
+
 ## The colony whose deposits/roads to draw: `colony` if main set it for this world, else the `sim` of the
 ## nearest ancestor that has one (main). Without one (bare renderer in tests) deposits draw fresh, no roads.
 func _find_colony() -> void:
@@ -1149,7 +1162,7 @@ func _find_colony() -> void:
 		while n != null:
 			if "sim" in n:
 				var s = n.get("sim")
-				if s != null and "colony" in s and s.colony != null and s.colony.world == world:
+				if s != null and "colony" in s and _sim_world(s) == world:
 					_sim = s if "players" in s else null    # stand-in sims (tests) have no player list: N=1
 					_pn = s.players.size() if _sim != null else 1
 					colony = MeView.colony(s, me) if _pn > 1 else s.colony
@@ -1157,7 +1170,7 @@ func _find_colony() -> void:
 			n = n.get_parent()
 	_mp_roads_n = -1
 	if objects != null:
-		objects.roads = _roads() if colony != null and "roads" in colony else null   # grass decor skips road tiles
+		objects.roads = _roads() if (_pn > 1 if colony == null else "roads" in colony) else null   # grass decor skips road tiles
 	_road_idx_n = -1
 	_spent.clear()
 	_blocked_n = -1
@@ -1174,7 +1187,8 @@ func _roads() -> Dictionary:
 		return colony.roads
 	var tot := 0
 	for p in _sim.players:
-		tot += p.colony.roads.size()
+		if p.colony != null:
+			tot += p.colony.roads.size()
 	if tot != _mp_roads_n:
 		_mp_roads.clear()
 		_road_fogc.clear()
@@ -1190,7 +1204,10 @@ func _roads() -> Dictionary:
 		var ww := Defs.WORLD_W
 		var cw := ww / Explore.CELL
 		for pid in _sim.players.size():
-			var r: Dictionary = _sim.players[pid].colony.roads
+			var rc = _sim.players[pid].colony
+			if rc == null:
+				continue
+			var r: Dictionary = rc.roads
 			if pid == mine:
 				_mp_roads.merge(r)
 				continue
@@ -1394,7 +1411,7 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 	var keys: Array = []
 	var hits := 0
 	var fog := 0
-	var roads: Dictionary = _roads() if colony != null else {}
+	var roads: Dictionary = _roads() if colony != null or _pn > 1 else {}
 	var deps: Array = world.deposits_in_rect(x0, y0, n, n)
 	if deps.is_empty():
 		g.dep_ids = ids
@@ -1435,7 +1452,7 @@ func _deposit_items(k: Vector2i, g: Ground) -> Array:
 
 ## Road tiles of chunk k: [lx, ly, wx, y, neighbour mask (NB_* bits, across chunk edges), clip].
 func _road_items(k: Vector2i) -> Array:
-	if colony == null or _roads().is_empty():
+	if (colony == null and _pn <= 1) or _roads().is_empty():
 		return []
 	var roads: Dictionary = _roads()
 	if _road_idx_n != roads.size():

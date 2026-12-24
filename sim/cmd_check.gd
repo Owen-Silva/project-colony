@@ -1,6 +1,6 @@
 extends RefCounted
-## rel-fix-net 2: the fields of the commands that came with levels, pacts and tower districts, and (v030-last) the people
-## of an order and the words of a cheat, checked before anything reads them. A joined client writes its own JSON, so a
+## rel-fix-net 2: the fields of the commands that came with levels, pacts, tower districts and held towns, and (v030-last)
+## the people of an order and the words of a cheat, checked before anything reads them. A joined client writes its own JSON, so a
 ## field can be missing, a text, 1.5, NaN, huge or a list; int() of a list stops the script half way and int(1.5) quietly
 ## means another building. The host's _build_bundle asks first and drops a bad one (net/lockstep.gd), Sim._run asks
 ## again, so every machine refuses the same command the same way.
@@ -72,6 +72,10 @@ const FIELDS := {
 	"econ_investigate": "role:W", "econ_set_school": "name:W n:N", "econ_hand_back": "role:W key:W",
 	"econ_gov_borrow": "n:N", "econ_gov_repay": "n:N", "econ_set_freight_cap": "n:N", "econ_freight_cover": "on:F",
 	"econ_freight_nationalize": "co:N", "econ_freight_privatize": "line:N",
+	"held_town": "",             # (its three fields: below)
+	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean.
+	"space_rocket": "pad:N on:F", "space_load": "pad:N want:D", "space_unload": "pad:N", "space_launch": "pad:N to:N x:X y:X",
+	"space_land": "ship:N x:X y:X", "space_name": "ship:N name:T",
 }
 static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once
 
@@ -129,6 +133,13 @@ static func refusal(cmd: Dictionary) -> String:
 			var d = cmd.get("d")
 			if d is Dictionary and not (text(d.get("kind", ""), MAX_SHORT) and num(d.get("arg", 0))):
 				return "Bad directive."
+		"held_town":
+			if not (cmd.get("op") is String):
+				return "Can't do that: unknown choice."
+			if not whole(cmd.get("sid"), 0, MAX_ID):
+				return "Can't do that: no such town."
+			if not whole(cmd.get("v", 0), -MAX_ID, MAX_ID):
+				return "Can't do that: unknown tax."
 	return "" if _kinds_ok(cmd) else T_BROKEN
 
 ## Is every field that is there of its kind (FIELDS)? Also the tick every command carries.

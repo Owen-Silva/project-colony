@@ -15,6 +15,7 @@ const Rel = preload("res://sim/army/relations.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const LettersView = preload("res://ui/letters/letters_view.gd")
+const Contract = preload("res://ui/contract.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const Words = preload("res://ui/diplo/deal_words.gd")
 const WayFinder = preload("res://ui/diplo/way_finder.gd")
@@ -355,6 +356,10 @@ func pact(p: int) -> Dictionary:
 func offer_stop(p: int) -> String:
 	if stop_text(p) != "":
 		return stop_text(p)
+	if not LettersView.has_colony(sim, me):      # lane space2: letters and deals are carried from colony to colony
+		return Contract.NO_COLONY + "."
+	if not LettersView.has_colony(sim, p):
+		return "%s has no colony on this world yet." % _name(p)
 	var no: String = Words.engine(sim).offer_refusal(sim, me, Commands.deal_offer(int(sim.tick), p, "", 0, "", 0, 1, 0, "", 0, []))
 	return "" if WayFinder.is_foot_road(no, Words.sim_name(sim, p)) else no
 
@@ -539,6 +544,9 @@ func _rows() -> void:
 		var tone := int(v.get("tone", 0))
 		if stop_text(p) != "":
 			line = "Banned"
+		elif not LettersView.has_colony(sim, p):
+			line = "No colony here yet"
+			tone = 0
 		elif not LettersView.player_ok(sim, p) or bool(sim.players[p].defeated):
 			line = "Their colony has fallen"
 			tone = 0
@@ -637,6 +645,8 @@ func _head() -> void:
 	var gone := not pid in LettersView.recipients(sim, me)
 	write_btn.disabled = gone
 	offer_btn.disabled = no != ""
+	write_btn.visible = LettersView.has_colony(sim, me) and LettersView.has_colony(sim, pid)
+	offer_btn.visible = write_btn.visible
 	why.text = no
 	why.visible = no != ""
 	var say := "Your offer waits until %s is back." % who if bool(v.get("wait", false)) else ""

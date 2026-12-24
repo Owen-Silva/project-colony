@@ -362,6 +362,9 @@ func canonical() -> Array:
 				int(q.letter), int(q.got)])
 	for m in copies:
 		a.append_array([int(m.to), int(m.from), int(m.i), m.keys.size(), hash(m.keys)])
+		if not m.was.is_empty():              # only when the giver explored on in the meantime
+			var w := _was_rows(m.was)
+			a.append_array([w[0].size(), hash(w[0]), hash(w[1])])
 	return a
 
 func to_dict() -> Dictionary:
@@ -370,10 +373,24 @@ func to_dict() -> Dictionary:
 		out.append((d as Dictionary).duplicate(true))
 	var o := {"next_id": next_id, "deals": out}
 	if not copies.is_empty():                 # only while a map is being copied
-		o["copies"] = copies.map(func(m): return {"to": m.to, "from": m.from, "i": m.i, "keys": Explore._b64(m.keys)})
+		o["copies"] = copies.map(func(m):
+			var c := {"to": m.to, "from": m.from, "i": m.i, "keys": Explore._b64(m.keys)}
+			if not m.was.is_empty():          # optional: absent = nothing explored since
+				var w := _was_rows(m.was)
+				c["was"] = [Explore._b64(w[0]), Explore._b64(w[1])]
+			return c)
 	return o
 
-func from_dict(d: Dictionary) -> void:
+## A copy's `was` as [chunk keys, bits], in key order (a loaded game holds them in another order).
+static func _was_rows(was: Dictionary) -> Array:
+	var ks := PackedInt64Array(was.keys())
+	ks.sort()
+	var bits := PackedInt64Array()
+	for ck in ks:
+		bits.append(was[ck])
+	return [ks, bits]
+
+func from_dict(d: Dictionary, sim = null) -> void:
 	deals.clear()
 	_rh.clear()
 	next_id = int(d.get("next_id", 1))
@@ -390,7 +407,17 @@ func from_dict(d: Dictionary) -> void:
 			"mode": int(e.mode), "parties": ps, "route": String(e.get("route", "")), "pts": pts})
 	copies.clear()
 	for m in d.get("copies", []):
-		copies.append({"to": int(m.to), "from": int(m.from), "i": int(m.i), "keys": Explore._unb64(String(m.keys))})
+		var was := {}
+		var w: Array = m.get("was", [])
+		if w.size() >= 2:
+			var wk := Explore._unb64(String(w[0]))
+			var wb := Explore._unb64(String(w[1]))
+			for i in mini(wk.size(), wb.size()):
+				was[wk[i]] = wb[i]
+		copies.append({"to": int(m.to), "from": int(m.from), "i": int(m.i), "keys": Explore._unb64(String(m.keys)), "was": was})
+	if sim != null:
+		for m in copies:
+			_watch(sim, int(m.from))
 	_reschedule()
 
 # --- internals -----------------------------------------------------------------------------------------------------
@@ -620,10 +647,19 @@ func _go(sim, p: int, pl: Dictionary) -> void:
 	version += 1
 
 ## `from`'s map goes to `to`: the chunks explored now. Sorted, because a loaded game holds them in another order.
+## A big map is copied over ticks; `was` keeps the bits of every chunk `from` explores more of before its turn comes, so
+## `to` gets the cells known at acceptance and no others (their terrain is the one `from` knows when the chunk is copied).
 func _share(sim, from: int, to: int) -> void:
 	var ks := PackedInt64Array(sim.player(from).explore.masks.keys())
 	ks.sort()
-	copies.append({"to": to, "from": from, "keys": ks, "i": 0})
+	copies.append({"to": to, "from": from, "keys": ks, "i": 0, "was": {}})
+	_watch(sim, from)
+
+## `from`'s explore writes into the `was` of every copy still being made of its map.
+func _watch(sim, from: int) -> void:
+	var p = sim.player(from)
+	if p != null:
+		p.explore.giving = copies.filter(func(m): return int(m.from) == from)
 
 ## The next n chunks of the maps being copied.
 func _copy(sim, n: int) -> void:
@@ -634,11 +670,12 @@ func _copy(sim, n: int) -> void:
 		var i := int(m.i)
 		var end := mini(i + n, m.keys.size())
 		if to != null and from != null:
-			to.explore.copy_chunks(sim.world, from.explore, m.keys, i, end)
+			to.explore.copy_chunks(sim.world, from.explore, m.keys, i, end, m.was)
 		n -= end - i
 		m.i = end
 		if end >= m.keys.size():
 			copies.pop_front()
+			_watch(sim, int(m.from))
 
 func _close(d: Dictionary, st: String) -> void:
 	d.state = st
@@ -677,7 +714,7 @@ func _lapse_due() -> int:
 
 static func _absent(sim, pid: int) -> bool:
 	var p = sim.player(pid)
-	return p != null and not p.present
+	return p != null and not sim.online(pid)   # (SPACE: his hero may be on another planet)
 
 static func _sees(d: Dictionary, pid: int) -> bool:
 	return int(d.parties[0].pid) == pid or (int(d.parties[1].pid) == pid and int(d.at) >= 0)

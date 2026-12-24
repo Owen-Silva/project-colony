@@ -36,6 +36,10 @@ static func upgrade(tick: int, id: int, to: int, by: int = 0) -> Dictionary:
 static func upgrade_cancel(tick: int, id: int, by: int = 0) -> Dictionary:
 	return {"type": "upgrade_cancel", "tick": tick, "id": id, "by": by}
 
+## SPACE pad (sim/space/pad.gd): order a rocket on launch pad `pad`, or stop the one being built (on = false).
+static func space_rocket(tick: int, pad: int, on: bool, by: int = 0) -> Dictionary:
+	return {"type": "space_rocket", "tick": tick, "pad": pad, "on": on, "by": by}
+
 ## Cancel a construction site (refunds everything delivered or on its way).
 static func cancel(tick: int, id: int) -> Dictionary:
 	return {"type": "cancel", "tick": tick, "id": id}
@@ -214,9 +218,14 @@ const SCOPE := {
 	"ship_order": PLAYER, "unload_at": PLAYER, "return_to_base": PLAYER, "air_order": PLAYER,   # navy-n5 (PROTO 7)
 	"ship_board": PLAYER,   # navy-n14 (PROTO 7: unreleased, joins the navy set)
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
+	"space_rocket": PLAYER,   # SPACE pad (sim/space/pad.gd)
+	"space_load": PLAYER, "space_unload": PLAYER, "space_launch": PLAYER,   # SPACE ships (sim/space/universe.gd)
+	"space_land": PLAYER, "space_name": PLAYER,
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
+	"towns_home": SYS,   # war-l6: the host banned a player (net/session.gd ban); a client can't even ask for it
 	"deal": PLAYER,   # civs-b1 (PROTO 10, sim/deals.gd)
 	"diplo": PLAYER,  # civs-c1 (PROTO 12, sim/civs/diplo.gd)
+	"held_town": PLAYER,   # war-l6 (sim/civs/held_towns.gd)
 	"pact": PLAYER,   # pacts-a1 (PROTO 9, sim/army/relations.gd H16)
 	"player_join": SYS, "player_online": SYS, "player_offline": SYS, "player_names": SYS,
 }
@@ -308,6 +317,14 @@ static func diplo_break(tick: int, id: int, term := -1) -> Dictionary:
 ## PLAYER (war-l4): declare war on civ `civ`. It starts a day later; refused in a Peaceful world.
 static func diplo_war(tick: int, civ: int) -> Dictionary:
 	return {"type": "diplo", "tick": tick, "op": "war", "civ": civ}
+
+## PLAYER (war-l6): a town he took. op "keep" | "loot" = what to do with it (one day to choose), "tax" (v = Tax), "back".
+static func held_town(tick: int, op: String, sid: int, v := 0) -> Dictionary:
+	return {"type": "held_town", "tick": tick, "op": op, "sid": sid, "v": v}
+
+## SYS (war-l6): player pid was banned, so every town he holds goes back to its people. His colony stays as it is.
+static func towns_home(tick: int, pid: int) -> Dictionary:
+	return {"type": "towns_home", "tick": tick, "pid": pid}
 
 ## Raw goods and food only: crafted goods (planks, flour, cloth, cut stone, iron, parts) stay with the colony that made
 ## them, so each colony still climbs its own workshop and smelter ladder.
@@ -449,3 +466,22 @@ static func pvp(tick: int, on: bool) -> Dictionary:
 ## "withdraw" (take back my own open offer of that kind) / "break" (give a day's notice), kind "peace" / "ally".
 static func pact(tick: int, to: int, op: String, kind: String) -> Dictionary:
 	return {"type": "pact", "tick": tick, "to": to, "op": op, "kind": kind}
+
+# --- SPACE ships (sim/space/universe.gd). `pad` = the launch pad's building id on the body the command is sent to; `ship`
+# = the ship's id. want = {hero: bool, people: [ids], squads: [ids], goods: [[res, n], ...]}, any key may be left out.
+
+static func space_load(tick: int, pad: int, want: Dictionary) -> Dictionary:
+	return {"type": "space_load", "tick": tick, "pad": pad, "want": want}
+
+static func space_unload(tick: int, pad: int) -> Dictionary:
+	return {"type": "space_unload", "tick": tick, "pad": pad}
+
+## x = -1: the place is picked on the way (space_land).
+static func space_launch(tick: int, pad: int, to: int, x := -1, y := -1) -> Dictionary:
+	return {"type": "space_launch", "tick": tick, "pad": pad, "to": to, "x": x, "y": y}
+
+static func space_land(tick: int, ship: int, x: int, y: int) -> Dictionary:
+	return {"type": "space_land", "tick": tick, "ship": ship, "x": x, "y": y}
+
+static func space_name(tick: int, ship: int, name: String) -> Dictionary:
+	return {"type": "space_name", "tick": tick, "ship": ship, "name": name}

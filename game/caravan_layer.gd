@@ -386,7 +386,7 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_ver = -1
 		_trade_ref = null
 		_mp_ref.clear()
-	if tr_obj == null or ysort == null or ((_mp_empty() if _mp else tr_obj.caravans.is_empty()) and _live.is_empty()
+	if (tr_obj == null and not _mp) or ysort == null or ((_mp_empty() if _mp else tr_obj.caravans.is_empty()) and _live.is_empty()
 			and (_rides == null or _rides.live.is_empty())):
 		if not _tracks.is_empty():
 			_tracks.clear()

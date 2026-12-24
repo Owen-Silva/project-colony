@@ -343,6 +343,12 @@ func place_recent() -> void:
 func refresh_locks(sim = null) -> void:
 	if registry == null:
 		return
+	if sim != null:
+		var nc := "" if Contract.has_colony(sim) else Contract.NO_COLONY
+		if nc != registry.no_colony:         # lane space2: the locked slots say the other reason
+			registry.no_colony = nc
+			for i in SLOTS:
+				_tips[i] = ""
 	for i in SLOTS:
 		var lk: bool = not registry.is_unlocked(i)
 		if lk == _locked[i] and _open != -2 and _tips[i] != "":

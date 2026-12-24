@@ -21,6 +21,7 @@ signal picked(id: String)      # a building was clicked (main: hold it, close th
 signal closed
 signal picked_level(id: String, lv: int)   # v024-simp: a "Build as level:" chip: hold id at level lv (-1 = its base)
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const Defs = preload("res://sim/defs.gd")
 const Contract = preload("res://ui/contract.gd")
 const Tech = preload("res://sim/tech.gd")   # lane fix-screens: lock_word() (the unlocking tech's name)
@@ -116,6 +117,8 @@ var _tip_cit: Label              # tooltip: who builds the kind (citizens on onl
 static var _icons := {}
 static var _goods: Array = []
 static var _lock_tex: Texture2D
+var _title: Label
+var _stock_box: VBoxContainer          # lane space2: with no colony of mine it holds the one line, over my pack
 
 ## Placeholder colours for goods/buildings the ArtSet doesn't draw yet (Art.PENDING_*).
 const GOOD_COLORS := {"wheat": Color8(232, 190, 80), "flour": Color8(240, 234, 214), "bread": Color8(196, 130, 66),
@@ -152,7 +155,7 @@ func _init() -> void:
 	var top := HBoxContainer.new()
 	col.add_child(top)
 	_head = top
-	_label(top, "Build", 28)
+	_title = _label(top, "Build", 28)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(gap)
@@ -199,6 +202,7 @@ func _init() -> void:
 	mid.add_child(side)
 	var goods: Array = []          # icons: good_icon(r)
 	var stock_box := _side_box(side)
+	_stock_box = stock_box
 	var stock_head := HBoxContainer.new()      # "Colony stock ........ stored / capacity" on one line (saves a row)
 	stock_box.add_child(stock_head)
 	_label(stock_head, "Colony stock", 20).add_theme_color_override("font_color", HEADING)
@@ -280,7 +284,7 @@ func fit_to(vp: Vector2) -> void:
 	_fit_k = k
 	root.offset_bottom = -reserve_art * k        # the menu bar stays visible + clickable below the picker
 	var art := (vp / float(k) - Vector2(0, reserve_art) - MARGIN * 2.0).min(MAX_ART).max(Vector2.ZERO)
-	panel.custom_minimum_size = (art * k).floor()
+	panel.custom_minimum_size = Vector2.ZERO if _bare else (art * k).floor()
 	scroll.get_v_scroll_bar().custom_minimum_size.x = SCROLLBAR_W * k
 	catalog_box.add_theme_constant_override("h_separation", BLOCK_GAP * k)
 	catalog_box.add_theme_constant_override("v_separation", 6 * k)
@@ -341,6 +345,10 @@ func refresh(sim) -> void:
 		_apply_locks(sim)
 		_restate_chips()
 	var c = Contract.colony(sim)          # MY colony, read once per refresh
+	_no_colony(c == null)
+	if c == null:
+		_refresh_pack(sim)
+		return
 	var cit = UiApi.cit(sim)              # lane fix-screens: one stock rule everywhere (the HUD bar's): with citizens on
 	if _shown.size() != Defs.RES_COUNT:
 		_shown.resize(Defs.RES_COUNT)
@@ -377,6 +385,24 @@ func refresh(sim) -> void:
 	var cap := int(c.capacity())
 	var kc: int = K_FROM_BIG if maxi(tot, cap) >= 10000 else 10000
 	_cap_label.text = "%s / %s" % [short_num(tot, kc), short_num(cap, kc)]
+	_refresh_pack(sim)
+
+## Lane space2: no colony of mine = nothing to build from: the picker, the stock and the recent slots go, the pack stays.
+func _no_colony(none: bool) -> void:
+	if none or _bare:
+		NoColony.cover(_stock_box, none, 0, null, [scroll, _hint, more_note, _recent_row, _lv_box.get_parent()])
+	if none == _bare:
+		return
+	_bare = none
+	_title.text = "Pack" if none else "Build"
+	if is_inside_tree():
+		_on_viewport_resized()
+	if not none:
+		_sync_recent()
+
+var _bare := false
+
+func _refresh_pack(sim) -> void:
 	var has := Contract.has_pack(sim)
 	_pack_box.visible = has
 	if has:
@@ -447,7 +473,7 @@ func is_locked(id: String) -> bool:
 	return _locked.has(id)
 
 static func _tech_count(sim) -> int:
-	if sim == null or sim.colony == null:
+	if sim == null:
 		return 0
 	var c = Contract.colony(sim)
 	if c == null or not ("tech" in c) or c.tech == null:
@@ -458,7 +484,7 @@ static func _tech_count(sim) -> int:
 ## last world's locks when another world (or a rejoin) had as many researched nodes, but different ones.
 ## Signing the town charter opens a stage without a new node, so it counts too (rel-fix).
 static func _tech_key(sim) -> int:
-	var c = Contract.colony(sim) if sim != null and sim.colony != null else null
+	var c = Contract.colony(sim) if sim != null else null
 	if c == null or not ("tech" in c) or c.tech == null:
 		return 0
 	return (int(c.tech.get_instance_id()) * 1021 + _tech_count(sim)) * 2 + int(c.tech.chartered)
@@ -608,7 +634,7 @@ func _build_catalog() -> void:
 			var id := String(e.id)
 			ids.append(id)
 			names[id] = String(e.get("name", id))
-			if Defs.is_modern_kind(id):
+			if Defs.is_modern_kind(id) or Defs.is_town_plant(id):
 				_modern[id] = true           # hidden until its era (_apply_modern): not in the packing widths either
 			else:
 				ws.append(tile_width(names[id], id))
@@ -991,7 +1017,7 @@ static func level_pairs(id: String) -> Array:
 
 ## Why kind at level l can't be placed yet ("" = it can): its research, else (above its base) the level's gate.
 func level_lock(kind: String, l: int) -> String:
-	if _sim == null:
+	if not Contract.has_colony(_sim):
 		return ""
 	var why := Contract.locked_text(_sim, kind)
 	if why == "" and l != Levels.base_level(kind):
@@ -1198,6 +1224,10 @@ static func icon(id: String) -> Texture2D:
 						s.levels.request(want)
 					return tex
 				tex = s.tex(want)
+	if tex == null and Defs.is_town_plant(id) and Art.get_set() != null:   # its only picture is its level 1 art: drawn once, here
+		var im: Image = LevelsLadder.image_for(LevelsLadder.sprite_name(Levels.look({"kind": id, "lv": 1}), id))
+		if im != null:
+			tex = ImageTexture.create_from_image(im)
 	if tex == null:
 		var w := 2
 		var h := 2

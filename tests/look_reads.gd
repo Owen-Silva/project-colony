@@ -19,10 +19,11 @@ const PowerOverlay = preload("res://ui/power_overlay.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
 const CivWords = preload("res://ui/diplo/civ_words.gd")
 const CivHosts = preload("res://game/civ_hosts.gd")
+const ArmyScreen = preload("res://ui/army_screen.gd")
 const DISTRICTS := "res://game/district_layer.gd"     # loaded when it is there: this file also runs on the old base
 
 const GROUPS := ["_town", "_buildings", "_staff", "_people", "_screens", "_econ", "_map", "_hero", "_army", "_market",
-	"_others", "_war", "_words"]
+	"_others", "_war", "_held", "_words"]
 
 var calls := {}        # read name -> times called
 var missing := {}      # read name -> true: no such method (the sim renamed it, so this list is out of date)
@@ -347,6 +348,8 @@ func _market(s, pid: int, n: int) -> void:
 	_r(t, "kind_unlocked", ["mine"])
 	_r(t, "rule_unlocked", ["work_orders"])
 	_r(t, "stage_open", [3])
+	_r(t, "open_stage", ["electronics"])
+	_r(t, "node_open", ["electronics"])
 
 func _others(s, pid: int, n: int) -> void:
 	var cv = s.civs
@@ -427,6 +430,28 @@ func _war(s, pid: int, n: int) -> void:
 			_r(tf, "fighting", [int(sid)])
 			_r(tf, "seconds_left", [int(sid)])
 			_r(tf, "holder", [s, int(sid)])
+
+## The towns he keeps, and the paper about one that just fell (war-l6). Only ever asked about towns that are there.
+func _held(s, pid: int, n: int) -> void:
+	_r(ArmyScreen, "town_rows", [s, pid])
+	var h = s.held_towns
+	if h == null or s.civs == null:
+		return
+	var men = _r(h, "guards", [s])
+	_r(h, "towns_of", [pid])
+	_r(h, "asks_of", [pid])
+	var sid = _pick(s.civs.sets.keys(), n)
+	if sid != null:
+		var cid := int(s.civs.sets[sid].civ)
+		_r(h, "holder", [int(sid)])
+		_r(h, "keep_refusal", [s, pid, int(sid)])
+		_r(h, "can_give", [pid, cid, int(sid)])
+		_r(h, "word_cost", [s, pid, cid, -30])
+	for a in h.asks.keys():
+		_r(h, "preview", [int(a)])
+	for r in h.rows.keys():
+		_r(h, "info", [s, int(r)])
+		_r(h, "info", [s, int(r), men])
 
 ## The helper's own picture of the world.
 func _words(s, pid: int, n: int) -> void:

@@ -150,7 +150,7 @@ func show_building(sim, id: int) -> void:
 	refresh(sim)
 
 func building():
-	if _sim == null:
+	if not Contract.has_colony(_sim):
 		return null
 	return Contract.colony(_sim).building(building_id)
 

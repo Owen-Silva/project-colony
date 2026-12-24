@@ -391,8 +391,12 @@ func _round(e) -> void:
 	_guard += 1
 	var best := -1
 	var best_ev := PackedInt64Array()
+	var ho = e.host()
+	var ask: bool = ho != null and ho.has_method("econ_may_found")
 	for si in ns:
 		if _chosen[si] > _rnd or _chosen[si] >= MAX_PER_SECTOR or blocked[si] != 0:
+			continue
+		if ask and not ho.econ_may_found(String(DE.SECTORS[si].kind)):   # space-open: the town builds these itself
 			continue
 		if _bk != 0 and si != _bsi and _others >= BOOKED_ENTRIES:
 			continue

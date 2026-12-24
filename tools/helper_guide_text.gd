@@ -129,6 +129,7 @@ static func build() -> String:
 		_trade_civs(),
 		_diplomacy(),
 		_army(),
+		_first_trip(),
 		_why(),
 		_sandbox_saves(),
 		_multiplayer(),
@@ -225,10 +226,10 @@ static func _bridges() -> String:
 
 static func _levels() -> String:
 	var out: Array = ["## Building levels", ""]
-	out.append("- Many buildings can be upgraded in place: homes, Storage, farms, ranches, mines, gatherers, Research huts, Coal generators, Wind turbines and workshops (Sawmill, Mill, Bakery, Weaver, Mason, Smelter, Machine shop, Kiln and so on). Crates, campfires, wells, power poles, roads, the Town Hall and army buildings have no levels. In a Survival world the top is level 5. Levels 6 and 7, electronics and space alloy are only open in Sandbox worlds. Woodcutter and Quarry stop at 4, Forager at 3, Wind turbine at 2.")
+	out.append("- Many buildings can be upgraded in place: homes, Storage, farms, ranches, mines, gatherers, Research huts, Coal generators, Wind turbines and workshops (Sawmill, Mill, Bakery, Weaver, Mason, Smelter, Machine shop, Kiln and so on). Crates, campfires, wells, power poles, roads, the Town Hall and army buildings have no levels. In a Survival world the top is level 5. Levels 6 and 7 are only open in Sandbox worlds. Woodcutter and Quarry stop at 4, Forager and Wind turbine at 3.")
 	out.append("- To upgrade: walk up to the building and right-click it, click its level badge (L1, L2...) if that part is folded, and press \"Upgrade to level N\". One level at a time. You pay the difference to the next level; colonists carry the goods and do the work, and the building keeps running at its old level meanwhile. \"Cancel upgrade\" gives the goods back. A Storage or Warehouse opens its goods screen first: press \"Upgrade...\" at the top of it to get to the building panel.")
 	out.append("- Who upgrades: you upgrade public buildings only. A family upgrades its own home or workplace (\"The owners upgrade it when it pays.\") and a company upgrades its own (\"The company upgrades it when it pays.\"). They look at how good the spot is: the land value must reach 30 for level 2, 40 for level 3, 55 for level 4 and 65 for level 5. A home also needs one service nearby for level 4 and two different ones for level 5 (well, school, clinic or Town Hall). The panel shows \"Land value N of M\" and \"Held back:\" with the reason.")
-	out.append("- Research for levels: level 2 needs none. Level 3 needs Brickmaking (60 points, after Mining; also unlocks the Kiln). Level 4 needs Reinforced concrete (250, after Steelmaking and Cement); a farm also needs Glassmaking. A Wind turbine only needs Steelmaking for its level 2. Level 5 needs High-rise construction (400, after Reinforced concrete and Glassmaking). Cement and Glassmaking are 150 each, after Brickmaking. All of these except Brickmaking also need the signed town charter.")
+	out.append("- Research for levels: level 2 needs none. Level 3 needs Brickmaking (60 points, after Mining; also unlocks the Kiln). Level 4 needs Reinforced concrete (250, after Steelmaking and Cement); a farm also needs Glassmaking. A Wind turbine needs Steelmaking for its level 2 and Electronics (600, after Machining and Glassmaking) for its level 3. Level 5 needs High-rise construction (400, after Reinforced concrete and Glassmaking). Cement and Glassmaking are 150 each, after Brickmaking. All of these except Brickmaking also need the signed town charter.")
 	out.append("- Materials for levels: level 2 takes mostly planks and cut stone, level 3 bricks and iron, level 4 concrete, steel and bricks, level 5 concrete, steel and glass. A Wind turbine takes steel, concrete and machine parts for its level 2. The panel lists the exact goods.")
 	out.append("- Bricks: a Kiln (2x2 tiles, 10 logs, 30 stone, 10 cut stone, 2 workers) fires 2 stone and 1 coal into 2 bricks. Concrete: a Cement works turns 3 stone and 1 coal into 2 concrete. Glass: a Glassworks turns 2 stone and 1 coal into 1 glass. Those two are 2x2 tiles, cost 20 planks, 5 iron and 20 bricks each, have 2 workers and need power. All three are in the Industry group of the Build panel.")
 	out.append("- Room: from level 2 a building needs a 3x3 lot (a Wind turbine stays 1x1). It grows into free land beside it; another building, water or cut-off land in the way gives \"no room to grow to 3x3\". Leave a free tile or two beside small buildings.")
@@ -383,7 +384,7 @@ static func _tech() -> String:
 ## Lane goal-cards: the goal cards and their checklists, straight from sim/goals.gd.
 static func _goals() -> String:
 	var out: Array = ["## Goal cards", ""]
-	out.append("With no goal chosen, the game offers up to %d goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. When the cards have no room on the left (the Controls card or the STORAGE FULL banner is in the way), a small Goals button waits in their place; pressing it always shows the choice. After day 2 the cards fold into that button by themselves; press it to see them again. If the cards do not fit, the button puts the Controls card away and, if that is not enough, shows the cards without their descriptions, or as a panel in the middle of the screen (Esc or a click outside closes it). Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched. Goals you have finished or already meet are not offered. When one of your first steps is left, that card is one small line. A step stays ticked once met. The goal is checked every %s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished." % [Goals.OFFER_N, t(Goals.CHECK_TICKS)])
+	out.append("With no goal chosen, the game offers up to %d goal cards on the left of the screen; pick one and it becomes a checklist that stays on screen, with the next missing step marked. Goals are optional: close the cards with x (a Goals button brings them back) or drop a chosen goal with x at any time. When the cards have no room on the left (the Controls card or the STORAGE FULL banner is in the way), a small Goals button waits in their place; pressing it always shows the choice. After day 2 the cards fold into that button by themselves; press it to see them again. If the cards do not fit, the button puts the Controls card away and, if that is not enough, shows the cards without their descriptions, or as a panel in the middle of the screen (Esc or a click outside closes it). Cards come from your current stage first, then earlier stages: stage 1 until you have beds, stage 2 once you have beds, stage 3 once any tech is researched, stage 4 once the town charter is signed. Goals you have finished or already meet are not offered. When one of your first steps is left, that card is one small line. A step stays ticked once met. The goal is checked every %s of game time; when every step is ticked it counts as done, a toast and the Milestones alert chime play, and new cards appear. Goals give no reward. In a shared game each player has their own goal, and the Players list shows each player's goal and how many they have finished." % [Goals.OFFER_N, t(Goals.CHECK_TICKS)])
 	out.append("")
 	for cd in Goals.CARDS:
 		var st: Array = []
@@ -1002,6 +1003,55 @@ static func _planes() -> String:
 		", ".join(names), tech, int(DT.PORT_BERTHS[DT.P_AIRPORT]), int(DT.PORT_BERTHS[DT.P_AIRPORT])]
 
 ## navy-n13 (N14): ship and plane parts, and landing craft boarding.
+const Pad = preload("res://sim/space/pad.gd")               # space: the rocket's steps and their goods
+const SpaceShip = preload("res://sim/space/ship.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const LoadScreen = preload("res://ui/load_screen.gd")
+const NapCard = preload("res://ui/nap_card.gd")
+
+static func _amounts(goods: Array) -> String:
+	var out: Array = []
+	for g in goods:
+		out.append("%d %s" % [int(g[1]), res_name(int(g[0]))])
+	return ", ".join(out)
+
+static func _first_trip() -> String:
+	var out: Array = ["## Your first trip (space age)", ""]
+	var pad := Defs.bdef(Pad.KIND)
+	var cost: Array = []
+	for r in mini((pad.cost as Array).size(), Defs.RES_COUNT):
+		if int(pad.cost[r]) > 0:
+			cost.append([r, int(pad.cost[r])])
+	out.append("- What you need: the %s research and a %s (%dx%d, costs %s). The way there: sign the town charter, then research Electronics, Space alloys, Aviation, Rocketry and Space flight. It is a lot of research, so build more Research huts and raise their level. Companies do not build Electronics plants or Alloy foundries: your town does, from the Industry group of the build menu once they are researched. While one of them or a launch pad stands, the town buys the goods it is short of (glass, concrete, steel, parts) from companies by itself, and the treasury pays. A sandbox has it all." % [
+		_tech_name(Pad.TECH), String(pad.name), pad.size.x, pad.size.y, _amounts(cost)])
+	for e in Defs.catalog_town_plants():
+		var ins: Array = []
+		var cr: Dictionary = Defs.bdef(String(e.id)).craft
+		for g in cr.ins:
+			ins.append([int(g[0]), int(g[1])])
+		out.append("%s It needs the %s research, and turns %s into %d %s." % [
+			_building_line(e), _tech_name(String(e.tech)), _amounts(ins), int(cr.out_n), res_name(int(cr.out))])
+	var steps: Array = []
+	for st in Pad.STEPS:
+		var goods: Array = []
+		for g in st["in"]:
+			goods.append([int(g[0]), int(g[1]) * int(st.n)])
+		steps.append("%s (%s)" % [String(st.name).to_lower(), _amounts(goods)])
+	out.append("- 1. Build the rocket: click the pad and press \"Build a rocket\". Workers of the pad put it together in this order: %s. \"Stop building\" takes it down again; goods already built in are lost." % ", ".join(steps))
+	out.append("- 2. Load it: when the rocket is ready the pad shows \"Load\", \"Where to\" and \"Launch\". On Load you choose if your hero goes, how many settlers go (0 to %d) and which goods (up to %d in all). \"Pack for a new base\" fills in a good first load in one press: %d settlers, %s and %d food. A first base needs at least 1 grown settler, and nobody there has any goods yet." % [
+		Manifest.MAX_PEOPLE, Manifest.MAX_GOODS, LoadScreen.BASE_PEOPLE, _amounts(LoadScreen.BASE_GOODS), LoadScreen.BASE_FOOD])
+	out.append("- 3. Say where to: \"Where to\" opens the space map. A planet you can't fly to says \"Not reachable yet\". On the planet's map pick one of the suggested places or click a spot you like; a spot that won't do says why. A later ship to the same town must land within %d tiles of its crate, or on a free launch pad." % Manifest.NEAR)
+	out.append("- 4. Launch: a button that can't be pressed says why. The flight takes %d to %d minutes, longer to planets further out. Your towns go on meanwhile. With your hero aboard you see the flight; \"Look after my towns\" takes you back to them until you land." % [
+		SpaceShip.TRIP_MIN / (60 * Defs.TICK_RATE), SpaceShip.TRIP_MAX / (60 * Defs.TICK_RATE)])
+	out.append("- 5. Land: the ship comes down on the place you picked, and the first landing starts a new town with a crate there. If the place is taken by then, the ship waits above the planet until you pick another one.")
+	out.append("- Going home: the ship has fuel for one flight home. Click the ship to load it and launch it again.")
+	out.append("- Two planets: once you have two, a button with the planet's name stands by the minimap and changes which one you see. Your hero is on one planet at a time, so things only the hero can do say where the hero is.")
+	out.append("- A town on a planet nobody is on or looks at goes to sleep. When it wakes, what it made and used up in that time is worked out at once. After %s or more a card called \"While you were away\" lists it." % _days(NapCard.MIN_DAYS))
+	return lines(out)
+
+static func _days(n: int) -> String:
+	return "1 game day" if n == 1 else "%d game days" % n
+
 static func _parts_and_landing() -> String:
 	return "- Ship and plane parts: warships and planes are built from parts. Order them on the Arms tab like weapons: the Vehicle factory makes light and heavy hulls, marine engines, airframes and aero engines, the Arms factory naval guns and bomb racks; each ship or plane recruited takes its parts from the armoury. Landing craft carry troops and vehicles (%d places): with the landing craft's squad selected on the map, Load on the Navy panel takes aboard your idle squads within %d tiles of it, for example at the dock where it was built (whole squads; heavy tanks and SP guns are too big), and the panel shows \"Aboard: n of %d\". Unload then lands them on a dry beach." % [
 		_landing_places(), Ship.BOARD_R, _landing_places()]
@@ -1019,7 +1069,7 @@ static func _navy_tech(id: String) -> String:
 	return _tech_name(id)
 
 static func _tech_name(id: String) -> String:
-	for row in Tech.NODES:
+	for row in Tech.NODES + Tech.SPACE_NODES:
 		if String(row.id) == id:
 			return String(row.name)
 	return id

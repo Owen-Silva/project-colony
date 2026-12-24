@@ -13,6 +13,7 @@ extends CanvasLayer
 signal open_overview
 signal closed
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const CitWhy = preload("res://ui/cit_why.gd")
@@ -52,6 +53,7 @@ static func _ink(l: Label) -> Label:
 var sim_getter: Callable
 var root: Control
 var panel: PanelContainer
+var _overview_btn: Button
 var info: Label
 var jobs_label: Label                # lane v021-J4: the jobs summary under the title (jobs-on worlds only)
 var work_row: HBoxContainer          # lane v021-J4: the family's Work row (jobs-on worlds only)
@@ -117,6 +119,7 @@ func _init() -> void:
 	players_btn.pressed.connect(open_players)
 	var ov := EUI.button(top, "Colony overview")
 	ov.name = "OpenOverview"
+	_overview_btn = ov
 	ov.pressed.connect(func(): open_overview.emit())
 	_ink(EUI.note(top, "4 or Esc to close"))
 	jobs_label = EUI.note(col, "")                  # lane v021-J4: the jobs summary (jobs-on worlds only)
@@ -317,6 +320,9 @@ func refresh() -> void:
 		return
 	polls += 1
 	var s = _sim()
+	if NoColony.cover(panel.get_child(0) as Container, s != null and not Contract.has_colony(s), 1, panel, [_overview_btn]):
+		_put(info, "")
+		return
 	if not UiApi.on(s):
 		_put(info, "Citizens are off in this world")
 		return
@@ -370,7 +376,7 @@ func refresh() -> void:
 		_fill_detail(cards[selected])
 	var lg := UiApi.town_log(s, LOG_SHOWN)
 	if s.sun_on:
-		var hx := int(Contract.colony(s).home.x)
+		var hx := Contract.clock_x(s)
 		for i in lg.size():
 			lg[i] = local_line(String(lg[i]), hx)
 	lg.reverse()

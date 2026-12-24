@@ -32,6 +32,7 @@ const Bridges = preload("res://sim/bridges.gd")   # v0.2.2 bridges (lane v022-br
 const TransportCore = preload("res://sim/transport/transport.gd")   # v0.2.3 transport: placement helper (touches_deck)
 const WeatherDefs = preload("res://sim/weather_defs.gd")   # lane sun-l3: wx_hold
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts (lane out-core): claims, placement and removal hooks
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
@@ -160,6 +161,7 @@ var families = null              # lane families: sim/families.gd (life stages, 
 # mined deposits (deposit id -> units), auto-assign toggle, view-only effects (set to sim.fx by Sim).
 var tech = Tech.new()
 var power = Power.new()
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
 const Walls = preload("res://sim/army/walls.gd")   # army wave 1: this colony's wall pieces (walls.gd hooks)
 const AD = preload("res://sim/army/army_defs.gd")   # army wave 1: factions (defences H10)
 const DefencesScr = preload("res://sim/army/defences.gd")   # v0.2.1 L11: restock goods (ammo_item_of / rounds_per)
@@ -230,6 +232,11 @@ var econ = null:
 # (sim/citizens/host_colony.gd), both null unless citizens are on; every hook below is one null test when off.
 var cit = null
 var cit_host = null
+# Lane planet-rules (derived from the world's params in _init; never saved or hashed; plain at home):
+var pl_work := 100               # outdoor work in per cent (air)
+var pl_even := Defs.COLONIST_SPEED        # a straight step in SUB a tick on even tiles (gravity)
+var pl_odd := Defs.COLONIST_SPEED         # the same on odd tiles
+var pl_diag := Defs.COLONIST_SPEED_DIAG
 var cit_wpct := 100              # citizens (lane gov-laws): the work-day law in per cent, set by the host (derived)
 var cit_fires := false           # citizens (lane gov-laws): night work "fires", set by the host (derived)
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
@@ -333,6 +340,11 @@ func _init(p_world, p_rng: RandomNumberGenerator) -> void:
 	if p_world != null:
 		_dk = p_world.decks
 	rng = p_rng
+	var pr = PlanetRules.of(p_world)   # lane planet-rules
+	pl_work = pr.work_pct
+	pl_even = pr.step[0]
+	pl_odd = pr.step[1]
+	pl_diag = pr.step[2]
 	tech.levels_switch_on()      # v0.2.4 LV-B: building levels are part of the game (their research rows show)
 	ColonyArmy.arms_init(self)   # v0.2.1 L5: empty armoury + arms market
 	sync_chg()
@@ -1040,7 +1052,8 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 		var at: String = String(def(kind).get("tech", ""))
 		if at != "" and not tech.unlocked(at):
 			return "locked: research %s first" % tech.name_of(at)
-	if Defs.is_transport_kind(kind) and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport
+	if (Defs.is_transport_kind(kind) or Defs.BUILDINGS_SPACE.has(kind) or Defs.is_town_plant(kind)) \
+			and not tech.kind_unlocked(kind):   # v0.2.3 transport: dock / harbour / airport; SPACE: launch pad, town plants
 		return "locked: research %s first" % tech.name_of(String(def(kind).get("tech", "")))
 	var e3 := Industry.placement_error(self, kind, x, y)   # stage 3: tech locks, mines on deposits
 	if e3 != "":
@@ -1975,6 +1988,7 @@ func deconstruct(id: int) -> String:
 	var pct: int = 0 if int(b.get("eo", 0)) > 0 else Defs.DECONSTRUCT_REFUND_PCT   # (a closed company's: the state never paid for it)
 	for r in Defs.RES_COUNT:
 		back[r] = int(cost[r]) * pct / 100 + b.out[r] + b.inp[r]
+	Pad.add_salvage(self, b, back)   # SPACE pad: fuel in the tank of a rocket standing on it
 	if b.kind == "ranch":
 		_free_sheep(b, int(b.get("herd", 0)))
 	_remove_building(b)
@@ -2350,7 +2364,7 @@ func _move(a: Dictionary) -> void:
 	var ty := n.y * Defs.SUB + Defs.SUB / 2
 	var dx := Defs.wrap_delta_sub(tx, ax)
 	var dy: int = ty - ay
-	var sp := Defs.COLONIST_SPEED if (dx == 0 or dy == 0) else Defs.COLONIST_SPEED_DIAG
+	var sp: int = pl_diag if (dx != 0 and dy != 0) else (pl_even if ((n.x + n.y) & 1) == 0 else pl_odd)   # (gravity: lane planet-rules)
 	var on_road := false
 	if not roads.is_empty() or not _dk.is_empty():
 		var here := Defs.tkey(ax / Defs.SUB, ay / Defs.SUB)
@@ -2481,6 +2495,9 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 		return
 	if d.has("craft") or Industry.uses_crafts(d):   # v0.2.1 L12: menu workshops (smithy, arsenal...) have only "crafts"
 		Industry.think_craft(self, a, b)
+		return
+	if b.kind == Pad.KIND:
+		Pad.think(self, a, b)
 		return
 	if d.has("gather"):
 		var tk := _find_gather(b, d.gather, int(d.radius))
@@ -3802,6 +3819,7 @@ func _work(a: Dictionary) -> void:
 	if a.get("ls", 0) == Families.ELDER: prod = prod * Families.ELDER_WORK_PCT / 100   # lane families: elders work slower
 	if t.has("cm"): prod = prod * DefsCit.COMMONS_PCT / 100   # citizens: gathering by hand
 	if cit_wpct != 100: prod = prod * cit_wpct / 100   # citizens (lane gov-laws): the work-day law
+	if pl_work != 100 and PlanetRules.OUTDOOR.has(t.k): prod = prod * pl_work / 100   # lane planet-rules: thin or toxic air
 	if cit_jobs: prod = cit_host.work_jobs(a, t, prod)   # citizens v0.2.1 jobs (lane v021-J2): worked ticks, skill, lead engineer
 	if t.k == "build":
 		var b = building(t.b)
@@ -4699,6 +4717,60 @@ func econ_pantry() -> Object:
 func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
+## space-plants: what the town's own electronics plant, alloy foundry and launch pad need from the market, per resource;
+## empty when none stands or is being built (every other world). Glass and concrete only companies make, and steel and
+## parts may run out, so without this nobody ever asked for them. It is: what the open public sites still wait for, the
+## rest of the rocket being built, and PLANT_CRAFTS bundles of goods for each plant that has not made enough for one pad
+## and one rocket yet (a plant the player sent everyone away from asks for nothing). Of what the plants make the town
+## keeps that much too, or the state office sold it away before a rocket could use it. The state office buys up to this.
+const PLANT_CRAFTS := 30
+
+func econ_works_want() -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var made := {}                                   # good a town plant here makes -> how much to keep
+	var works := false
+	for b in buildings:
+		if int(b.get("own", 0)) != 0 or b.has("eo"):
+			continue
+		if Defs.is_town_plant(b.kind):
+			works = true
+			made[int(def(b.kind).craft.out)] = 0
+		elif b.kind == Pad.KIND:
+			works = true
+	if not works:
+		return out
+	out.resize(Defs.RES_COUNT)
+	for k: String in [Pad.KIND] + Defs.TOWN_PLANTS:
+		var kc: Array = def(k).cost
+		for r in made:
+			made[r] = int(made[r]) + int(kc[r])
+	for e in Pad.parts():
+		if made.has(int(e[0])):
+			made[int(e[0])] = int(made[int(e[0])]) + int(e[1])
+	for b in buildings:
+		if int(b.get("own", 0)) != 0 or b.has("eo") or _skip_unreachable(b):
+			continue
+		if not b.done:
+			var cost: Array = Defs.cost_of(b)
+			for r in mini(cost.size(), Defs.RES_COUNT):
+				out[r] += maxi(0, int(cost[r]) - int(b.delivered[r]))
+		elif b.kind == Pad.KIND and Pad.busy(b):
+			for e in Pad.to_go(b):
+				out[int(e[0])] += maxi(0, int(e[1]) - int(b.inp[int(e[0])]))
+		elif Defs.is_town_plant(b.kind):
+			var cr: Dictionary = def(b.kind).craft
+			if econ_stock(int(cr.out)) >= int(made[int(cr.out)]) or _sent_home(b):
+				continue
+			for row in cr["ins"]:
+				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
+	for r in made:
+		out[r] = maxi(out[r], int(made[r]))
+	return out
+
+## The player set this public building to no workers.
+func _sent_home(b: Dictionary) -> bool:
+	return int(b.workers) <= 0 and (cit_host == null or int(cit_host.held.get(int(b.id), 1)) == 0)
+
 # --- v0.2.4 LV-C: building levels after the charter (ECON_CONTRACT 3.2 level hooks) --------------------------------
 # An econ building carries "eo" (the econ owner account; "own" stays the citizens household), "eup" while its firm's
 # expansion is under way (the econ's own scaffolding: never "up", which colonists would haul for and `_upg` would
@@ -4714,6 +4786,14 @@ func econ_level_max(kind: String) -> int:
 			break
 		best = l
 	return best
+
+## space-open: plants only the town itself builds. Their research opens for the player's rocket, not for companies: the
+## first launch pad site makes the town ask for electronics, and a company would answer with a plant of its own.
+const TOWN_ONLY := Defs.TOWN_PLANTS
+
+## May companies found a business of this kind here? A sandbox keeps the whole economy.
+func econ_may_found(kind: String) -> bool:
+	return tech.sandbox or not TOWN_ONLY.has(kind)
 
 ## The building on econ cell `cell` (the cell itself, or a lot's centre tile: an L1 2x2 sits in a lot corner), or null.
 func econ_building_at(cell: int):
@@ -4754,7 +4834,7 @@ func econ_place(kind: String, cell: int, owner_acct: int, lvl: int = 1) -> int:
 	var fk := Levels._family_kind(fam, mini(top, 1))
 	if fk != "":
 		base = fk
-	if Defs.bdef(base).is_empty():
+	if not Defs.has_kind(base) or TOWN_ONLY.has(base):   # a company's kiln, cement works or glassworks: no building on the map for it (nor for a sandbox company's plant)
 		return 0
 	var p := Defs.key_tile(cell)
 	var s: Vector2i = def(base).size

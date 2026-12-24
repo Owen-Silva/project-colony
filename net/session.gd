@@ -70,6 +70,7 @@ const WorldMp = preload("res://net/world_mp.gd")
 const PlayerId = preload("res://net/player_id.gd")   # lane net-key: this player's key and proof
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
+const Universe = preload("res://sim/space/universe.gd")
 const Commands = preload("res://sim/commands.gd")
 const DevBuild = preload("res://game/dev_build.gd")   # lane dev-channel: dev builds only meet the same dev build
 const Ping = preload("res://net/ping.gd")
@@ -78,7 +79,9 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 17                   # 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
+const PROTO := 18                   # 18: planets and ships (lane join-6, MP_CONTRACT "Planets and ships") joined onto v0.3.1: the space_*
+									#    commands, "body" on orders for another planet, saved key "space": 17 has none of it and would run on alone
+									# 17: v0.3.1: offers wait for who is offline, a lost or empty town gets people again after a day (lane
 									#    v031-away: "until" below 0 in deals and pacts, saved keys "relief", "lost_at", "away"), tribute rests
 									#    while a player is away, a town office buys goods 24 to 26 too, the first woodcutter's wood is kept
 									#    (lane first-hour), a command with a missing or odd field is refused (lane orders-hard, sim/cmd_check.gd):
@@ -332,9 +335,13 @@ func place_line(y: float, font_px: int, outline_px: int, chip_box: StyleBox = nu
 	_label.reset_size()
 	return float(_label.get_line_height()) + pad
 
+var tick_us := 0                      # time spent in tick() since the start (tools/qa/frame_rec.gd)
+
 func _process(delta: float) -> void:
 	if drive:
+		var t0 := Time.get_ticks_usec()
 		tick(delta)
+		tick_us += Time.get_ticks_usec() - t0
 
 ## (diagnostics, v021-drop) A round trip re-loaded this machine's world: the view follows; a slow one is logged.
 func _reloaded(s) -> void:
@@ -377,9 +384,10 @@ func tick(delta: float) -> void:
 		attached.emit(ls.sim, true)
 		_loaded_u = ls.turn
 	if ls.sim != null:
-		var lt = ls.sim.get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
-		if lt != null and not (lt.news as Array).is_empty():
-			_letter_news(lt)
+		for id: int in ls.uni.ids:       # SPACE: letters stay on their planet; every awake one has its news
+			var lt = ls.uni.bodies[id].get("letters")   # lane letters-net: null until the first letter (zero cost without letters)
+			if lt != null and not (lt.news as Array).is_empty():
+				_letter_news(lt, id)
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
 	if role == "host":
@@ -391,6 +399,8 @@ func tick(delta: float) -> void:
 
 ## Open a running world to friends. Returns "" or an error.
 func start_host(sim, name: String, port: int = PORT) -> String:
+	var uni = sim                      # SPACE: a Universe or a lone Sim; from here on sim = its home planet
+	sim = Universe.home_of(sim)
 	_server = TCPServer.new()
 	var err := _server.listen(port, "127.0.0.1")
 	if err != OK:
@@ -421,12 +431,12 @@ func start_host(sim, name: String, port: int = PORT) -> String:
 		own_addresses = addresses_from(OS.get_cmdline_user_args())
 	if own_addresses.is_empty() and not server:   # (a server says it itself, game/server_main.gd)
 		_log(NO_ADDRESS)
-	ls.start_host(sim, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
+	ls.start_host(uni, "Server" if server else my_name, -1 if server else 0)   # (a server's slot 0 plays no colony)
 	if String(sim.players[0].name) == "":   # the host's colony has no names yet (a single-player world opens to
 		# friends, or an mp world from before names): it gets them
 		_host_sys(Commands.player_names(0, 0, my_name, my_civ, int(sim.players[0].color)))
 	for pl in sim.players:   # nobody else is here yet: their heroes leave the world until they rejoin
-		if (int(pl.pid) != 0 or server) and bool(pl.present):   # (a server: colony 0's player is not here either)
+		if (int(pl.pid) != 0 or server) and ls.uni.online(int(pl.pid)):   # (a server: colony 0's player is not here either; SPACE: also one whose hero is on another planet or aboard)
 			_host_sys(Commands.player_offline(0, int(pl.pid)))
 	if not pvp():   # the sim starts with PvP on: tell it once that this world has it off
 		grant(pvp_cmd(false))
@@ -1184,6 +1194,7 @@ func ban(pid: int) -> String:
 		wm.ban(kh)
 	if _peer_of_pid(pid) >= 0:
 		kick(pid, "You can't join this world")
+	_host_sys(Commands.towns_home(0, pid))   # war-l6: he can't come back, so the towns he took go home (after a kick they stay his)
 	wm.cancel_claim(pid)
 	wm.cancel_link(pid)
 	for id in _peers.keys():
@@ -1986,6 +1997,8 @@ func _poll_client() -> void:
 					_sys_add("route", T_ROUTE)
 				elif why_no == "banned":   # civs-b1
 					_sys_add("route", T_DEAL_BANNED)
+				elif why_no == "asleep":
+					_sys_add("route", T_DEAL_ASLEEP)
 				elif why_no == "bad":   # rel-fix-net 2
 					_sys_add("bad", T_BAD_CMD)
 				elif why_no == "many":   # orders-hard F3
@@ -2103,7 +2116,7 @@ func _snap_chunk(pkt: PackedByteArray) -> void:
 	_coming_start()
 
 # The host's world is loaded over several frames (lane join-hitch), as Lockstep's own round trip: a thread unpacks and
-# reads the text, then each tick loads parts of it (Sim.load_step, the order from_dict has). `_snap` stays set until it
+# reads the text, then each tick loads parts of it (Universe.load_step, the order from_dict has). `_snap` stays set until it
 # is in, so for everything else here this is still the download: bundles wait in ls, the host's silence is not counted.
 func _coming_start() -> void:
 	var box := {"z": _snap_buf, "raw": int(_snap.raw)}
@@ -2142,7 +2155,7 @@ func _coming_run(now := false) -> void:
 			_end("The world did not load: " + String(got[0]))
 			return
 		_coming.ds = got[1]
-		_coming.sim = Sim.new()
+		_coming.sim = Universe.new()
 	var most: int = JOIN_STEP_MS if ls.sim == null else ls.step_ms
 	while _coming.i >= 0:
 		_coming.i = _coming.i + 1 if _coming.sim.load_step(_coming.ds, _coming.i) else -1
@@ -2162,15 +2175,16 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE and _coming != null and _coming.has("th"):
 		_coming.th.wait_to_finish()              # freed without close(): never leave its thread behind
 
-## The host's world is loaded: into the game with it.
-func _snap_in(s) -> void:
+## The host's world (SPACE: the whole game) is loaded: into the game with it.
+func _snap_in(w) -> void:
+	var s = w.home
 	if ls.sim != null:                 # a resync: the host's world replaces mine at my "rs" bundle (Lockstep.client_snap)
 		var u := int(_snap.u)
 		var roster: Dictionary = _snap.roster
 		_snap = {}
-		ls.client_snap(s, u, roster)
+		ls.client_snap(w, u, roster)
 		return
-	ls.start_client(s, int(_snap.me), int(_snap.u), _snap.roster)
+	ls.start_client(w, int(_snap.me), int(_snap.u), _snap.roster)
 	_snap = {}
 	if ls.my_pid() >= 0:
 		my_pid = ls.my_pid()   # fix13 #3: the roster is the truth (a failed landing ahead of me moved my pid down)
@@ -2229,6 +2243,7 @@ const T_ROUTE := "That road crosses water or a building."   # the host's land ch
 const T_BAD_CMD := "The host could not read your order, so nothing happened."   # Lockstep._malformed dropped it
 const T_MANY := "Too many orders at once. The last ones were not carried out."   # Lockstep.WAIT_TURNS
 const T_DEAL_BANNED := "That player is banned, so you can't make a deal with them."   # civs-b1
+const T_DEAL_ASLEEP := "That town is resting. Wake it before you answer the deal."
 const T_JOINED := "%s joined"
 const T_YOU_JOINED := "You joined"
 const T_LEFT := "%s left"
@@ -2256,7 +2271,7 @@ static func clean_name(s: String) -> String:
 func _sys_add(kind: String, text: String, pid := -1, color := -1) -> void:
 	if pid >= 0 and color < 0:
 		color = _color_of(pid)
-	var ln := {"kind": kind, "text": text, "pid": pid, "color": color, "ms": _ms()}
+	var ln := {"kind": kind, "text": text + _news_on, "pid": pid, "color": color, "ms": _ms()}
 	sys_lines.append(ln)
 	if sys_lines.size() > SYS_KEEP:
 		sys_lines.pop_front()
@@ -2287,7 +2302,7 @@ func _sys_who(pid: int, kind: String, why: String, name: String, color: int) -> 
 ## connection). "slow" notes are throttled (SLOW_NOTE_MS); "route" drops already spent a letter credit, so the rate
 ## limit bounds them.
 func _on_letter_dropped(pid: int, why: String) -> void:
-	if not (why in ["slow", "route", "banned", "bad", "many"]) or pid < 0:
+	if not (why in ["slow", "route", "banned", "asleep", "bad", "many"]) or pid < 0:
 		return
 	if why in ["slow", "bad", "many"]:   # (each its own clock: a slow note never hides a bad one)
 		var now := _ms()
@@ -2303,7 +2318,7 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 		elif why == "many":
 			_sys_add("bad", T_MANY)
 		else:
-			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_ROUTE)
+			_sys_add("route", T_DEAL_BANNED if why == "banned" else T_DEAL_ASLEEP if why == "asleep" else T_ROUTE)
 		return
 	for id in _peers:
 		if _peers[id].state == "active" and int(_peers[id].pid) == pid:
@@ -2317,8 +2332,10 @@ func _on_letter_dropped(pid: int, why: String) -> void:
 ## recipient (a letter line, or "A gift from X arrived" for a gift-only letter, plus a gift line when it carried
 ## goods: n sent, kept = what fit; only the text's emptiness is read, never the text); "stopped" -> the
 ## soldiers' owner (by) and, when no "lost" came for that letter, the sender.
-func _letter_news(lt) -> void:
+## SPACE: on = the planet it happened on; the line names it when it isn't home.
+func _letter_news(lt, on := 0) -> void:
 	var me := my_pid
+	_news_on = " (on %s)" % ls.uni.body_name(on) if on != 0 else ""
 	for nw in lt.news:
 		if me < 0 or not (nw is Dictionary):
 			continue
@@ -2358,15 +2375,19 @@ func _letter_news(lt) -> void:
 					else:
 						_sys_add("letter", T_HOME % _name_of(to) + (T_HOME_LEFT % goods if goods != "" else ""), to)
 			"lost", "stopped":
-				if from == me and not (id >= 0 and _lost_said.has(id)):
+				var said = id if on == 0 else "%d/%d" % [on, id]
+				if from == me and not (id >= 0 and _lost_said.has(said)):
 					if id >= 0:
 						if _lost_said.size() > 256:
 							_lost_said.clear()
-						_lost_said[id] = true
+						_lost_said[said] = true
 					_sys_add("lost", T_LOST % _name_of(to), to)
 				if kind == "stopped" and int(nw.get("by", -1)) == me:
 					_sys_add("stopped", T_STOPPED % _name_of(from), from)
 	(lt.news as Array).clear()
+	_news_on = ""
+
+var _news_on := ""     # SPACE: " (on Mira)" while _letter_news writes the lines of another planet
 
 ## "20 logs" for a resource (index into Defs.RES_NAMES, or a Defs.RES_IDS name) and a count; "" when n is 0.
 static func _goods(res, n: int) -> String:

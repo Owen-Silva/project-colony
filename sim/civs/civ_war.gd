@@ -32,7 +32,7 @@ const SCAN_TICKS := 300         # new quarrels are looked for this often
 
 ## WAIT = at war, at home (busy player, shield, too weak); REST = back home, not again for REST_DAYS.
 enum St { WAIT, MUSTER, MARCH, HERE, LEAVE, HOME, REST }
-enum Aim { DEMAND, RAID, OUTPOST, SIEGE }
+enum Aim { DEMAND, RAID, OUTPOST, SIEGE, RETAKE }
 
 const SHARE_BP := [600, 800, 1000, 1200, 1500]   # of the adults, by tech 0..4 (at full stability; 0 stability = half)
 const MARCH_NUM := 2            # two thirds may march, one third always guards home
@@ -257,9 +257,9 @@ func _reachable(sim, cid: int, pid: int) -> bool:
 	var m: int = g.land_label(posmod(c.x, Defs.WORLD_W), c.y)
 	return l >= 0 and (m == l or Landing.by_sea(c.tech, l, m))
 
-## The player is there and no shield (new colony, offline, coming back) covers the town.
+## The player is in the game, on this planet or another, and no shield (new colony, offline, coming back) covers the town.
 static func _open(sim, pid: int) -> bool:
-	return _colony(sim, pid) != null and sim.player(pid).present and not sim.raids.colony_shielded(pid, sim.tick)
+	return _colony(sim, pid) != null and sim.online(pid) and not sim.raids.colony_shielded(pid, sim.tick)
 
 ## Bandits came less than a day ago: one trouble at a time.
 static func _raided(sim, pid: int) -> bool:
@@ -302,7 +302,7 @@ func _edge_to(sim, cid: int, h: Vector2i) -> Vector2i:
 	return Vector2i(-1, -1)
 
 func _tell(sim, r: Dictionary, text: String) -> void:
-	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(r, text))   # (only to a player who has met them)
+	sim.diplo._tell(sim, int(r.cid), int(r.pid), CivSiege.words(sim, r, text))   # (only to a player who has met them)
 
 func _name(sim, r: Dictionary) -> String:
 	return Trade.civ_name(sim, int(r.cid))

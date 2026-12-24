@@ -78,7 +78,8 @@ static func my_pid(m) -> int:
 func _coords(m, s) -> void:
 	var mp: bool = MeView.is_mp(s)
 	var me := my_pid(m) if mp else 0
-	var on: bool = (MeView.colony(s, me) if mp else s.colony).tech.unlocked(SURVEY)
+	var mc = MeView.colony(s, me) if mp else s.colony
+	var on: bool = mc != null and mc.tech.unlocked(SURVEY)
 	if not on:
 		if _on:
 			_on = false
@@ -87,6 +88,8 @@ func _coords(m, s) -> void:
 			_relayout(m)
 		return
 	var h: Vector2i = MeView.hero_tile(s, me) if mp else s.hero_tile()
+	if MeView.eye.x >= 0:
+		h = MeView.eye   # SPACE: my hero is on another planet: from where I look
 	h.x = posmod(h.x, Defs.WORLD_W)
 	var sp: Vector2 = m._mouse_pos()
 	var in_map: bool = m.map_view.visible

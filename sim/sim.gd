@@ -42,7 +42,10 @@ const Deals = preload("res://sim/deals.gd")   # civs-b1
 const Diplo = preload("res://sim/civs/diplo.gd")   # civs-c1
 const CivWar = preload("res://sim/civs/civ_war.gd")   # war-l1
 const TownFight = preload("res://sim/civs/town_fight.gd")   # war-l4
+const HeldTowns = preload("res://sim/civs/held_towns.gd")   # war-l6
 const Transport = preload("res://sim/transport/transport.gd")   # v0.2.3 transport (sim/transport/API.md 1): null until the first port
+const Pad = preload("res://sim/space/pad.gd")   # SPACE pad: the launch pad and the rocket on it
+const OrderTable = preload("res://sim/space/order_table.gd")   # SPACE: orders from another planet
 const Landing = preload("res://sim/space/landing.gd")   # SPACE: the first landing on an away planet, landing_report
 const Outp = preload("res://sim/outposts.gd")   # v0.2.3 outposts: claims (land_owner, _land_error)
 const TransportLines = preload("res://sim/transport/lines.gd")   # v0.2.3 transport: reason codes and their text
@@ -63,6 +66,7 @@ static var weather_new_worlds: bool = WD.WEATHER_NEW_WORLDS   # lane sun-l3: new
 const GEN_GAME := 2
 static var gen_new_worlds := 1
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const PlanetRules = preload("res://sim/space/planet_rules.gd")   # lane planet-rules: gravity, air, weather
 const Climate = preload("res://sim/biomes/climate.gd")   # BIO-WIDE: the wide start-set roll for new gen 2 worlds
 
 var seed: int = 0
@@ -89,6 +93,17 @@ var joining: Array = []
 ## failed). Not state (never saved or hashed): Lockstep.run_next takes it after every turn (take_join_failed) and
 ## moves its roster the same way the queue moved (net/MP_CONTRACT.md "A landing that fails").
 var join_failed: Array = []
+## SPACE: a world new_world started (nobody had a colony in it): {"x", "y": the landing it was made round (its landmass
+## is gen.home_land), "cit", "sandbox", "instant": the rules of the first colony that lands}. Empty in every other
+## world; saved and hashed only when set (optional key "land_rules").
+var land_rules: Dictionary = {}
+## SPACE: the players who are in the game but whose hero is on another planet or aboard a ship: {pid: true}. The Universe
+## sets it before every step from its own saved state; never saved or hashed here. Empty in a game without space.
+var afar := {}
+## SPACE, Hard only, set beside `afar`: the players with a living town on another planet: {pid: true}. Such a player is
+## not defeated here; `homeward`: those of them whose knock-out ends this tick (universe.gd takes them to that town).
+var kept := {}
+var homeward: Array = []
 var _acting := 0
 var _act = null           # players[_acting]
 var _ah: Hero = null      # _act.hero, typed (_flush_hero is one direct method call)
@@ -162,6 +177,12 @@ var hero_swing: int = 0                  # ticks left of the current swing (view
 var hero_guard: int = 0                  # QA-1: ticks of respawn calm left (no stalker target; no damage in its first HERO_RESPAWN_GUARD ticks)
 var hero_stuck: int = 0                  # QA-1: ticks the hero has pushed without moving (unstick check)
 var hero_air: int = 0                    # breath used swimming (Hero.air; hashed and saved only when non-zero)
+# Lane planet-rules (derived from the world's params by _reset_survival; never saved or hashed; plain at home):
+var pl_walk := 100                       # walking speed in per cent (gravity)
+var pl_work := 100                       # outdoor work in per cent (air)
+var pl_air := 0                          # PlanetRules.GOOD / THIN / TOXIC
+var air_ships := {}                      # toxic planets: pid -> tiles of his standing ships (Universe._sync_afar, every tick)
+var pl_storm := 100                      # weather systems born, in per cent
 var attack_on: bool = false              # attack intent (held), from the "attack" command
 var attack_id: int = 0                   # preferred target creature (0 = nearest in reach)
 var game_over: bool = false:              # Hard only: every colonist dead and the hero down (= acting player's defeated)
@@ -217,7 +238,8 @@ var families:               # lane families (sim/families.gd): ages, births, mig
 var diplo = null            # civs-c1 (sim/civs/diplo.gd): agreements with civs; null until the first "diplo" command
 var civ_war = null          # war-l1 (sim/civs/civ_war.gd): civs that march on a player; always there, saved and hashed only with rows
 var town_fight = null       # war-l4 (sim/civs/town_fight.gd): player soldiers in a civ's town; the same rule
-var _dip_key := 0           # wars_on() the army tables were built for (derived, with _rel_key)
+var held_towns = null       # war-l6 (sim/civs/held_towns.gd): towns players keep; the same rule
+var _dip_key := 0           # _wars_on() the army tables were built for (derived, with _rel_key)
 var trade:                  # lane trade (sim/trade.gd): met civs, caravans, deals; optional "trade" key, hashed when it has state
 	set(v):
 		trade = v
@@ -307,9 +329,66 @@ func _reset_players() -> void:
 	players = [Player.new(0)]
 	_enter_player(players[0])
 
+## SPACE: the colony the world's rules are read from (sandbox, citizens, instant build, the sun's first dawn): player
+## 0's, else the first player that has one, else null (nobody has landed here yet).
+func rules_colony():
+	for p in players:
+		if p.colony != null:
+			return p.colony
+	return null
+
+## SPACE: a player who is in this world without a colony (a friend whose colony is on another planet): a hero at `at`,
+## its own explore map and orders, colony, families and trade null. No protection, no camps, no landing party. null when
+## Player.MAX are in or colonies are still on their way (their pids are taken).
+func add_visitor(p_name: String, p_civ: String, p_color: int, at: Vector2i):
+	var pid := players.size()
+	if pid >= Player.MAX or not joining.is_empty():
+		return null
+	var p = Player.new(pid)
+	p.name = p_name
+	p.civ = p_civ
+	p.color = clampi(p_color, 0, Player.COLORS.size() - 1)
+	p.joined = tick
+	p.explore = Explore.new()
+	players.append(p)
+	var was := _acting
+	_enter_player(p)
+	_place_visitor(at)
+	_enter_player(players[was])
+	return p
+
+## SPACE: a player who is in the game but has never been on this planet: listed under his number, his hero nowhere here,
+## his map black. null as add_visitor.
+func add_absent(p_name: String, p_civ: String, p_color: int):
+	var p = add_visitor(p_name, p_civ, p_color, Vector2i(int(land_rules.get("x", 0)), int(land_rules.get("y", 0))))
+	if p != null:
+		_leave_map(p)
+	return p
+
+func _leave_map(p) -> void:
+	set_present(p.pid, false)
+	p.explore = Explore.new()
+	p.explore.hero_on = false
+	if p == _act:
+		explore = p.explore
+		explored = p.explore.masks
+
+## The acting player's hero stands at `at` and sees (no colony: no landing party, no Home waypoint).
+func _place_visitor(at: Vector2i) -> void:
+	hero_x = posmod(at.x, Defs.WORLD_W) * Defs.SUB + Defs.SUB / 2
+	hero_y = clampi(at.y, 0, Defs.WORLD_H - 1) * Defs.SUB + Defs.SUB / 2
+	prev_x = hero_x
+	prev_y = hero_y
+	_reveal()
+
 ## The player with this pid, or null.
 func player(pid: int):
 	return players[pid] if pid >= 0 and pid < players.size() else null
+
+## In the game: his hero on this map, or on another planet or aboard a ship (afar). What concerns a player's TOWN asks
+## this (who marches on it, the animals round it), what concerns his hero asks `present`. The same without space.
+func online(pid: int) -> bool:
+	return pid >= 0 and pid < players.size() and (players[pid].present or afar.has(pid))
 
 ## JOINSPREAD: one step of the first arriving friend's landing search; lands it on the tick the search answers.
 ## fix13 #3: a search that answers "no site" inside the join's own command (in_cmd) is only marked ("fail", saved and
@@ -398,11 +477,12 @@ func add_player(p_name: String, p_civ: String, p_color: int, at := Vector2i(-1, 
 
 ## The founding body (add_player; a Hard restart after elimination, relations.gd H11): p's hero at `spot`, a fresh
 ## explore map, the colony with its landing party, families and trade, copying the world's rules from player 0's
-## colony (difficulty, sandbox, citizens on/off); then every colony's `others`. The acting player is kept. p must
+## colony (rules_colony; difficulty, sandbox, citizens on/off); then every colony's `others`. The acting player is kept. p must
 ## not be the acting player when its hero, orders or colony were replaced (_enter_player returns at once then).
 func _found_colony(p, spot: Vector2i) -> void:
 	var pid: int = p.pid
-	var c0 = players[0].colony
+	var c0 = rules_colony()   # (player 0's whenever it has one)
+	var cit: bool = c0.cit_host != null if c0 != null else bool(land_rules.get("cit", false))
 	var was := _acting
 	_enter_player(p)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
@@ -423,7 +503,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.orders = orders
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
-	var cit_h = CitHost.new().pre(self) if c0 != null and c0.cit_host != null else null
+	var cit_h = CitHost.new().pre(self) if cit else null
 	colony.land(hero_tile())
 	if cit_h != null: cit_h.attach()
 	families = Families.new().setup(self)
@@ -433,6 +513,9 @@ func _found_colony(p, spot: Vector2i) -> void:
 	if c0 != null and c0.sandbox:              # lane sandbox rules, as Sandbox.setup_new after new_game
 		Sandbox.enable(self, true)
 		colony.instant_build = c0.instant_build
+	elif c0 == null and bool(land_rules.get("sandbox", false)):
+		Sandbox.enable(self, true)
+		colony.instant_build = bool(land_rules.get("instant", false))
 	colony.tick = maxi(0, tick - 1)   # lane first-turn: a step's clock between two steps (founded while paused: orders come first). After the landing: its people keep their "born"
 	_enter_player(players[was])
 	_wire_others()
@@ -504,27 +587,85 @@ func land_owner(x: int, y: int) -> int:
 ## Start a fresh world. spawn_x / spawn_y >= 0 pick where to search for a landing spot (bench/tests). gen: the world
 ## gen (1 or 2; 0 = gen_new_worlds). The game's Create New World passes GEN_GAME.
 func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0) -> void:
+	_new_game(world_seed, spawn_x, spawn_y, gen, true)
+
+## SPACE: new_game's world with nobody landed in it: player 0 is a visitor (no colony) standing where new_game would
+## have landed it. add_player / add_visitor bring the others. `rules` {"sandbox", "instant"}: for the first colony (the
+## later ones copy a colony's, as always); citizens come from citizens_new_worlds, as new_game.
+func new_world(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 0, rules := {}) -> void:
+	_new_game(world_seed, spawn_x, spawn_y, gen, false)
+	land_rules["sandbox"] = bool(rules.get("sandbox", false))
+	land_rules["instant"] = bool(rules.get("instant", false))
+
+## SPACE: another planet of this game (Universe.make_body): the surface seed and the settings come from the galaxy, the
+## rules from the home planet: {difficulty, sun, weather, cit, sandbox, instant, day, day_time}, never from this machine's own switches.
+## Nobody is on it: player 0 is listed as every world needs, absent, and his map of it is black.
+## `made` = planet_ground(world_seed, params) when a worker has done it already.
+func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := {}) -> void:
+	difficulty = int(rules.difficulty)
+	var m := made if not made.is_empty() else planet_ground(world_seed, params)
+	if m.water != null:
+		Landing.know_water(m.world.gen, m.water)
+	_new_game(world_seed, -1, -1, 2, false, params, rules, m)
+	land_rules["sandbox"] = bool(rules.sandbox)
+	land_rules["instant"] = bool(rules.instant)
+	_leave_map(players[0])
+	_set_difficulty(difficulty)
+
+## SPACE: the slow part of new_planet, from the seed and the settings alone: {world, p0, water (is there any in
+## reach), spot, civs}. It may run on
+## a worker thread (Rest.tick starts one when a ship leaves): nothing in it reads or writes what the main thread holds,
+## after warm_ground(). spot.x < 0 = no such place, _new_game looks on by the older rules and places the peoples itself.
+static func planet_ground(world_seed: int, params: Dictionary) -> Dictionary:
+	var w := World.new(world_seed, 2, Climate.roll_start_set_wide(world_seed) if params.is_empty() else PackedByteArray(), params)
+	var p0 := Player.land_point(world_seed, 0, w.gen)
+	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
+	if not Landing.is_away(w.gen):
+		return out
+	var f: Dictionary = Landing.find(w, p0.x, p0.y)
+	out.water = int(f.water) >= 0
+	out.spot = f.spot
+	if f.spot.x >= 0:
+		w.gen.home_land = w.gen.land_label(f.spot.x, f.spot.y)
+		out.civs = Civs.new()
+		out.civs.setup_new(world_seed, w, f.spot)
+	return out
+
+## ... and the land around `at`, all that a landing there looks at (Landing.NEAR_CHUNKS). Only what World keeps in its
+## cache: nothing of the game depends on it. Returns `made`.
+static func ground_near(made: Dictionary, at: Vector2i) -> Dictionary:
+	if at.x >= 0:
+		Landing.make_near(made.world, at)
+	return made
+
+## The two tables planet_ground() shares with the main thread, filled before a worker reads them.
+static func warm_ground() -> void:
+	World.WorldGen.same_ids()
+	Biomes.land_mild_table()
+
+func _new_game(world_seed: int, spawn_x: int, spawn_y: int, gen: int, land: bool, params := {}, rules := {}, made := {}) -> void:
 	_reset_players()
 	seed = world_seed
 	tick = 0
 	var g := gen if gen > 0 else gen_new_worlds
 	# BIO-WIDE: a new gen 2 home planet rolls 8-14 Earth-like biomes (saved as "biomes"; older gen 2 saves keep
 	# the 4-6 roll they were made with, see from_dict)
-	world = World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 else PackedByteArray())
+	world = made.world if not made.is_empty() else \
+			World.new(seed, g, Climate.roll_start_set_wide(seed) if g >= 2 and params.is_empty() else PackedByteArray(), params)
 	rng.seed = _rng_seed(seed)
 	var sx := spawn_x
 	var sy := spawn_y
 	if g >= 2 and spawn_x < 0:
 		# BIO-WIDE (Owen 2026-12-10: "completely random"): the first landing searches from a random point anywhere
 		# outside the polar ice, drawn from a local rng seeded by (seed, player 0), never sim.rng.
-		var p0 := Player.land_point(seed, 0, world.gen)   # v0.2.3: reuses the world just built
+		var p0: Vector2i = made.p0 if not made.is_empty() else Player.land_point(seed, 0, world.gen)   # v0.2.3: reuses the world just built
 		sx = p0.x
 		sy = p0.y
 	if sx < 0:
 		sx = rng.randi_range(0, Defs.WORLD_W - 1)
 	if sy < 0:
 		sy = Defs.WORLD_H / 2 + rng.randi_range(-Defs.WORLD_H / 8, Defs.WORLD_H / 8)
-	var spot := _ocean_landing(sx, sy, spawn_x >= 0)
+	var spot: Vector2i = made.spot if not made.is_empty() and made.civs != null else _ocean_landing(sx, sy, spawn_x >= 0)
 	hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	hero_y = spot.y * Defs.SUB + Defs.SUB / 2
 	prev_x = hero_x
@@ -538,6 +679,9 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	hero_gather = -1
 	hero_work = 0
 	_reset_survival()
+	if not land:
+		_new_empty(spot, rules, made.get("civs"))
+		return
 	colony = Colony.new(world, rng)
 	colony.difficulty = difficulty
 	colony.events = events
@@ -560,6 +704,7 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	civs.setup_new(seed, world, colony.home, self)
 	civ_war.bind(civs, difficulty)   # war-l1
 	town_fight.bind(civs)   # war-l4
+	held_towns.bind(civs)   # war-l6
 	colony.civs = civs
 	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
 	families = Families.new().setup(self)   # lane families
@@ -570,13 +715,43 @@ func new_game(world_seed: int, spawn_x: int = -1, spawn_y: int = -1, gen: int = 
 	relations.colony_founded(0, tick)   # relations.gd H2: the pid-0 colony start (players[0].joined = 0)
 	raids.set_colony(0, colony.home.x, colony.home.y, 0, 0, tick, false)   # raids.gd H3 founding (inputs on events)
 
+## new_world's half of _new_game, after the shared start: what new_game sets up besides player 0's colony.
+func _new_empty(spot: Vector2i, rules := {}, made_civs = null) -> void:
+	land_rules = {"x": spot.x, "y": spot.y, "cit": bool(rules.get("cit", citizens_new_worlds))}
+	sun_on = bool(rules.get("sun", sun_new_worlds))
+	if rules.has("day"):   # another planet of a running game: its calendar is home's (the weather reads it just below)
+		day = int(rules.day)
+		day_time = int(rules.day_time)
+	elif sun_on:
+		day_time = posmod(Defs.START_DAY_TIME - Sun.offset(spot.x), Defs.DAY_TICKS)
+	if bool(rules.get("weather", weather_new_worlds)):
+		_wx_start(false)
+	if made_civs != null:
+		civs = made_civs
+		civs._sim = weakref(self)
+	else:
+		civs = Civs.new()
+		civs.setup_new(seed, world, spot, self)
+	civ_war.bind(civs, difficulty)
+	town_fight.bind(civs)   # war-l4, SPACE
+	held_towns.bind(civs)   # war-l6
+	pack = {}
+	_reveal()
+
 func _reset_survival() -> void:
+	var pr = PlanetRules.of(world)   # lane planet-rules
+	pl_walk = pr.walk_pct
+	pl_work = pr.work_pct
+	pl_air = pr.air
+	pl_storm = pr.storm_pct
+	land_rules = {}
 	letters = null   # lane letters
 	deals = null
 	diplo = null
 	_dip_key = 0
 	civ_war = CivWar.new()
 	town_fight = TownFight.new()
+	held_towns = HeldTowns.new()
 	transport = null   # v0.2.3 transport (API.md 1)
 	day_time = Defs.START_DAY_TIME
 	day = 1
@@ -1018,7 +1193,9 @@ func _apply(cmd: Dictionary) -> void:
 	if bv != null:
 		var by := int(bv)
 		if by >= 0:
-			if scope != Commands.PLAYER or by >= players.size() or not players[by].present:
+			if scope != Commands.PLAYER or by >= players.size():
+				return
+			if not players[by].present and not (afar.has(by) and OrderTable.of(ty) == OrderTable.TOWN):   # SPACE: his town listens
 				return
 			who = by
 			if ty == "squad_set" or ty in NAVY_SQ:   # army_order keeps "by": orders_army.gd refuses another player's squad
@@ -1027,13 +1204,23 @@ func _apply(cmd: Dictionary) -> void:
 					return
 		elif by != -1 or scope == Commands.PLAYER:
 			return
+	elif scope == Commands.PLAYER and not players[0].present and afar.has(0) and OrderTable.of(ty) != OrderTable.TOWN:
+		return   # SPACE: single player, the hero is on another planet
 	if ty == "cheat":                  # WORLD, acting on player "pid" (absent = 0); an unknown pid = no-op
 		who = int(cmd.get("pid", 0))
 		if who < 0 or who >= players.size():
 			return
 	_enter_player(players[who])
-	_run(ty, cmd)
+	if colony != null or ty in NO_COLONY_OK:   # SPACE: a player with no colony here only walks, looks and fights
+		_run(ty, cmd)
 	_leave_player()
+
+## SPACE: the commands that run for an acting player with no colony in this world (the world's own ones run as player 0,
+## who may have none). Everything else needs a colony: it does nothing, on every machine.
+const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear", "sandbox", "instant", "unlockall",
+	"unlock_all", "charter", "gift", "law"]   # these work on the acting player's colony
+const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
+	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names"]
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
 const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
@@ -1206,6 +1393,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				Levels.cancel_upgrade(colony, cub)
 		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
+		"space_rocket":   # SPACE pad (sim/space/pad.gd): order a rocket on a launch pad, or stop the one being built
+			var pe: String = Pad.command(colony, cmd.get("pad", 0), cmd.get("on", true))
+			if pe != "":
+				event(pe, _acting)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
@@ -1291,6 +1482,12 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			diplo.apply(self, _acting, cmd)
 		"letter_read":               # lane letters: {"ids"} (sim/letters.gd apply_read)
 			if letters != null: letters.apply_read(self, _acting, cmd)
+		"held_town":   # war-l6
+			held_towns.apply(self, _acting, cmd)
+		"towns_home":   # war-l6 (SYS): a banned player
+			var ph := int(cmd.get("pid", 0))
+			if ph > 0 and ph < players.size() and held_towns != null:
+				held_towns.on_restart(self, ph)
 		"trade":                     # lane trade: {"op": "policy" | "reset", ...} (Trade.cmd_policy / cmd_reset)
 			if trade != null: trade.apply_cmd(self, cmd)
 		"set_immigration_policy":    # lane families: {"policy": "open" | "limited" | "closed"}
@@ -1319,11 +1516,11 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
-			set_present(pid_on, ty == "player_online")
-			if player(pid_on) != null:      # v0.3.1 away: "While you were away"
+			set_present(pid_on, ty == "player_online" and bool(cmd.get("hero", true)))   # SPACE: "hero" false = his hero is elsewhere
+			if player(pid_on) != null and players[pid_on].colony != null:      # v0.3.1 away: "While you were away" (SPACE: no town here, no book)
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
 				else: AwayBook.finish(player(pid_on), tick)
-			if relations != null and player(pid_on) != null:
+			if relations != null and player(pid_on) != null and players[pid_on].colony != null:   # (SPACE: no colony, no shield clocks)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
 				raids.set_presence(pid_on, ty == "player_online", tick)       # raids.gd H4 (same command, same tick)
 			if deals != null:
@@ -1344,7 +1541,7 @@ func _wake_idle(pid: int) -> void:
 	if relations == null or raids == null:
 		return
 	for p in players:
-		if p.present:
+		if p.present or (p.pid != pid and online(p.pid)):   # (SPACE: or his hero is on another planet: this world did not stand still)
 			return
 	for j: Dictionary in joining:   # (on the way in and not dropped: he is here)
 		if not bool(j.get("off", false)):
@@ -1406,7 +1603,7 @@ func _lost_pass() -> void:
 			event("Newcomers moved into your empty town: it lives again.", p.pid)
 		elif p.lost_at == 0:
 			p.lost_at = maxi(1, tick)     # (a save from before v0.3.1)
-		elif p.present and tick - p.lost_at >= Defs.DAY_TICKS:
+		elif online(p.pid) and tick - p.lost_at >= Defs.DAY_TICKS:   # (SPACE: his hero may be on another planet)
 			_lost_restart(p)
 
 ## The old town goes with everything in it, then the restart of an eliminated colony (_rel_restart), without loot for
@@ -1422,6 +1619,8 @@ func _lost_restart(p) -> void:
 		transport._sim_ev = transport._sim_ev.filter(others)
 		transport.version += 1
 	p.joined = tick
+	if p.founded >= 0:
+		p.founded = tick   # (SPACE: a planet town's protection counts from here)
 	_rel_restart(p, false)
 	_walls_view()
 	_rel_key = -1
@@ -1466,6 +1665,7 @@ func _step_multi() -> void:
 		prof[1] = Time.get_ticks_usec() - pt
 		pt += prof[1]
 	for p in players:
+		if p.colony == null and not p.present and not p.orders._scanning: continue   # SPACE: not here, no town here: nothing to do
 		if p != _act: _enter_player(p)
 		orders.scan_more(self)      # lane integ3: big new work areas list their tiles over a few ticks
 		if p.present:               # present heroes only (an offline hero is out of the world)
@@ -1490,11 +1690,12 @@ func _step_multi() -> void:
 	var hi := players.size() - 1
 	while hi >= 0:
 		var hp = players[hi]
+		hi -= 1
+		if hp.colony == null and not hp.present: continue   # SPACE
 		if hp != _act: _enter_player(hp)
 		_night_warnings()
 		if hp.present:
 			_tick_hero_health()
-		hi -= 1
 	if sun_on:
 		_sun_colony_fields()   # lane sun-l1: each colony's dusk call and cold from its own home's local time
 	else:
@@ -1502,6 +1703,7 @@ func _step_multi() -> void:
 		var night := is_night()
 		for p in players:
 			var c = p.colony
+			if c == null: continue
 			c.night_call = sh_call
 			c.cold_now = night
 			c.storm_now = storm_t > 0
@@ -1536,6 +1738,8 @@ func _step_multi() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if held_towns.due(self):
+		held_towns.step(self)   # war-l6
 	if town_fight.due(self):
 		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
@@ -1551,6 +1755,7 @@ func _step_multi() -> void:
 		prof[4] = Time.get_ticks_usec() - pt   # creatures.step + army.tick
 		pt += prof[4]
 	for p in players:
+		if p.colony == null: continue   # SPACE: no colony on this planet
 		if p != _act: _enter_player(p)
 		colony.step(tick)
 		if colony.econ != null:
@@ -1569,9 +1774,10 @@ func _step_multi() -> void:
 	var ei := players.size() - 1
 	while ei >= 0:
 		var ep = players[ei]
+		ei -= 1
+		if ep.colony == null and not ep.present and ep.explore.blind(self): continue   # SPACE
 		if ep != _act: _enter_player(ep)
 		explore.step(self)          # mapfog: vision sources moved -> explored / live / last-seen (incremental)
-		ei -= 1
 	if civs != null and tick >= civs.next_due:   # lane civs2: other civs' daily macro life (spread over the day)
 		if _acting != 0: _leave_player()
 		else: _flush_hero()
@@ -1582,8 +1788,9 @@ func _step_multi() -> void:
 	for p in players:
 		# Skip (no switch) a player with nothing due: trade, Home sync, the 30-tick pass, or a defeat to check.
 		if not (home or t30 or (p.trade != null and tick >= p.trade.next_due) \
-				or (hard and not p.defeated and p.colony.population() == 0)):
+				or (hard and not p.defeated and p.colony != null and p.colony.population() == 0)):
 			continue
+		if p.colony == null: continue   # SPACE: no Home to sync, no families, no goal
 		if p != _act: _enter_player(p)
 		if trade != null and tick >= trade.next_due:   # lane trade: contact checks, daily caravan checks, caravan legs
 			trade.step(self)
@@ -1593,7 +1800,7 @@ func _step_multi() -> void:
 			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
 			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
 			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
-		if not game_over and hard and colony.population() == 0 and hero_down > 0:
+		if not game_over and hard and colony.population() == 0 and hero_down > 0 and not kept.has(p.pid):
 			game_over = true
 			p.lost_at = maxi(1, tick)
 			event("The colony is lost: every colonist is dead. Your people will land again in one day.", p.pid)
@@ -1638,7 +1845,7 @@ func _forget_tick() -> void:
 func _step() -> void:
 	if not joining.is_empty():
 		_join_step()   # JOINSPREAD: before this tick's commands (a join's first step ran in its own command)
-	if players.size() != 1:
+	if players.size() != 1 or colony == null:   # (SPACE: alone in a world without a colony: the loops below ask for one)
 		_step_multi()
 		return
 	var pt := Time.get_ticks_usec() if prof_on else 0
@@ -1714,6 +1921,8 @@ func _step() -> void:
 		_arms_tick()   # v0.2.1 L5: arms market slow tick + vehicle crew bail-outs (else this one check)
 	if tick % Raids.PARTY_CHECK_TICKS == 0 and not raids.parties.is_empty():
 		_raids_parties()   # raids.gd H6: raiders on the map (one int compare on the other ticks)
+	if held_towns.due(self):
+		held_towns.step(self)   # war-l6
 	if town_fight.due(self):
 		town_fight.step(self)   # war-l4: before civ_war (squad ids are used again)
 	if civ_war.due(self):
@@ -1750,7 +1959,7 @@ func _step() -> void:
 		if players[0].goals.active != "": _goal_check(players[0])   # lane goal-cards (sim/goals.gd)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
-	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
+	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0 and not kept.has(_acting):
 		game_over = true
 		event("The colony is lost: every colonist is dead.", _acting)
 	if tick % 30 == 0 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
@@ -1773,7 +1982,11 @@ func _step() -> void:
 func is_night() -> bool:
 	if not sun_on:
 		return day_time >= Defs.NIGHT_START
-	return Sun.local_time(day_time, colony.home.x) >= Defs.NIGHT_START
+	return Sun.local_time(day_time, _home_x()) >= Defs.NIGHT_START
+
+## The column the acting player's "home" clock reads: its colony's home, with no colony here where its hero stands.
+func _home_x() -> int:
+	return colony.home.x if colony != null else hero_x / Defs.SUB
 
 ## Lane sun-l1: local time of day (0 = sunrise .. DAY_TICKS-1) at tile column x. Sun off: day_time everywhere.
 func local_time_at(x: int) -> int:
@@ -1797,7 +2010,7 @@ func hero_is_night() -> bool:
 ## call at the acting colony's home (lane sun-l1).
 func shelter_call() -> bool:
 	if sun_on:
-		return _shelter_at(Sun.local_time(day_time, colony.home.x))
+		return _shelter_at(Sun.local_time(day_time, _home_x()))
 	return day_time >= Defs.NIGHT_START - Defs.DUSK_CALL or storm_t > 0 \
 		or storm_next - tick <= Defs.STORM_CALL
 
@@ -1820,7 +2033,8 @@ func sun_switch_on() -> String:
 ## local day): day_time = -offset(host home), and when that is not 0 the planet day number holds back one (planet
 ## day N simply runs `offset` ticks longer; no day is skipped or counted twice).
 func _sun_start() -> void:
-	var hx: int = players[0].colony.home.x if not players.is_empty() and players[0].colony != null else colony.home.x
+	var rc = rules_colony()
+	var hx: int = rc.home.x if rc != null else int(land_rules.get("x", 0))
 	var off := Sun.offset(hx)
 	if off > 0:
 		day_time = Defs.DAY_TICKS - off
@@ -1837,6 +2051,7 @@ func _sun_colony_fields() -> void:
 	var mv := Defs.STORM_SPEED_PCT if storm else 100
 	for p in players:
 		var c = p.colony
+		if c == null: continue
 		var lt := Sun.local_time(day_time, c.home.x)
 		c.night_call = sc or lt >= Defs.NIGHT_START - Defs.DUSK_CALL   # = Sun.dusk_call(lt), inline (per player per tick)
 		c.cold_now = lt >= Defs.NIGHT_START and not _sun_cold_held(int(p.pid), lt)   # = Sun.is_night(lt)
@@ -1882,7 +2097,8 @@ func sun_night_age(pid: int, x: int) -> int:
 ## Seconds until the next storm hits if it is within the warning window, else -1.
 func storm_warning() -> int:
 	if weather_on:   # lane sun-l3: the next storm system over home
-		var e := Weather.storm_eta(self, colony.home.x, colony.home.y)
+		var h: Vector2i = colony.home if colony != null else hero_tile()
+		var e := Weather.storm_eta(self, h.x, h.y)
 		return -1 if e <= 0 else e / Defs.TICK_RATE
 	if storm_t > 0 or storm_next - tick > Defs.STORM_WARN:
 		return -1
@@ -1901,6 +2117,7 @@ func _tick_clock() -> void:
 ## CPU (lane cit-idle-perf): the two warning ticks are checked first, so every other tick of the day skips the bed
 ## count and the campfire scan (both pure reads). Same events on the same ticks as before.
 func _night_warnings() -> void:
+	if colony == null: return
 	var lt: int = day_time if not sun_on else Sun.local_time(day_time, colony.home.x)   # lane sun-l1: the home's dusk
 	var warn_tick := lt == Defs.NIGHT_START - Defs.DUSK_CALL - Defs.NIGHT_WARN
 	if not warn_tick and not (lt == Defs.NIGHT_START and difficulty == Defs.Difficulty.HARD):
@@ -2141,6 +2358,7 @@ func event(msg: String, to := -1) -> void:
 # --- Hero health, combat, respawn ------------------------------------------------------
 
 func hero_near_shelter() -> bool:
+	if colony == null: return false
 	var h := hero_tile()
 	for b in colony.buildings:
 		if b.done and Colony.is_housing_kind(b.kind) and Defs.tile_dist(h, colony.center(b)) <= Defs.SHELTER_WARM_RADIUS:
@@ -2158,7 +2376,7 @@ func hero_near_shelter_for(pid: int) -> bool:
 	return r
 
 func hero_warm() -> bool:
-	return colony.near_campfire(hero_tile(), Defs.WARM_RADIUS) or hero_near_shelter()
+	return colony != null and (colony.near_campfire(hero_tile(), Defs.WARM_RADIUS) or hero_near_shelter())
 
 ## MP-CORE: the same for player `pid` (-1 = the acting player): enters that player when another acts.
 func hero_warm_for(pid: int) -> bool:
@@ -2173,11 +2391,19 @@ func hero_warm_for(pid: int) -> bool:
 func _tick_hero_health() -> void:
 	if hero_down > 0:
 		if not game_over:
+			if hero_down == 1 and kept.has(_acting) and colony != null and colony.population() == 0:
+				homeward.append(_acting)   # SPACE
+				return
 			hero_down -= 1
 			if hero_down == 0:
 				_respawn()
 		return
-	if hero_air > 0 or hero_swimming():
+	if pl_air == PlanetRules.TOXIC and not hero_swimming():   # lane planet-rules
+		if tick % PlanetRules.TOXIC_EVERY == 0:
+			_tick_hero_toxic()
+			if hero_down > 0:
+				return
+	elif hero_air > 0 or hero_swimming():
 		_tick_hero_breath()
 		if hero_down > 0:
 			return
@@ -2223,6 +2449,38 @@ func _tick_hero_breath() -> void:
 			hit = true
 	if hit:
 		hurt_hero(maxi(1, Defs.HERO_HP * Defs.DROWN_PCT_PER_SEC / 100), "drowning")
+
+## Lane planet-rules: toxic air uses the same breath, slowly (planet_rules.gd): 4 minutes, back in seconds near his own
+## buildings or his own standing ship, a warning 30 s before the end, then slow damage. A town he holds is as good as his own. Only a hero who is here runs
+## this, so someone offline or on another planet is never hurt. Swimming keeps its own faster rate and drowning.
+func _tick_hero_toxic() -> void:
+	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
+	if hero_air_safe():
+		hero_air = maxi(0, mini(hero_air, full) - PlanetRules.TOXIC_REFILL)
+		return
+	var was := hero_air
+	hero_air = mini(full, was + PlanetRules.TOXIC_AIR)
+	var warn := full - PlanetRules.TOXIC_WARN * PlanetRules.TOXIC_AIR / PlanetRules.TOXIC_EVERY
+	if was < warn and hero_air >= warn:
+		event(PlanetRules.TOXIC_MSG, _acting)
+	if was >= full and tick % PlanetRules.TOXIC_HURT_EVERY == 0:
+		hurt_hero(PlanetRules.TOXIC_HURT, "the toxic air")
+
+## Good air for the acting hero on a toxic planet: near one of his own finished buildings (the crate is one) or ships, or
+## near a house of a town he holds, for as long as he holds it.
+func hero_air_safe() -> bool:
+	var h := hero_tile()
+	for p: Vector2i in air_ships.get(_acting, []):
+		if Defs.tile_dist(h, p) <= PlanetRules.AIR_SAFE_R:
+			return true
+	if held_towns != null and held_towns.air_near(self, _acting, h, PlanetRules.AIR_SAFE_R):
+		return true
+	if colony == null:
+		return false
+	for b in colony.buildings:
+		if b.done and Defs.tile_dist(h, colony.center(b)) <= PlanetRules.AIR_SAFE_R + maxi(b.w, b.h) / 2:
+			return true
+	return false
 
 ## The acting hero stands in water (its centre tile): swimming, slow, can't build or fight.
 const SWIM_NO_BUILD := ["place", "wall", "trap", "road"]
@@ -2310,7 +2568,7 @@ func _transport_events() -> void:
 				prev_x = hero_x
 				prev_y = hero_y
 				hero_guard = 0
-			"migrants":
+			"migrants" when colony != null:
 				colony.ship_migrants(int(e.get("n", 0)), e.tile, int(e.get("nc", 0)), int(e.get("ne", 0)))
 		if pid != was:
 			_enter_player(players[was])
@@ -2354,7 +2612,7 @@ func _respawn() -> void:
 	hero_stuck = 0
 	hero_air = 0
 	hero_guard = Defs.HERO_RESPAWN_CALM
-	event("You're back at base.", _acting)
+	event("You're back at base." if colony != null else "You're back on your feet.", _acting)
 
 ## QA-1: a free tile next to a finished campfire (in its light: stalkers never step in), else
 ## next to housing (warm), else next to the crate; within the best kind, the tile farthest
@@ -2364,6 +2622,13 @@ func _safe_spot() -> Vector2i:
 	for c in creatures.list:
 		if c.k == Defs.Creature.STALKER:
 			stalkers.append(Vector2i(c.x / Defs.SUB, c.y / Defs.SUB))
+	if colony == null:   # nowhere to go home to: the nearest free tile to where he fell
+		var h := hero_tile()
+		for off: Vector2i in Colony._rings(16):
+			var q := Vector2i(posmod(h.x + off.x, Defs.WORLD_W), h.y + off.y)
+			if hero_free(q.x * Defs.SUB + Defs.SUB / 2, q.y * Defs.SUB + Defs.SUB / 2):
+				return q
+		return h
 	var best: Vector2i = colony.home
 	var best_score := -1
 	for b in colony.buildings:
@@ -2504,6 +2769,8 @@ func _tick_hero_gather() -> void:
 ## Lane hauling: what working tile p by hand does next: "cut" (a tree, rock, boulder or bush), "buck" (cut a
 ## trunk lying there into logs), "take" (pick a pile up into the pack) or "" (nothing to do there).
 func hero_step(p: Vector2i, dig: bool = false) -> String:
+	if colony == null:
+		return ""   # what he cuts lies on a colony's ground: no colony, no gathering
 	var tk := Defs.tkey(p.x, p.y)
 	var cur: int = world.tile(p.x, p.y)
 	if Defs.GATHER.has(cur) and not world.blocked.has(tk):
@@ -2511,7 +2778,7 @@ func hero_step(p: Vector2i, dig: bool = false) -> String:
 	# Lane v021-qol2: a stump is dug out only once nothing lies on it, so felling a tree (trunk, logs, pick up) ends
 	# with the stump left standing; working the bare stump digs it out only when asked to (`dig`, or the gather
 	# command's "dig" flag = hero_dig), so an old command stream that gathers at a stump still does nothing there.
-	var g = null if colony == null or colony.ground.is_empty() else colony.ground.get_pile(tk)
+	var g = null if colony.ground.is_empty() else colony.ground.get_pile(tk)
 	if g == null:
 		return "cut" if Defs.DIG.has(cur) and (dig or tk == hero_dig) and not world.blocked.has(tk) else ""
 	if int(g[Hauling.K]) == Hauling.TRUNK:
@@ -2531,7 +2798,11 @@ func hero_step_for(p: Vector2i, pid: int, dig: bool = false) -> String:
 ## Ticks of work the hero's next step on tile p takes (better tools speed up cutting and bucking). Lane hauling:
 ## felling + bucking + picking up a tree (mining + picking up a rock) adds up to HERO_WORK_TICKS, as one cut did.
 func hero_work_need(step: String, p: Vector2i) -> int:
-	var tools: int = colony.tech.bonus_pct("tools")
+	var need := _hero_work_plain(step, p)
+	return need if pl_work == 100 else need * 100 / pl_work   # lane planet-rules: thin or toxic air slows outdoor work
+
+func _hero_work_plain(step: String, p: Vector2i) -> int:
+	var tools: int = colony.tech.bonus_pct("tools") if colony != null else 100
 	match step:
 		"buck":
 			return Hauling.HERO_BUCK_TICKS * 100 / tools
@@ -2586,6 +2857,8 @@ func can_hero_gather_for(p: Vector2i, pid: int, dig: bool = false) -> bool:
 ## in, and not inside another player's land (net/MP_CONTRACT.md 2). One player: today's checks, order and strings.
 ## v0.2.4 wire: `lv` as Colony.placement_error's (a Levels.place_as'd level, -1 = the kind's own row).
 func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
+	if colony == null:
+		return "you have no colony here"
 	var e: String = colony.placement_error(kind, x, y, lv)
 	if e != "":
 		return e
@@ -2683,10 +2956,13 @@ func _move_hero() -> void:
 		return
 	var v := Defs.HERO_SPEED if (move_dx == 0 or move_dy == 0) else Defs.HERO_SPEED_DIAG
 	v = v * int(Defs.HERO_GAIT_PCT[gait]) / 100      # sprint 150 %, sneak 40 % (integer math)
-	if not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
+	if pl_walk != 100:
+		v = PlanetRules.part(v, pl_walk)             # lane planet-rules: gravity (game/hero_predict.gd does the same)
+	if colony != null and not colony.roads.is_empty() and colony.roads.has(Defs.tkey(hero_x / Defs.SUB, hero_y / Defs.SUB)):
 		v = v * Defs.ROAD_SPEED_PCT / 100            # stage 3: roads
 	if weather_on:
-		v = v * colony.move_pct / 100   # lane sun-l3: the weather at home (Weather.move_pct_b)
+		if colony != null:
+			v = v * colony.move_pct / 100   # lane sun-l3: the weather at home (Weather.move_pct_b)
 	elif storm_t > 0:
 		v = v * Defs.STORM_SPEED_PCT / 100
 	if hero_cold > 0:
@@ -2877,6 +3153,9 @@ func _pack_withdraw(storage_id: int, res: String, n: int) -> void:
 func _cheat(name: String, args: Array) -> void:
 	var a0 = args[0] if args.size() > 0 else null
 	var a1 = args[1] if args.size() > 1 else null
+	if colony == null and name.to_lower() in COLONY_CHEATS:
+		event("You have no colony here.")
+		return
 	match name.to_lower():
 		"time_set", "time":
 			var t := -1
@@ -2892,7 +3171,7 @@ func _cheat(name: String, args: Array) -> void:
 			if t < 0:
 				event("Usage: /time set day|noon|night|midnight|<ticks>")
 				return
-			day_time = t if not sun_on else posmod(t - Sun.offset(colony.home.x), Defs.DAY_TICKS)   # sun on: the home's local time
+			day_time = t if not sun_on else posmod(t - Sun.offset(_home_x()), Defs.DAY_TICKS)   # sun on: the home's local time
 			event("Time set to %s." % ("night" if is_night() else "day"))
 		"sun":   # lane sun-l1: "/sun on", the one-way real-sun switch (applies at the next planet day boundary)
 			if _arg_str(a0) == "on":
@@ -2926,7 +3205,7 @@ func _cheat(name: String, args: Array) -> void:
 			if v == "on" or v == "off":
 				citizens_new_worlds = v == "on"
 			event("Citizens: %s for new worlds (this world: %s). Usage: /citizens on|off" % [
-				"on" if citizens_new_worlds else "off", "on" if colony.cit != null else "off"])
+				"on" if citizens_new_worlds else "off", "on" if colony != null and colony.cit != null else "off"])
 		"give":
 			var r := Defs.res_index(a0) if a0 != null else -1
 			var n := _arg_int(a1, 1)
@@ -3108,12 +3387,16 @@ func state_array() -> Array:
 		a.append(civ_war.canonical())   # war-l1: only while a civ is at war with a colony
 	if town_fight != null and town_fight.has_state():
 		a.append(town_fight.canonical())   # war-l4: only once soldiers fought in a town
+	if held_towns != null and held_towns.has_state():
+		a.append(held_towns.canonical())   # war-l6: only once a town was taken
 	if transport != null and transport.has_state():
 		a.append(transport.canonical())   # v0.2.3 transport: only once a port exists (older hashes unchanged)
 	if sun_on or sun_pending:
 		a.append(["sun", sun_on, sun_pending, sun_since])   # lane sun-l1: only once switched (older hashes unchanged)
 	if weather_on or wx_pending:
 		a.append(wx_state())   # lane sun-l3: only once switched (older hashes unchanged)
+	if not land_rules.is_empty():
+		a.append(["land_rules", JSON.stringify(land_rules, "", true)])   # only in a world begun by new_world
 	if not joining.is_empty():
 		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
 	return a
@@ -3145,8 +3428,15 @@ func player_state(pid: int, with_colony := true) -> Array:
 		JSON.stringify(h.pack, "", true), p.explore.canonical()]
 	if h.air != 0:
 		a.append(["air", h.air])   # swimming breath: only while short of it (dry hashes unchanged)
+	if h.dig >= 0:
+		a.append(["dig", h.dig])   # net-small: only once a dig was asked (older hashes unchanged)
 	if not p.orders.is_empty():
 		a.append(p.orders.canonical())
+	if c == null:   # no colony on this world
+		a.append("no colony")
+		if p.goals.has_state():
+			a.append(p.goals.canonical())
+		return a
 	if not c.ground.is_empty():
 		a.append(c.ground.canonical())
 	if p.families != null and p.families.has_state():
@@ -3166,16 +3456,17 @@ func player_state(pid: int, with_colony := true) -> Array:
 ## Today's (single-player) hashed array: player 0 at the top level.
 func _state_p0() -> Array:
 	return [seed, tick, hero_x, hero_y, prev_x, prev_y, move_dx, move_dy, paused, speed, rng.state, _queue.size(),
-		difficulty, hero_gather, hero_work, colony.canonical(), world.diffs_to_array(),
+		difficulty, hero_gather, hero_work, colony.canonical() if colony != null else "no colony", world.diffs_to_array(),
 		day_time, day, storm_t, storm_next, hero_hp, hero_down, hero_calm, hero_cold, hero_cd, hero_swing, hero_guard, hero_stuck,
 		attack_on, attack_id, game_over, creatures.canonical(), explored.size(), gait,
-		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if not colony.ground.is_empty() else []) \
+		JSON.stringify(pack, "", true), explore.canonical()] + ([orders.canonical()] if not orders.is_empty() else []) 		+ ([colony.ground.canonical()] if colony != null and not colony.ground.is_empty() else []) \
 		+ ([families.canonical()] if families != null and families.has_state() else []) \
 		+ ([trade.canonical()] if trade != null and trade.has_state() else []) \
 		+ _army_state() + _war_state() \
-		+ ([colony.cit_host.canonical()] if colony.cit_host != null else []) \
+		+ ([colony.cit_host.canonical()] if colony != null and colony.cit_host != null else []) \
 		+ ([players[0].goals.canonical()] if players[0].goals.has_state() else []) \
-		+ ([["air", hero_air]] if hero_air != 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
+		+ ([["air", hero_air]] if hero_air != 0 else []) \
+		+ ([["dig", hero_dig]] if hero_dig >= 0 else [])   # lane orders, hauling, families, trade, stage 5 (army), citizens, goal cards
 
 ## Stage 5: the army's canonical rows, only when it has any (hashes of army-free games stay unchanged).
 ## wire-c H7: the army's Supply rides in this one entry (army.get: test stubs carry no supply).
@@ -3244,11 +3535,17 @@ func to_dict(lend := false) -> Dictionary:
 		d["hero_dig"] = pd["hero_dig"]   # lane v021-qol2: optional (a dig asked of player 0's hero)
 	if pd.has("goals"):
 		d["goals"] = pd["goals"]   # lane goal-cards: player 0's goals at the top level (optional; from_dict reads it)
+	if not land_rules.is_empty():
+		d["land_rules"] = land_rules.duplicate()   # optional: only in a world begun by new_world
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
 			pl.append(_player_id(players[i]).merged(_player_dict(players[i], lend)))
 		d["players"] = pl
+	elif not players[0].present:
+		d["absent"] = true   # SPACE: optional, a player without a name whose hero is on another planet or aboard a ship
+	if not d.has("players") and players[0].founded >= 0:
+		d["founded"] = players[0].founded   # SPACE: optional
 	if world.gen_ver >= 2:   # BIO-WIDE (save v7): the planet's start set, slot order; missing = the v6 4-6 roll
 		d["biomes"] = world.biome_set().hex_encode()
 		var pp: Dictionary = world.gen.params_to_save()   # SPACE: the planet's settings (optional: absent = home planet)
@@ -3264,6 +3561,8 @@ func to_dict(lend := false) -> Dictionary:
 		d["civ_war"] = civ_war.to_dict()   # war-l1 (optional key)
 	if town_fight != null and town_fight.has_state():
 		d["town_fight"] = town_fight.to_dict()   # war-l4 (optional key)
+	if held_towns != null and held_towns.has_state():
+		d["held_towns"] = held_towns.to_dict()   # war-l6 (optional key)
 	if transport != null and transport.has_state():
 		d["transport"] = transport.to_dict()   # v0.2.3 transport (optional key: absent = no port ever)
 	if sun_on or sun_pending:
@@ -3284,7 +3583,13 @@ static func _player_id(p) -> Dictionary:
 		d["lost_at"] = p.lost_at     # only while his colony is lost (older saves unchanged)
 	if not p.away.is_empty():
 		d["away"] = p.away.duplicate(true)   # only once he was away (older saves unchanged); not in the hash
+	if p.founded >= 0:
+		d["founded"] = p.founded   # SPACE: optional
 	return d
+
+## The tick this player's town began: new towns are protected from here.
+static func _founded(p) -> int:
+	return p.founded if p.founded >= 0 else p.joined
 
 ## One player's save keys, the top-level names (player 0's live at the top level, pid >= 1 in "players").
 func _player_dict(p, lend := false) -> Dictionary:
@@ -3294,17 +3599,17 @@ func _player_dict(p, lend := false) -> Dictionary:
 	var d := {
 		"hero": [h.x, h.y], "prev": [h.prev_x, h.prev_y], "move": [h.move_dx, h.move_dy], "gait": h.gait,
 		"hero_gather": h.gather, "hero_work": h.work,
-		"colony": c.to_dict(lend),
+		"colony": c.to_dict(lend) if c != null else null,   # null = no colony on this world
 		"hero_health": [h.hp, h.down, h.calm, h.cold, h.cd, h.swing, h.guard, h.stuck] + ([h.air] if h.air != 0 else []),
 		"attack": [h.attack_on, h.attack_id], "game_over": p.defeated,
 		"pack": h.pack.duplicate(),
 		"explore": p.explore.to_dict(),
 		"orders": p.orders.to_dict(),
-		"ground": c.ground.to_dict(),
+		"ground": c.ground.to_dict() if c != null else [],
 		"families": p.families.to_save() if p.families != null else null,
 		"trade": p.trade.to_save() if p.trade != null else null,
 	}
-	d["citizens"] = c.cit_host.to_save() if c.cit_host != null else CitHost.OFF_SAVE   # off = marker (lane cit-bal)
+	d["citizens"] = c.cit_host.to_save() if c != null and c.cit_host != null else CitHost.OFF_SAVE   # off = marker (lane cit-bal)
 	if h.dig >= 0:
 		d["hero_dig"] = h.dig   # lane v021-qol2: optional (no key = no dig asked), so saves stay byte-identical
 	if p.goals.has_state():
@@ -3327,7 +3632,7 @@ func load_step(d: Dictionary, i: int) -> bool:
 		2: _load_people(d)
 		_:
 			if i - 3 < list.size():
-				_load_seat(list[i - 3])
+				_load_seat(list[i - 3], _old_guard(d))
 			else:
 				if typeof(d.get("players")) == TYPE_ARRAY:
 					_load_seats_end()
@@ -3378,13 +3683,28 @@ func _load_world(d: Dictionary) -> void:
 	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	if typeof(d.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(d["colony"])
+	elif typeof(d.get("land_rules")) == TYPE_DICTIONARY:
+		colony = null   # begun by new_world: player 0 has no colony here
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
-	world.gen.home_land = world.gen.land_label(colony.home.x, colony.home.y) if world.gen.gen_ver >= 2 else -1   # OCEANS: derived, not saved
-	colony.ground.from_dict(d.get("ground", []))   # lane hauling: optional key
+	if typeof(d.get("land_rules")) == TYPE_DICTIONARY:
+		var lr: Dictionary = d["land_rules"]
+		land_rules = {"x": int(lr.get("x", 0)), "y": int(lr.get("y", 0)), "cit": bool(lr.get("cit", false)),
+			"sandbox": bool(lr.get("sandbox", false)), "instant": bool(lr.get("instant", false))}
+	var spot0 := _load_spot(d)
+	world.gen.home_land = world.gen.land_label(spot0.x, spot0.y) if world.gen.gen_ver >= 2 else -1   # OCEANS: derived, not saved
+	if colony != null:
+		colony.ground.from_dict(d.get("ground", []))   # lane hauling: optional key
 	orders = Orders.new()            # lane orders: optional key, older saves load with no orders
 	orders.from_dict(d.get("orders", {}))
-	colony.orders = orders
+	if colony != null:
+		colony.orders = orders
+
+## Where this world was begun: the spot new_world was given, else colony 0's home.
+func _load_spot(d: Dictionary) -> Vector2i:
+	if typeof(d.get("land_rules")) == TYPE_DICTIONARY:
+		return Vector2i(land_rules["x"], land_rules["y"])
+	return colony.home if colony != null else hero_tile()
 
 func _load_hero(d: Dictionary) -> void:
 	# v3 (stage 1B). Older saves (migrated) lack these: morning, clear sky, full health.
@@ -3398,7 +3718,7 @@ func _load_hero(d: Dictionary) -> void:
 	var hh: Array = d.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
 	hero_hp = int(hh[0]); hero_down = int(hh[1]); hero_calm = int(hh[2])
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
-	hero_guard = int(hh[6]) if hh.size() > 6 else 0     # QA-1 fields (older v4 saves: 0)
+	hero_guard = _load_guard(hh, _old_guard(d))     # QA-1 fields (older v4 saves: 0)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
 	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = d.get("attack", [false, 0])
@@ -3442,20 +3762,32 @@ func _load_people(d: Dictionary) -> void:
 	# lane civs: saved civs, or (older save) place them now, only in land the player has not explored.
 	civs = Civs.new()
 	if not civs.from_save(d.get("civs"), seed, world, self):
-		civs.setup_old_save(seed, world, colony.home, explored, [colony.home, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
-	colony.civs = civs
+		var spot0 := _load_spot(d)
+		civs.setup_old_save(seed, world, spot0, explored, [spot0, hero_tile()], self)   # SWITCH-OVER (lane mapfog): pass sim/explore.gd's explored set instead of `explored`
 	civ_war.bind(civs, difficulty)   # war-l1
 	town_fight.bind(civs)   # war-l4
-	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
-	families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
-	trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
-	CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
+	held_towns.bind(civs)   # war-l6
+	if colony != null:
+		colony.civs = civs
+		colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
+		families = Families.new().setup(self, d.get("families"))   # lane families: older saves = everyone an adult, spread ages
+		trade = Trade.new().setup(self, d.get("trade"))   # lane trade: older saves = nobody met yet
+		CitHost.on_load(self, d.get("citizens"))   # citizens: saved state, the off marker, or none = an old save adopted (lane cit-bal)
+	else:
+		families = null
+		trade = null
 	players[0].goals.load_save(d.get("goals"))   # lane goal-cards: no key = no goal
+	if typeof(d.get("players")) != TYPE_ARRAY:   # SPACE (with "players", player 0's identity has them)
+		players[0].founded = int(d.get("founded", -1))
+		if bool(d.get("absent", false)):
+			players[0].present = false
+			players[0].explore.hero_on = false
 
 ## Every colony is in ("players", net/MP_CONTRACT.md 5: no key = one player).
 func _load_end(d: Dictionary) -> void:
 	for p in players:   # relations.gd H13: rebuild every unsaved colony slot (saved ones are kept)
-		relations.ensure_colony(p.pid, p.joined)
+		if p.colony != null:
+			relations.ensure_colony(p.pid, _founded(p))
 	if typeof(d.get("raids")) != TYPE_DICTIONARY:
 		_raids_rebuild()   # Decision 1: dormant raids were not saved; rebuilt as a pure function of the save
 	_walls_attach()   # army wave 1: every colony loaded; wall pieces back in world.blocked, the army's view
@@ -3466,11 +3798,13 @@ func _load_end(d: Dictionary) -> void:
 		letters.from_dict(self, d["letters"])
 	if typeof(d.get("deals")) == TYPE_DICTIONARY:   # civs-b1
 		deals = Deals.new()
-		deals.from_dict(d["deals"])
+		deals.from_dict(d["deals"], self)
+	if typeof(d.get("held_towns")) == TYPE_DICTIONARY:   # war-l6 (after civs and players, before the wars and fights)
+		held_towns.from_dict(self, d["held_towns"])
 	if typeof(d.get("diplo")) == TYPE_DICTIONARY:   # civs-c1 (after players, civs and relations)
 		diplo = Diplo.new()
 		diplo.from_dict(self, d["diplo"])
-		if _wars_on() != 0 and relations != null: _rel_sync()
+	if relations != null and _dip_moved(): _rel_sync()   # wars with civs, and a rising (war-l6)
 	if typeof(d.get("civ_war")) == TYPE_DICTIONARY:   # war-l1 (after civs)
 		civ_war.from_dict(d["civ_war"])
 	if typeof(d.get("town_fight")) == TYPE_DICTIONARY:   # war-l4 (after civs)
@@ -3481,7 +3815,8 @@ func _load_end(d: Dictionary) -> void:
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
 	for p in players:
 		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
-		p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
+		if p.colony != null:   # (SPACE: a player without a town here)
+			p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 
@@ -3699,7 +4034,7 @@ func _raids_rebuild() -> void:
 	var regs: Array = []
 	for p in players:
 		if p.colony != null:
-			regs.append([p.pid, p.colony.home.x, p.colony.home.y, p.joined])
+			regs.append([p.pid, p.colony.home.x, p.colony.home.y, _founded(p)])
 	regs.sort_custom(func(a, b): return a[3] < b[3] or (a[3] == b[3] and a[0] < b[0]))
 	raids.difficulty = difficulty
 	raids.rebuild(regs, tick - 1)
@@ -3736,7 +4071,7 @@ func _rel_sync() -> void:
 		hosm.resize(n)
 		for a in n:
 			for b in n:
-				var dw: bool = dk != 0 and diplo.at_war(dk, a, b)
+				var dw: bool = dk != 0 and Diplo.at_war(dk, a, b)
 				if dw or relations.hostile(a, b, tick):
 					hos[a * n + b] = 1
 				if dw or (b != a and relations.may_target(a, b, tick)):
@@ -3758,20 +4093,24 @@ func _rel_sync() -> void:
 			p.colony.walls.friend_mask = relations.pact_mask(p.pid, 2)   # pacts-a1: open gates let allies through
 			p.colony.walls.shut_mask = relations.pact_mask(p.pid, 1)     # and stay shut to a peace partner
 
-## The wars with civs that are fought now: diplo.wars without those of a player who is away or shielded. Nobody harms his
-## people then and they harm nobody, on open ground as in a town (town_fight.gd). A pure function of the save.
+## Wars with civs and risings in towns a player keeps, as diplo.gd `wars`.
+func _dip_wars() -> int:
+	return (diplo.wars if diplo != null else 0) | (held_towns.wars if held_towns != null else 0)
+
+## Those that are fought now: without those of a player who is away or shielded. Nobody harms his people then and they
+## harm nobody, on open ground as in a town (town_fight.gd). A pure function of the save.
 func _wars_on() -> int:
-	if diplo == null or diplo.wars == 0:
+	var out := _dip_wars()
+	if out == 0:
 		return 0
-	var out: int = diplo.wars
 	for p in players:
-		var his: int = diplo.wars_of(p.pid)
+		var his: int = Diplo.wars_of(out, p.pid)
 		if his != 0 and not CivWar._open(self, p.pid):
 			out &= ~his
 	return out
 
 func _dip_moved() -> bool:
-	return diplo != null and (diplo.wars != 0 or _dip_key != 0) and _wars_on() != _dip_key
+	return (_dip_key != 0 or _dip_wars() != 0) and _wars_on() != _dip_key
 
 ## Hash words of raids, relations and every used walls layer, each only when it has state (peace hashes unchanged).
 func _war_state() -> Array:
@@ -4069,6 +4408,7 @@ func _rel_restart(p, loot := true) -> void:
 	if _act == p:   # _found_colony must enter p afresh (its new hero, orders and colony)
 		_enter_player(players[1 if pid == 0 else 0])
 	_rel_clear_army(pid, old)
+	held_towns.on_restart(self, pid)   # war-l6: his towns go home
 	if diplo != null: diplo.on_restart(self, pid)   # civs-c1: its agreements end
 	civ_war.on_restart(self, pid)   # war-l1: a host on its way goes home
 	if deals != null: deals.on_restart(self, pid)   # civs-b1: its open offers end (before its couriers are lost)
@@ -4268,6 +4608,8 @@ func _rel_siege_fall(att: int, pv, b: Dictionary) -> void:
 	var vic: int = pv.pid
 	var bid: int = int(b.id)
 	var what := Levels.name_of(b).to_lower()
+	if b.has("rk") and not b.rk.has("own"):
+		what += " with the rocket on it"   # SPACE pad: the rocket and everything on the pad is lost
 	relations.clear_bld(vic, bid)
 	c._release_all_for(bid)
 	if b.kind == "ranch":
@@ -4772,9 +5114,22 @@ class WallsView:
 				v += p.colony.walls.nav_version + 1
 		return v
 
+## A save from v0.2.9 or older: any respawn guard above 0 protected, for HERO_RESPAWN_GUARD ticks. Now it counts down from
+## HERO_RESPAWN_CALM and protects only in its first HERO_RESPAWN_GUARD ticks. Every save since v0.3.0 has "colony_weather"
+## and no released older one does, so that key tells them apart without a new field.
+static func _old_guard(d: Dictionary) -> bool:
+	return not d.has("colony_weather")
+
+## "hero_health" row 6. An old countdown keeps the protection it had left; the guard of a hero aboard stays as it is.
+static func _load_guard(hh: Array, old_guard: bool) -> int:
+	var g := int(hh[6]) if hh.size() > 6 else 0
+	if old_guard and g > 0 and g <= Defs.HERO_RESPAWN_GUARD:
+		g += Defs.HERO_RESPAWN_CALM - Defs.HERO_RESPAWN_GUARD
+	return g
+
 ## MP-CORE: the "players" save key. Entry pid 0 = player 0's identity; every pid >= 1 entry (in pid order) is a
 ## whole player, loaded with the per-player loaders player 0 uses, then every colony's `others` is wired.
-func _load_seat(e) -> void:
+func _load_seat(e, old_guard: bool) -> void:
 	if typeof(e) != TYPE_DICTIONARY:
 		return
 	var pid := int(e.get("pid", -1))
@@ -4787,7 +5142,7 @@ func _load_seat(e) -> void:
 	_load_identity(p, e)
 	players.append(p)
 	_enter_player(p)
-	_load_player(e)
+	_load_player(e, old_guard)
 	explore.hero_on = p.present          # (sim/explore.gd, lane mp-core-b: the hero's vision source)
 	_leave_player()
 
@@ -4803,10 +5158,11 @@ static func _load_identity(p, e: Dictionary) -> void:
 	p.joined = int(e.get("joined", 0))
 	p.lost_at = int(e.get("lost_at", 0))
 	p.away = AwayBook.from_save(e.get("away"))
+	p.founded = int(e.get("founded", -1))
 	p.present = bool(e.get("present", true))
 
 ## One pid >= 1 player from its "players" entry (same keys as the top level), as the acting player.
-func _load_player(e: Dictionary) -> void:
+func _load_player(e: Dictionary, old_guard: bool) -> void:
 	var hp: Array = e.get("hero", [0, 0])
 	hero_x = int(hp[0]); hero_y = int(hp[1])
 	var pv: Array = e.get("prev", hp)
@@ -4832,16 +5188,19 @@ func _load_player(e: Dictionary) -> void:
 	colony.supply = army.supply if army != null else null   # wire-c H1b: supply H5 turret restock jobs (runtime ref, not saved here)
 	if typeof(e.get("colony")) == TYPE_DICTIONARY:
 		colony.from_dict(e["colony"], true)   # keep the other colonies' footprints
+	elif e.has("colony"):
+		colony = null   # saved with no colony on this world
 	else:
 		colony.land(hero_tile())
-	colony.ground.from_dict(e.get("ground", []))
 	orders = Orders.new()
 	orders.from_dict(e.get("orders", {}))
-	colony.orders = orders
+	if colony != null:
+		colony.ground.from_dict(e.get("ground", []))
+		colony.orders = orders
 	var hh: Array = e.get("hero_health", [Defs.HERO_HP, 0, 0, 0, 0, 0])
 	hero_hp = int(hh[0]); hero_down = int(hh[1]); hero_calm = int(hh[2])
 	hero_cold = int(hh[3]); hero_cd = int(hh[4]); hero_swing = int(hh[5])
-	hero_guard = int(hh[6]) if hh.size() > 6 else 0
+	hero_guard = _load_guard(hh, old_guard)
 	hero_stuck = int(hh[7]) if hh.size() > 7 else 0
 	hero_air = int(hh[8]) if hh.size() > 8 else 0      # swimming breath (only saved while short of it)
 	var at: Array = e.get("attack", [false, 0])
@@ -4850,11 +5209,15 @@ func _load_player(e: Dictionary) -> void:
 	explore.load_dict(self, e)
 	explore.sync_home(self, true)
 	pack = _load_pack(e.get("pack", {}))
-	colony.civs = civs
-	colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
-	families = Families.new().setup(self, e.get("families"))
-	trade = Trade.new().setup(self, e.get("trade"))
-	CitHost.on_load(self, e.get("citizens"))   # as player 0 (lane cit-bal): saved, the off marker, or none = adopted
+	if colony != null:
+		colony.civs = civs
+		colony.port_host = self   # v0.2.3 transport (API.md 2): port add/remove hooks; inert while transport is null
+		families = Families.new().setup(self, e.get("families"))
+		trade = Trade.new().setup(self, e.get("trade"))
+		CitHost.on_load(self, e.get("citizens"))   # as player 0 (lane cit-bal): saved, the off marker, or none = adopted
+	else:
+		families = null
+		trade = null
 	players[_acting].goals.load_save(e.get("goals"))   # lane goal-cards
 
 ## A saved pack: known resources with a positive count.

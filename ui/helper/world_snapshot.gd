@@ -75,7 +75,8 @@ class Events:
 		n = mini(n + 1, EVENTS_MAX)
 
 	## Takes MY entries of sim.events (oldest first; MeView.event_is_mine) with the current day and time. Read-only.
-	func feed(sim, me: int) -> void:
+	## `far` = another planet's Sim: its entries then, with `from` (its name) in front, at the clock of the one on screen.
+	func feed(sim, me: int, far = null, from := "") -> void:
 		if sim == null:
 			return
 		var sid: int = sim.get_instance_id()
@@ -88,11 +89,12 @@ class Events:
 			var hx: int = (sim.hero_tile() if me == 0 else sim.hero_tile_for(me)).x
 			day = Sun.local_day(day, lt, hx)
 			lt = sim.local_time_at(hx)
-		for i in sim.events.size():
-			if MeView.event_is_mine(sim, i, me):
+		var src = far if far != null else sim
+		for i in src.events.size():
+			if MeView.event_is_mine(src, i, me):
 				# One line each, capped: messages can carry player-typed names. A civ I have not met keeps no name.
 				push(day, lt,
-						Contract.hide_unmet(sim, String(sim.events[i])).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
+						(from + Contract.hide_unmet(src, String(src.events[i]))).replace("\n", " ").replace("\r", " ").replace("\t", " ").substr(0, EVENT_CHARS))
 
 	## Oldest first.
 	func items() -> Array:
@@ -217,6 +219,7 @@ func colony(ctx: Dictionary) -> Dictionary:
 	var c = _my_colony(sim, me)
 	var lines: Array = ["== My colony =="]
 	if c == null:
+		lines.append(Contract.NO_COLONY + ".")
 		return {"lines": lines, "prio": 1}
 	var cit_mine: bool = UiApi.on(sim) and Contract.me(sim) == me   # UiApi reads Contract's pid: only when it's mine
 	# Hero

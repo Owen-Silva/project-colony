@@ -29,6 +29,7 @@ extends Node2D
 
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Diplo = preload("res://sim/civs/diplo.gd")   # war-l6
 const Walls = preload("res://sim/army/walls.gd")
 const DefencesSim = preload("res://sim/army/defences.gd")   # v023-outart: TRAP_MINE (read only)
 const Raids = preload("res://sim/army/raids.gd")
@@ -500,7 +501,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 	# Empty world: nothing of the army anywhere and nothing left on screen = one early return.
 	var wsig := 0
 	for p in nplay:
-		var w = sim.players[p].colony.walls
+		var pc = sim.players[p].colony
+		var w = pc.walls if pc != null else null   # no colony = no walls
 		if w != null and (int(w.n) > 0 or int(w.nav_version) > 0):
 			wsig += (int(w.nav_version) * 1000003 + int(w.n) * 7 + 1) * (p + 1)
 	var ncamp: int = raids.camp_count() if raids != null else 0
@@ -536,8 +538,8 @@ func update_view(cam_ux: float, cam_y: float, vp: Vector2, p_alpha: float = 1.0)
 		_mat_rid = ART.material().get_rid()
 	var rel = sim.relations
 	var rk: int = rel.matrix_key(sim.tick) if rel != null else 0   # O(players), no allocation
-	if sim.diplo != null and int(sim.diplo.wars) != 0:             # war-l2: at war with a civ = its soldiers are foes
-		rk ^= int(sim.diplo.wars) * 0x9E3779B1
+	if sim._dip_wars() != 0:             # war-l2: at war with a civ = its soldiers are foes
+		rk ^= int(sim._dip_wars()) * 0x9E3779B1
 	if _tint_me != me * 16 + nplay or rk != _rel_key:
 		_rel_key = rk
 		_build_tints(nplay)
@@ -618,7 +620,7 @@ func _build_tints(nplay: int) -> void:
 		# Another player's soldiers ring red only while the two of us are at war (relations.hostile = the sim's
 		# own targeting table; non-player factions keep AD.hostile).
 		_host[f] = 1 if (rel.hostile(f, _myfac, t) if rel != null else AD.hostile(f, _myfac)) else 0
-		if AD.civ_of(f) >= 0 and sim.diplo != null and sim.diplo.war(f, _myfac):
+		if AD.civ_of(f) >= 0 and sim.diplo != null and (sim.diplo.war(f, _myfac) or sim._dip_wars() & Diplo._bit(AD.civ_of(f), AD.faction_pid(_myfac)) != 0):
 			_host[f] = 1
 	for i in _rows:
 		_key[i] = -1
@@ -1334,7 +1336,8 @@ func _walls_rebuild(nplay: int, army) -> void:
 	var rows := {}
 	var tw := Defs.WORLD_W
 	for p in nplay:
-		var w = sim.players[p].colony.walls
+		var pc = sim.players[p].colony
+		var w = pc.walls if pc != null else null   # no colony = no walls
 		_wobj.append(w)
 		if w == null:
 			continue

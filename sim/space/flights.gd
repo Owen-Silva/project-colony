@@ -1,0 +1,536 @@
+extends RefCounted
+## SPACE wire: ships in the running game. The orders a player gives them (space_load, space_unload, space_launch,
+## space_land, space_name) and what every ship does each tick. `u` is sim/space/universe.gd. Everything here is decided
+## from what every machine has (planets, ships, who is where), in ship id order, whole numbers only, no dice.
+##
+## Extra keys of a ship's row (sim/space/ship.gd):
+##   pad    the launch pad it stands on (the building's id); minus the ship's id when it stands in the open; 0 in flight
+##   name   what its player called it
+##   fuel   1 = it came down away from home and can fly back once, whatever the pad under it holds
+##   apart  1 = its rocket is gone already (its parts were given back, or it was lost with its pad): never given twice
+## While it stands, `at` is the tile it stands on and t0 the tick it was last loaded or unloaded.
+## A rocket on a pad is the pad's own until somebody loads it: then there is a row too, and the rocket goes at launch.
+
+const Defs = preload("res://sim/defs.gd")
+const Player = preload("res://sim/player.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
+const Pad = preload("res://sim/space/pad.gd")
+
+const NOT := -0x7fffffff            # whole(): that was no whole number
+const NAME_MAX := 24
+const RETRY := 60                   # ticks between two looks for a place near town
+const REMIND := 1800                # and between two reminders to pick a place (60 s)
+
+const E_BAD := "That order makes no sense."
+const E_NOBODY := "You have no town here."
+const E_PAD_GONE := "That launch pad is gone."
+const E_NOT_HERE := "That ship is not here."
+const E_NOTHING := "There is nothing aboard."
+const E_LOAD_FIRST := "Load the ship first."
+const E_NO_FUEL := "That ship has no fuel left. Use a rocket on a launch pad."
+const E_TOO_FAR := "This ship can't fly that far yet."
+const E_OFF_MAP := "That place is not on the map."
+const E_NAME := "Give the ship a name first."
+const E_STORE := "Storage is full. The rest stays aboard."
+const APART := "Your ship did not land on a launch pad, so it can't fly again. It was taken apart: %s."
+const APART_IN := " All of it went to storage."
+const APART_WAIT := " Storage has no room for %d of these. They wait in the ship: make room and unload it."
+const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
+const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
+const HERO_ONLY := "The others wait in your ship because the town is full."
+const ALL_WAIT := "Your ship waits over %s because the town there is full."
+const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
+const E_LEFT := "You left before your ship could do that. Give the order again."
+const E_OWN_CAP := "You can run one town away from home at a time. Fly home from %s first and let it rest."
+
+# --- Reading an order --------------------------------------------------------------------------------------------------
+
+## A whole number out of an order, NOT when it is anything else (text, a Vector2, a packed list, an object, 1.5).
+static func whole(v) -> int:
+	if typeof(v) == TYPE_FLOAT and v == int(v):   # off the wire: JSON hands whole numbers over like this
+		return int(v)
+	return v if typeof(v) == TYPE_INT else NOT
+
+static func _wholes(v, most: int):
+	if not v is Array or v.size() > most:
+		return null
+	var out: Array = []
+	for e in v:
+		var n := whole(e)
+		if n < 0:
+			return null
+		out.append(n)
+	return out
+
+## space_load's want as Manifest.lift takes it, null when it has any other shape.
+static func clean(w):
+	if not w is Dictionary:
+		return null
+	var out := {}
+	for k in w:
+		if not (k is String or k is StringName):
+			return null
+		match String(k):
+			"hero":
+				if not w[k] is bool:
+					return null
+				out["hero"] = w[k]
+			"people", "squads":
+				var ids = _wholes(w[k], 64)
+				if ids == null:
+					return null
+				out[String(k)] = ids
+			"goods":
+				if not w[k] is Array or w[k].size() > 2 * Defs.RES_COUNT:
+					return null
+				var rows: Array = []
+				for g in w[k]:
+					var row = _wholes(g, 2)
+					if row == null or row.size() != 2:
+						return null
+					rows.append(row)
+				out["goods"] = rows
+			_:
+				return null
+	return out
+
+## One order every machine agreed on. Refused = nothing changes and its player is told why.
+static func order(u, cmd: Dictionary) -> void:
+	var pid := 0
+	if cmd.get("by") != null:
+		pid = whole(cmd.by)
+	if pid < 0 or pid >= u.home.players.size():
+		return
+	if not u.online(pid):
+		u.left[pid] = 0                 # it waited for a planet to wake, and he is gone: he hears it when he is back
+		return
+	var ty := String(cmd.type)
+	var body: int = u.body_of(cmd) if ty in ["space_load", "space_unload", "space_launch"] else -1
+	var why := E_BAD
+	match ty:
+		"space_load":
+			why = _load(u, pid, body, whole(cmd.get("pad")), clean(cmd.get("want")))
+		"space_unload":
+			why = _unload(u, pid, body, whole(cmd.get("pad")))
+		"space_launch":
+			why = _launch(u, pid, body, whole(cmd.get("pad")), whole(cmd.get("to")), whole(cmd.get("x", -1)), whole(cmd.get("y", -1)))
+		"space_land":
+			why = _land(u, pid, whole(cmd.get("ship")), whole(cmd.get("x")), whole(cmd.get("y")))
+		"space_name":
+			why = _name(u, pid, whole(cmd.get("ship")), cmd.get("name"))
+	if why != "":
+		tell(u, pid, body, why)
+
+## Universe.left: players whose orders came to nothing while they were out of the game. Back in it each hears it once,
+## BACK_WAIT ticks later: the world he gets as he joins holds no lines, so one said at once would be gone.
+static func remind(u) -> void:
+	var pids: Array = u.left.keys()
+	pids.sort()
+	for pid: int in pids:
+		if not u.online(pid):
+			u.left[pid] = 0
+		elif int(u.left[pid]) == 0:
+			u.left[pid] = u.tick + BACK_WAIT
+		elif u.tick >= int(u.left[pid]):
+			u.left.erase(pid)
+			tell(u, pid, -1, E_LEFT)
+
+## A line for one player: on planet `body` when it is awake, else where his hero is, else at home.
+static func tell(u, pid: int, body: int, text: String) -> void:
+	var s = u.bodies.get(body)
+	if s == null:
+		s = u.bodies.get(u.where(pid), u.home)
+	s.event(text, pid)
+
+# --- A ship on the ground ----------------------------------------------------------------------------------------------
+
+## The loaded ship on `pad` of planet `body` (pad < 0: ship -pad, in the open), {} = none.
+static func standing(u, pid: int, body: int, pad: int) -> Dictionary:
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and int(r.get("pad", 0)) == pad and pad != 0:
+			return r
+	return {}
+
+## His ship -pad when it has arrived over a planet and could not land yet, {} = none.
+static func waiting(u, pid: int, pad: int) -> Dictionary:
+	var r: Dictionary = u.fleet.ship(-pad) if pad < 0 and pad != NOT else {}
+	return r if not r.is_empty() and int(r.pid) == pid and u.fleet.phase(r, u.tick) == Ships.Ph.WAITING else {}
+
+## Is there a ship of his on `pad` that can be loaded and can fly? "" or why not. Read only.
+static func pad_error(u, pid: int, body: int, pad: int) -> String:
+	var s = u.bodies.get(body)
+	if s == null or pad == 0 or pad == NOT:
+		return E_BAD
+	if pad < 0:
+		var r := standing(u, pid, body, pad)
+		if r.is_empty():
+			return E_NOT_HERE
+		return "" if int(r.get("fuel", 0)) > 0 else E_NO_FUEL
+	var p = s.player(pid)
+	if p == null or p.colony == null:
+		return E_NOBODY
+	var b = p.colony.building(pad)
+	if b == null:
+		return E_PAD_GONE
+	if b.has("rk") and int(standing(u, pid, body, pad).get("fuel", 0)) > 0:
+		return ""
+	return Pad.ready(s, b)
+
+static func _load(u, pid: int, body: int, pad: int, want) -> String:
+	if want == null:
+		return Manifest.E_BAD
+	var why := pad_error(u, pid, body, pad)
+	if why != "":
+		return why
+	var s = u.bodies[body]
+	var r := standing(u, pid, body, pad)
+	if r.is_empty():
+		var l := {}
+		why = Manifest.lift(s, pid, want, l)
+		if why != "":
+			return why
+		r = u.fleet.ship(u.fleet.add(pid, 0, body, u.tick))
+		r.load = l
+		r["pad"] = pad
+		var at := Manifest.middle(s.player(pid).colony.building(pad))
+		r.at = [at.x, at.y]
+	else:
+		why = Manifest.load_ship(u.fleet, int(r.id), s, want, pid, body)
+		if why != "":
+			return why
+	_touched(u, r)
+	if (r.load as Dictionary).has("hero") and u.where(pid) == body:
+		u.away[pid] = [-int(r.id), 1]      # he was online to give the order
+	return ""
+
+static func _touched(u, r: Dictionary) -> void:
+	r.t0 = u.tick
+	r.t1 = u.tick
+
+static func _unload(u, pid: int, body: int, pad: int) -> String:
+	var r := standing(u, pid, body, pad)
+	if r.is_empty() or (r.load as Dictionary).is_empty() or not u.bodies.has(body):
+		return E_NOTHING
+	return _put_back(u, r)
+
+## Everyone and everything steps off where the ship stands. "" or what is left aboard and why.
+static func _put_back(u, r: Dictionary) -> String:
+	var body := int(r.from)
+	var hero: bool = (r.load as Dictionary).has("hero")
+	var why := Manifest.put(u.bodies[body], int(r.pid), r.load, u.fleet.spot(r), {}, Manifest.SURE | Manifest.ROOM | Manifest.QUIET)
+	if hero and not (r.load as Dictionary).has("hero"):
+		_stands(u, int(r.pid), body)
+	_touched(u, r)
+	if why == "" and not (r.load as Dictionary).is_empty():
+		why = E_STORE
+	_used_up(u, r)
+	return why
+
+## An empty ship that can't fly again by itself is no ship any more. On a pad the rocket stays, as the pad's own. In the
+## open it is taken apart: what it was built of (not the fuel, that is burnt) goes to storage, and what has no room stays
+## aboard until there is some.
+static func _used_up(u, r: Dictionary) -> void:
+	if not (r.load as Dictionary).is_empty() or int(r.get("fuel", 0)) != 0:
+		return
+	if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:
+		r["apart"] = 1
+		var parts := Pad.parts()
+		r.load = {"goods": parts}
+		var names: Array = parts.map(func(g): return Defs.amount(int(g[1]), int(g[0])))
+		Manifest.unload(u.bodies[int(r.from)], int(r.pid), r.load)
+		var left := Manifest.goods_in(r.load)
+		tell(u, int(r.pid), int(r.from), APART % ", ".join(names) + (APART_WAIT % left if left > 0 else APART_IN))
+		if left > 0:
+			return
+	u.fleet.drop(int(r.id))
+
+## His hero is on planet `body` again; an offline player's waits there unseen.
+static func _stands(u, pid: int, body: int) -> void:
+	var on: bool = u.online(pid)
+	if body == u.HOME:
+		u.away.erase(pid)
+	else:
+		u.away[pid] = [body, 1 if on else 0]
+	if not on:
+		u.bodies[body].set_present(pid, false)
+
+# --- Lift off ----------------------------------------------------------------------------------------------------------
+
+## May the ship on `pad` leave for planet `to` now? "" or why not. Read only. A ship that waits over a planet (pad = minus
+## its id, any `body`) may be sent on: it never landed, so it always has the fuel for another trip.
+static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
+	var r := waiting(u, pid, pad)
+	var up := not r.is_empty()
+	if up:
+		body = int(r.to)
+	else:
+		var why := pad_error(u, pid, body, pad)
+		if why != "":
+			return why
+		r = standing(u, pid, body, pad)
+		if r.is_empty() or (r.load as Dictionary).is_empty():
+			return E_LOAD_FIRST
+	if to == body:
+		return Ships.E_SAME
+	if to != (u.target() if body == u.HOME else u.HOME) or to < 0:
+		return E_TOO_FAR
+	var l: Dictionary = r.load
+	var people: Array = l.get("people", [])
+	if l.has("people") or l.has("squads") or l.has("goods"):
+		var pop: int = u.population(pid, to)
+		if pop < 0:
+			if not people.any(func(e): return Manifest.Families.can_work(e.a)):
+				return Manifest.E_FOUND
+		elif (not people.is_empty() or l.has("squads")) and pop + _on_the_way(u, pid, to) > Defs.POP_MAX:
+			if not (up and l.has("hero")):   # a full town never keeps a hero in the air: he gets out alone there
+				return Manifest.E_POP
+	return cap_error(u, pid, to)
+
+## His people already flying to planet `to`: a town's cap counts them before the next ship leaves.
+static func _on_the_way(u, pid: int, to: int) -> int:
+	var n := 0
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and int(r.ph) == Ships.Ph.WAY and int(r.to) == to:
+			n += (r.load.get("people", []) as Array).size() + Manifest.soldiers_in(r.load)
+	return n
+
+## Has this player a town on planet `id`, asleep or awake, or his hero?
+static func has_part(u, pid: int, id: int) -> bool:
+	return u.population(pid, id) >= 0 or u.where(pid) == id
+
+## Would a ship to planet `to` keep too many planets awake? "" or why. The numbers are in universe.gd. A planet that is
+## awake only for a war makes room (rest.gd puts it to sleep), except when `give` is false: another war asks.
+static func cap_error(u, pid: int, to: int, give := true) -> String:
+	if to == u.HOME:
+		return ""
+	var why := _caps(u, pid, to, false)
+	return why if why == "" or not give else _caps(u, pid, to, true)
+
+static func _caps(u, pid: int, to: int, give: bool) -> String:
+	var all := {}                       # planets away from home that are awake or will be
+	var own := {}                       # and those of them this player keeps awake
+	var up: Array = u.ids + u.naps.keys().filter(func(id): return int(u.naps[id].wake) >= 0)
+	for id: int in up:
+		if id != u.HOME and not (give and id != to and u.yields(id)):
+			all[id] = true
+			if has_part(u, pid, id):
+				own[id] = true
+	for r: Dictionary in u.fleet.rows:
+		if int(r.ph) == Ships.Ph.WAY and int(r.to) != u.HOME:
+			all[int(r.to)] = true
+			if int(r.pid) == pid:
+				own[int(r.to)] = true
+	if not own.has(to) and own.size() >= u.AWAY_PER_PLAYER:
+		var names: Array = own.keys()
+		names.sort()
+		return E_OWN_CAP % u.body_name(int(names[0]))
+	return "" if all.has(to) or all.size() < u.AWAY_PER_WORLD else E_WORLD_CAP
+
+## May this load come down at (x, y) of an awake planet? "" or why not. Read only.
+static func place_error(u, pid: int, to: int, load_: Dictionary, x: int, y: int) -> String:
+	if x < 0 or x >= Defs.WORLD_W or y < 0 or y >= Defs.WORLD_H:
+		return E_OFF_MAP
+	var s = u.bodies.get(to)
+	if s == null:
+		return ""                       # asleep, or nobody there yet: it is looked at when the ship arrives
+	return place_on(s, pid, load_, x, y)
+
+static func place_on(s, pid: int, load_: Dictionary, x: int, y: int) -> String:
+	var pad := Manifest.pad_under(s, pid, Vector2i(x, y))
+	if pad > 0:
+		return Pad.can_put(s, s.player(pid).colony.building(pad))
+	return Manifest.put_error(s, pid, load_, Vector2i(x, y), Manifest.ROOM)
+
+static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -> String:
+	if to == NOT or x == NOT or y == NOT:
+		return E_BAD
+	var why := launch_error(u, pid, body, pad, to)
+	if why != "":
+		return why
+	var r := waiting(u, pid, pad)
+	if r.is_empty():
+		r = standing(u, pid, body, pad)
+	else:
+		body = int(r.to)
+	if x != -1 or y != -1:
+		why = place_error(u, pid, to, r.load, x, y)
+		if why != "":
+			return why
+	if pad > 0:
+		var b: Dictionary = u.bodies[body].player(pid).colony.building(pad)
+		if int(r.get("fuel", 0)) > 0:
+			Pad.leave(u.bodies[body].player(pid).colony, b)   # on its own fuel, however far the pad is with filling it up
+		else:
+			Pad.take(u.bodies[body], b)
+	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
+	r.at = [x, y] if x >= 0 else []
+	r["pad"] = 0
+	r.erase("fuel")
+	tell(u, pid, body, "Your ship is on its way to %s." % u.body_name(to))
+	return ""
+
+## Pick another place on the way or over the planet; (-1, -1) takes the choice back.
+static func _land(u, pid: int, id: int, x: int, y: int) -> String:
+	if id == NOT or x == NOT or y == NOT:
+		return E_BAD
+	var why := Manifest.ship_error(u.fleet, id, pid, -1)
+	if why != "":
+		return why
+	var r: Dictionary = u.fleet.ship(id)
+	if int(r.ph) != Ships.Ph.WAY:
+		return Ships.E_NOT_LEFT
+	if x != -1 or y != -1:
+		why = place_error(u, pid, int(r.to), r.load, x, y)
+		if why != "":
+			return why
+	return u.fleet.choose(id, Vector2i(x, y))
+
+static func _name(u, pid: int, id: int, text) -> String:
+	if id == NOT or not text is String:
+		return E_BAD
+	var why := Manifest.ship_error(u.fleet, id, pid, -1)
+	if why != "":
+		return why
+	var out := ""
+	for ch: String in text.substr(0, 200):
+		out += ch if ch.unicode_at(0) >= 32 and ch.unicode_at(0) != 127 else " "
+	out = out.strip_edges().substr(0, NAME_MAX).strip_edges()
+	if out == "":
+		return E_NAME
+	u.fleet.ship(id)["name"] = out
+	return ""
+
+# --- Every tick --------------------------------------------------------------------------------------------------------
+
+## After the planets have stepped. Ships that arrive land in id order.
+static func fly(u) -> void:
+	for r: Dictionary in u.fleet.rows.duplicate():
+		if int(r.ph) == Ships.Ph.LOADING:
+			if int(r.get("pad", 0)) > 0:
+				_check_pad(u, r)
+		elif int(r.ph) == Ships.Ph.WAY and u.tick >= int(r.t1):
+			_arrive(u, r)
+
+## The rocket under a loaded crew was taken apart, burnt or lost with its pad: they get out. What storage has no room for
+## stays by the crate until there is some.
+## A ship that landed away from home has its own fuel: without its pad it stands in the open, with all aboard.
+static func _check_pad(u, r: Dictionary) -> void:
+	var s = u.bodies.get(int(r.from))
+	if s == null:
+		return
+	var p = s.player(int(r.pid))
+	if p == null or p.colony == null:
+		lose(u, int(r.id))
+		return
+	var b = p.colony.building(int(r.pad))
+	if b != null and b.has("rk"):
+		return
+	if b == null and int(r.get("fuel", 0)) > 0:
+		r["pad"] = -int(r.id)
+		tell(u, int(r.pid), int(r.from), PAD_LOST)
+		return
+	r["pad"] = -int(r.id)
+	r["apart"] = 1                       # nothing is left of it to take apart
+	r.erase("fuel")                      # it was in that rocket
+	if (r.load as Dictionary).is_empty():
+		_used_up(u, r)
+		return
+	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
+	_put_back(u, r)
+
+static func _arrive(u, r: Dictionary) -> void:
+	var pid := int(r.pid)
+	var to := int(r.to)
+	var late: int = u.tick - int(r.t1)
+	var at: Vector2i = u.fleet.spot(r)
+	var s = u.bodies.get(to)
+	if s == null:
+		if at.x < 0:
+			_ask(u, r, late)
+			return
+		if u.asleep(to):
+			return                       # rest.gd wakes it for a ship long before this: only one that can't be read is asleep
+		s = u.open_body(to)
+	var p = s.player(pid)
+	var hero: bool = (r.load as Dictionary).has("hero")
+	var full := Manifest.crowded(s, pid, r.load)
+	if full and not hero:                # it lands by itself as soon as there is room
+		if late % REMIND == 0:
+			tell(u, pid, -1, ALL_WAIT % u.body_name(to))
+		return
+	var out: Dictionary = {"hero": r.load.hero} if full else r.load
+	if at.x < 0:
+		if late % RETRY != 0:
+			return
+		if p != null and p.colony != null:
+			at = Manifest.pad_at(s, pid)
+			if at.x < 0:
+				at = Manifest.near_town(s, pid, out)
+		if at.x < 0:
+			_ask(u, r, late)
+			return
+	var pad := Manifest.pad_under(s, pid, at)
+	if pad > 0 and Pad.can_put(s, p.colony.building(pad)) != "":
+		pad = 0                          # somebody built a rocket there meanwhile: the ground decides
+	var sure := Manifest.SURE if pad > 0 else 0
+	var why := ""
+	if full:
+		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
+	else:
+		var q = u.home.player(pid)
+		r.at = [at.x, at.y]
+		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to, sure)
+	if why != "":
+		r.at = []
+		tell(u, pid, -1, why + " Pick another place for your ship.")
+		return
+	if full:                             # the hero is down; the ship stays up there, a place he picked stays picked
+		r.load.erase("hero")
+		_stands(u, pid, to)
+		tell(u, pid, to, HERO_ONLY)
+		return
+	if hero:
+		_stands(u, pid, to)
+	u.fleet.turn_round(int(r.id), u.tick)
+	r.at = [at.x, at.y]
+	if pad > 0:
+		var b = s.player(pid).colony.building(pad)
+		Pad.put(s, b)
+		if to != u.HOME:
+			b.rk["own"] = 1
+		r["pad"] = pad
+	else:
+		r["pad"] = -int(r.id)
+	if to != u.HOME:
+		r["fuel"] = 1
+	_used_up(u, r)
+
+static func _ask(u, r: Dictionary, late: int) -> void:
+	if late % REMIND == 0 and u.online(int(r.pid)):
+		tell(u, int(r.pid), -1, "Your ship is over %s. Pick a place to land." % u.body_name(int(r.to)))
+
+# --- Lost --------------------------------------------------------------------------------------------------------------
+
+## Ship id never arrives: the load is gone, its hero is back at his nearest town, or where his game began when he has no
+## town at all. "" or why not. Nothing in the first release loses a ship in flight.
+static func lose(u, id: int) -> String:
+	var r: Dictionary = u.fleet.ship(id)
+	if r.is_empty():
+		return Ships.E_NO_SHIP
+	var pid := int(r.pid)
+	var hero: bool = (r.load as Dictionary).has("hero")
+	var to := Manifest.nearest_home(u.gal(), u.bodies, pid, int(r.from))
+	if to < 0:
+		for body: int in u.planets_of(pid):
+			if to < 0 and u.open_body(body) != null:   # his only town is on a planet asleep
+				to = body
+	if to < 0:
+		to = u.HOME
+	var why := Manifest.lose(u.bodies[to], pid, r.load)
+	if why != "":
+		return why
+	if hero:
+		_stands(u, pid, to)
+	u.fleet.drop(id)
+	return ""

@@ -179,6 +179,18 @@ func finish(p_seed: int, now: int) -> void:
 	seed = p_seed
 	ids = civ.keys()
 	ids.sort()
+	neighbours()
+	var n := ids.size()
+	for i in n:
+		var c: CS = civ[ids[i]]
+		if c.next <= 0:
+			var ph := (CD.LIFE_PHASE0 + i * LC.DAY_TICKS / maxi(1, n)) % LC.DAY_TICKS
+			var day0 := now - posmod(now, LC.DAY_TICKS)
+			c.next = day0 + ph if day0 + ph >= now else day0 + ph + LC.DAY_TICKS
+	_build_ring()
+
+## Who trades with whom and where people go. Again when a capital moved (civs.gd resettle).
+func neighbours() -> void:
 	_near.clear()
 	_mig.clear()
 	for a in ids:
@@ -192,14 +204,6 @@ func finish(p_seed: int, now: int) -> void:
 				ml.append(e)
 		_near[a] = tl
 		_mig[a] = ml
-	var n := ids.size()
-	for i in n:
-		var c: CS = civ[ids[i]]
-		if c.next <= 0:
-			var ph := (CD.LIFE_PHASE0 + i * LC.DAY_TICKS / maxi(1, n)) % LC.DAY_TICKS
-			var day0 := now - posmod(now, LC.DAY_TICKS)
-			c.next = day0 + ph if day0 + ph >= now else day0 + ph + LC.DAY_TICKS
-	_build_ring()
 
 ## Civs within `r` tiles of (x, y), except `skip`: [[id, dist]] sorted (dist, id).
 func _within(x: int, y: int, r: int, skip: int) -> Array:

@@ -64,6 +64,7 @@ const HOME_SYNC_TICKS := 30
 const SURVEY_TECH := "surveying"
 
 # --- State ----------------------------------------------------------------------------
+var giving: Array = []   # not saved here: the copies being made of this map (sim/deals.gd _watch)
 var masks := {}       # chunk key -> int: explored cell bits (true from old code/tests = all 64)
 var live := {}        # chunk key -> int: cells in vision now (non-zero entries only)
 var counts := {}      # cell key -> int sources seeing it (> 0 only)
@@ -204,9 +205,10 @@ static func wp_color_hex(i: int) -> String:
 ## Called once per tick by Sim.step (after the colony moved).
 func step(sim) -> void:
 	_sync_hero(sim)
-	var ag: Array = sim.colony.agents
-	for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
-		_sync_agent(ag[i])
+	if sim.colony != null:   # SPACE: null = the player has no colony on this world
+		var ag: Array = sim.colony.agents
+		for i in range(sim.tick % AGENT_STRIDE, ag.size(), AGENT_STRIDE):
+			_sync_agent(ag[i])
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), sim.tick % AGENT_STRIDE, AGENT_STRIDE)
@@ -217,11 +219,17 @@ func step(sim) -> void:
 	if not _before.is_empty():
 		_settle(sim.world)
 
+## SPACE: he sees nothing here and nothing is left to put away: step() would do nothing for a player without a colony.
+func blind(sim) -> bool:
+	return not hero_on and hero_src.x < 0 and src_a.is_empty() and src_b.is_empty() and src_c.is_empty() and src_k.is_empty() \
+			and _before.is_empty() and sim.army.n == 0 and (sim.letters == null or sim.letters.couriers.is_empty())
+
 ## Every source registered at its current cell now (new game, teleport, load).
 func reveal_now(sim) -> void:
 	_sync_hero(sim)
-	for a in sim.colony.agents:
-		_sync_agent(a)
+	if sim.colony != null:
+		for a in sim.colony.agents:
+			_sync_agent(a)
 	var army = sim.get("army")
 	if army != null and army.get("n") != null and (army.n > 0 or not src_c.is_empty()):
 		_sync_army(army, _faction(sim), 0, 1)
@@ -412,6 +420,8 @@ static func building_vision(b: Dictionary) -> int:
 ## Buildings in / out; colonists that left the colony (died, removed) out. Only when the colony's ids changed.
 func _sweep(sim, force: bool) -> void:
 	var col = sim.colony
+	if col == null:
+		return
 	if not force and col.buildings.size() == _b_count and col.agents.size() == _a_count and col.next_id == _next_seen:
 		return
 	_b_count = col.buildings.size()
@@ -504,6 +514,8 @@ func _settle(world) -> void:
 		if entered != 0:
 			var m := _mask(masks.get(ck, 0))
 			if m | entered != m:
+				if not giving.is_empty():
+					_keep_given(ck, m)
 				masks[ck] = m | entered
 			var sc = seen.get(ck)
 			if sc != null:
@@ -581,6 +593,8 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 		var m := _mask(masks.get(ck, 0))
 		var bit := cell_bit(cx, cy)
 		if m & bit == 0:
+			if not giving.is_empty():
+				_keep_given(ck, m)
 			masks[ck] = m | bit
 			touched[ck] = bit | int(touched.get(ck, 0))
 	for ck in touched:
@@ -588,21 +602,43 @@ func reveal_disc(world, tx: int, ty: int, r: int) -> void:
 		fog_dirty[ck] = true
 	version += 1   # every call, even with no change: sim/trade.gd rescans contact when this moves (skipping it drifted lockstep fixtures)
 
+## This map is being given away (sim/deals.gd copies it over ticks) and chunk ck is about to grow: each copy keeps the
+## bits as they were. Only a chunk whose turn is still to come gets a row: one found after the deal is in no copy, and one
+## already handed over is done.
+func _keep_given(ck: int, bits: int) -> void:
+	if bits == 0:
+		return
+	for m: Dictionary in giving:
+		if m.was.has(ck):
+			continue
+		var ks: PackedInt64Array = m.keys         # sorted
+		var i := ks.bsearch(ck)
+		if i >= int(m.i) and i < ks.size() and ks[i] == ck:
+			m.was[ck] = bits
+
 ## civs-b1 (sim/deals.gd): a one-time copy of another player's map, for the chunks ks[a .. b - 1] (Deals spreads a large
 ## map over ticks). Every cell `from` has explored and this player has not becomes explored, remembered as `from` last saw
 ## it (its own memory; the world now where `from` is looking). Cells explored here keep this player's memory, unless
 ## `from` is looking at them now and this player is not. Nothing of `from`'s live view carries over: masks and terrain
 ## memory only.
-func copy_chunks(world, from, ks: PackedInt64Array, a: int, b: int) -> void:
+## `was` (chunk key -> bits) = chunks that changed since the map was given, as they were then: nothing newer comes along.
+func copy_chunks(world, from, ks: PackedInt64Array, a: int, b: int, was := {}) -> void:
+	var changed := not was.is_empty()
 	var gm: Dictionary = from.masks
 	var gs: Dictionary = from.seen
 	var gl: Dictionary = from.live
 	for i in range(a, b):
 		var ck := ks[i]
 		var theirs := _mask(gm.get(ck, 0))
+		var now := int(gl.get(ck, 0))
+		if changed and was.has(ck):
+			theirs = was[ck]
+			now &= theirs
 		var mine := _mask(masks.get(ck, 0))
 		var add := theirs & ~mine
 		if add != 0:
+			if not giving.is_empty():
+				_keep_given(ck, mine)
 			masks[ck] = theirs | mine
 			fog_dirty[ck] = true
 			var fs = gs.get(ck)
@@ -617,7 +653,6 @@ func copy_chunks(world, from, ks: PackedInt64Array, a: int, b: int) -> void:
 					if not sc.is_empty():
 						seen[ck] = sc
 				view_chunks[ck] = true
-		var now := int(gl.get(ck, 0))
 		if now != 0:
 			now &= ~int(live.get(ck, 0))
 		if now == 0:
@@ -741,13 +776,15 @@ static func home_target(sim) -> Vector2i:
 	return Vector2i(posmod(h.x, Defs.WORLD_W), clampi(h.y, 0, Defs.WORLD_H - 1))
 
 static func chartered(sim) -> bool:
-	var e = sim.colony.econ
+	var e = sim.colony.econ if sim.colony != null else null
 	return e != null and e.chartered()
 
 ## Make the Home marker if it is missing (new game, older save); unless create_only, also move it to the
 ## town hall / back to the crate and swap the default name Home <-> Capital with the charter (a name the
 ## player typed stays). Deterministic (sim state only); bumps version only on a change.
 func sync_home(sim, create_only := false) -> void:
+	if sim.colony == null:
+		return   # no colony here, no Home marker
 	var w := home_wp()
 	var cap := chartered(sim)
 	if w.is_empty():
@@ -929,7 +966,7 @@ func load_dict(sim, d: Dictionary) -> void:
 	for k in d.get("explored", []):
 		masks[int(k)] = -1
 	reveal_now(sim)
-	var home: Vector2i = sim.colony.home
+	var home: Vector2i = sim.colony.home if sim.colony != null else sim.hero_tile()
 	reveal_disc(sim.world, home.x, home.y, OLD_SAVE_COLONY_REVEAL)
 	for ck in masks:
 		_remember(sim.world, ck, _mask(masks[ck]) & ~int(live.get(ck, 0)))

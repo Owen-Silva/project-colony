@@ -56,7 +56,7 @@ func refresh(sim, blocked: bool) -> void:
 		return
 	var me: int = Contract.me(sim)
 	var b: Dictionary = sim.players[me].away
-	if blocked or not Book.fresh(b, sim.tick):
+	if blocked or sim.players[me].colony == null or not Book.fresh(b, sim.tick):   # (SPACE: no town of mine on this planet)
 		visible = false
 		return
 	var key := "%d:%d:%d" % [sim.seed, me, int(b.t1)]

@@ -43,6 +43,7 @@ var _bcol: BoxContainer              # the banner's text + button column (a row 
 var _map: CanvasItem                 # main's map view (lane polish): the Health bar hides while the map is up
 var banner: PanelContainer
 var banner_label: Label
+var box_waits := false           # game/space_ui.gd: a ship is landing, or a full new town was told in its own words
 var help: PanelContainer         # controls card (GamePanel), left side, shown for HELP_SECONDS
 var game_over_panel: PanelContainer
 var away_card: PanelContainer     # "While you were away" (ui/away_card.gd)
@@ -323,11 +324,16 @@ static func breath_pct(sim) -> int:
 	var full := Defs.HERO_BREATH_TICKS * Defs.BREATH_REFILL_TICKS
 	return maxi(0, (full - mini(air, full)) * 100 / full)
 
+## Out of breath on dry land: the toxic air of another planet (lane planet-rules), not the water.
+static func _on_land(sim) -> bool:
+	return sim.world.tile(int(Contract.hero_val(sim, "hero_x", "x")) >> 8, int(Contract.hero_val(sim, "hero_y", "y")) >> 8) != Defs.Terrain.WATER
+
 func _update_breath(sim) -> void:
 	var pct := breath_pct(sim)
 	breath_bar.visible = pct >= 0 and hp_bar.visible
 	if not breath_bar.visible:
 		return
+	_place_breath()                    # the goal cards open and close
 	if _breath_k != GameTheme.ui_scale:
 		# the Health capsule's art with a water-blue bubble medallion (not the red gem) and a water-blue fill;
 		# empty: the fill flashes health red / dark red
@@ -340,7 +346,32 @@ func _update_breath(sim) -> void:
 	breath_bar.value = 100 if empty else pct      # empty: the whole bar flashes red (bright / dark, 0.5 s each)
 	breath_bar.add_theme_stylebox_override("fill", _breath_fill if not empty \
 		else (_breath_red if (Time.get_ticks_msec() / 500) % 2 == 0 else _breath_dim))
-	breath_label.text = "Drowning!" if empty else "Breath"
+	breath_label.text = "Breath" if not empty else ("No air!" if _on_land(sim) else "Drowning!")
+
+## Breath sits left of Health. Just above Health's right end instead when that spot is taken: a narrow window (320 art
+## px) has no room there (222 art px from the centre), and an open goal column ("Choose a goal") may stand on it.
+func _place_breath() -> void:
+	var k := float(GameTheme.ui_scale)
+	var view := root.size
+	if (view.x <= 0.0 or view.y <= 0.0) and is_inside_tree():
+		view = get_viewport().get_visible_rect().size
+	var spot := Rect2(-222 * k, hp_bar.offset_top, 85 * k, 18 * k)      # from the bottom centre of the window
+	var above := Rect2(hp_bar.offset_right - 85 * k, hp_bar.offset_top - 20 * k, 85 * k, 18 * k)
+	if view.x >= 320.0:                # (smaller: no size yet, or a test window: beside Health)
+		var from := Vector2(view.x * 0.5, view.y)
+		var goals := _goal_rect()
+		if view.x * 0.5 < (222 + 2) * k or (goals.intersects(Rect2(spot.position + from, spot.size))
+				and not goals.intersects(Rect2(above.position + from, above.size))):
+			spot = above
+	breath_bar.offset_left = spot.position.x
+	breath_bar.offset_right = spot.end.x
+	breath_bar.offset_top = spot.position.y
+	breath_bar.offset_bottom = spot.end.y
+
+## The goal column on screen (ui/goal_cards.gd), empty while it is hidden.
+func _goal_rect() -> Rect2:
+	var goals = get_parent().get_node_or_null(^"GoalCards") if get_parent() != null else null
+	return goals.placed if goals != null else Rect2()
 
 ## The Controls card hangs under the clock card at the left edge (it was centred on the left edge, so its ~280
 ## art px reached up over the clock card at 360 art px tall). Re-placed when it shows and when the clock card
@@ -398,20 +429,7 @@ func _layout() -> void:
 	ko_label.offset_bottom = hp_bar.offset_top - 3 * k
 	ko_label.offset_top = ko_label.offset_bottom - 18 * k
 	breath_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	breath_bar.offset_right = -137 * k
-	breath_bar.offset_left = -222 * k
-	breath_bar.offset_bottom = hp_bar.offset_bottom
-	breath_bar.offset_top = hp_bar.offset_top
-	# v0.2.3 polish: a narrow window (320 art px) has no room left of the health bar (222 art px from the centre):
-	# Breath sits just above the health bar's right end instead. Desktop sizes keep it beside Health.
-	var vw := root.size.x if root != null and root.size.x > 0.0 else (get_viewport().get_visible_rect().size.x if is_inside_tree() else 0.0)
-	if vw < 320.0:
-		vw = 1.0e9                     # no size yet / below the smallest supported window (test windows): desktop rule
-	if vw * 0.5 < (222 + 2) * k:
-		breath_bar.offset_right = hp_bar.offset_right
-		breath_bar.offset_left = hp_bar.offset_right - 85 * k
-		breath_bar.offset_bottom = hp_bar.offset_top - 2 * k
-		breath_bar.offset_top = breath_bar.offset_bottom - 18 * k
+	_place_breath()
 	var sb := GameTheme._box(Color(0.6, 0.12, 0.08, 0.94), GameTheme.INK, k, 2 * k, 5.0 * k)
 	banner.add_theme_stylebox_override("panel", sb)
 	_place_banner(true)
@@ -786,7 +804,7 @@ func refresh(sim) -> void:
 		w += ("\n" if w != "" else "") + dusk
 	var sh := ""
 	var forms := PackedStringArray()
-	var call: bool = c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
+	var call: bool = false if c == null else c.night_call if sim.sun_on or sim.weather_on else sim.shelter_call()   # lane sun-l6: MY home's call (night, or a Hard storm)
 	if call and c.population() > 0:
 		var cap: int = c.shelter_capacity()
 		var inside: int = c.sheltered_count()
@@ -800,7 +818,7 @@ func refresh(sim) -> void:
 				shelter_label.add_theme_color_override("font_color", WEATHER_RED)
 			else:
 				shelter_label.remove_theme_color_override("font_color")   # the clock line's ink
-	if c.downed_count() > 0:
+	if c != null and c.downed_count() > 0:
 		w += ("\n" if w != "" else "") + hurt_text(c.downed_count())
 	var chip_was := weather_chip.visible
 	weather_chip.refresh(sim, c, Contract.hero_tile(sim))
@@ -832,7 +850,7 @@ func refresh(sim) -> void:
 		if th != null and th.has_method("drop_toast"):
 			th.drop_toast("%s." % TLines.reason_text(TLines.R_HERO_FAR, 0))
 	_ride_was = ride
-	if goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
+	if c != null and not box_waits and goods_room(c) <= 0:       # lane ui-follow: as the colony stores (room_for), not the raw stock/capacity
 		banner.visible = true
 		banner_button.visible = true
 		var strip := _map != null and _map.visible
@@ -848,9 +866,12 @@ func refresh(sim) -> void:
 			_place_banner(true)
 		else:
 			_place_banner(false)
-	else:
+	elif c != null:
 		_show_short(c, sim)
-	_warn_storage(c)
+	else:                                                        # SPACE: a planet with no town of mine yet
+		banner.visible = false
+	if c != null:
+		_warn_storage(c)
 	if help.visible and _bar_rect() != _help_bar:   # the bar re-laid out (chips came, a row widened): re-place the card
 		_place_help()
 	var lost: bool = Contract.defeated(sim)
@@ -1246,6 +1267,9 @@ static func storage_held(c) -> String:
 ## free in between. A world opened already nearly full keeps the bar's word only.
 var _store_low := -1             # -1 not looked yet, 0 room enough, 1 said
 func _warn_storage(c) -> void:
+	if box_waits:
+		_store_low = -1
+		return
 	var room := goods_room(c)
 	var cap: int = c.capacity()
 	if _store_low == 1:

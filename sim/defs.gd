@@ -546,6 +546,10 @@ static func bdef(kind: String) -> Dictionary:
 		d = BUILDINGS_ARMY[kind]
 	elif BUILDINGS_OUTPOST.has(kind):
 		d = BUILDINGS_OUTPOST[kind]
+	elif BUILDINGS_SPACE.has(kind):
+		d = BUILDINGS_SPACE[kind]
+	elif TOWN_PLANTS.has(kind):
+		d = BUILDINGS_LEVELS[kind]
 	else:
 		d = transport_rows()[kind]   # v0.2.3 transport: dock / harbour / airport (sim/transport/defs_transport.gd)
 	_bdef_c[kind] = d
@@ -553,7 +557,8 @@ static func bdef(kind: String) -> Dictionary:
 
 static func has_kind(kind: String) -> bool:
 	return BUILDINGS.has(kind) or BUILDINGS_S3.has(kind) or BUILDINGS_ARMY.has(kind) or BUILDINGS_MODERN.has(kind) \
-		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind)
+		or BUILDINGS_JOBS.has(kind) or BUILDINGS_BRIDGE.has(kind) or transport_rows().has(kind) or BUILDINGS_OUTPOST.has(kind) \
+		or BUILDINGS_SPACE.has(kind) or TOWN_PLANTS.has(kind)
 
 ## v0.2.3 transport (sim/transport/API.md 8): DT.BUILDINGS_TRANSPORT, loaded on first use (defs_transport.gd preloads
 ## this file, so a const preload here would be a cycle). The rows never change, like the other tables.
@@ -844,9 +849,9 @@ const BUILD_ORDER_MODERN := ["smithy", "saltpeter_works", "nitre_bed", "powder_m
 	"refinery", "engine_works", "arms_factory", "vehicle_factory", "vehicle_depot"]
 
 ## v0.2.4 LV-A (building-levels 2.5): the five new recipe kinds that make the level materials (steel_mill, v0.2.1,
-## makes steel). NOT live yet: kept out of BUILDINGS / bdef / has_kind / every BUILD_ORDER and catalog, so nothing can
-## place one; their cost arrays are RES_COUNT_LV long. sim/levels.gd reads them (Levels.def_at); lane LV-B wires them
-## into bdef and the build menu when RES_COUNT becomes RES_COUNT_LV. Rows use the stage 3 `craft` format. "nuisance" =
+## makes steel). Kiln, cement works and glassworks are only what companies run: kept out of bdef / has_kind / every
+## BUILD_ORDER and catalog, so nothing can place one. The two TOWN_PLANTS are live: the town builds them. Cost arrays are
+## RES_COUNT_LV long. sim/levels.gd reads the rows (Levels.def_at). Rows use the stage 3 `craft` format. "nuisance" =
 ## industry the land value marks down next door (citizens land.gd); "svc" (well 12, school and clinic 16, town hall 24) = the radius a service covers.
 const BUILDINGS_LEVELS := {
 	"kiln":              {"name": "Kiln", "size": Vector2i(2, 2), "cost": [10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "cap": 2, "build": 450,
@@ -864,12 +869,31 @@ const BUILDINGS_LEVELS := {
 	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
 		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
 		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
-		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power."},
+		"cat": "Industry", "desc": "Makes electronics from parts and glass. Needs power. The glass comes from a Glassworks."},
 	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
 		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
 		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
 		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
 }
+
+## space-plants: the kinds above the TOWN builds and runs itself, like the steel mill, once it has its charter and their
+## own research (Tech.kind_unlocked). Companies may not found one (Colony.econ_may_found) and computer towns never do.
+const TOWN_PLANTS := ["electronics_plant", "alloy_foundry"]
+
+static func is_town_plant(kind: String) -> bool:
+	return TOWN_PLANTS.has(kind)
+
+## Build menu entries of the town plants, catalog_s3() shape.
+static func catalog_town_plants() -> Array:
+	var out: Array = []
+	for kind in TOWN_PLANTS:
+		var d: Dictionary = BUILDINGS_LEVELS[kind]
+		var cost := {}
+		for r in RES_COUNT:
+			if int(d.cost[r]) > 0:
+				cost[RES_IDS[r]] = int(d.cost[r])
+		out.append({"id": kind, "name": d.name, "category": d.cat, "cost": cost, "size": d.size, "desc": d.desc, "tech": d.tech})
+	return out
 
 static func is_level_kind(kind: String) -> bool:
 	return BUILDINGS_LEVELS.has(kind)
@@ -956,6 +980,15 @@ const BUILDINGS_OUTPOST := {
 	"outpost": {"name": "Outpost", "size": Vector2i(2, 2), "cost": [40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 		"cap": 4, "build": 600, "tech": "logistics", "wood": false, "cat": "Transport",
 		"desc": "A camp that claims the land round it. Gatherers and ports there fill its store; porters carry it home."},
+}
+
+## SPACE pad: the launch pad (its own table, so no company, planner, family or computer civilization ever finds it in
+## the lists they build from). Public, player-built, no level steps. The rocket's own rules are in sim/space/pad.gd.
+const BUILDINGS_SPACE := {
+	"launch_pad": {"name": "Launch pad", "size": Vector2i(5, 5), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 120, 0, 30, 0],
+		"cap": 6, "build": 3600, "tech": "rocketry", "wood": false, "power_use": 40, "owner": "public", "flag": true, "arms_shop": false,
+		"crafts": [], "cat": "Transport",
+		"desc": "A crew builds one rocket at a time here, then fuels it. Needs power, workers and a lot of goods."},
 }
 
 static func is_bridge(kind: String) -> bool:

@@ -220,7 +220,7 @@ func sync(sim) -> void:
 	var n := 0
 	var sum := 17
 	var col = MeView.colony(sim, me) if MeView.is_mp(sim) else sim.colony   # MP: my colony (colony_view's ids)
-	for b in col.buildings:
+	for b in (col.buildings if col != null else []):
 		if NO_MARK.has(String(b.kind)) and int(b.get("own", 0)) == 0:
 			continue
 		var e = bl.get(b.id)

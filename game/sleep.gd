@@ -24,6 +24,7 @@ const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const MeView = preload("res://game/me_view.gd")
 const Colony = preload("res://sim/colony.gd")
+const Rest = preload("res://sim/space/rest.gd")
 
 const CHECK_S := 0.25            # seconds between "can sleep?" checks while awake
 const SLEEP_MAX_STEPS := 3000    # sim ticks a frame at most while asleep (a cheap early tick: ~40 ms of them)
@@ -44,6 +45,7 @@ const HINT_BUILD := "Build a shelter first. Then you can sleep until morning."
 const HINT_NEAR := "Stand by a finished shelter to sleep."
 const HINT_OUTSIDE := "You can sleep once everyone is inside."
 const TELL_NIGHTS := 3           # nights per world the hint comes by itself (after that only Z says it)
+const FAR_TROUBLE := "Woke up: your town on %s is in danger!"   # SPACE
 
 var main
 var sleeping := false
@@ -163,7 +165,9 @@ static func can_sleep(sim) -> bool:
 		return false             # MP-VIEW: no local fast-forward in a shared world (MP_BLOCKED)
 	if sim == null or sim.game_over or sim.hero_down > 0 or not sim.is_night():
 		return false
-	for a in sim.colony.agents:
+	if sim.player(0) != null and not sim.players[0].present:
+		return false             # SPACE: he is aboard a rocket, or on another planet than the one on the screen
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return false
 	return sim.hero_near_shelter()
@@ -172,8 +176,10 @@ static func can_sleep(sim) -> bool:
 static func sleep_hint(sim) -> String:
 	if sim == null or MeView.is_mp(sim) or sim.game_over or sim.hero_down > 0 or not sim.is_night():
 		return ""
+	if sim.player(0) != null and not sim.players[0].present:
+		return ""                # SPACE: he is not on the planet on the screen
 	if not sim.hero_near_shelter():
-		for b in sim.colony.buildings:
+		for b in (sim.colony.buildings if sim.colony != null else []):
 			if b.done and Colony.is_housing_kind(b.kind):
 				return HINT_NEAR
 		return HINT_BUILD
@@ -227,7 +233,7 @@ static func wake_reason(sim, hp0: int) -> String:
 		return "Woke up: you were hurt!"
 	if not sim.hero_near_shelter():
 		return "Woke up: you left the shelter."
-	for a in sim.colony.agents:
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return "Woke up: someone went outside."
 	return ""
@@ -248,12 +254,27 @@ func request() -> bool:
 	sleeping = true
 	woke_reason = ""
 	_hp0 = main.sim.hero_hp
+	_far0 = _far()
 	_pct = -1
 	_asleep_label.text = "Sleeping until dawn..."
 	if main.has_method("_release_hands"):
 		main._release_hands()
 	_sync()
 	return true
+
+## SPACE: the other planets where his town is in danger right now; one that is new wakes him (the ones he went to sleep
+## with don't).
+var _far0: Array = []
+
+func _far() -> Array:
+	var uni = main.get("uni")
+	return Rest.trouble(uni, 0, uni.id_of(main.sim)) if uni != null and uni.ids.size() > 1 else []
+
+func _far_reason() -> String:
+	for id: int in _far():
+		if not _far0.has(id):
+			return FAR_TROUBLE % main.uni.body_name(id)
+	return ""
 
 ## MP-VIEW: the world became shared (another player in it, or a net session attached).
 func _shared() -> bool:
@@ -318,6 +339,8 @@ func advance(clock, delta: float) -> float:
 			if h != hero0 or (sim.tick - t0) % SHELTER_EVERY == 0:
 				hero0 = h
 				why = wake_reason(sim, _hp0)
+				if why == "":
+					why = _far_reason()
 		if why != "":
 			wake_up(why)
 	if sleeping and sim.tick != t0:
@@ -335,7 +358,7 @@ func _quick_reason(sim) -> String:
 		return "Good morning."
 	if sim.hero_down > 0 or sim.hero_hp < _hp0:
 		return "Woke up: you were hurt!"
-	for a in sim.colony.agents:
+	for a in (sim.colony.agents if sim.colony != null else []):
 		if not a.inside:
 			return "Woke up: someone went outside."
 	return ""
@@ -376,7 +399,7 @@ func _show_progress() -> void:
 	var sim = main.sim
 	if sim == null or not sim.is_night():
 		return
-	var p: int = clampi((sim.local_time_at(sim.colony.home.x) - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
+	var p: int = clampi((sim.local_time_at(sim.colony.home.x if sim.colony != null else sim.hero_tile().x) - Defs.NIGHT_START) * 100 / maxi(1, Defs.DAY_TICKS - Defs.NIGHT_START), 0, 99)
 	if p != _pct:
 		_pct = p
 		_asleep_label.text = "Sleeping until dawn... %d%%" % p

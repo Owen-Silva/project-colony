@@ -223,6 +223,7 @@ func test_levels_tech_off_by_default(t) -> void:
 	on.chartered = true
 	t.check(on.available("cement"), "cement open once chartered")
 	t.check(on.stage_open(4) and not on.stage_open(5) and not on.stage_open(6) and not on.stage_open(8), "stages 5-8 closed")
+	t.check(on.set_current("skyscrapers") == "not in the game yet", "their level cards say so: %s" % on.set_current("skyscrapers"))
 	on.unlock_all(true)
 	t.check(on.unlocked("high_rise") and not on.unlocked("skyscrapers") and not on.unlocked("arcologies"), "unlock_all opens open stages only")
 	var sb = Tech.new()
@@ -239,7 +240,7 @@ func test_levels_level_unlocked_reason(t) -> void:
 	c.tech = Tech.new()
 	t.check(Levels.level_unlocked(c, "house", 2) == "", "L2 needs no tech")
 	t.check(Levels.level_unlocked(c, "house", 3) == "research Brickmaking first", "L3 reason: %s" % Levels.level_unlocked(c, "house", 3))
-	t.check(Levels.level_unlocked(c, "house", 6) == "needs stage 6", "L6 reason: %s" % Levels.level_unlocked(c, "house", 6))
+	t.check(Levels.level_unlocked(c, "house", 6) == "not in the game yet", "L6 reason: %s" % Levels.level_unlocked(c, "house", 6))
 	t.check(Levels.level_unlocked(c, "crate", 1) == "no such level" and Levels.level_unlocked(c, "forager", 4) == "no such level", "off the ladder")
 	c.tech.levels_switch_on()   # LEVELS_NODES are unknown to unlock() until the levels research is live
 	c.tech.unlock("brickmaking")
@@ -379,7 +380,7 @@ func test_levels_commands_and_defs(t) -> void:
 	t.check(Defs.RES_IDS_LV[R.BRICKS] == "bricks" and Defs.RES_IDS_LV[R.ALLOY] == "alloy" and R.ALLOY == 26, "level goods 22-26")
 	for kind in Defs.BUILDINGS_LEVELS:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
-		t.check(not Defs.has_kind(kind) and not Defs.BUILD_ORDER.has(kind) and not Defs.BUILD_ORDER_S3.has(kind) and not Defs.BUILD_ORDER_MODERN.has(kind), "%s cannot be placed yet" % kind)
+		t.check(Defs.has_kind(kind) == Defs.TOWN_PLANTS.has(kind) and not Defs.BUILD_ORDER.has(kind) and not Defs.BUILD_ORDER_S3.has(kind) and not Defs.BUILD_ORDER_MODERN.has(kind), "%s: only the two town plants can be placed" % kind)
 		t.check(row.cost.size() == Defs.RES_COUNT_LV and row.size == Vector2i(2, 2) and int(row.cap) == 2 and row.has("craft"), "%s row shape" % kind)
 		t.check(Levels.family(kind) == "works", "%s is a works kind" % kind)
 	t.check(Defs.is_nuisance("steel_mill") and Defs.is_nuisance("kiln") and not Defs.is_nuisance("glassworks"), "nuisance flags")

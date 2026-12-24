@@ -20,6 +20,7 @@ signal open_econ
 signal closed
 signal go_to(aid: int, px: Vector2)   # roster Go: cit_ui closes us, enters Command mode on px, selects aid
 
+const NoColony = preload("res://ui/no_colony.gd")   # lane space2: the one line for a player with no colony
 const EUI = preload("res://ui/econ/econ_ui.gd")
 ## v021-fixup: the keys that close this screen (game/main.gd): 6 and G toggle menu slot 6, Esc closes (ui/cit_ui.gd).
 const HINT_CLOSE := "6, G or Esc to close"
@@ -364,6 +365,9 @@ func refresh() -> void:
 		return
 	polls += 1
 	var s = _sim()
+	if NoColony.cover(panel.get_child(0) as Container, s != null and not Contract.has_colony(s), 1, panel, [econ_header_button]):
+		_put(info, "")
+		return
 	if not UiApi.on(s):
 		_put(info, "Citizens are off in this world")
 		return

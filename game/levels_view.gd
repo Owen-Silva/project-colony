@@ -124,6 +124,9 @@ func end(delta: float) -> void:
 	fx.tick(delta)
 	if view != null:
 		_hint_sim = view.get("sim")
+		var sv = view.get("space_view")
+		if sv != null:
+			sv.tall_in(_tall, fade)     # SPACE: a standing rocket fades like a tower
 		fade.update(delta, _tall, view)
 		if fade.cut_count != _cuts:
 			_cuts = fade.cut_count
@@ -132,8 +135,8 @@ func end(delta: float) -> void:
 ## After the night pass set its uniforms: where the KEYED colours are on screen (nothing to do by day).
 func feed_mask(mat: ShaderMaterial, cam: Vector2, zoom: float, vs: Vector2) -> void:
 	var on = mat.get_shader_parameter("keyed_on") if mat != null else null
-	if atlas != null and on != null and int(on) > 0:
-		mask.feed(mat, _lv, atlas.stamps, cam, zoom, vs)
+	if on != null and int(on) > 0:
+		mask.feed(mat, _lv, atlas.stamps if atlas != null else {}, cam, zoom, vs)
 
 ## The levels whose card tech is researching, has queued or has done, 6 and up.
 static func ahead_levels(tech) -> Array:
@@ -281,7 +284,8 @@ func made(b: Dictionary, e: Dictionary, old_lk: int, was_up: bool, foot: Vector2
 ## The one-time hint about the cut-away view (the plan's section 3): my colony's first finished tower at HINT_LV+.
 func _tower_hint(id: int) -> void:
 	var main = fade.main_scene()
-	if main == null or main.get("hud") == null or MeView.colony(_hint_sim, int(view.me)).building(id) == null:
+	if main == null or main.get("hud") == null or MeView.colony(_hint_sim, int(view.me)) == null \
+			or MeView.colony(_hint_sim, int(view.me)).building(id) == null:
 		return
 	var path := String(main.prefs.path) if main.get("prefs") != null else PREFS
 	var cf := ConfigFile.new()
@@ -420,6 +424,10 @@ func pick(p: Vector2) -> int:
 ## Buildings with a level sprite (tests, bench).
 func count() -> int:
 	return _lv.size()
+
+## Something on the map has KEYED colours to light at night: a level sprite, or a launch pad (SPACE).
+func lit_any() -> bool:
+	return not _lv.is_empty() or not mask.more.is_empty()
 
 # --- Inner nodes -----------------------------------------------------------------------------------------------------
 

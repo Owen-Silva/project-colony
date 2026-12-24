@@ -149,7 +149,7 @@ func _split(snap: String, iter: int, hold: bool) -> void:
 				for b in c.buildings:
 					if b.done and int(b.get("wear", 0)) >= Defs.WEAR_REPAIR_AT:
 						pass)
-		parts.if_serve2 += _t(iter, func(): Automation._serve(c, a, 2); _undo(c, a, snapshot))
+		parts.if_serve2 += _t(iter, func(): Automation._serve(c, a, 2, c.buildings); _undo(c, a, snapshot))
 		parts.idle_first += _t(iter, func(): Automation.idle_first(c, a); _undo(c, a, snapshot))
 		parts.orders_hi += _t(iter, func():
 			if c.orders != null:
@@ -177,8 +177,8 @@ func _split(snap: String, iter: int, hold: bool) -> void:
 				if b.done and b.workers > 0 and Defs.bdef(b.kind).has("recipe") and Automation.prio(b) == 1:
 					c._skip_unreachable(b))
 		parts.idle_last += _t(iter, func(): Automation.idle_last(c, a); _undo(c, a, snapshot))
-		parts.serve1 += _t(iter, func(): Automation._serve(c, a, 1); _undo(c, a, snapshot))
-		parts.serve0 += _t(iter, func(): Automation._serve(c, a, 0); _undo(c, a, snapshot))
+		parts.serve1 += _t(iter, func(): Automation._serve(c, a, 1, c.buildings); _undo(c, a, snapshot))
+		parts.serve0 += _t(iter, func(): Automation._serve(c, a, 0, c.buildings); _undo(c, a, snapshot))
 		parts.orders_any += _t(iter, func():
 			if c.orders != null:
 				c.orders.free_pick(c, a)
