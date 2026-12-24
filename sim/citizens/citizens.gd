@@ -640,13 +640,16 @@ func _gift_news() -> void:
 	if _gift_logs > 0:
 		host.cit_news("Your families took %d logs for their first shelters. A woodcutter brings more." % _gift_logs)
 
-## Lane first-hour: the market's news as the player reads it. The town store never sells to families before the charter,
-## so when the good they lack most lies there the news says what opens it. The town's log keeps the market's own line.
-func _store_news(news: String) -> String:
+## Lane first-hour: the market's news as the player reads it. Before the charter the town store sells only what a
+## family's site lacks (_store_sale; sold = its words, "" = nothing today), so when it sold nothing and the good the
+## families lack most lies there, the news says what opens it. The town's log keeps the market's own line.
+func _store_news(news: String, sold: String) -> String:
 	if _short.is_empty():
-		return news
+		return news if sold == "" else "%s %s" % [news, sold]
 	var row: Array = _short[0]
 	var r: int = int(row[0])
+	if sold != "":
+		return "Families are short of %s (want %d, offer %d). %s" % [Defs.RES_NAMES[r], int(row[1]), int(row[2]), sold]
 	if int(pub[r]) < int(row[1]) - int(row[2]):
 		return news
 	return "Families are short of %s (want %d, offer %d). A town charter opens the town store to them." % [
@@ -665,6 +668,91 @@ func site_lacks(bid: int) -> Array:
 		var miss: int = int(nr[r]) - held(own, r) - int(host.cit_incoming(bid, r))
 		if miss > 0:
 			out.append([r, miss])
+	return out
+
+## Lane store-sells: the market day's last step before the charter. A family with an unfinished site buys what the site
+## still lacks from the town store, down to the store's floor (_store_spare), and pays with goods it offered this
+## morning that no family took (d = the clearing's deltas). Base values both ways: the store has plenty, so the market's
+## scarcity prices do not apply; a family pays what it gets, rounded up by less than one unit of the last good. No food
+## is sold. Nothing is kept: the sale lives inside this one step. Returns the words for the news ("" = no sale).
+func _store_sale(d: PackedInt64Array) -> String:
+	var sold := PackedInt64Array()
+	sold.resize(RES)
+	var spare := PackedInt64Array()
+	var units := 0
+	for i in _mk_ids.size():
+		var hid: int = _mk_ids[i]
+		if not hh.is_alive(hid) or hh.plan_site[hid] <= 0 \
+				or (hh.plan_state[hid] != DC.Plan.SUPPLYING and hh.plan_state[hid] != DC.Plan.BUILDING):
+			continue
+		var lacks: Array = site_lacks(hh.plan_site[hid])
+		if lacks.is_empty() or int(host.cit_building(hh.plan_site[hid]).get("own", 0)) != hid:
+			continue
+		if spare.is_empty():
+			spare = _store_spare()      # counted once a day, and only when a family lacks something
+		var purse := PackedInt64Array()
+		purse.resize(RES)
+		var worth := 0
+		for r in RES:
+			purse[r] = maxi(0, _mk_escrow[i * RES + r] + mini(0, d[i * RES + r]))
+			worth += purse[r] * int(DC.BASE_VP[r])
+		for e in lacks:
+			var r: int = int(e[0])
+			var n: int = mini(int(e[1]), mini(int(spare[r]), worth / int(DC.BASE_VP[r])))
+			if n <= 0:
+				continue
+			worth -= _store_paid(hid, purse, n * int(DC.BASE_VP[r]))
+			transfer(0, hid, r, n)
+			spare[r] -= n
+			sold[r] += n
+			units += n
+	if units == 0:
+		return ""
+	_stats["store_sold"] = int(_stats.get("store_sold", 0)) + units
+	var what := PackedStringArray()
+	for r in RES:
+		if sold[r] > 0:
+			what.append(Defs.amount(sold[r], r))
+	return "The town store sold families %s for their building sites." % ", ".join(what)
+
+## Household hid pays `due` value out of its purse to the store, the cheapest goods first (ties: the lower good), so the
+## rounding is small. Returns the value paid (at least `due`: the caller never asks for more than the purse holds).
+func _store_paid(hid: int, purse: PackedInt64Array, due: int) -> int:
+	var paid := 0
+	while paid < due:
+		var pay := -1
+		for r in RES:
+			if purse[r] > 0 and (pay < 0 or int(DC.BASE_VP[r]) < int(DC.BASE_VP[pay])):
+				pay = r
+		if pay < 0:
+			break
+		var vp: int = int(DC.BASE_VP[pay])
+		var n: int = mini(int(purse[pay]), (due - paid + vp - 1) / vp)
+		purse[pay] -= n
+		transfer(hid, 0, pay, n)
+		paid += n * vp
+	return paid
+
+## What the town store may sell families of each good: its stock over what every open public site and level up still
+## needs, the first woodcutter's logs, the shelter grants still owed and the base stock (DC.store_base). Food: none.
+func _store_spare() -> PackedInt64Array:
+	var out := PackedInt64Array()
+	out.resize(RES)
+	var owed: Array = Defs.bdef("shelter").cost if gov.grants_on() else []
+	for r in RES:
+		if int(DC.GOOD_TIER[r]) == DC.Tier.FOOD:
+			continue
+		var over: int = int(pub[r]) - DC.store_base(r)
+		if over <= 0:
+			continue
+		over -= int(host.cit_public_need(r))
+		if r == Defs.Res.LOGS:
+			over -= _woodcutter_keep()
+		if r < owed.size() and int(owed[r]) > 0:
+			for h in hh.ids():
+				if hh.home[h] == 0 and hh.granted[h] != 1:
+					over -= maxi(0, int(owed[r]) - hh.claim(h, r))
+		out[r] = maxi(0, over)
 	return out
 
 # --- Market day (plan 1.5) --------------------------------------------------------------------------------------
@@ -745,6 +833,7 @@ func _mk_finish() -> void:
 				hh.add_claim(hid, r, back)
 			else:
 				pub[r] += back
+	var sold := _store_sale(d)
 	_mk_escrow.fill(0)
 	_mk_state = 0
 	_short = barter.shortage()
@@ -762,7 +851,9 @@ func _mk_finish() -> void:
 	if news == "":
 		news = "Market day: %d goods changed hands." % moved
 	log_line(news)
-	host.cit_news(_store_news(news))
+	if sold != "":
+		log_line(sold)
+	host.cit_news(_store_news(news, sold))
 
 # --- Weddings and households ------------------------------------------------------------------------------------
 

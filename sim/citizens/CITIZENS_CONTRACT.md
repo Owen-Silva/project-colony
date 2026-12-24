@@ -269,6 +269,14 @@ to_save() -> Dictionary; from_save(d) -> void; canonical() -> Array
 Guarantees (tested): per good, the deltas sum to 0; nobody gives more than it offered or gets more than it wanted;
 per participant |value received - value given| <= the largest market_vp of a good it traded (one unit).
 
+**The town store's sale** (lane store-sells; `citizens._store_sale`, the last step of a market day, before the charter
+only): a family with an unfinished site of its own buys what the site still lacks (held and on the way counted) from the
+public stock and pays with goods it offered that morning and no family took. Base values (`BASE_VP`) both ways, rounded
+up for the store by less than one unit of the last good paid. The store never sells food, and never goes below
+`DC.store_base(r)` + what open public sites and level ups need (`host.cit_public_need`) + the first woodcutter's logs +
+the shelter grants still owed. The families' own prices and the shortage list do not see the sale. Nothing is saved or
+hashed for it; `stats.store_sold` counts the units. Order: household id, then good.
+
 ## 6. Save, hash, CPU
 
 - Save: colony optional key `"citizens"` = `to_save()` (`{"v": 1, households, public, laws, crew, log, planner, land,
