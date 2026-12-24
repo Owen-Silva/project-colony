@@ -1,6 +1,7 @@
 extends RefCounted
 ## Lane space-wire: a town whose owner is elsewhere in the game, on another planet or aboard a ship (Sim.online). It can be
-## attacked, with the usual warning, and its animals come. A town whose owner is offline is left alone, as ever.
+## attacked, with the usual warning, and its animals come. A town whose owner is offline is left alone, as ever: nobody
+## sets out for it, and who is on the way turns back once his shield is up.
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -76,11 +77,9 @@ func test_town_a_march_turns_back_when_he_goes_offline(t) -> void:
 	var s = u.home
 	_leave(u, 0)
 	var there := int(s.civ_war.rows[g[1]].arrive_tick)
-	W._go(t, s, there - 1000)       # just before they arrive: the bandits' own shield for who is offline comes minutes later
-	t.check(W._state(s, g[1]) == St.MARCH and s.tick < there, "setup: still on the way (state %d)" % W._state(s, g[1]))
-	_says(u, false, 0)
+	_says(u, false, 0)              # the offline word is what starts his shield clock: his hero left this planet before
 	t.check(not s.online(0) and not u.online(0) and u.where(0) < 0, "setup: he left the game while in space")
-	t.check(not s.raids.colony_shielded(0, there), "setup: no other shield covers him when they arrive")
+	t.check(not s.raids.colony_shielded(0, s.tick) and s.raids.colony_shielded(0, there), "his shield is up before they arrive")
 	var came := false
 	var until: int = s.tick + 12 * DAY
 	while s.tick < until and W._state(s, g[1]) in [St.MARCH, St.HERE]:
@@ -88,6 +87,26 @@ func test_town_a_march_turns_back_when_he_goes_offline(t) -> void:
 		came = came or W._state(s, g[1]) == St.HERE
 	t.check(not came and W._state(s, g[1]) == St.HOME, "nobody reaches the town (state %d)" % W._state(s, g[1]))
 	t.check(W._news(s, "have turned back") == 1, "and he can read that they turned back")
+
+## Away 10 (v0.3.1), from space: pulling the plug just before they arrive ends no attack; the shield does, minutes later.
+func test_town_a_quick_leave_in_space_stops_nothing(t) -> void:
+	var g := _angry(t, St.MARCH)
+	if g.is_empty():
+		return
+	var u = g[0]
+	var s = u.home
+	_leave(u, 0)
+	var there := int(s.civ_war.rows[g[1]].arrive_tick)
+	W._go(t, s, there - 1000)
+	t.check(W._state(s, g[1]) == St.MARCH and s.tick < there, "setup: still on the way (state %d)" % W._state(s, g[1]))
+	_says(u, false, 0)
+	t.check(not s.online(0) and not s.raids.colony_shielded(0, there), "setup: offline, and no shield yet when they arrive")
+	t.check(W._go(t, s, s.tick + DAY, g[1], St.HERE), "they arrive all the same (state %d)" % W._state(s, g[1]))
+	W._go(t, s, s.tick + 31)
+	t.check(W._state(s, g[1]) == St.HERE, "and stay (state %d)" % W._state(s, g[1]))
+	s.raids.past_grace(0, s.tick)   # his five minutes are over
+	W._go(t, s, s.tick + 31)
+	t.check(W._state(s, g[1]) == St.LEAVE, "until his shield is up (state %d)" % W._state(s, g[1]))
 
 func test_town_who_may_be_attacked(t) -> void:
 	var g := _angry(t)
