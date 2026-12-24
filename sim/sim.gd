@@ -1224,7 +1224,8 @@ func _apply(cmd: Dictionary) -> void:
 const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear", "sandbox", "instant", "unlockall",
 	"unlock_all", "charter", "gift", "law"]   # these work on the acting player's colony
 const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
-	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names", "towns_home"]
+	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names", "player_banned",
+	"world_opened", "towns_home"]
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
 const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]

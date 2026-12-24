@@ -506,3 +506,44 @@ func test_second_an_offer_from_afar_after_a_load(t) -> void:
 	t.check(Deals.rests(s.deals.deal(int(d.id))) and s.relations.offer_rests(1, 0), "offline: both rest")
 	v = Apart._again(t, u, "offers, offline")
 	t.check(int(v.bodies[g[1]].deals.deal(int(d.id)).until) == int(s.deals.deal(int(d.id)).until), "and rest as long after a load")
+
+## A ban ends the offers to and from him at home and on a planet that is awake.
+func test_second_a_ban_ends_the_offers_everywhere(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var to: int = g[1]
+	Apart._sam_lands(t, u, to)
+	var at_home := _offers(u.home, 1, 0)
+	var there := _offers(u.bodies[to], 0, 1)
+	F._do(u, Commands.player_banned(0, 1), -1)
+	t.check(_stand(u.home, at_home, 1, 0) == [false, false], "at home %s" % [_stand(u.home, at_home, 1, 0)])
+	t.check(_stand(u.bodies[to], there, 0, 1) == [false, false], "on the other planet %s" % [_stand(u.bodies[to], there, 0, 1)])
+
+## Only coming and going changes who is in the game: a ban does not say so by itself (his hero is on another planet).
+func test_second_a_ban_is_no_going_offline(t) -> void:
+	var g := Z._away(true)
+	var u = g[0]
+	var row: Array = u.away[0].duplicate()
+	t.check(u.where(0) == g[1] and u.online(0), "setup: his hero stands on the other planet")
+	F._do(u, Commands.player_banned(0, 0), -1)
+	F._do(u, Commands.world_opened(0, 1), -1)
+	t.check(u.away[0] == row and u.online(0), "still where he was, still in the game: %s" % [u.away[0]])
+
+## [does he count as away, are raids on his town the small ones of somebody offline]
+static func _shelter(s) -> Array:
+	return [s.away(0), s.raids.colony_offline_reduced(0, s.tick)]
+
+## A saved world is opened again: who is not there is sheltered at once, on every planet.
+func test_second_an_opened_world_shelters_everywhere(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	Empty._offline(u)
+	t.check(_shelter(u.home) == [false, false] and _shelter(s) == [false, false], "setup: he left just now")
+	F._do(u, Commands.world_opened(0, 1), -1)
+	t.check(_shelter(u.home) == [true, true], "at home %s" % [_shelter(u.home)])
+	t.check(_shelter(s) == [true, true], "on the other planet %s" % [_shelter(s)])
+	var v = Apart._again(t, u, "opened")
+	for w in [u, v]:
+		Z._steps(w, 5)
+	t.check(F._hash(v) == F._hash(u), "the same on both")

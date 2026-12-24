@@ -277,7 +277,8 @@ static func _host_cmds(s) -> Array:
 		[Commands.set_speed(0, 1), true], [Commands.set_difficulty(0, 2), false], [Commands.pvp(0, false), true],
 		[Commands.pvp(0, true), true], [CA.army_spawn(0, "militia", 1, h.x + 30, h.y, 2), true],
 		[Commands.player_names(0, 0, "Owen", "Hill Folk", 3), true], [Commands.player_offline(0, 0), true],
-		[Commands.player_online(0, 0), true], [Commands.towns_home(0, 0), true], [Commands.player_names(0, 1, "Samuel", "Free Folk", 1), true]]
+		[Commands.player_online(0, 0), true], [Commands.towns_home(0, 0), true],
+		[Commands.player_banned(0, 0), true], [Commands.world_opened(0, 0), true], [Commands.player_names(0, 1, "Samuel", "Free Folk", 1), true]]
 	for a in [["give", ["logs", 5]], ["unlock_tech", ["all"]], ["research", [50]], ["start_fire", []], ["wear", [1, 50]],
 			["sandbox", ["on"]], ["instant", ["on"]], ["unlockall", []], ["unlock_all", []], ["charter", []], ["gift", [100]],
 			["law", ["ration", 1]], ["time", ["noon"]], ["time_set", ["day"]], ["sun", ["on"]], ["weather", ["storm", 20]],

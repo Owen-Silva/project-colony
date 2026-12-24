@@ -104,7 +104,7 @@ A test fails when any type `Sim._apply` handles has no scope.
 |---|---|
 | player | `move, place, cancel, workers, gather, attack, deconstruct, pack_deposit, pack_withdraw, research_set, research_queue, set_target, set_restock, set_priority, auto_assign, road, road_remove, waypoint` (every op, `ko_auto` included), `order, trade, set_immigration_policy, army_order, army_focus, squad_set, wall, wall_remove, gate_lock, recruit, discharge, trap, trap_remove, garrison, ungarrison, cit_*, econ_*, goal, letter, letter_read, ship_order, unload_at, return_to_base, air_order, upgrade, upgrade_cancel` (PROTO 10: `deal`, section "Deals"; PROTO 8: `sleep_ready`, the v0.2.1 night-skip vote, is retired, section "Sun"; PROTO 7: the navy commands, section "Navy commands"; `air_order` is reserved and always refused; v0.2.4: `upgrade`, `upgrade_cancel` = building levels, section "Building levels"; v0.2.0: `letter` / `letter_read` = courier letters, section "Letters and couriers"; `goal` = the goal cards, state per player in `Player.goals`, sim/goals.gd; `wall` .. `ungarrison` = army wave 1, sim/army/walls.gd, barracks.gd, defences.gd) |
 | world | `pause, speed, difficulty, cheat, army_spawn, pvp` (v0.2.0: `pvp` = the host's lobby setting, section 11) |
-| sys | `player_join, player_online, player_offline, player_names` |
+| sys | `player_join, player_online, player_offline, player_names, player_banned, world_opened, towns_home` |
 
 **Ownership is structural.** A PLAYER command resolves every id inside the sender's own things: buildings and
 colonists in `players[by].colony`, waypoints in its Explore, areas in its Orders, firms and contracts in its econ.
@@ -123,6 +123,9 @@ Another player's id is "not found". Army: for `by >= 0`, `Sim._apply` drops ever
 | `player_join` | `pid, name, civ, color` | `add_player(name, civ, color)`; ignored unless `pid == players.size()` |
 | `player_online` | `pid` | `set_present(pid, true)` |
 | `player_offline` | `pid` | `set_present(pid, false)` |
+| `player_banned` | `pid` | the trade and peace offers to and from him end (on a planet asleep: when it wakes, by `towns_home`) |
+| `world_opened` | `pid` | a saved world is open again: whoever is offline but `pid` has his shield at once |
+| `towns_home` | `pid` | he was banned: the towns he holds go home |
 | `player_names` | `pid, name, civ, color` | sets the identity (first host of a single-player world locks the host's names on pid 0; host admin rename) |
 
 Phase 2 sleep (plan 6): the v0.2.1 vote (`sleep_ready`, `sim.sleeping`, `sim.turn_steps()`) is retired in PROTO 8;
