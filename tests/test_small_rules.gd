@@ -1,0 +1,175 @@
+extends RefCounted
+## Lane small-rules: small faults of v0.3.2 that a player can meet. Auto-discovered by tests/run_tests.gd. Files only
+## under user://test_tmp/<pid>/, removed afterwards.
+## First part, a write that is cut off: a power cut between any two steps of a write leaves the files as they are listed
+## here, and a file written moments before can come back cut short or full of zeros. The world must be there every time.
+
+const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
+const SaveSystem = preload("res://sim/save_system.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const WorldLock = preload("res://game/world_lock.gd")
+const WorldMp = preload("res://net/world_mp.gd")
+const Backup = preload("res://game/server_backup.gd")
+
+var ROOT := "user://test_tmp/%d/worlds_small_rules/" % OS.get_process_id()
+
+func _fresh():
+	if DirAccess.dir_exists_absolute(ROOT):
+		WorldStore._remove_tree(ROOT)
+	return WorldStore.new(ROOT)
+
+static func _put(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+static func _zeros(path: String, n: int) -> void:
+	var b := PackedByteArray()
+	b.resize(n)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(b)
+	f.close()
+
+static func _text(path: String) -> String:
+	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+
+static func _gone(path: String) -> void:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+## Files <path>, .tmp and .old exactly as given ("" = not there; "0" = zeros).
+static func _lay(path: String, main: String, tmp: String, old: String) -> void:
+	for e in [[path, main], [path + ".tmp", tmp], [path + ".old", old]]:
+		_gone(e[0])
+		if e[1] == "0":
+			_zeros(e[0], 300)
+		elif e[1] != "":
+			_put(e[0], e[1])
+
+## Every state a write from `a` to `b` can be cut in: [what, main, tmp, old, the readable answer].
+static func _cuts(a: String, b: String) -> Array:
+	var half := b.left(b.length() / 2)
+	return [["the new one half written", a, half, "", a], ["the new one written", a, b, "", a],
+		["the old one put aside", "", b, a, b], ["put aside, the new one still in the cache", "", "0", a, a],
+		["put aside, the new one cut short", "", half, a, a], ["swapped", b, "", a, b],
+		["swapped, then zeros", "0", "", a, a], ["swapped, then cut short", half, "", a, a], ["swapped, then empty", " ", "", a, a]]
+
+func test_small_rules_name_card_cut_off(t) -> void:
+	var st = _fresh()
+	var id := String(st.create_world("First", 77, Defs.Difficulty.CHILL, "").id)
+	var card: String = st.world_dir(id) + "meta.json"
+	var a := _text(card)
+	t.check(st.rename_world(id, "Second") and _text(card + ".old") == a and not FileAccess.file_exists(card + ".tmp"), "a write keeps the one before it")
+	var b := _text(card)
+	for c in _cuts(a, b):
+		_lay(card, c[1], c[2], c[3])
+		var want := "First" if c[4] == a else "Second"
+		var m: Dictionary = st.world_meta(id)
+		t.check(String(m.get("name", "")) == want and st.list_worlds().size() == 1, "%s: the world is '%s' (want %s)" % [c[0], m.get("name", "GONE"), want])
+		t.check(st.rename_world(id, "Third") and String(st.world_meta(id).name) == "Third" and not WorldStore._json(card).is_empty(), "%s: the next write lands" % c[0])
+		_zeros(card, 200)
+		t.check(not st.world_meta(id).is_empty(), "%s: and that one can be cut too" % c[0])
+	# Two writes within a second (each save does that): neither may be on the disk yet, so the copy that is stays.
+	_lay(card, a, "", "")
+	st.rename_world(id, "Second")
+	st.rename_world(id, "Third")
+	t.check(_text(card + ".old") == a, "a file just written does not push out the copy that is safe")
+	# Nothing to read at all is still nothing.
+	_lay(card, "0", "0", "")
+	t.check(st.world_meta(id).is_empty() and st.list_worlds().is_empty(), "no good copy: no world made up")
+	WorldStore._remove_tree(ROOT)
+
+func test_small_rules_friends_list_cut_off(t) -> void:
+	var st = _fresh()
+	var id := String(st.create_world("Mp", 77, Defs.Difficulty.CHILL, "").id)
+	var path: String = st.world_dir(id) + "mp.json"
+	var mp = WorldMp.new()
+	t.check(mp.open(path), "a new record")
+	mp.code = "AAAA-AAAA"
+	mp.players = {"k1": 0}
+	mp.save()
+	var a := _text(path)
+	mp.players["k2"] = 1
+	mp.save()
+	var b := _text(path)
+	t.check(_text(path + ".old") == a and not FileAccess.file_exists(path + ".tmp"), "a write keeps the one before it")
+	for c in _cuts(a, b):
+		for server in [false, true]:
+			_lay(path, c[1], c[2], c[3])
+			if server:
+				Backup.repair(st.world_dir(id))
+			var back = WorldMp.new()
+			t.check(not back.open(path) and back.code == "AAAA-AAAA" and int(back.players.get("k1", -1)) == 0, "%s (server %s): every friend is a stranger" % [c[0], server])
+			t.check(back.players.size() == (1 if c[4] == a else 2), "%s (server %s): %d players" % [c[0], server, back.players.size()])
+			back.save()
+			t.check(_text(path) == c[4], "%s (server %s): the next write lands" % [c[0], server])
+	WorldStore._remove_tree(ROOT)
+
+func test_small_rules_lock_cut_off(t) -> void:
+	var st = _fresh()
+	var dir: String = st.world_dir(String(st.create_world("Lock", 77, Defs.Difficulty.CHILL, "").id))
+	for i in 2:
+		WorldLock.take(dir, "game")
+	t.check(not FileAccess.file_exists(WorldLock.path(dir) + ".old"), "a lock keeps no copy")
+	t.check(WorldLock.release(dir) and WorldLock.read(dir).is_empty(), "a lock let go stays gone")
+	WorldStore._remove_tree(ROOT)
+
+## The first save of a world, whole, but cut off before it got its name: it was not loaded and the world landed anew.
+func test_small_rules_first_save_cut_off(t) -> void:
+	var st = _fresh()
+	var id := String(st.create_world("New", 4242, Defs.Difficulty.CHILL, "").id)
+	var dir: String = st.world_dir(id)
+	var s = Sim.new()
+	s.new_game(4242)
+	for i in 5:
+		s.step()
+	t.check(st.save_sim(id, s, 1) == "", "saved")
+	var text := _text(dir + "world.json")
+	for c in [["whole", "", "", text, true], ["half", "", "", text.left(text.length() / 2), false],
+			["after a broken one", "{ cut", "", text, true], ["after two broken ones", "{ cut", "{ cut", text, true]]:
+		for e in [["world.json", c[1]], ["world.prev.json", c[2]], ["world.tmp.json", c[3]]]:
+			_gone(dir + e[0])
+			if e[1] != "":
+				_put(dir + e[0], e[1])
+		var got = Sim.new()
+		t.check(st.has_save(id) == c[4], "%s: has_save" % c[0])
+		var err: String = st.load_sim(id, got)
+		t.check((err == "") == c[4], "%s: load says '%s'" % [c[0], err])
+		if c[4]:
+			t.check(got.state_hash() == s.state_hash() and st.load_note.contains("cut off"), "%s: the same world, and it is said ('%s')" % [c[0], st.load_note])
+			t.check(_text(dir + "world.json") == text and not FileAccess.file_exists(dir + "world.tmp.json"), "%s: it is the save now" % c[0])
+			t.check(st.save_sim(id, got, 1) == "" and st.load_sim(id, Sim.new()) == "" and st.load_note == "", "%s: and play goes on" % c[0])
+	WorldStore._remove_tree(ROOT)
+
+## A server's restore from a backup: cut anywhere, there is a world, and never the backup's old ban list.
+func test_small_rules_restore_cut_off(t) -> void:
+	var st = _fresh()
+	var id := String(st.create_world("Back", 4242, Defs.Difficulty.CHILL, "").id)
+	var dir: String = st.world_dir(id)
+	var s = Sim.new()
+	s.new_game(4242)
+	st.save_sim(id, s, 1)
+	_put(dir + "mp.json", "{\"code\":\"OLD\",\"banned\":[],\"players\":{\"k\":0}}")
+	var now := int(Time.get_unix_time_from_datetime_string("2026-12-27T18:00:00"))
+	var made := Backup.make(dir, now)
+	for i in 10:
+		s.step()
+	st.save_sim(id, s, 1)
+	var newer := _text(dir + "world.json")
+	_put(dir + "mp.json", "{\"code\":\"NEW\",\"banned\":[\"bad\"],\"players\":{}}")
+	# The world's own file can not be written (a folder stands in the way): the restore stops there, the world is as it was.
+	DirAccess.make_dir_absolute(dir + "world.json.new")
+	var r := Backup.restore(dir, String(made.name), now + 60)
+	t.check(r.error != "", "stopped")
+	t.check(_text(dir + "world.json") == newer, "the world is as it was")
+	DirAccess.remove_absolute(dir + "world.json.new")
+	r = Backup.restore(dir, String(made.name), now + 120)
+	t.check(r.error == "" and _text(dir + "world.prev.json") == newer, "the save it replaces is the previous one ('%s')" % r.error)
+	t.check(not FileAccess.file_exists(dir + "world.json.old") and not FileAccess.file_exists(dir + "world.json.new"), "no second big copy stays")
+	var d := WorldStore._json(dir + "mp.json")
+	t.check(d.get("code") == "NEW" and d.get("banned") == ["bad"] and d.get("players", {}).has("k"), "today's door, the backup's colonies (%s)" % [d])
+	_gone(dir + "world.json")   # (cut between the two renames)
+	var got = Sim.new()
+	t.check(st.has_save(id) and st.load_sim(id, got) == "" and got.state_hash() == s.state_hash(), "cut between the two renames: the world of before the restore")
+	WorldStore._remove_tree(ROOT)
