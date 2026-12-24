@@ -308,6 +308,14 @@ func set_hp_hidden(v: bool) -> void:
 	hp_hidden = v
 	_sync_hp()
 
+## An open building card lies over the hero's Health and breath bars, as it does over the Pack bar: they are drawn in the
+## card's own HUD, just under it (this HUD is a layer higher, so they stood on the card's lines in a small window).
+func bars_under(card: Control) -> void:
+	for b: Control in [hp_bar, breath_bar]:
+		root.remove_child(b)
+		card.get_parent().add_child(b)
+		card.get_parent().move_child(b, card.get_index())
+
 func _sync_hp() -> void:
 	hp_bar.visible = not hp_hidden and not (_map != null and _map.visible)
 

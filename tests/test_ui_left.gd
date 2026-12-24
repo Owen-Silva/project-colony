@@ -699,6 +699,44 @@ static func _layer(n: Node) -> int:
 		n = n.get_parent()
 	return (n as CanvasLayer).layer if n != null else 0
 
+## True when `a` is painted after (over) `b`: the higher layer, or later in the tree on the same layer.
+static func _over(a: Node, b: Node) -> bool:
+	return _layer(a) > _layer(b) or (_layer(a) == _layer(b) and a.is_greater_than(b))
+
+## An open building card lies over the hero's Health, breath and Pack bars wherever they meet. A tall and wide card is
+## forced, so they meet at every size; the bars keep their place and stay on without a card.
+func scene_test_card_lies_over_the_hero_bars(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		var c = m.sim.colony
+		var b: Dictionary = c._new_building("coal_generator", c.home.x + 6, c.home.y)
+		c._add_building(b)
+		c.debug_complete(int(b.id))
+		_settle(m, [], true)
+		var hp: Control = m.hud_survival.hp_bar
+		var pk: Control = m.hud_colony.pack_box
+		var card: Control = m.hud_colony.panel
+		var at: Rect2 = hp.get_global_rect()
+		var mid := vp.x / 2.0
+		t.check(hp.is_visible_in_tree() and _inside(at, vp) and at.end.x <= mid and at.position.y > vp.y * 0.6, "%s: Health %s is left of the middle, low" % [vp, at])
+		card.custom_minimum_size = Vector2(vp.x * 0.9, vp.y * 0.9)
+		m.selected_id = int(b.id)
+		m.hud_colony.show_building(m.sim, int(b.id))
+		_settle(m, [], true)
+		var r: Rect2 = card.get_global_rect()
+		print("SAY card over bars %s: card %s health %s pack %s" % [vp, r, hp.get_global_rect(), pk.get_global_rect()])
+		t.check(card.is_visible_in_tree() and r.intersects(hp.get_global_rect()), "%s: the card %s meets Health %s" % [vp, r, hp.get_global_rect()])
+		t.check(hp.get_global_rect() == at, "%s: Health keeps its place: %s, was %s" % [vp, hp.get_global_rect(), at])
+		for bar: Control in [hp, m.hud_survival.breath_bar, pk]:
+			t.check(_over(card, bar), "%s: the card is drawn over %s" % [vp, bar])
+		m.deselect()
+		_settle(m, [], true)
+		t.check(hp.is_visible_in_tree() and not card.visible, "%s: closed: Health is there" % vp)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
 ## else beside it, and never on the resource box, the STORAGE FULL banner or the map's key card.
 func scene_test_ui_left_army_panel_beside_building_panel(t) -> void:
