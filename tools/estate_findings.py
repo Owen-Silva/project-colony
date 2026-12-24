@@ -10,6 +10,10 @@ T = "test_estate_fix"
 U, S = "sim/citizens/housing.gd", "sim/citizens/storage.gd"
 OLD = [
     ("1", "goods in the market are out of a raid's reach", K, "\t\tgot = mini(got, int(stock[r]) - int(cit.in_market(r)))", "\t\tpass", T, "test_a_raid_leaves_what_lies_in_the_market"),
+    ("2a", "a dead landlord's spare house", U, "\t\tif owner[i] == hid:\n\t\t\t_remove(i)\n", "", T, "test_newcomers_do_not_get_a_dead_landlords_house"),
+    ("2b", "a dead tenant's lease", U, "\t\tif tenant[i] == hid:\n\t\t\ttenant[i] = 0\n", "\t\tif tenant[i] == hid:\n", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
+    ("2c", "a dead family's home plan", U, "\tvar j := _pfind(hid)\n\tif j >= 0:\n\t\t_premove(j)\n", "", T, "test_newcomers_do_not_get_a_dead_tenants_house"),
+    ("2d", "a dead family's storage", C, "\t\thh.stores.on_family_end(self, hid)\n", "\t\tpass\n", T, "test_newcomers_do_not_get_a_dead_familys_storage"),
 ]
 
 

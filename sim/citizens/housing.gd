@@ -645,6 +645,20 @@ func on_wedding(c, keep: int, gone: int, stay: int, left: int) -> void:
 					c._set_owner(bid[i], 0)
 				_remove(i)
 
+## Lane estate-fix: family hid is no more (no wedding: on_wedding does those), and its number may go to newcomers today.
+## What it let is no spare of theirs, a house it rented is empty, and its home plan is forgotten.
+func on_family_end(hid: int) -> void:
+	var j := _pfind(hid)
+	if j >= 0:
+		_premove(j)
+	for i in range(bid.size() - 1, -1, -1):
+		if tenant[i] == hid:
+			tenant[i] = 0
+			missed[i] = 0
+			notice[i] = 0
+		if owner[i] == hid:
+			_remove(i)
+
 # === Save / canonical ===============================================================================================
 
 func to_save() -> Dictionary:

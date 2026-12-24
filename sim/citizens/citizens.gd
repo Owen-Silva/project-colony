@@ -1179,6 +1179,7 @@ func _single_adult(hid: int) -> bool:
 ## A household ends: its goods and buildings pass to `heir` (-1 = find one: the household sharing its home), else
 ## to the public. quiet: no line in the town's log (weddings.gd says one a day for all of them).
 func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
+	var wed := heir > 0
 	if hh.debt[hid] > 0:           # lane store-sells: a wedding takes the debt along; else the goods pay it
 		if heir > 0:
 			hh.debt[heir] += hh.debt[hid]
@@ -1215,6 +1216,10 @@ func _dissolve(hid: int, heir: int, quiet: bool = false) -> void:
 			hh.home[heir] = bid
 			for aid in hh.members[heir]:
 				host.cit_set_home(aid, bid)
+	if hh.housing != null and not wed:      # lane estate-fix: before the number is free (a wedding: on_wedding)
+		hh.housing.on_family_end(hid)
+	if hh.stores != null:
+		hh.stores.on_family_end(self, hid)
 	planner.cancel(hid)
 	var si := _siting.find(hid)
 	if si >= 0:

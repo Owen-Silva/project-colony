@@ -49,3 +49,78 @@ func test_a_raid_leaves_what_lies_in_the_market(t) -> void:
 	cit.hh.add_claim(h0, STONE, 7)
 	t.check(c.stock_take(STONE, 1000) == 7, "with the market over they are the family's, and can be taken")
 	_ledger(t, cit, "after the market")
+
+# === 2: a dead family's number goes to newcomers ================================================================
+
+func _spot(host, kind: String, owner: int) -> int:
+	var p: Vector2i = host.free_spot(kind, host.cit_center())
+	return host.place_done(kind, p.x, p.y, owner)
+
+func test_newcomers_do_not_get_a_dead_landlords_house(t) -> void:
+	for let_to in [false, true]:
+		var w: Array = ss._town(400)
+		var host = w[0]
+		var cit = w[1]
+		var ids: PackedInt32Array = cit.household_ids().duplicate()
+		var dead: int = ids[1]
+		var b := _spot(host, "shelter", 0)
+		t.check(b > 0, "a spare house (%d)" % b)
+		cit._index(b)
+		cit._set_owner(b, dead)
+		cit.hh.home[dead] = 0                 # nobody shares its home: no heir
+		var hs = cit.hh.hs()
+		hs._add(b, dead, 2, 100, 0, Housing.Mode.NONE, 1)
+		if let_to:
+			hs.tenant[0] = ids[0]
+		cit._dissolve(dead, -1)
+		var fresh: int = cit.hh.create(0)
+		t.check(fresh == dead, "let %s: the newcomers get the number (%d, %d)" % [let_to, fresh, dead])
+		hs._validate(cit, 2)
+		t.check(int(host.cit_building(b).own) == 0, "let %s: the house is the town's, not the newcomers' (%d)" % [let_to, int(host.cit_building(b).own)])
+		t.check(not hs.has_house(b) and hs.spares_of(fresh) == 0, "let %s: and no spare house of theirs" % let_to)
+
+func test_newcomers_do_not_get_a_dead_tenants_house(t) -> void:
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	var dead: int = ids[1]
+	var b := _spot(host, "shelter", 0)
+	cit._index(b)
+	cit._set_owner(b, ids[0])
+	cit.hh.home[dead] = 0
+	var hs = cit.hh.hs()
+	hs._add(b, ids[0], 2, 100, 0, Housing.Mode.RENT, 1)
+	hs.tenant[0] = dead
+	hs.missed[0] = 1
+	hs.plan_started(dead, b, false)
+	cit._dissolve(dead, -1)
+	t.check(cit.hh.create(0) == dead, "the newcomers get the number")
+	t.check(hs.has_house(b) and hs.owner_of(b) == ids[0], "the landlord keeps the house")
+	t.check(hs.tenant_of(b) == 0 and hs.missed[0] == 0, "and it is empty (tenant %d)" % hs.tenant_of(b))
+	t.check(hs._pfind(dead) < 0, "the dead family's home plan is forgotten")
+
+func test_newcomers_do_not_get_a_dead_familys_storage(t) -> void:
+	var w: Array = ss._town(400)
+	var host = w[0]
+	var cit = w[1]
+	var ids: PackedInt32Array = cit.household_ids().duplicate()
+	var dead: int = ids[1]
+	cit.hh.home[dead] = 0
+	var own := _spot(host, "storage", dead)
+	var other := _spot(host, "storage", ids[0])
+	t.check(own > 0 and other > 0, "two stores (%d, %d)" % [own, other])
+	cit._index(own)
+	cit._index(other)
+	cit.hh.stores = Storage.new()
+	var st = cit.hh.stores
+	st._add(cit, own, dead, "storage")
+	st._add(cit, other, ids[0], "storage")
+	st._ladd(own, ids[2], 1)
+	st._ladd(other, dead, 1)
+	st._ladd(other, ids[2], 1)
+	cit._dissolve(dead, -1)
+	t.check(cit.hh.create(0) == dead, "the newcomers get the number")
+	t.check(st._lfind(other, dead) < 0, "they rent nothing")
+	t.check(not st.has_store(own) and st._lfind(own, ids[2]) < 0, "the dead family's store and the lease in it are off the list")
+	t.check(st.has_store(other) and st._lfind(other, ids[2]) >= 0, "the other store and its lease stay")

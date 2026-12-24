@@ -502,6 +502,17 @@ func _end_leases(c, b: int, why: String) -> void:
 			_lremove(k)
 		k -= 1
 
+## Lane estate-fix: family hid is no more, and its number may go to newcomers today: its leases end now, and so do those in
+## its own stores (an heir's review registers a store it was left).
+func on_family_end(c, hid: int) -> void:
+	for k in range(l_bid.size() - 1, -1, -1):
+		if l_hid[k] == hid:
+			_lremove(k)
+	for i in range(bid.size() - 1, -1, -1):
+		if owner[i] == hid:
+			_end_leases(c, bid[i], "the store is gone")
+			_remove(i)
+
 ## The charter: every good is the town's, so every lease ends (stores stay owned; nothing is listed).
 func on_charter(c) -> void:
 	if l_bid.is_empty() and not mode.has(1):
