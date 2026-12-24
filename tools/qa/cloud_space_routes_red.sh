@@ -23,7 +23,8 @@ FL, RT = "sim/space/flights.gd", "sim/space/routes.gd"
 # group: {name: (the test that must be red, [(file, old text, new text)])}; the old text must be there exactly once
 CUTS = {
 "flights": {
-	"busy": ("broken_orders", [(FL, "if body >= 0 and Routes.on(", "if false and Routes.on(")]),
+	"busy": ("broken_orders", [(FL, "if (body >= 0 and Routes.on(", "if (false and Routes.on(")]),
+	"busy_above": ("no_sending_back_by_hand", [(FL, 'or (ty == "space_launch" and Routes.on(', 'or (false and Routes.on(')]),
 	"order": ("there_and_back", [(FL, "why = Routes.order(u, pid, cmd)", "pass")]),
 	"keeps": ("there_and_back", [(FL, " or Routes.keeps(u, r):", ":")]),
 	"launch_empty": ("every_n_days", [(FL, "((r.load as Dictionary).is_empty() and not Routes.on(r))", "(r.load as Dictionary).is_empty()")]),

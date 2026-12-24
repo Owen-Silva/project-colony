@@ -109,7 +109,8 @@ static func order(u, cmd: Dictionary) -> void:
 	var ty := String(cmd.type)
 	var body: int = u.body_of(cmd) if ty in ["space_load", "space_unload", "space_launch"] else -1
 	var why := E_BAD
-	if body >= 0 and Routes.on(standing(u, pid, body, whole(cmd.get("pad")))):
+	if (body >= 0 and Routes.on(standing(u, pid, body, whole(cmd.get("pad"))))) \
+			or (ty == "space_launch" and Routes.on(waiting(u, pid, whole(cmd.get("pad"))))):
 		tell(u, pid, body, Routes.E_BUSY)
 		return
 	match ty:

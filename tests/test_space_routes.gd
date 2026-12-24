@@ -578,6 +578,31 @@ func test_routes_no_landing_by_hand(t) -> void:
 	F._do(u, Commands.space_land(0, id, at.x, at.y))
 	t.check(r.at == [at.x, at.y], "stopped: he picks the place: %s" % [r])
 
+## One that waits above a planet is not sent back by hand either while its route is on.
+func test_routes_no_sending_back_by_hand(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	var s = u.bodies[to]
+	var home: Vector2i = s.player(0).colony.home
+	for y in range(-Manifest.NEAR - 4, Manifest.NEAR + 5, 3):
+		for x in range(-Manifest.NEAR - 4, Manifest.NEAR + 5, 3):
+			s.world.blocked[Defs.tkey(home.x + x, home.y + y)] = true
+	_land(u, id)
+	t.check(u.fleet.phase(r, u.tick) == Ships.Ph.WAITING, "no place to land: it waits above: %s" % [r])
+	var was := F._hash(u)
+	for body: int in [0, to]:
+		F._do(u, Commands.space_launch(0, -id, 0), 0, body)
+	t.check(F._hash(u) == was and int(r.to) == to and _said(u, Routes.E_BUSY) == 2, "refused twice, nothing changed: %s, %s" % [r, u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+	F._do(u, Commands.space_launch(0, -id, 0), 0, to)
+	t.check(int(r.to) == 0 and r.load.goods == [[R.LOGS, 40]], "stopped: he sends it back: %s" % [r])
+
 ## No news for each new rocket of a route; as soon as the route is off, its rocket is news again.
 func test_routes_the_rocket_is_news_again(t) -> void:
 	for how in ["on", "stopped", "cleared", "banned"]:
