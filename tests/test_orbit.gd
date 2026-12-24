@@ -641,7 +641,7 @@ func test_orbit_a_new_town_is_not_closed_in(t) -> void:
 				R._steps(u, 5 * Orbit.ROUND)
 				t.check(u.asleep(to) and u.orbit.rows.size() == 1, "%s: it sleeps on" % what)
 				var v = F._copy(u)
-				t.check(v.state_hash() == u.state_hash(), "%s: the save keeps it" % what)
+				t.check(v.space_hash() == u.space_hash(), "%s: the save keeps it" % what)
 				t.check(Orbit.blocked(v, _waits(v, to)) == not fresh, "%s: loaded, the ship is %s" % [what, "free" if fresh else "stopped"])
 			t.check(Orbit.blocked(u, _waits(u, to)) == not fresh, "%s: the ship is %s" % [what, "free" if fresh else "stopped"])
 
