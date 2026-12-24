@@ -149,6 +149,9 @@ func test_bed_count_follows_a_family_moving(t) -> void:
 	Sim.citizens_new_worlds = was
 	_keep.append(s)
 	var c = s.players[0].colony
+	for i in 20:                          # the landing party comes with the first steps
+		if c.agents.size() < 2:
+			s.step()
 	t.check(c.cit_host != null and c.agents.size() > 1, "a colony with families")
 	if c.cit_host == null or c.agents.size() < 2:
 		return
