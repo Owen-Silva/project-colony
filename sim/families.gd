@@ -11,6 +11,9 @@ extends RefCounted
 ## everyone per tick). That pass also rolls old-age deaths and conceptions. Every roll is our own
 ## integer hash of (seed, cause salt, person id, tick): deterministic, and it never draws from the sim's
 ## shared RNG, so the rest of the sim replays exactly as before whenever nobody is born or dies.
+## Nobody grows older while the town's player is away (Sim.away: offline and past the grace): step(c, true) moves "born"
+## and the due births along with the clock instead. The clock and "born" stay the only truth; nothing more is saved.
+## A person is moved a whole day at his daily visit, so an absence is off by less than a day for each.
 ##
 ## Births are cause-driven: a couple (two adults sharing a home: colonist "sh" = a housing building)
 ## conceives only with a free bed in the colony (expected babies count), no hunger and stored meals >=
@@ -217,11 +220,18 @@ func note_raid(tick: int) -> void:
 # --- Sim hooks ---------------------------------------------------------------------------------
 
 ## Once a second (Sim.step, after the colony): day/year bookkeeping, due births, the daily life pass.
-func step(c) -> void:
+## `rest` = the town's player is away: nobody grows older, nobody is born.
+func step(c, rest := false) -> void:
 	var t: int = c.tick
 	if t / Defs.DAY_TICKS != _pull_day:
 		_refresh_day(c, t)
-	if not pregnant.is_empty():
+	if rest:
+		for e in pregnant:
+			e[0] = int(e[0]) + 30
+		if t % Defs.DAY_TICKS < 30 and c.mil != null:
+			for a in c.mil.people():     # soldiers and crews are not in c.agents: no daily visit
+				rest_day(a, t)
+	elif not pregnant.is_empty():
 		_births_due(c)
 	_acc += c.agents.size() * 30
 	var guard := 0
@@ -229,7 +239,11 @@ func step(c) -> void:
 		_acc -= Defs.DAY_TICKS
 		guard += 1
 		_cur = _cur % c.agents.size()
-		if not _daily(c, c.agents[_cur]):
+		if rest:
+			clinic_heal(c, c.agents[_cur])
+			rest_day(c.agents[_cur], t)
+			_cur += 1
+		elif not _daily(c, c.agents[_cur]):
 			_cur += 1
 	if c.agents.is_empty():
 		_acc = 0
@@ -404,6 +418,10 @@ func _ship_msg(group: Dictionary, n: int, from: int, c) -> String:
 	if reason != "":
 		msg += ", " + String(REASON_WORDS.get(reason, reason if reason.begins_with("fleeing") else "fleeing " + reason))
 	return msg + "."
+
+## A day that does not count for this person's age (never born after now).
+static func rest_day(a: Dictionary, t: int) -> void:
+	a.born = mini(t, int(a.get("born", t)) + Defs.DAY_TICKS)
 
 ## The daily check for one person: life stage, old age, conception. True if they died (removed).
 func _daily(c, a: Dictionary) -> bool:

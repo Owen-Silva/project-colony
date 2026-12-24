@@ -1395,6 +1395,19 @@ func _relief() -> void:
 		note_away(colony.pid, "came", colony.agents.size(), "")
 		event("New settlers have landed: your town has people again.", colony.pid)
 
+## The acting player's families, once a second. While he is away nobody of his grows older, couriers on the road included.
+func _families_step() -> void:
+	var rest := away(colony.pid)
+	families.step(colony, rest)
+	if not rest:
+		return
+	if not colony.agents.is_empty():
+		note_away(colony.pid, "rest", 30, "")
+	if tick % Defs.DAY_TICKS == 0 and letters != null and colony.couriers > 0:
+		for cr in letters.couriers:
+			if int(cr.pid) == colony.pid:
+				Families.rest_day(cr.agent, tick)
+
 ## Colony.note_away: `kind` of sim/away_book.gd happened in pid's town.
 func note_away(pid: int, kind: String, n: int, cause: String) -> void:
 	if pid >= 0 and pid < players.size():
@@ -1613,7 +1626,7 @@ func _step_multi() -> void:
 			explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 		if t30:
 			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+			if families != null: _families_step()   # lane families: births due, the daily life pass (spread), pull score per day
 			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
 		if not game_over and hard and colony.population() == 0 and hero_down > 0:
 			game_over = true
@@ -1773,7 +1786,7 @@ func _step() -> void:
 		explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+		if families != null: _families_step()   # lane families: births due, the daily life pass (spread), pull score per day
 		if players[0].goals.active != "": _goal_check(players[0])   # lane goal-cards (sim/goals.gd)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt

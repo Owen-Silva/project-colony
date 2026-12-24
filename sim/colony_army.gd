@@ -902,6 +902,14 @@ static func _kit_of(r: Array) -> Array:
 static func _crew_of(r: Array) -> Array:
 	return r[R_CREW] if r.size() > R_CREW else []
 
+## Every colonist under arms: soldiers and the crews of guns, vehicles and ships (families.gd: they rest too).
+func people() -> Array:
+	var out: Array = []
+	for u in sol:
+		out.append(sol[u][R_AGENT])
+		out.append_array(_crew_of(sol[u]))
+	return out
+
 static func _pad_rec(r: Array) -> void:
 	while r.size() <= R_CREW:
 		r.append([])
