@@ -419,12 +419,22 @@ func _follow() -> void:
 			bodies[id].speed = home.speed
 	_lead()
 
-## Pacts: every other planet asks home's table (relations.gd `lead`).
+## Pacts: every other planet asks home's table (relations.gd `lead`), and its soldiers and turrets know of a pact made or
+## over at once, as they do after a load.
 func _lead() -> void:
+	if home.relations == null:
+		return
+	var bits: int = home.relations.pact_bits()
 	for id: int in ids:
-		var r = bodies[id].relations
-		if id != HOME and r != null and home.relations != null and r.lead != home:
-			r.follow(home)
+		var s = bodies[id]
+		if id == HOME or s.relations == null:
+			continue
+		if s.relations.lead != home:
+			s.relations.follow(home)
+		if s.relations.told != bits:
+			s.relations.told = bits
+			if s.army != null:
+				s._rel_sync()
 
 ## Home learns who has a town on another planet, awake or asleep: he may deal, and his pacts live on without a town at
 ## home. Of him who has none anywhere they end. Read anew each time, so a machine that has just joined knows the same.
@@ -449,12 +459,15 @@ func _know_towns(act := true) -> void:
 			r.away_off |= 1 << pid
 	if not act or r.pacts.is_empty():
 		return
+	var bits: int = r.pact_bits()
 	for pid in home.players.size():
 		if not r.live(pid):
 			if (there >> pid) & 1 == 0:
 				r.clear_pacts(pid)
 			else:
 				r._rest_offers(pid, online(pid), home.tick)
+	if r.pact_bits() != bits and home.army != null:
+		home._rel_sync()
 
 ## A pact made at home just now: squads on the other planets stop attacking too.
 func _stand_down() -> void:

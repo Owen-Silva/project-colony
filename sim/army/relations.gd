@@ -157,6 +157,7 @@ var _pact_due := NEVER                     # derived from pacts: the next tick a
 ## SPACE: a pact is between two players, not between two towns, and home alone keeps the table. A planet's relations hold
 ## home's Sim here (null on home itself) and ask it: nothing to carry over, to save or to hash there.
 var lead = null
+var told := 0                              # (a planet: home's pact bits its army's tables were last made for, universe.gd _lead)
 var towns_away := 0                        # home: bit pid = he has a town on another planet, awake or asleep (derived, universe.gd)
 var away_off := 0                          # home: bit pid = one of those is out of the game and has no town at home (derived)
 var made: Array = []                       # home: [a, b] of the pacts made since the planets last heard of it (universe.gd _settle)
@@ -438,6 +439,7 @@ static func _sr(a: int, b: int) -> int:
 ## A planet away from home: from now on the pacts are the ones in home's table, on home's clock (`t` is not used then).
 func follow(home_sim) -> void:
 	lead = home_sim
+	told = 0
 	pacts = PackedInt64Array()
 	_pact_derive()
 

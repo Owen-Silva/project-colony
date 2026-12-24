@@ -814,8 +814,16 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	if s == null or me < 0 or pid < 0 or me == pid or me >= s.players.size() or pid >= s.players.size():
 		return {}
 	var r = s.relations
-	if r == null or not r.pvp_on() or not r.live(me) or not r.live(pid):
+	if r == null or not r.pvp_on():
 		return {}
+	if r.lead != null:                    # another planet: the same line as at home
+		s = r.lead
+		r = s.relations
+	if not r.has_town(me) or not r.has_town(pid):
+		return {}
+	var apart: bool = not r.live(me) or not r.live(pid)      # one of us has towns on other planets only: no shield at home counts
+	var safe: bool = not apart and (r.protected(me, s.tick) or r.protected(pid, s.tick))
+	var war: bool = s.tick >= r.armed_at if apart else r.pair_war(me, pid, s.tick)
 	var k: int = r.pact_of(me, pid)
 	var left: int = r.pact_left(me, pid, s.tick)
 	var text := "At war"
@@ -826,7 +834,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 		if left > 0:
 			text = "%s ends in %s" % ["Alliance" if k == Rel.PACT_ALLY else "Peace", Contract.game_span(left)]
 			tone = -1
-	elif not r.pair_war(me, pid, s.tick) or r.protected(me, s.tick) or r.protected(pid, s.tick):
+	elif not war or safe:
 		text = "Protected"
 		tone = 0
 	var theirs: int = r.offer_of(pid, me)
@@ -841,7 +849,7 @@ static func pact_view(s, me: int, pid: int) -> Dictionary:
 	else:
 		# Peace is offered where there is a fight to end (at war, or a pact running out), never to somebody who cannot
 		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222).
-		if left > 0 or (k == Rel.PACT_NONE and r.pair_war(me, pid, s.tick) and not r.protected(me, s.tick) and not r.protected(pid, s.tick)):
+		if left > 0 or (k == Rel.PACT_NONE and war and not safe):
 			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
 		if k != Rel.PACT_ALLY or left > 0:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])
