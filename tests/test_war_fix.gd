@@ -312,7 +312,9 @@ func test_away_with_a_fleet_coming_in(t) -> void:
 	t.check(not s.raids.colony_shielded(0, s.tick), "no shield yet: he has only just left")
 	var b = TF._copy(s)
 	b.raids._next_event = s.raids._next_event
+	b.players[0].present = false     # (a world that was never hosted does not save it)
 	TF._steps(b, 31)
+	t.check(not b.players[0].present and not b.raids.colony_shielded(0, b.tick), "the copy: he is away, no shield")
 	t.check(TW._state(b, w[1]) == TW.St.HERE and TSea._ph(b, w[1]) != Landing.Ph.OUT, "away-fix 10: a dropped line turns no fleet (state %d, phase %d)" % [TW._state(b, w[1]), TSea._ph(b, w[1])])
 	s.raids.past_grace(0, s.tick)
 	_turned(t, s, w[1])
