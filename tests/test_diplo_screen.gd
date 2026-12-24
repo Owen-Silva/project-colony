@@ -348,6 +348,27 @@ func scene_test_map_share(t) -> void:
 	_same(t, s, a, 1, "map done")
 	_end(r)
 
+## first-hour job 7: "All 3 of your couriers are already on the road." stands over Write / Offer, never over the peace
+## and alliance buttons, which still work. Red without diplo_screen.gd `_head` writing `why` and `pact_why` apart.
+func scene_test_couriers_line_only_by_its_buttons(t) -> void:
+	var r := _setup(t, 755)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var a: Client = r[1]
+	TL._war(s, Defs.Difficulty.HARD)      # attacks are on: only then are there peace and alliance buttons
+	for i in Letters.MAX_OUT:
+		TL._send(s, 0, 1, "note %d" % i)
+	a.ui.open_deals(1)
+	a.tick()
+	t.check(a.find("OfferDeal").disabled and a.text("DeskWhy") == Letters.couriers_text(), "no deal now: " + a.text("DeskWhy"))
+	t.check(a.find("DeskWhy").get_parent() == a.find("OfferDeal").get_parent().get_parent(), "the line is in the half of Offer a deal")
+	t.check(not a.find("DeskWhy").get_parent().is_ancestor_of(a.desk.pact_box), "and not in the half of the alliance buttons")
+	t.check(not a.find("PactWhy").visible, "nothing stops an alliance: '%s'" % a.text("PactWhy"))
+	_press(t, a, "Pact_offer_%d" % Rel.PACT_ALLY)
+	t.check(s.relations.offer_of(0, 1) == Rel.PACT_ALLY, "the alliance offer goes out with every courier away")
+	_end(r)
+
 func scene_test_peace_from_the_desk(t) -> void:
 	var r := _setup(t, 755)
 	if r.is_empty():
@@ -377,7 +398,7 @@ func scene_test_peace_from_the_desk(t) -> void:
 	t.check(s.relations.pact_left(0, 1, s.tick) == 0, "Break asks once more")
 	a.desk._head()       # the button's words follow the frame after the press
 	t.check(a.text("Pact_break_%d" % Rel.PACT_PEACE) == "Break it?", a.text("Pact_break_%d" % Rel.PACT_PEACE))
-	t.check(a.text("DeskWhy") == "In 1 day you can fight again. Everyone hears it.", "and says what it does: '%s'" % a.text("DeskWhy"))
+	t.check(a.text("PactWhy") == "In 1 day you can fight again. Everyone hears it.", "and says what it does: '%s'" % a.text("PactWhy"))
 	_press(t, a, "Pact_break_%d" % Rel.PACT_PEACE)
 	t.check(s.relations.pact_left(0, 1, s.tick) > 0 and a.text("HeadState").begins_with("Peace ends in "), a.text("HeadState"))
 	_end(r)
@@ -397,7 +418,7 @@ func scene_test_they_leave_mid_thread(t) -> void:
 	a.session.list[1].online = false
 	a.tick()
 	t.check(a.text("On", a.desk.rows[1]) == "Offline" and not a.find("Accept", a.card(1)).disabled, "Sam left: Offline, his offer still stands")
-	t.check(a.find("Pact_offer_%d" % Rel.PACT_PEACE).disabled and a.text("DeskWhy").begins_with("Sam is offline."), a.text("DeskWhy"))
+	t.check(a.find("Pact_offer_%d" % Rel.PACT_PEACE).disabled and a.text("PactWhy").begins_with("Sam is offline."), a.text("PactWhy"))
 	s.deals.on_restart(s, 1)
 	_same(t, s, a, 1, "Sam started over")
 	t.check(a.text("State", a.card(1)) == "The offer ended when a colony started over.", a.text("State", a.card(1)))
