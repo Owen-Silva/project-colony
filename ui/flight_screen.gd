@@ -297,6 +297,9 @@ func _place() -> void:
 		at.x = goals.end.x + gap         # they lie over it: beside them, or its left end is hidden
 	card.position = at
 
+func _exit_tree() -> void:
+	Art.settle()
+
 func _process(delta: float) -> void:
 	if veil != null and veil.visible and not held:
 		veil.modulate.a -= minf(delta, 0.05) / VEIL_S

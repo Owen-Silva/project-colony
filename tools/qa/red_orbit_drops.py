@@ -170,6 +170,8 @@ RULES = [
     ("news over the landing window", [("game/space_ui.gd", "return orbit.root.visible or picker.root.visible", "return orbit.root.visible", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
     ("news stays when the screen opens", [("ui/hud.gd", "\t\t\t_say.push_front(_toast_news)     # it was up when the screen opened\n", "\t\t\tpass\n", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
     ("a phone says point", [("ui/orbit_view.gd", "\tvar t := TAP if Picker.thumb(root) > 0 else POINT\n", "\tvar t := POINT\n", 1)], "test_orbit_view", ["orbit_view_no_pointing_on_a_phone"]),
+    ("the orbit screen leaves its worker behind", [("ui/orbit_view.gd", "func _exit_tree() -> void:\n\tArt.settle()\n", "func _exit_tree() -> void:\n\tpass\n", 1)], "test_space_map", ["space_planets_no_worker_left_behind"]),
+    ("the flight screen leaves its worker behind", [("ui/flight_screen.gd", "func _exit_tree() -> void:\n\tArt.settle()\n", "func _exit_tree() -> void:\n\tpass\n", 1)], "test_space_map", ["space_planets_no_worker_left_behind"]),
 ]
 
 

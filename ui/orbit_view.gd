@@ -251,6 +251,9 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_fit)
 	_fit()
 
+func _exit_tree() -> void:
+	Art.settle()
+
 func _room(box: Control) -> Control:
 	var c := Control.new()
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE

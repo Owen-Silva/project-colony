@@ -103,6 +103,13 @@ static func _take(key: String) -> Texture2D:
 	_works.erase(key)
 	return _keep(key, w.out[0])
 
+## The screen that asked ahead() goes: wait for the workers and drop what they made. One that still paints when the
+## program ends runs a script that is gone by then, and the program crashes.
+static func settle() -> void:
+	for w: Dictionary in _works.values():
+		WorkerThreadPool.wait_for_task_completion(w.task)
+	_works.clear()
+
 ## Any thread: it reads constants and its own arguments only.
 static func _planet_image(b: Dictionary, r: int) -> Image:
 	var ringed := int(b.rings) == 1
