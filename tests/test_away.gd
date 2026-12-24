@@ -206,6 +206,37 @@ func test_away_no_missed_day(t) -> void:
 		w[Diplo.GRUDGE] = 100
 	t.check(int(w[Diplo.WAR]) == 1, "he is back and does nothing about it: war as ever, %s" % [w])
 
+## away-fix 5: one day on which two goods of one agreement stay unpaid is one missed day, said once. Each agreement
+## counts for itself, and a loaded copy goes on the same.
+func test_away_two_goods_one_missed_day(t) -> void:
+	for split in [false, true]:
+		var what := "two agreements" if split else "one agreement"
+		var r := _paying(t, 0)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var cid: int = r[1]
+		var c = s.players[1].colony
+		c.withdraw(Defs.Res.LOGS, int(c.stock[Defs.Res.LOGS]))
+		var food := {"k": "tribute", "s": 0, "n": 20, "res": "food"}
+		var logs := {"k": "tribute", "s": 0, "n": 20, "res": "logs"}
+		var ds: Array = [TCD._signed(s, cid, [food, {"k": "peace"}], 20, 0, 1), TCD._signed(s, cid, [logs], 20, 0, 1)] if split \
+			else [TCD._signed(s, cid, [food, logs, {"k": "peace"}], 20, 0, 1)]
+		for d in ds:
+			t.check(String(d.state) == "signed", "%s: signed" % what)
+		TCD._run(s, s.tick + DAY)
+		t.check(int(c.stock[Defs.Res.FOOD]) < 20 and int(c.stock[Defs.Res.LOGS]) < 20, "%s: he had something to pay with" % what)
+		for d in ds:
+			t.check(String(d.state) == "signed" and (d.terms as Array).size() == (1 if split and d == ds[1] else 2 if split else 3),
+				"%s: broken after one short day: %s %s" % [what, d.state, d.terms])
+		t.check(TCD._news(s, "could not pay", 1) == ds.size(), "%s: said %d times" % [what, TCD._news(s, "could not pay", 1)])
+		var copy = WB._roundtrip(t, s, what)
+		TCD._run(s, s.tick + DAY)
+		TCD._run(copy, copy.tick + DAY)
+		for d in ds:
+			t.check(String(d.state) == "broken" and String(d.why) == "unpaid", "%s: two short days break it: %s" % [what, d.state])
+		t.check(copy.state_hash() == s.state_hash(), "%s: diverged after a load" % what)
+
 ## away-fix 3: a warning with half a day left when the shield went up has half a day left on the return, also when he is
 ## back just before the next civ day (it was war on that very tick).
 func test_away_warning_keeps_its_time(t) -> void:
