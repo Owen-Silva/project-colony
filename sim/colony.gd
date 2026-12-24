@@ -2592,7 +2592,8 @@ func _think_worker(a: Dictionary, b: Dictionary) -> void:
 			a.wait = 90
 			_check_exhausted(b)
 			return
-		b.erase("dry")
+		if int(b.get("dry", 0)) != DRY_FAR or not _town_quarry(b):   # rock-path: found is not reached: only cut stone or
+			b.erase("dry")                                           # _try_rock ends that mark
 		reserved[tk] = a.id
 		a.task = {"k": "gather", "s": "go", "b": b.id, "t": tk}
 	elif d.has("recipe"):
@@ -3137,8 +3138,13 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 ## QA-2: a gatherer whose radius holds nothing left to gather, not even regrowing stumps or bushes
 ## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
 ## Called only when a worker found nothing (at most once per 3 s per worker).
+## rock-path: one of the town's quarries that still counts rock, but every walk to it failed, is marked too (DRY_FAR).
 func _check_exhausted(b: Dictionary) -> void:
-	if int(b.get("dry", 0)) != 0 or _gather_tiles_at(b) > 0:
+	if int(b.get("dry", 0)) != 0:
+		return
+	if _gather_tiles_at(b) > 0:
+		if _town_quarry(b) and _all_skipped(b):
+			_rock_far(b)
 		return
 	b["dry"] = 2 if gather_count(b.kind, b.x, b.y, false) > 0 else 1   # simfix4: 2 = some is left, but nobody can walk to it
 	if b.kind != "quarry":
@@ -3148,6 +3154,90 @@ func _check_exhausted(b: Dictionary) -> void:
 		rock["say"] = []
 	rock.say.append([int(b.id), 0])
 	_look_next()
+
+# --- rock-path: rock a quarry counts but its crew can't walk to -----------------------------------------------------
+# The count joins ground over a wider area than one walk is searched in, so a way round a lake can be counted and never
+# found. Kept on the building (saved and hashed with it): dry = DRY_FAR, and noway = [tick of the last try, walkable
+# tiles in its range then]. noway stays until the quarry cuts stone: while it is there the line was said.
+
+const DRY_FAR := 3
+const FAR_LINE := "Colonists can't get to the rest of the rock from here. Build a quarry closer to it."
+
+## A finished quarry the town itself staffs (no family's, company's or held one).
+func _town_quarry(b: Dictionary) -> bool:
+	return b.kind == "quarry" and b.done and not b.has("eo") and not b.has("held") \
+			and (cit_host == null or int(b.get("own", 0)) == 0)
+
+## The tiles _gather_tiles_at counts, in ring order, without those in `skip`; stops at `most`.
+func _gather_spots(b: Dictionary, skip: Dictionary, most: int) -> Array:
+	var d := def(b.kind)
+	var r := int(d.radius)
+	var sz: Vector2i = d.size
+	var c := Vector2i(posmod(int(b.x) + sz.x / 2, Defs.WORLD_W), int(b.y) + sz.y / 2)
+	var reach := _gather_reach(b.kind, b.x, b.y)
+	var w2 := 2 * r + 1
+	var rings := _rings(r)
+	var out: Array = []
+	for j: int in _gather_cands(2 * int(b.id) + 1, c, r, _gather_tab(b.kind, true)):
+		var off: Vector2i = rings[j]
+		if reach[(off.y + r) * w2 + off.x + r] == 1 and not skip.has(Defs.tkey(c.x + off.x, c.y + off.y)):
+			out.append(Vector2i(posmod(c.x + off.x, Defs.WORLD_W), c.y + off.y))
+			if out.size() >= most:
+				break
+	return out
+
+## Every tile it counts is on its skip list now (as _find_gather reads the list).
+func _all_skipped(b: Dictionary) -> bool:
+	if b.skip.is_empty():
+		return false
+	var mark := -world_mark()
+	var skip := {}
+	for e in b.skip:
+		if e[1] > tick or e[1] == mark:
+			skip[e[0]] = true
+	return not skip.is_empty() and _gather_spots(b, skip, 1).is_empty()
+
+func _rock_far(b: Dictionary) -> void:
+	b["dry"] = DRY_FAR
+	if not b.has("noway"):
+		_event(FAR_LINE)
+	b["noway"] = [tick, _open_ground(b)]
+
+## Walkable tiles in the square a quarry gathers in.
+func _open_ground(b: Dictionary) -> int:
+	var c := center(b)
+	var r := int(def(b.kind).radius)
+	var n := 0
+	for y in range(c.y - r, c.y + r + 1):
+		for x in range(c.x - r, c.x + r + 1):
+			if world.passable(x, y):
+				n += 1
+	return n
+
+## A quarry marked DRY_FAR gets one new try a day, or at once when more ground in its range can be walked on (a cleared
+## tile, a bridge). A try is one search from the quarry to any of its rock; the crew comes back only if it finds a way.
+## New buildings elsewhere empty the skip list but are no reason for a try, or the crew would come and go with each one.
+func _try_rock(b: Dictionary) -> void:
+	var e: Array = b.noway
+	var open := _open_ground(b)
+	var more := open > int(e[1])
+	e[1] = open
+	if not more and tick - int(e[0]) < Defs.DAY_TICKS:
+		return
+	e[0] = tick
+	var spots := _gather_spots(b, {}, 1 << 30)
+	var goals := {}
+	for p: Vector2i in spots:
+		goals.merge(_tile_goals(p, false))
+	var from: Array = _ring_goals(b).keys()
+	if goals.is_empty() or from.is_empty():
+		return
+	from.sort()
+	var day := tick / Defs.DAY_TICKS         # another side of the quarry and another rock each day
+	if Pathfind.find(world, Defs.key_tile(from[day % from.size()]), goals, spots[day % spots.size()]) == null:
+		return
+	b.erase("dry")
+	b.skip.clear()
 
 # --- coal-way: goods that run out near home -------------------------------------------------------------------------
 
@@ -3549,14 +3639,17 @@ func _rock_again(b: Dictionary) -> void:
 func _tick_rock() -> void:
 	var sec := tick / 30
 	for b in _quarries():
-		if (int(b.id) + sec) % 25 == 0 and b.done and not b.has("eo") and not b.has("held") \
-				and (cit_host == null or int(b.get("own", 0)) == 0):
+		if (int(b.id) + sec) % 25 == 0 and _town_quarry(b):
 			if _gather_tiles_at(b) > 0:
-				b.erase("dry")
-			else:
-				_check_exhausted(b)
-				if int(b.workers) > 0:
-					set_workers(int(b.id), 0)
+				if int(b.get("dry", 0)) == DRY_FAR:
+					_try_rock(b)
+				else:
+					b.erase("dry")
+			elif int(b.get("dry", 0)) == DRY_FAR:
+				b.erase("dry")               # others cut that rock: it is used up like any other now
+			_check_exhausted(b)
+			if int(b.get("dry", 0)) != 0 and int(b.workers) > 0:
+				set_workers(int(b.id), 0)
 	if sandbox or sec % 25 != pid % 25:
 		return
 	if rock.has("none"):
@@ -3679,7 +3772,7 @@ func _look_answer(op: int, found: bool) -> void:
 ## The first waiting quarry's line (none if the quarry is gone or has rock again).
 func _say_dry(found: bool) -> void:
 	var b = building(int(rock.say[0][0]))
-	if b != null and int(b.get("dry", 0)) != 0:
+	if b != null and int(b.get("dry", 0)) != 0 and int(b.dry) != DRY_FAR:
 		_dry_line(b, _dry_end(found))
 	rock.say.remove_at(0)
 	if rock.say.is_empty():
@@ -4758,6 +4851,11 @@ func _work(a: Dictionary) -> void:
 				return
 			_harvest_tile(p, cur)
 			produced[g[0]] += g[1]
+			var pit = building(t.b) if int(g[0]) == R.STONE and int(t.b) != 0 else null
+			if pit != null and pit.has("noway"):   # rock-path: it cuts stone again, so it may be marked and said anew
+				pit.erase("noway")
+				if int(pit.get("dry", 0)) == DRY_FAR:
+					pit.erase("dry")
 			if Hauling.is_ground_res(int(g[0])):   # lane hauling: too big for the hands: it lands on the ground
 				var trunk: bool = cur == T.FOREST
 				var gk: int = ground.drop(self, Hauling.TRUNK if trunk else int(g[0]), int(g[1]), p, int(t.b),
