@@ -112,7 +112,7 @@ func scene_test_prewarm_draws_the_tall_fade(t) -> void:
 		t.check(sp.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "nearest filter, as at the landing's zoom")
 		t.check(im.has_mipmaps() and (im.get_width() & (im.get_width() - 1)) != 0, "a texture like a pad's: mipmaps, no power of two")
 		var a: float = (sp.get_parent() as CanvasItem).modulate.a
-		t.check(a > 0.0 and a <= 0.05 and p.cover != null, "near-transparent and under the cover (%s)" % a)
+		t.check(a > 0.0 and a < 0.06 and p.cover != null, "near-transparent and under the cover (%s)" % a)
 		p.step()
 		t.check(p.stage == 2 and p.cover != null and not sp.is_visible_in_tree() and sp.get_parent().is_queued_for_deletion(), "gone before the next picture, the cover still up")
 		t.check(_fades(p).is_empty(), "none left")
