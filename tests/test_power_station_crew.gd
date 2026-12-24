@@ -19,11 +19,11 @@ const R = Defs.Res
 static func _station(seed_v: int, lv: int) -> Array:
 	var r: Array = TB.arena(seed_v)
 	var c = r[1]
-	c.tech.unlock("power")
-	var b = LB._built(c, r[2], "coal_generator")
-	if b == null:
-		print("test_power_station_crew: no station: ", c.placement_error("coal_generator", r[2].x + 10, r[2].y + 10))
+	var id: int = c.place_checked("coal_generator", r[2].x + 14, r[2].y + 30)   # (no tech gate, no way there: the row is what is tested)
+	if id <= 0:
 		return []
+	c.debug_complete(id)
+	var b = c.building(id)
 	c.set_lv(b, lv)
 	c.cold_now = false
 	c.storm_now = false
