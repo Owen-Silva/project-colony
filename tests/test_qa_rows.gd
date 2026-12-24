@@ -214,6 +214,56 @@ func test_r21_the_top_level_is_one_you_can_reach(t) -> void:
 	st = LevelsPanel.state(c, b)
 	t.check(String(st.head) == "Level %d of %d" % [b.lv, b.lv], "'%s'" % st.head)
 
+## Lane kept-fix: the level strips where you build, the dock's and the picker's, name no higher level either.
+func scene_test_r21_the_level_strips_stop_there_too(t) -> void:
+	var w: Array = LV.new()._arena(4242)
+	var s = w[0]
+	var tech = w[1].tech
+	tech.sandbox = false
+	var dock = load("res://ui/build_dock.gd").new()
+	var inv = load("res://ui/inventory.gd").new()
+	t.root.add_child(dock)
+	t.root.add_child(inv)
+	dock.refresh(s)
+	inv.open(s)
+	var cut := 0
+	for on in [false, true, false]:       # the sandbox opens them all, and takes them back
+		tech.sandbox = on
+		dock.refresh(s)
+		inv.refresh(s)
+		for id: String in ["stone_house", "warehouse", "woodcutter", "farm"]:
+			var most: int = Levels.max_level(id)
+			var top: int = most if on else _reach(tech, id)
+			cut += int(top < most)
+			var d := _strip(dock._chips.get(id, []))
+			t.check(d[0] == top and d[1] == d[2], "dock, %s, sandbox %s: levels up to %d, want %d (%d shown, %d up to there)" % [id, on, d[0], top, d[1], d[2]])
+			inv.show_levels(id)
+			d = _strip(inv.lv_chips)
+			t.check(d[0] == top and d[1] == d[2], "picker, %s, sandbox %s: levels up to %d, want %d (%d shown, %d up to there)" % [id, on, d[0], top, d[1], d[2]])
+	t.check(cut >= 4, "outside a sandbox %d of the strips stop early" % cut)
+	# a building held at a level from higher up (copied from one that stands) keeps its chip
+	dock.set_hand("stone_house", Levels.max_level("stone_house"))
+	t.check(_strip(dock._chips["stone_house"])[0] == Levels.max_level("stone_house"), "the level in the hand is on the strip")
+	dock.set_hand("stone_house", 3)
+	t.check(_strip(dock._chips["stone_house"])[0] == _reach(tech, "stone_house"), "and gone again with it")
+	for n: Node in [dock, inv]:
+		t.root.remove_child(n)
+		n.free()
+
+## The highest level the research rule itself lets through once everything that a stage can open here is researched.
+static func _reach(tech, kind: String) -> int:
+	for l in range(Levels.base_level(kind) + 1, Levels.max_level(kind) + 1):
+		for g in Levels.gate_techs(kind, l):
+			if not tech.unlocked(g) and tech.node_stage(g) > Tech.STAGE_OPEN_MAX:
+				return l - 1
+	return Levels.max_level(kind)
+
+## A strip's [highest level shown, chips shown, chips up to that level].
+static func _strip(chips: Array) -> Array:
+	var shown: Array = chips.filter(func(ch): return (ch[0] as Button).visible).map(func(ch): return int(ch[2]))
+	var top: int = shown.max() if not shown.is_empty() else -1
+	return [top, shown.size(), chips.filter(func(ch): return int(ch[2]) <= top).size()]
+
 # --- row 25: "<name>'s army is here" was said on the beach, 217 tiles from Home ---
 
 func test_r25_the_army_is_here_only_at_the_town(t) -> void:
