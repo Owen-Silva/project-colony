@@ -133,9 +133,10 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 		_size(m, vp)
 		var g = _gov(m)
 		var up := GovScreen.school_value(s, "study_grant") < CE.SCHOOL_LEVER_MAX
+		# a wide window has these rows in a list that scrolls too: rows past its edge take no click
+		var list: ScrollContainer = g.page_scroll if g.phone else g.pages.laws.find_child("LawRows", true, false).get_parent()
 		var b: Button = g.school_ctl.study_grant["up" if up else "down"]
-		if g.phone:
-			g.page_scroll.ensure_control_visible(b)
+		list.ensure_control_visible(b)
 		Rig.press(t, m, b, "%s: the grant's button" % vp)
 		Rig.steps(m, 2)
 		g.refresh()
@@ -148,8 +149,8 @@ func scene_test_gp_an_overruled_law_is_told_once(t) -> void:
 		else:
 			t.check(line.begins_with("You overruled "), "%s: as it was: '%s'" % [vp, line])
 		var back := g.root.find_child("HandBack_school", true, false) as Button
-		if g.phone:
-			g.page_scroll.ensure_control_visible(back)
+		Rig._sort(g.root)
+		list.ensure_control_visible(back)
 		Rig.press(t, m, back, "%s: Hand back" % vp)
 		Rig.steps(m, 2)
 		g.refresh()
