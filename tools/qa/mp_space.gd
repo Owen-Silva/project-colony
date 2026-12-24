@@ -196,6 +196,8 @@ func _sp_host() -> void:
 	var end := int(_ship().end)
 	await _until_tick(end - 270, 420.0)
 	rec_off("flight there")
+	main.autosave()                      # a save on one machine only, with the ship on its way: the hashes must stay the same
+	await qa.wait(1.0)
 	rec_on()
 	for at in [-75, 60, 120]:            # no picture near the landing itself: its frames are what is measured
 		await _until_tick(end + at, 30.0)

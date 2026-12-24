@@ -4,6 +4,7 @@
 # Which rules, by the first argument (each group is one cloud run):
 #   flights  the hooks in sim/space/flights.gd, one by one and all together, with every test
 #   routes   the rules in sim/space/routes.gd and in the files round it; without the 200 trips, which take minutes
+#   line2    the repairs after a second reader looked (saves that only read, one pad one route, waiting for ground)
 #   cost     a ship on a route is looked at every Routes.STEP ticks: each cut and the whole game three times, one by one
 #   screens  tools/qa/space_routes_qa.gd at 1920x1080 (cloudtest --display)
 # Cloud only. Judge by the closing "RED GATE OK|BAD <group>".
@@ -59,8 +60,10 @@ CUTS = {
 	"never_empty": ("every_n_days", [(RT, 'if short == "" or not (must and out.is_empty()):', "if true:")]),
 	"people": ("broken_orders", [(RT, "elif _people(r.load):", "elif false:")]),
 	"whose_ship": ("broken_orders", [(RT, "var no: String = Manifest.ship_error(u.fleet, id, pid, -1)", 'var no := ""')]),
-	"one_on_a_pad": ("says_why_it_waits", [(RT, ' and not b.has("rk") else Vector2i(-1, -1)', " else Vector2i(-1, -1)")]),
-	"near": ("an_empty_ship_without_a_pad", [(RT, "Manifest.near_town(s, pid, BARE)", "at")]),
+	"one_on_a_pad": ("says_why_it_waits", [(RT, ' and not b.has("rk") else Vector2i(-1, -1)', " else Vector2i(-1, -1)"),
+		(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass")]),      # two guards for one rule
+	"pad_kept": ("flying_the_ship_away_frees_the_pad", [("sim/space/pad.gd", '\tif e == "":\n\t\tb.erase("rk")\n', "")]),
+	"near": ("an_empty_ship_without_a_pad", [(RT, "else ground(u, r, s, BARE)", "else at")]),
 	"call": ("a_planet_asleep", [(RT, "_call(u, r, here)", "pass")]),
 	"call_once_a_day": ("full_storage_on_a_planet_asleep", [(RT, "if u.tick < int(r.route.nx) or int(n.wake) >= 0", "if int(n.wake) >= 0")]),
 	"short_wake": ("a_planet_asleep", [("sim/space/rest.gd", "Routes.LEAD if Routes.on(r) else SOON", "SOON")]),
@@ -84,6 +87,25 @@ CUTS = {
 	"no_home_pad": ("a_refusal_says_why", [(RT, "return E_HOME_PAD", "pass")]),
 	"no_other_pad": ("a_refusal_says_why", [(RT, "return E_OTHER_PAD", "pass")]),
 	"no_away_pad": ("a_refusal_says_why", [(RT, "return E_AWAY_PAD", "pass")]),
+},
+"line2": {
+	"save_moves": ("a_town_falls_after_a_save", [
+		("sim/space/rest.gd", "static func canonical(u) -> Array:\n", "static func canonical(u) -> Array:\n\tgather(u)\n"),
+		("sim/space/rest.gd", "static func to_save(u, sp: Dictionary) -> void:\n", "static func to_save(u, sp: Dictionary) -> void:\n\tgather(u)\n"),
+		("sim/space/universe.gd", "\t_share_research()\n\tRest.gather(self)\n", "\t_share_research()\n"),
+		("sim/space/universe.gd", "\t\t\t\tRest.wake(self, id)\n\tRest.gather(self)\n", "\t\t\t\tRest.wake(self, id)\n"),
+	]),
+	"old_place": ("on_again_forgets_the_place", [(RT, "\t\tr.at = []                        # a place picked", "\t\tpass                             # a place picked")]),
+	"no_call": ("short_by_the_books", [(RT, " + ([true] if s == null else [])", "")]),
+	"same_pad": ("one_pad_one_route", [(RT, "if int(o.route.a) == int(rt.a):", "if false:")]),
+	"same_pad_there": ("one_pad_one_route", [(RT, "if int(rt.b) > 0 and int(o.route.b) == int(rt.b):", "if false:")]),
+	"chosen_pad": ("passes_by_a_chosen_pad", [(RT, "Manifest.pad_at(s, pid, taken)", "Manifest.pad_at(s, pid)")]),
+	"on_a_house": ("an_empty_ship_on_a_built_place", [(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass")]),
+	"no_wait": ("waits_for_ground", [(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n")]),
+	"wait_stays": ("finds_ground_again", [(RT, '\tr["route"] = rt\n\tr.erase("gnd")\n', '\tr["route"] = rt\n')]),
+	"any_wait": ("finds_ground_again", [("sim/space/ship.gd", 'if r.has("gnd") and not (g is Array', "if false and not (g is Array")]),
+	"reach_last": ("crowd_cost", [("sim/space/manifest.gd", "if walk and not p.colony.crate_reach(q, NEAR):", "if false:")]),
+	"gate": ("plans_at_the_gate", [("sim/cmd_check.gd", 'load("res://sim/space/routes.gd").clean(rt) == null:', "false:")]),
 },
 "cost": {
 	# test_routes_cost holds a fixed limit, so it can only see what costs a lot. The small savings of 8a47f7d83 are about
@@ -118,7 +140,7 @@ for path, a, b in todo:
 	if s.count(a) != 1:
 		die("%s in %s: found %d times" % (name, path, s.count(a)))
 	io.open(path, "w", encoding="utf-8", newline="").write(s.replace(a, b))
-if group in ("routes", "cost"):
+if group in ("routes", "line2", "cost"):
 	# The 200 trips are proven by the "flights" group and take most of the time.
 	p = "tests/test_space_routes.gd"
 	s = io.open(p, encoding="utf-8", newline="").read()

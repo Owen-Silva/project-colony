@@ -4,6 +4,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Ships = preload("res://sim/space/ship.gd")
@@ -26,7 +27,7 @@ const R = Defs.Res
 ## on Linux and on Windows (runs 20261224-043157-ef39b2 and 20261224-043236-3bda18).
 ## Then 4615698106215799 until 608067f25 (v0.3.1: a quick reconnect does not take the hero home out of a fight): player 1's
 ## hero stands elsewhere, nothing else in the world differs. Without it the old number again (20261224-114240-a3a13c, -114308-a5e3ae).
-const DIGEST := 17216515310303533
+const DIGEST := 15767536179258164
 const PLAYERS := 3
 const TRIPS := 200
 
@@ -50,6 +51,7 @@ static func _jump(u, n: int) -> void:
 		u.bodies[id].tick += n
 	Flights.fly(u)
 	u._sync_afar()
+	Rest.gather(u)
 
 ## On to the next tick this ship looks at its route (`k` such ticks).
 static func _look(u, id: int, k := 1) -> void:
@@ -665,6 +667,7 @@ func test_routes_the_town_is_lost(t) -> void:
 	_look(u, id, 3)
 	t.check(Routes.on(r) and _line(u, id) == "Waiting: no town there" and int(r.ph) == Ships.Ph.LOADING, "and it stays: %s" % _line(u, id))
 
+## No order makes two routes on one pad any more, but a world saved before that rule may hold them: both fly on.
 func test_routes_two_ships_for_one_pad(t) -> void:
 	var g := _two()
 	var u = g[0]
@@ -674,8 +677,9 @@ func test_routes_two_ships_for_one_pad(t) -> void:
 	var one: int = u.fleet.rows[0].id
 	_look(u, one)
 	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
-	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
 	t.check(u.fleet.rows.size() == 2, "two routes from one pad")
+	u.fleet.rows[-1].route.on = 1
 	var two: int = u.fleet.rows[1].id
 	var was := _count(u)
 	_look(u, two)
@@ -706,8 +710,9 @@ func test_routes_the_ship_on_the_pad_has_a_name(t) -> void:
 	var one: int = u.fleet.rows[0].id
 	_look(u, one)
 	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
-	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 400, 0]])))
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.IRON, 400, 0]], [], 0, 0)))
 	var two: int = u.fleet.rows[1].id
+	u.fleet.rows[1].route.on = 1
 	_stock(u, 0)[R.IRON] = 0
 	_land(u, one)
 	_look(u, one)
@@ -718,6 +723,34 @@ func test_routes_the_ship_on_the_pad_has_a_name(t) -> void:
 	u.fleet.ship(two)["pid"] = 0
 	F._do(u, Commands.space_route(0, two, 0, {}))
 	t.check(u.fleet.ship(two).is_empty() and _line(u, one) == "Waiting: pad is taken", "a rocket without a ship's name: %s" % _line(u, one))
+
+## The same knot with the route of the ship on the pad switched off, as a player ties it: he flies that ship away by hand,
+## and the one above comes down.
+func test_routes_flying_the_ship_away_frees_the_pad(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	var b: Dictionary = u.home.player(0).colony.building(g[1])
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+	var two: int = u.fleet.rows[-1].id
+	_land(u, one)
+	_look(u, one)
+	_land(u, one)
+	_look(u, one, 5)
+	t.check(two != one and _line(u, two) == "Stopped" and _line(u, one) == "Waiting: Ship %d stands on the pad" % two, "the knot: %s, %s" % [_line(u, one), _line(u, two)])
+	F._do(u, Commands.space_route(0, two, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	t.check(_line(u, two) == "Stopped", "its route can't be switched on: the other one has the pad")
+	_stock(u, 0)[R.LOGS] = 10
+	F._do(u, Commands.space_load(0, g[1], {"goods": [[R.LOGS, 10]]}))
+	F._do(u, Commands.space_launch(0, g[1], g[2]))
+	t.check(int(u.fleet.ship(two).ph) == Ships.Ph.WAY and not b.has("rk"), "it flies, the pad is free: %s" % u.fleet.ship(two))
+	_look(u, one, 2)
+	var r: Dictionary = u.fleet.ship(one)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.get("pad", 0)) == g[1] and Routes.on(r), "the one above is down on its pad: %s" % r)
 
 func test_routes_changed_in_flight(t) -> void:
 	var g := _two()
@@ -1030,7 +1063,448 @@ func test_routes_too_many_planets(t) -> void:
 	_look(u, id)
 	t.check(int(r.ph) == Ships.Ph.WAY, "off: %s" % _line(u, id))
 
+# --- A save changes nothing ----------------------------------------------------------------------------------------------
+
+## What a ship brought into a town goes into the diary of its planet with the tick that brought it. When only a save or a
+## hash took it over, a town that fell before the next one was counted on the computer that saved and nowhere else.
+func test_routes_a_town_falls_after_a_save(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	RestTest._steps(u, 2)
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_load(0, g[1], {"goods": [[R.LOGS, 40]]}))
+	F._do(u, Commands.space_launch(0, g[1], to))
+	t.check(u.fleet.rows.size() == 1 and int(u.fleet.rows[0].ph) == Ships.Ph.WAY and u.bodies.has(to), "off by hand: %s" % [u.fleet.rows])
+	if u.fleet.rows.is_empty():
+		return
+	u.fleet.rows[0].t1 = u.tick + 1
+	var logs: int = _stock(u, to)[R.LOGS]
+	var got := RestTest._reload(u)
+	var v = got[1]
+	t.check(got[0] == "" and F._hash(v) == F._hash(u), "two computers, one world (%s)" % got[0])
+	for i in 3:
+		u.step()
+		v.step()
+		F._hash(u)
+		SaveSystem.to_json(u, 1)                 # this one saves, the other does not
+	t.check(_stock(u, to)[R.LOGS] == logs + 40 and _stock(v, to)[R.LOGS] == logs + 40, "the logs are in both towns")
+	for w in [u, v]:
+		var p = w.bodies[to].player(0)
+		w.bodies[to]._town_gone(p, p.colony)
+		RestTest._steps(w, 5)
+	t.check(F._hash(u) == F._hash(v), "the town fell, still one world")
+
+## Routes, a town at war and a ship in every phase: hashes and saves only read, and a world that is saved all the time goes
+## the same way as one that never is.
+func test_routes_a_save_changes_nothing(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	for i in 3:
+		TripsTest._build(u.home, 0, Pad.KIND)
+	TripsTest._fill(u, 0, 0)
+	var pads: Array = Pad.of(u.home, 0)
+	t.check(pads.size() == 4, "four pads at home: %s" % [pads])
+	if pads.size() != 4:
+		return
+	_stock(u, 0)[R.LOGS] = 80
+	_stock(u, 0)[R.IRON] = 0
+	_stock(u, to)[R.STONE] = 0
+	F._do(u, Commands.space_route(0, 0, pads[0], _rt(pads[0], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var one: int = u.fleet.rows[0].id
+	_look(u, one)
+	_land(u, one)                              # stands there and waits for stone
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], [[R.IRON, 400, 0]])))      # waits at home
+	TripsTest._build(u.bodies[to], 0, Pad.KIND)
+	TripsTest._fill(u, to, 0)
+	var far: Array = Pad.of(u.bodies[to], 0)
+	t.check(far.size() == 1, "a pad there, with a rocket on it: %s" % [far])
+	if far.is_empty():
+		return
+	F._do(u, Commands.space_route(0, 0, pads[2], _rt(pads[2], [[R.LOGS, 40, 0]], [], 0, 1, far[0])))   # waits over that pad
+	var three: int = u.fleet.rows[-1].id
+	_look(u, three)
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_load(0, pads[3], {"goods": [[R.LOGS, 20]]}))                 # by hand, on its way
+	F._do(u, Commands.space_launch(0, pads[3], to))
+	RestTest._quarrel(u, to, true)
+	t.check(u.fleet.rows.size() == 4, "four ships: %s" % [u.fleet.rows])
+	if u.fleet.rows.size() != 4:
+		return
+	u.fleet.rows[2].t1 = u.tick + 1
+	u.fleet.rows[3].t1 = u.tick + 900
+	RestTest._steps(u, 3)
+	var ph: Array = u.fleet.rows.map(func(r): return [u.fleet.phase(r, u.tick), int(r.from)])
+	t.check(ph == [[Ships.Ph.LOADING, to], [Ships.Ph.LOADING, 0], [Ships.Ph.WAITING, 0], [Ships.Ph.WAY, 0]], "a ship in every phase: %s" % [ph])
+	t.check(u.bodies.has(to) and Rest.why_awake(u, to) != "", "the town at war is awake")
+	var was := F._hash(u)
+	var text := JSON.stringify(u.to_dict())
+	for i in 3:
+		t.check(F._hash(u) == was and JSON.stringify(u.to_dict()) == text, "hash and save %d change nothing" % i)
+	var got := RestTest._reload(u)
+	var v = got[1]
+	t.check(got[0] == "" and F._hash(v) == was, "a joiner has the same world (%s)" % got[0])
+	for i in 2000:
+		u.step()
+		v.step()
+		if i % 50 == 0:
+			F._hash(u)
+			SaveSystem.to_json(u, 1)
+		if i == 1000:                             # the pad is free: the one above it comes down
+			for w in [u, v]:
+				w.bodies[to].player(0).colony.building(far[0]).erase("rk")
+	t.check(u.fleet.rows.all(func(r): return u.fleet.phase(r, u.tick) != Ships.Ph.WAITING), "none waits up there any more: %s" % [u.fleet.rows])
+	t.check(F._hash(u) == F._hash(v), "2000 ticks later, saved 40 times or never: one world")
+
+# --- What a second reader found ------------------------------------------------------------------------------------------
+
+## Stopped on its way home, a place on the ground picked by hand, and switched on again: it lands on its pad, where it can
+## leave from. On the ground at home it would be taken apart and its route be over.
+func test_routes_on_again_forgets_the_place(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	var logs := [[R.LOGS, 40, 0]]
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], logs)))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	_land(u, id)
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.is_empty(), "on its way home, empty: %s" % [r])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs, [], 0, 0)))
+	var at := Manifest.near_town(u.home, 0, Routes.BARE)
+	F._do(u, Commands.space_land(0, id, at.x, at.y))
+	t.check(at.x >= 0 and r.at == [at.x, at.y], "a place by hand: %s" % [r.at])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs, [], 0, 0)))
+	t.check(r.at == [at.x, at.y], "still by hand: the place stays")
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], logs)))
+	t.check(r.at.is_empty(), "on again: the place is gone")
+	_land(u, id)
+	r = u.fleet.ship(id)
+	t.check(int(r.get("pad", 0)) == g[1] and Routes.on(r) and u.home.player(0).colony.building(g[1]).has("rk"), "it stands on its pad, its route goes on: %s" % [r])
+	t.check(_said(u, "so its route is over") == 0, "and nothing was taken apart")
+
+## Its planet sleeps and by the books the goods are not there: it looks at the real town once a day, as when they are, and
+## leaves with what it finds. Before, nothing ever woke that town and the ship stood there for good.
+func test_routes_short_by_the_books(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])))
+	var id: int = u.fleet.rows[0].id
+	var r: Dictionary = u.fleet.ship(id)
+	_look(u, id)
+	_stock(u, to)[R.STONE] = 0
+	_land(u, id)
+	_look(u, id)
+	_sleep_bare(u, to)
+	t.check(u.asleep(to) and int(r.from) == to and r.load.is_empty() and _line(u, id) == "Waiting: not enough stone", "asleep, no stone: %s, %s" % [_line(u, id), r])
+	if not u.asleep(to):
+		return
+	var from: int = u.tick
+	for i in Routes.STEP + Routes.CALL + 2:
+		if not u.bodies.has(to):
+			u.step()
+	t.check(u.bodies.has(to), "it calls the planet: %s" % [r.route])
+	if not u.bodies.has(to):
+		return
+	var nx: int = r.route.nx
+	t.check(nx > from + Defs.DAY_TICKS and nx <= u.tick + Defs.DAY_TICKS, "the next time in a day: %d" % (nx - u.tick))
+	_sleep_bare(u, to)
+	t.check(u.asleep(to) and _line(u, id) == "Waiting: not enough stone", "nothing there: it sleeps again: %s" % _line(u, id))
+	if not u.asleep(to):
+		return
+	for i in 600:
+		u.step()
+		if u.bodies.has(to):
+			break
+	t.check(u.asleep(to) and int(r.route.nx) == nx, "and is left alone until then: %s" % [r.route])
+	r.route.nx = u.tick
+	for i in Routes.STEP + Routes.CALL + 2:
+		if not u.bodies.has(to):
+			u.step()
+	t.check(u.bodies.has(to), "a day later it is called again")
+	if not u.bodies.has(to):
+		return
+	_stock(u, to)[R.STONE] = 9
+	_look(u, id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == 0 and r.load.get("goods", []) == [[R.STONE, 9]], "the real town has it: off home: %s" % [r])
+
+## The real clock until planet `id` sleeps, never any stone there.
+static func _sleep_bare(u, id: int) -> void:
+	for i in Rest.SOON + Rest.STAY + 600:
+		if u.asleep(id):
+			return
+		_stock(u, id)[R.STONE] = 0
+		u.step()
+
+## A plan no screen can send is stopped at the gate already, by the same rules the ship goes by.
+func test_routes_plans_at_the_gate(t) -> void:
+	var good := _rt(7, [[R.LOGS, 40, 10]], [[R.STONE, 9, 0]], 30, 1, 3)
+	for rt in [good, {}, _rt(7, [], [[R.STONE, 1, 0]], 0, 0), JSON.parse_string(JSON.stringify(good))]:
+		t.check(CmdCheck.refusal(Commands.space_route(0, 0, 7, rt)) == "", "a sound plan: %s" % [rt])
+	var most := Manifest.MAX_GOODS
+	for rt in [good.merged({"days": 31}, true), good.merged({"days": -1}, true), good.merged({"days": 1.5}, true), good.merged({"on": 2}, true),
+			good.merged({"a": 0}, true), good.merged({"b": "3"}, true), good.merged({"more": 1}), {"a": 7}, _rt(7, []), _rt(7, [[R.LOGS, 2.5, 0]]),
+			_rt(7, [[R.LOGS, 0, 0]]), _rt(7, [[R.LOGS, most + 1, 0]]), _rt(7, [[R.LOGS, most, 0], [R.STONE, 1, 0]]), _rt(7, [[R.LOGS, 1, -1]]),
+			_rt(7, [[R.LOGS, 1, Routes.KEEP_MAX + 1]]), _rt(7, [[Defs.RES_COUNT, 1, 0]]), _rt(7, [[R.LOGS, 1, 0], [R.LOGS, 1, 0]])]:
+		t.check(CmdCheck.refusal(Commands.space_route(0, 0, 7, rt)) == CmdCheck.T_BROKEN, "no such plan: %s" % [rt])
+
+## An empty ship on its way to a place picked by hand, and somebody built there meanwhile: it stays up and says so, as one
+## with goods does. Before, it came down on top of the building.
+func test_routes_an_empty_ship_on_a_built_place(t) -> void:
+	for built in [false, true]:
+		var g := _two()
+		var u = g[0]
+		var to: int = g[2]
+		_stock(u, 0)[R.LOGS] = 0
+		var plan := [[[R.LOGS, 40, 0]], [[R.STONE, 9, 0]], 3]
+		F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], plan[0], plan[1], plan[2])))
+		var id: int = u.fleet.rows[0].id
+		_look(u, id)
+		var r: Dictionary = u.fleet.ship(id)
+		F._do(u, Commands.space_route(0, id, 0, _rt(g[1], plan[0], plan[1], plan[2], 0)))
+		var s = u.bodies[to]
+		var at := Manifest.near_town(s, 0, Routes.BARE)
+		F._do(u, Commands.space_land(0, id, at.x, at.y))
+		t.check(int(r.ph) == Ships.Ph.WAY and r.load.is_empty() and r.at == [at.x, at.y], "empty, a place by hand: %s" % [r])
+		if built:
+			s.world.blocked[Defs.tkey(at.x, at.y)] = 1
+		_jump(u, int(r.t1) - u.tick)
+		if built:
+			t.check(int(r.ph) == Ships.Ph.WAY and r.at.is_empty(), "it stays up there: %s" % [r])
+			t.check(_said(u, "Pick another place for your ship") == 1, "and says so once: %s" % [u.home.events.slice(-2)])
+			_jump(u, Flights.RETRY)
+			t.check(int(r.ph) != Ships.Ph.WAY and r.at != [at.x, at.y], "then it finds a free place itself: %s" % [r])
+		else:
+			t.check(int(r.ph) != Ships.Ph.WAY and r.at == [at.x, at.y], "nothing built: it lands there: %s" % [r])
+
+## One pad, one route: the second is refused and told which ship has the pad. Stopped, or somebody else's, it counts for
+## nothing; and changing a route does not run into itself.
+func test_routes_one_pad_one_route(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	for i in 2:
+		TripsTest._build(u.home, 0, Pad.KIND)
+		TripsTest._build(u.bodies[to], 0, Pad.KIND)
+	TripsTest._fill(u, 0, 0)
+	var pads: Array = Pad.of(u.home, 0)
+	var far: Array = Pad.of(u.bodies[to], 0)
+	t.check(pads.size() == 3 and far.size() == 2, "pads: %s, %s" % [pads, far])
+	if pads.size() != 3 or far.size() != 2:
+		return
+	for p: int in far:                       # free to land on
+		u.bodies[to].player(0).colony.building(p).erase("rk")
+	_stock(u, 0)[R.IRON] = 0
+	var goods := [[R.IRON, 400, 0]]
+	F._do(u, Commands.space_route(0, 0, pads[0], _rt(pads[0], goods, [], 0, 1, far[0])))
+	var one: Dictionary = u.fleet.rows[0]
+	one["name"] = "Moose"
+	F._do(u, Commands.space_route(0, one.id, 0, _rt(pads[0], goods, [], 1, 1, far[0])))
+	t.check(int(one.route.days) == 1, "its own route can be changed: %s" % [one.route])
+	# The same pad there.
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], goods, [], 0, 1, far[0])))
+	t.check(u.fleet.rows.size() == 1 and _said(u, "Moose lands on that pad over there. Pick another one.") == 1, "refused: %s" % [u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, 0, pads[1], _rt(pads[1], goods, [], 0, 1, far[1])))
+	t.check(u.fleet.rows.size() == 2, "the other pad there is free")
+	# The same pad at home: a ship on its way wants the pad the first one starts from.
+	var two: Dictionary = u.fleet.rows[-1]
+	two.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + 900, "pad": 0}, true)
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 1, 0)))
+	t.check(int(two.ph) == Ships.Ph.WAY and int(two.route.a) == pads[1] and _said(u, "Moose flies its route from this pad. Pick another one.") == 1, "refused: %s, %s" % [two, u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 0, 0)))
+	t.check(int(two.route.a) == pads[0] and int(two.route.on) == 0, "settings only: %s" % [two.route])
+	F._do(u, Commands.space_route(0, two.id, 0, _rt(pads[0], goods, [], 0, 1, 0)))
+	t.check(int(two.route.on) == 0 and _said(u, "Moose flies its route from this pad. Pick another one.") == 2, "not switched on: %s" % [two.route])
+	one.pid = 1
+	t.check(Routes._pads_error(u, 0, two, 0, _rt(pads[0], goods, [], 0, 1, far[0])) == "", "another player's route is not in the way")
+	one.pid = 0
+
+## A route that lands anywhere passes by a pad another route of his has chosen; by hand every pad is free to take.
+func test_routes_passes_by_a_chosen_pad(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	var s = u.bodies[to]
+	for i in 2:
+		TripsTest._build(s, 0, Pad.KIND)
+	var far: Array = Pad.of(s, 0)
+	t.check(far.size() == 2, "two pads there: %s" % [far])
+	if far.size() != 2:
+		return
+	var c = s.player(0).colony
+	for p: int in far:
+		c.building(p).erase("rk")
+	var rows: Array = []
+	for b: int in [far[0], 0]:
+		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
+		r["route"] = _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 1, b).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
+		r.to = to
+		r.ph = Ships.Ph.WAY
+		r.t1 = u.tick
+		rows.append(r)
+	t.check(Manifest.pad_at(s, 0) == Manifest.middle(c.building(far[0])), "by hand: the first pad")
+	t.check(Routes._place(u, rows[0], s) == Manifest.middle(c.building(far[0])), "the one that chose it lands on it")
+	t.check(Routes._place(u, rows[1], s) == Manifest.middle(c.building(far[1])), "the other one on the second pad")
+	c.building(far[1])["rk"] = {"s": 0, "n": 0}
+	var at: Vector2i = Routes._place(u, rows[1], s)
+	t.check(at.x >= 0 and Manifest.pad_under(s, 0, at) == 0, "or on the ground: %s" % at)
+	rows[0].route.on = 0
+	t.check(Routes._place(u, rows[1], s) == Manifest.middle(c.building(far[0])), "stopped: the pad is free")
+
+## No ground free near the town: the ship looks again after 2 seconds, then 10, then a minute, the same on a machine that
+## joins meanwhile. A pad that gets free takes it at once.
+func test_routes_waits_for_ground(t) -> void:
+	for by_hand in [false, true]:
+		var g := _over_no_ground(1, by_hand)
+		var u = g[0]
+		var s = u.bodies[g[1]]
+		var r: Dictionary = u.fleet.rows[0]
+		t.check(not JSON.stringify(u.canonical()).contains("gnd"), "nothing of it before it waits")
+		_look(u, r.id)
+		var looks: Array = []
+		for i in 45:
+			var was: Array = r.get("gnd", [0, 0])
+			_jump(u, 60)
+			if r.get("gnd", [0, 0]) != was:
+				looks.append(int(r.gnd[1]) - u.tick)
+		t.check(int(r.ph) == Ships.Ph.WAY and looks == [300, 1800, 1800], "by hand %s: it looks less and less: %s, %s" % [by_hand, looks, r])
+		var got := RestTest._reload(u)
+		t.check(got[0] == "" and F._hash(got[1]) == F._hash(u) and got[1].fleet.rows[0].get("gnd", []) == r.gnd, "the same after a save: %s" % [got[0]])
+		for p: int in Pad.of(s, 0):
+			s.player(0).colony.building(p).erase("rk")
+		t.check(Pad.of(s, 0).size() == 1 and u.tick + 120 < int(r.gnd[1]), "a pad, and a long wait left: %s" % [r])
+		_jump(u, 60)
+		t.check(int(r.ph) != Ships.Ph.WAY and not r.has("gnd"), "by hand %s: it lands on the pad at once: %s" % [by_hand, r])
+
+## Ground gets free: found at the next look, and nothing is left of the wait. An order starts the waiting anew.
+func test_routes_finds_ground_again(t) -> void:
+	var g := _over_no_ground(1, false)
+	var u = g[0]
+	var r: Dictionary = u.fleet.rows[0]
+	_look(u, r.id)
+	_look(u, r.id)
+	t.check(r.has("gnd") and int(r.gnd[0]) == 2, "it waits: %s" % [r])
+	var plan := _rt(int(r.route.a), [[R.LOGS, 40, 0]])
+	F._do(u, Commands.space_route(0, r.id, 0, plan))
+	t.check(not r.has("gnd"), "an order: it looks at once")
+	_look(u, r.id)
+	t.check(int(r.get("gnd", [0, 0])[0]) == 1, "and waits anew: %s" % [r])
+	for k: int in g[2]:
+		u.bodies[g[1]].world.blocked.erase(k)
+	u.bodies[g[1]].world.pass_ver += 1
+	_jump(u, 60)
+	t.check(int(r.ph) != Ships.Ph.WAY and not r.has("gnd"), "down, and nothing left of the wait: %s" % [r])
+	var d: Dictionary = u.fleet.to_dict()
+	for bad in [7, "x", [1], [0, 5], ["a", 5], [1, 2, 3]]:
+		d.rows[0]["gnd"] = bad
+		var f = Ships.new()
+		f.from_dict(d)
+		t.check(not f.rows[0].has("gnd"), "no such wait in a save: %s" % [bad])
+
+## `n` ships over his town on another planet, its one pad taken and no free ground. -> [universe, planet, the tiles blocked]
+## cut = the ground is free, but no way leads from it to the town: the longest search there is.
+static func _over_no_ground(n: int, by_hand: bool, cut := false) -> Array:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	var s = u.bodies[to]
+	TripsTest._build(s, 0, Pad.KIND)
+	TripsTest._fill(u, to, 0)
+	var home: Vector2i = s.player(0).colony.home
+	var keys: Array = []
+	var far: int = Manifest.NEAR + 4
+	for y in range(-far, far + 1):
+		for x in range(-far, far + 1):
+			var out := maxi(absi(x), absi(y))
+			var k: int = Defs.tkey(home.x + x, home.y + y)
+			if (out == 10 or (out < 10 and posmod(x, 3) == 0 and posmod(y, 3) == 0) if cut else posmod(x + far, 3) == 0 and posmod(y + far, 3) == 0) \
+					and not s.world.blocked.has(k):
+				s.world.blocked[k] = true
+				keys.append(k)
+	s.world.pass_ver += 1
+	for i in n:
+		var r: Dictionary = u.fleet.ship(u.fleet.add(0, 0, 0, u.tick))
+		r.merge({"ph": Ships.Ph.WAY, "to": to, "t1": u.tick + (Routes.STEP - (u.tick + int(r.id)) % Routes.STEP if by_hand else 1), "pad": 0, "load": {"goods": [[R.LOGS, 5]]}}, true)
+		if not by_hand:
+			r["route"] = _rt(g[1], [[R.LOGS, 40, 0]]).merged({"left": -1, "w": 0, "told": 0, "nx": 0})
+	return [u, to, keys]
+
+## What 40 ships over a town without room cost: with a search every 60 ticks, as it was, and with the growing wait.
+func test_routes_crowd_cost(t) -> void:
+	for cut in [false, true]:
+		var g := _over_no_ground(40, false, cut)
+		var u = g[0]
+		var s = u.bodies[g[1]]
+		t.check(Manifest.near_town(s, 0, Routes.BARE).x < 0, "no ground (cut off %s)" % cut)
+		var from := Time.get_ticks_usec()
+		for i in 5:
+			Manifest.near_town(s, 0, Routes.BARE)
+		var one := (Time.get_ticks_usec() - from) / 5000.0
+		t.check(one < 1000.0, "one search in vain takes %.0f ms (cut off %s)" % [one, cut])
+		if one >= 1000.0:
+			return                               # 40 ships would take many minutes
+		var got: Array = []
+		for old in [true, false]:
+			for r: Dictionary in u.fleet.rows:
+				r.erase("gnd")
+			var sum := 0
+			var most := 0
+			var n := 120 if old else 3600
+			for i in n:
+				if old:
+					for r: Dictionary in u.fleet.rows:
+						r.erase("gnd")
+				for id: int in u.bodies:
+					u.bodies[id].tick += 1
+				var a := Time.get_ticks_usec()
+				Flights.fly(u)
+				a = Time.get_ticks_usec() - a
+				sum += a
+				most = maxi(most, a)
+			got.append_array([sum / float(n), most / 1000.0])
+		print("SPACEROUTES crowd: 40 ships, %s: one search %.2f ms; every 60 ticks %.1f us a tick, worst %.2f ms; with the wait %.1f us a tick, worst %.2f ms"
+			% ["cut off" if cut else "no ground", one, got[0], got[1], got[2], got[3]])
+		t.check(u.fleet.rows.all(func(r): return int(r.ph) == Ships.Ph.WAY), "all of them wait")
+		t.check(got[2] < got[0], "the wait saves time: %s" % [got])
+
 # --- Two hundred trips ---------------------------------------------------------------------------------------------------
+
+## The pad a player takes who does what a refusal says. A ship that stands on a pad: that one ("The ship stands on
+## another pad"). Else his `pad`, or the first one no other route of his has chosen ("Pick another one"). All of them
+## chosen: `pad`, and he is refused.
+static func _free_pad(u, pid: int, id: int, pads: Array, pad: int) -> int:
+	var r: Dictionary = u.fleet.ship(id) if id > 0 else {}
+	if not r.is_empty() and int(r.ph) == Ships.Ph.LOADING and int(r.from) == 0 and int(r.get("pad", 0)) in pads:
+		return int(r.pad)
+	if id == 0 and u.home.player(pid).colony.building(pad).has("rk"):
+		return pad
+	var hers: Array = u.fleet.rows.filter(func(r): return int(r.pid) == pid and int(r.id) != id and Routes.on(r)).map(func(r): return int(r.route.a))
+	if pad in hers:
+		for p: int in pads:
+			if not p in hers:
+				return p
+	return pad
+
+## "Ship 29 flies its route from this pad", and the ship of this order stands on it, so it has no other: the order that
+## stops ship 29's route, {} = nothing is in the way.
+static func _stop_other(u, pid: int, id: int, cmd: Dictionary) -> Dictionary:
+	var rt = Routes.clean(cmd.route) if cmd.route is Dictionary and not cmd.route.is_empty() else null
+	if rt == null or int(rt.on) == 0 or not u.home.player(pid).colony.building(int(cmd.pad)).has("rk"):
+		return {}
+	var r: Dictionary = u.fleet.ship(id) if id > 0 else Flights.standing(u, pid, 0, int(cmd.pad))
+	if id > 0 and (int(r.ph) != Ships.Ph.LOADING or int(r.from) != 0):
+		return {}
+	var no: String = Routes._pads_error(u, pid, r, int(cmd.pad), rt)
+	for o: Dictionary in u.fleet.rows:
+		if int(o.pid) == pid and Routes.on(o) and no == Routes.E_PAD_TAKEN % Routes.ship_name(o):
+			var was: Dictionary = o.route
+			return Commands.space_route(0, int(o.id), int(cmd.pad), _rt(int(was.a), was.out.duplicate(true), was.back.duplicate(true), int(was.days), 0, int(was.b)))
+	return {}
 
 func test_routes_two_hundred_trips_with_three_players(t) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1071,6 +1545,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 	var dig := 1
 	var bad := 0
 	var rounds := 0
+	var at_round: Array = []                 # the round of every 20th trip
 	while trips < TRIPS and rounds < 60000 and bad < 5:
 		rounds += 1
 		var h = ms[0]
@@ -1079,6 +1554,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 		var what := rng.randi_range(0, 99)
 		var edit := Callable()
 		var cmd := {}
+		var first := {}                      # an order he gives before that one
 		if what < 6:
 			var g: int = goods[rng.randi_range(0, goods.size() - 1)]
 			var many := rng.randi_range(5, 60)
@@ -1102,6 +1578,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 			var pad: int = pads[rng.randi_range(0, pads.size() - 1)]
 			var mine: Array = h.fleet.rows.filter(func(r): return int(r.pid) == pid)
 			var id: int = 0 if mine.is_empty() or rng.randi_range(0, 1) == 0 else int(mine[rng.randi_range(0, mine.size() - 1)].id)
+			pad = _free_pad(h, pid, id, pads, pad)
 			var rows := []
 			for w in 2:
 				var some: Array = []
@@ -1115,6 +1592,7 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 				cmd.route = {}
 			if rng.randi_range(0, 19) == 0:
 				cmd.route = [{"a": 1}, 7, null, {"a": pad, "b": "x", "out": 3, "back": {}, "days": 1, "on": 1}][rng.randi_range(0, 3)]
+			first = _stop_other(h, pid, id, cmd)
 		elif what < 37:
 			cmd = Commands.player_offline(0, pid) if h.online(pid) else Commands.player_online(0, pid)
 			edit = func(m): TripsTest._tell(m, cmd.duplicate())
@@ -1131,7 +1609,10 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 		var was := _count(ms[0])
 		if not cmd.is_empty() and not edit.is_valid():
 			for m in ms:
+				if not first.is_empty():
+					F._do(m, first.duplicate(true), pid)
 				F._do(m, cmd.duplicate(true), pid)
+			n["others stopped"] = int(n.get("others stopped", 0)) + (0 if first.is_empty() else 1)
 		# On to the next tick a ship looks at its route.
 		h = ms[0]
 		var whole: Array = h.fleet.rows.filter(func(r): return not r.has("apart"))
@@ -1151,6 +1632,8 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 				trips += 1
 				dig = ShipTest._mix(dig, F._hash(h).hash())
 				n["home" if int(r.from) == 0 else "there"] = int(n.get("home" if int(r.from) == 0 else "there", 0)) + 1
+				if trips % 20 == 0:
+					at_round.append(rounds)
 			ph[int(r.id)] = int(r.ph)
 			if r.has("route"):
 				var s := String(Routes.state(h, r)[0])
@@ -1159,7 +1642,13 @@ func test_routes_two_hundred_trips_with_three_players(t) -> void:
 			bad += 1
 			t.check(false, "round %d: two machines have two worlds" % rounds)
 	print("SPACEROUTES trips=%d rounds=%d tick=%d digest=%d" % [trips, rounds, ms[0].tick, dig])
-	print("SPACEROUTES seen: %s" % [n])
+	print("SPACEROUTES seen: %s; every 20th trip in round %s" % [n, at_round])
+	if trips < TRIPS:
+		for r: Dictionary in ms[0].fleet.rows:
+			print("SPACEROUTES stands: %s | %s" % [Routes.state(ms[0], r) if r.has("route") else "no route", r])
+		for pid in PLAYERS:
+			print("SPACEROUTES pads of %d: %s, there %s" % [pid, Pad.of(ms[0].home, pid).map(func(p): return [p, ms[0].home.player(pid).colony.building(p).get("rk")]),
+				Pad.of(ms[0].bodies[to], pid).map(func(p): return [p, ms[0].bodies[to].player(pid).colony.building(p).get("rk")]) if ms[0].bodies.has(to) else "asleep"])
 	t.check(trips >= TRIPS, "%d trips" % trips)
 	t.check(int(n.get("home", 0)) > 40 and int(n.get("there", 0)) > 40 and int(n.get("joins", 0)) > 0, "both ways, with joiners")
 	t.check(_said(ms[0], "stopped its route") == 0, "no order of a route was ever refused")

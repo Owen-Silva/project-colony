@@ -28,6 +28,7 @@ const KEEP_MAX := 99999
 const STEP := 60                    # ticks between two looks of one ship (2 s), spread by ship id
 const LEAD := 120                   # a planet asleep is awake this long before the ship is there
 const CALL := 30                    # and this long after a ship that stands there calls it (rest.gd's own number)
+const WAITS := [60, 300, 1800]      # ticks until a ship over a town without free ground looks again: after 1, 2, more times
 const BARE := {"goods": []}         # where an empty ship may land: where one with goods may
 
 enum { GO, CALM, STUCK }            # what state() says next to its line
@@ -39,6 +40,8 @@ const E_BUSY := "This ship flies a route. Stop the route first."
 const E_HOME_PAD := "Pick one of your launch pads at home."
 const E_AWAY_PAD := "Pick one of your launch pads there."
 const E_OTHER_PAD := "The ship stands on another pad."
+const E_PAD_TAKEN := "%s flies its route from this pad. Pick another one."
+const E_AWAY_TAKEN := "%s lands on that pad over there. Pick another one."
 const E_NO_ROCKET := "There is no rocket on this pad."
 const E_NO_TOWN := "You need a town on another planet first."
 const NEWS := "%s has been waiting for a day: %s."
@@ -177,6 +180,9 @@ static func order(u, pid: int, cmd: Dictionary) -> String:
 	rt["told"] = 0
 	rt["nx"] = 0
 	r["route"] = rt
+	r.erase("gnd")
+	if int(rt.on) != 0 and int(r.ph) == Ships.Ph.WAY:
+		r.at = []                        # a place picked by hand while the route was off: from now on the route decides
 	if int(rt.on) == 0:
 		_loud(u, r)
 	return ""
@@ -193,6 +199,13 @@ static func _pads_error(u, pid: int, r: Dictionary, pad: int, rt: Dictionary) ->
 		return E_NO_TOWN
 	if int(rt.b) > 0 and u.bodies.has(there) and _pad(u.bodies[there], pid, int(rt.b)) == null:
 		return E_AWAY_PAD
+	for o: Dictionary in u.fleet.rows:       # two ships on one pad wait for each other, in the worst case for good
+		if int(o.pid) != pid or not on(o) or (not r.is_empty() and int(o.id) == int(r.id)):
+			continue
+		if int(o.route.a) == int(rt.a):
+			return E_PAD_TAKEN % ship_name(o)
+		if int(rt.b) > 0 and int(o.route.b) == int(rt.b):
+			return E_AWAY_TAKEN % ship_name(o)
 	return ""
 
 ## His finished launch pad `id` on this planet, or null.
@@ -218,7 +231,7 @@ static func keeps(u, r: Dictionary) -> bool:
 # --- What the ship does now --------------------------------------------------------------------------------------------
 
 ## [line for the player, GO / CALM / STUCK, goods to load]. Read only: the screen shows what the ship itself goes by.
-## A fourth entry: stuck, but its planet sleeps and the books say it could go, so it calls it.
+## A fourth entry: stuck on a planet asleep, where only the real stores can end that, so it calls it (once a day).
 static func state(u, r: Dictionary) -> Array:
 	if not r.has("route"):
 		return ["", CALM, []]
@@ -297,8 +310,8 @@ static func _down(u, r: Dictionary) -> Array:
 	if _lost(u, there):
 		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
-	if g[0] != "":
-		return _stuck(g[0])
+	if g[0] != "":                       # books make nothing new: only a look at the real town can end this
+		return _stuck(g[0]) + ([true] if s == null else [])
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
 	if s == null:
@@ -406,8 +419,27 @@ static func _place(u, r: Dictionary, s) -> Vector2i:
 	if pad > 0:
 		var b = _pad(s, pid, pad)
 		return Manifest.middle(b) if b != null and not b.has("rk") else Vector2i(-1, -1)
-	var at := Manifest.pad_at(s, pid)
-	return at if at.x >= 0 else Manifest.near_town(s, pid, BARE)
+	var taken: Array = []                    # pads there that his other routes have chosen: passed by
+	for o: Dictionary in u.fleet.rows:
+		if int(o.pid) == pid and on(o) and int(o.route.b) > 0:
+			taken.append(int(o.route.b))
+	var at := Manifest.pad_at(s, pid, taken)
+	return at if at.x >= 0 else ground(u, r, s, BARE)
+
+## The free ground by his town where this load may land, (-1, -1) = none now. A search takes long just when it finds
+## nothing, so after one in vain the ship asks again later and later (WAITS). r.gnd = [searches in vain, tick of
+## the next one] is there only while it waits, saved and hashed with the ship.
+static func ground(u, r: Dictionary, s, load_: Dictionary) -> Vector2i:
+	var g: Array = r.get("gnd", [0, 0])
+	if u.tick < int(g[1]):
+		return Vector2i(-1, -1)
+	var at := Manifest.near_town(s, int(r.pid), load_)
+	if at.x >= 0:
+		r.erase("gnd")
+		return at
+	var n := mini(int(g[0]) + 1, WAITS.size())
+	r["gnd"] = [n, u.tick + int(WAITS[n - 1])]
+	return at
 
 ## Wake planet `id` for the ship that stands there, once a day at most: its stores may hold less than its books said.
 static func _call(u, r: Dictionary, id: int) -> void:

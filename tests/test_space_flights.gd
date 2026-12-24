@@ -64,6 +64,7 @@ static func _arrive(u, id: int) -> void:
 	u.fleet.ship(id).t1 = u.tick
 	Flights.fly(u)
 	u._sync_afar()
+	Rest.gather(u)
 
 # --- The tests -------------------------------------------------------------------------------------------------------
 

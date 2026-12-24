@@ -133,6 +133,10 @@ static func refusal(cmd: Dictionary) -> String:
 			var d = cmd.get("d")
 			if d is Dictionary and not (text(d.get("kind", ""), MAX_SHORT) and num(d.get("arg", 0))):
 				return "Bad directive."
+		"space_route":          # ({} clears it; the ranges are the sim's own)
+			var rt = cmd.get("route")
+			if not (rt is Dictionary and rt.is_empty()) and load("res://sim/space/routes.gd").clean(rt) == null:
+				return T_BROKEN
 		"held_town":
 			if not (cmd.get("op") is String):
 				return "Can't do that: unknown choice."

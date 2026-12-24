@@ -450,6 +450,7 @@ func _step() -> void:
 	if not left.is_empty():
 		Flights.remind(self)
 	_share_research()
+	Rest.gather(self)
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
@@ -474,6 +475,7 @@ func _apply_due() -> void:
 		for id: int in Rest.nap_ids(self):
 			if int(naps[id].wake) >= 0:
 				Rest.wake(self, id)
+	Rest.gather(self)
 
 ## Ship orders come after the planets' own of the same turn, in the order they were given.
 func _run_orders() -> void:
