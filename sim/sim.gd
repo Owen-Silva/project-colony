@@ -1603,9 +1603,15 @@ func _lost_pass() -> void:
 			p.lost_at = 0
 			_enter_player(players[was])
 			event("Newcomers moved into your empty town: it lives again.", p.pid)
+		elif not world.is_home() and kept.has(p.pid):   # SPACE: he lives on elsewhere: this town is only empty, he is not lost
+			var was := _acting
+			_enter_player(p)
+			game_over = false
+			p.lost_at = 0
+			_enter_player(players[was])
 		elif p.lost_at == 0:
 			p.lost_at = maxi(1, tick)     # (a save from before v0.3.1)
-		elif online(p.pid) and tick - p.lost_at >= Defs.DAY_TICKS:   # (SPACE: his hero may be on another planet)
+		elif world.is_home() and online(p.pid) and tick - p.lost_at >= Defs.DAY_TICKS:   # (SPACE: his hero may be on another planet)
 			_lost_restart(p)
 
 ## The old town goes with everything in it, then the restart of an eliminated colony (_rel_restart), without loot for
@@ -4432,6 +4438,11 @@ func _rel_restart(p, loot := true) -> void:
 			var total: int = old.stock_total()
 			got = _take_split(old, Relations.elim_loot(total), total, kp.colony)
 		old.others = []   # (break the old colony's `others` cycle, as _reset_players)
+	if not world.is_home():
+		_town_gone(p, old)
+		if got > 0:
+			event("You took %d goods from the fallen colony of %s." % [got, p.name], by)
+		return
 	var spot: Vector2i = Player.pick_landing(self, pid)
 	if spot.x < 0 and home.x >= 0:
 		spot = find_landing(home.x, home.y)
@@ -4449,6 +4460,35 @@ func _rel_restart(p, loot := true) -> void:
 	event("Your people make a fresh start at a new landing.", pid)
 	if got > 0:
 		event("You took %d goods from the fallen colony of %s." % [got, p.name], by)
+
+## SPACE: people land by themselves at home only. A town destroyed on another planet is gone with everything in it; its
+## player is a visitor there again (what he has seen and his hero stay) and founds the next one from a ship.
+func _town_gone(p, old) -> void:
+	_enter_player(p)
+	if old != null:
+		for b in old.buildings.duplicate():
+			old._remove_building(b)
+	if transport != null:   # who was on the way to it does not turn up in the next one
+		var others := func(e: Dictionary) -> bool: return int(e.get("pid", -1)) != p.pid
+		transport.arrivals = transport.arrivals.filter(others)
+		transport._sim_ev = transport._sim_ev.filter(others)
+		transport.version += 1
+	if p.explore != null:
+		p.explore.waypoints = p.explore.waypoints.filter(func(w): return w.auto != "home")
+		p.explore.version += 1
+	_enter_player(players[1 if p.pid == 0 else 0])   # (whoever acts holds his own colony, orders and families)
+	p.orders = Orders.new()
+	p.defeated = false
+	p.lost_at = 0
+	p.founded = -1
+	p.colony = null
+	p.families = null
+	p.trade = null
+	relations.remove_colony(p.pid)
+	if raids != null:
+		raids.remove_colony(p.pid)
+	_wire_others()
+	event("Your town here is gone. People from a ship can found a new one.", p.pid)
 
 ## H11 cleanup: pid's army rows (garrisons first, then the rows, "removed": no casualty effects), every squad left of
 ## its faction, and its turrets and traps. The old colony's `mil` goes first so the death hook finds no record.
