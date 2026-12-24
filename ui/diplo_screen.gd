@@ -703,7 +703,7 @@ func _thread() -> void:
 	var fresh := _thread_seen.is_empty() or int(_thread_seen[0]) != pid
 	_thread_seen = now
 	var bar := thread_sc.get_v_scroll_bar()
-	var low := fresh or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
+	var low := fresh or (_scroll_n > 0 and _scroll_to == 1 << 24) or bar.page <= 0.0 or bar.value + bar.page >= bar.max_value - GameTheme.px(6)
 	_scroll_to = 1 << 24 if low else thread_sc.scroll_vertical
 	_scroll_n = 3
 	var newest := phone.follow(view.list, fresh)       # on a phone the whole page scrolls, not the thread in it
@@ -723,13 +723,15 @@ func _page() -> ScrollContainer:
 func _read(all: bool) -> void:
 	_below = false
 	_read_at = _page().scroll_vertical
-	var end := _page().get_global_rect().end.y + GameTheme.px(6)
+	# in the places of the list itself: just after a scroll what is in it still has its old place in the window
+	var top := (_page().get_child(0) as Control).global_position.y
+	var end := _read_at + _page().size.y + GameTheme.px(6)
 	var ids: Array = []
 	for id in ThreadView.unread_from(sim, me, pid):
 		if _read_asked.has(id):
 			continue
 		var card := view.list.get_node_or_null("Letter_%d" % id) as Control
-		if not all and card != null and card.get_global_rect().end.y > end:
+		if not all and card != null and card.get_global_rect().end.y - top > end:
 			_below = true
 			continue
 		_read_asked[id] = true
