@@ -21,6 +21,13 @@ const Flights = preload("res://sim/space/flights.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
 
+## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
+static func _look(m) -> void:
+	for i in 3:
+		m._update_hud()
+		ClicksRig.settle(m)
+	m._update_hud()
+
 func _press(t, m, name: String) -> bool:
 	var b := m.space_ui.load_screen.root.find_child(name, true, false) as Button
 	var ok: bool = b != null and b.is_visible_in_tree() and not b.disabled
@@ -526,20 +533,25 @@ func scene_test_space_pad_panel_off_the_pack_bar(t) -> void:
 
 func _pad_panel(t, m, _s, pad: int) -> void:
 	_on_a_pad(t, m, pad)
+	Rig.light(m.sim, false)
+	for i in 40:
+		m.uni.step()                      # the pad knows it has no power and no workers
 	var hc = m.hud_colony
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
 		(m.get_viewport() as SubViewport).size = vp
-		ClicksRig.settle(m)
-		ClicksRig.settle(m)
+		_look(m)
 		var panel: Rect2 = hc.panel.get_global_rect()
 		var pack: Rect2 = hc.pack_box.get_global_rect()
-		t.check(hc.panel.is_visible_in_tree() and hc.pad_row.route_btn.is_visible_in_tree() and pack.has_area(), "%s setup: the pad's panel is open" % vp)
+		t.check(hc.panel.is_visible_in_tree() and hc.pad_row.route_btn.is_visible_in_tree() and hc.pack_box.is_visible_in_tree(), "%s setup: the pad's panel and the pack bar show" % vp)
 		t.check(not panel.intersects(pack) and not panel.intersects(hc._hotbar_rect()), "%s: the panel %s lies on the pack bar %s" % [vp, panel, pack])
 		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(panel) and panel.encloses(hc._hint.get_global_rect()), "%s: all of it on the screen: %s" % [vp, panel])
 		var full: float = hc._mid.get_combined_minimum_size().y
+		if vp.y == 720:
+			var whole: float = panel.end.y - hc._mid_box.size.y + full
+			t.check(whole > pack.position.y and panel.end.x > pack.position.x and panel.position.x < pack.end.x, "setup: all of it would reach the pack bar %s: down to %d: '%s'" % [pack, int(whole), hc._info.text])
 		t.check(hc._mid_box.size.y >= full - 0.5 or (hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 			and hc._mid_box.get_v_scroll_bar().max_value >= full - 0.5), "%s: the middle %s scrolls to its last line (%d)" % [vp, hc._mid_box.size, int(full)])
-		ClicksRig.settle(m)
+		_look(m)
 		t.check(hc.panel.get_global_rect() == panel, "%s: it stays where it is: %s, then %s" % [vp, panel, hc.panel.get_global_rect()])
 
 ## Main hands the panel to the strip.
@@ -560,7 +572,7 @@ func _news_waits(t, m, s, pad: int) -> void:
 		_shown(m)
 		ls.open(m.uni, s, m.me, pad, m.uni.target())
 		hud.news(TOWN_NEWS)
-		ClicksRig.settle(m)
+		_look(m)
 		var panel: Rect2 = ls.panel.get_global_rect()
 		var box: Control = hud.toast_box
 		t.check(ls.is_open() and hud.open_screen_rects().has(panel), "%s: the news knows the open screen %s: %s" % [vp, panel, hud.open_screen_rects()])
@@ -645,6 +657,7 @@ func test_space_refusals_say_what_to_do(t) -> void:
 
 ## A ship on its way can still be given another place, with the travel map's own button.
 func scene_test_space_change_place(t) -> void:
+	Bake.reset()                          # the planets an earlier test painted
 	_with_town(t, "space_place/", _change)
 
 func _change(t, m, _s, pad: int) -> void:
