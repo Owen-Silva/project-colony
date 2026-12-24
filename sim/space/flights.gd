@@ -376,8 +376,11 @@ static func _launch(u, pid: int, body: int, pad: int, to: int, x: int, y: int) -
 		why = place_error(u, pid, to, r.load, x, y)
 		if why != "":
 			return why
+	var fire := _under_fire(u, r, body)
 	_off_pad(u, r, body, pad)
 	u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
+	if fire:
+		r["exit"] = u.tick + u.orbit.RUN_THROUGH   # after launch, which wipes it
 	r.at = [x, y] if x >= 0 else []
 	r["pad"] = 0
 	r.erase("fuel")
@@ -467,6 +470,7 @@ static func _arrive(u, r: Dictionary) -> void:
 	var to := int(r.to)
 	if r.has("stay"):                    # up there it stays: no planet is opened or woken for it
 		r.erase("stay")
+		r.erase("exit")
 		r.ph = Ships.Ph.ORBIT
 		r.at = []
 		if u.online(pid):
@@ -528,6 +532,7 @@ static func _arrive(u, r: Dictionary) -> void:
 	if hero:
 		_stands(u, pid, to)
 	u.fleet.turn_round(int(r.id), u.tick)
+	r.erase("exit")                      # it is down: nobody shoots at it any more
 	r.at = [at.x, at.y]
 	if pad > 0:
 		var b = s.player(pid).colony.building(pad)
@@ -614,6 +619,12 @@ static func _falling(u, r: Dictionary) -> bool:
 			return true
 	return false
 
+## Does ship `r` start from a blocked planet? Then it is shot at for a while (`exit`), like one that runs through. One that
+## only waits over the planet and turns back is let go.
+static func _under_fire(u, r: Dictionary, body: int) -> bool:
+	return int(r.ph) != Ships.Ph.WAY and u.orbit.blocked(u,
+		{"id": int(r.id), "pid": int(r.pid), "kind": int(r.kind), "to": body, "ph": Ships.Ph.WAY, "t1": u.tick})
+
 ## His ships in orbit over planet `to` and on their way up to it: his platforms, or all the others.
 static func _ups(u, pid: int, to: int, platform: bool) -> int:
 	var n := 0
@@ -693,6 +704,7 @@ static func up(u, pid: int, cmd: Dictionary) -> String:
 	var body := int(g.body)
 	var pad := int(g.pad)
 	var r: Dictionary = g.r if not g.r.is_empty() else _on_pad(u, pid, body, pad)
+	var fire := _under_fire(u, r, body)
 	_off_pad(u, r, body, pad)
 	if to != body:
 		u.fleet.launch(int(r.id), to, u.tick, Ships.trip_ticks(u.gal(), body, to))
@@ -704,5 +716,7 @@ static func up(u, pid: int, cmd: Dictionary) -> String:
 	r["pad"] = 0
 	r.erase("fuel")
 	r["stay"] = 1                        # after launch, which wipes what a ship in orbit carries along
+	if fire:
+		r["exit"] = u.tick + u.orbit.RUN_THROUGH
 	tell(u, pid, body, "Your ship is on its way into orbit over %s." % u.body_name(to))
 	return ""

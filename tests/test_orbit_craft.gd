@@ -19,6 +19,12 @@ class Shut extends "res://sim/space/orbit.gd":
 	static func blocked(_u, _r: Dictionary) -> bool:
 		return true
 
+## Only home is blocked, by the rules of the real one: a ship that ran long enough is through.
+class HomeShut extends "res://sim/space/orbit.gd":
+	static func blocked(u, r: Dictionary) -> bool:
+		return int(r.to) == 0 and int(r.ph) == Ships.Ph.WAY and int(r.t1) <= u.tick \
+			and not (r.has("exit") and int(r.exit) <= u.tick)
+
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
 ## A game with a full ship of this kind on player 0's pad: [u, pad id, the other planet].
@@ -174,7 +180,7 @@ func test_craft_the_way_is_shut(t) -> void:
 	u.orbit = Shut.new()
 	F._arrive(u, 1)
 	var r: Dictionary = u.fleet.ship(1)
-	t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay"), "it waits outside")
+	t.check(u.fleet.phase(r, u.tick) == Ships.Ph.WAITING and r.has("stay"), "it waits outside")
 	u.orbit = open
 	Flights.fly(u)
 	t.check(int(r.ph) == Ships.Ph.ORBIT, "and goes in when the way is free")
@@ -183,6 +189,46 @@ func test_craft_the_way_is_shut(t) -> void:
 	t.check(Flights._land(u, 0, 1, at.x, at.y) == "", "down again")
 	Flights.fly(u)
 	t.check(int(r.ph) == Ships.Ph.WAY and r.at == [at.x, at.y], "a landing waits too")
+
+func test_craft_a_start_from_a_blocked_planet(t) -> void:
+	var g := _game()
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2)}))
+	u.orbit = HomeShut.new()
+	F._do(u, Commands.space_launch(0, g[1], g[2]))
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.get("exit", 0)) - int(r.t0) == 600, "20 seconds under fire: %s" % [r])
+	t.check(int(r.t1) - int(r.t0) == Ships.trip_ticks(u.gal(), 0, g[2]), "the trip is as long as ever")
+	var back := R._reload(u)
+	t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "a save keeps it '%s'" % back[0])
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	F._arrive(u, 1)
+	t.check(int(r.ph) == Ships.Ph.LOADING and not r.has("exit"), "down: nothing of it is left: %s" % [r])
+
+func test_craft_who_else_is_under_fire(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var r := _over(u, 0, u.HOME)
+	F._do(u, Commands.space_launch(0, -int(r.id), g[2]))
+	t.check(int(r.ph) == Ships.Ph.WAY and not r.has("exit"), "nobody blocks: nobody shoots")
+	u.orbit = HomeShut.new()
+	r = _over(u, 0, u.HOME)
+	F._do(u, Commands.space_launch(0, -int(r.id), g[2]))
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.get("exit", 0)) - int(r.t0) == 600, "one that leaves orbit is: %s" % [r])
+	r = _over(u, 0, u.HOME)
+	r.ph = Ships.Ph.WAY
+	r.from = g[2]
+	r.t1 = u.tick
+	F._do(u, Commands.space_launch(0, -int(r.id), g[2]))
+	t.check(int(r.to) == g[2] and not r.has("exit"), "one that waits outside turns back unhurt: %s" % [r])
+	t.check(_go(u, g[1], 0) == "", "and up from the blocked ground")
+	r = u.fleet.rows.back()
+	t.check(int(r.get("exit", 0)) - u.tick == 600 and int(r.t1) - u.tick == 300, "the same 20 seconds: %s" % [r])
+	R._steps(u, 598)
+	t.check(int(r.ph) == Ships.Ph.WAY, "it is held up")
+	R._steps(u, 4)
+	t.check(int(r.ph) == Ships.Ph.ORBIT and not r.has("exit"), "then it is through: %s" % [r])
 
 # --- Down ------------------------------------------------------------------------------------------------------------
 
@@ -265,6 +311,35 @@ func test_craft_a_lost_ship_frees_its_hero(t) -> void:
 	t.check(Flights.lose(u, 1) == "" and u.fleet.rows.is_empty(), "the ship is gone")
 	u._sync_afar()
 	t.check(u.where(0) == u.HOME and F._here(u, 0) == [0], "he is home and well")
+
+## Eight full pads and everybody's ships up there, the most there can be. Only a line in the log: the runner decides the time.
+func test_craft_what_going_up_costs(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var c = u.home.colony
+	var pads := [g[1]]
+	for i in 7:
+		var b: Dictionary = Rig._pad(u.home).duplicate(true)
+		b.id = c.next_id
+		c.next_id += 1
+		c.buildings.append(b)
+		c._by_id[int(b.id)] = b
+		pads.append(int(b.id))
+	for pid in range(1, 6):
+		for i in 8:
+			_over(u, i % 2, u.HOME, pid)
+		_over(u, Ships.Kind.PLATFORM, u.HOME, pid)
+	var ok := 0
+	var t0 := Time.get_ticks_usec()
+	for i in 1000:
+		ok += 1 if Flights.up_error(u, 0, Commands.orbit_up(0, pads[i % 8], 0)) == "" else 0
+	var t1 := Time.get_ticks_usec()
+	var up := 0
+	for pad: int in pads:
+		up += 1 if _go(u, pad, 0) == "" else 0
+	var t2 := Time.get_ticks_usec()
+	print("  [orbit2] up_error %.1f us, up %.1f us, 8 pads, %d ships" % [(t1 - t0) / 1000.0, (t2 - t1) / 8.0, u.fleet.rows.size()])
+	t.check(ok == 1000 and up == 8 and u.fleet.rows.size() == 53, "all went: %d %d" % [ok, up])
 
 # --- The sky launcher's row, and the panel ------------------------------------------------------------------------------
 
