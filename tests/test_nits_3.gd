@@ -168,6 +168,31 @@ func scene_test_n3_army_stands_in_a_small_window(t) -> void:
 		views.append(func(m): m.army_screen.show_tab(i))
 	_page(t, "Army", func(m): return m.army_screen, func(m): m.army_screen.open(m.sim), views, func(m): m.army_screen._refresh(true))
 
+## A row too long for the list wraps, and its own room for the bar went on to the next line: the bar lay on the Watchtower's
+## Place button.
+func scene_test_n3_army_bar_covers_no_button(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = _main_at(t, WIDE)
+	var s = m.army_screen
+	s.open(m.sim)
+	for vp: Vector2i in [SMALL, Vector2i(393, 852), Vector2i(960, 1080)]:
+		_resize(m, vp)
+		var seen := 0
+		for i in s.TABS.size():
+			s.show_tab(i)
+			for j in 6:
+				s._refresh(true)
+				_lay(s.root)
+			var edge: float = s.scroll.get_global_rect().end.x - 8.0 * GameTheme.ui_scale
+			for b: Button in s.body.find_children("*", "Button", true, false):
+				if b.is_visible_in_tree():
+					seen += 1
+					var end := b.get_global_rect().end.x
+					t.check(end <= edge + 0.5, "%s, %s: %s ends at %d, the bar starts at %d" % [vp, s.TABS[i], b.name, end, edge])
+		t.check(seen > 5, "%s: %d buttons seen" % [vp, seen])
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 func scene_test_n3_research_stands_in_a_small_window(t) -> void:
 	var views := []
 	for st in [1, 3, 5]:

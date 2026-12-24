@@ -115,6 +115,25 @@ func _covered(r: Rect2, by: ScrollContainer) -> bool:
 	var bar := by.get_v_scroll_bar().get_global_rect()
 	return r.end.x > bar.position.x + 1.5 and r.position.x < bar.end.x
 
+## Where a label's words are drawn: its box is often as wide as the whole row.
+func _drawn(l: Label, r: Rect2) -> Rect2:
+	var f: Font = l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	var w := 0.0
+	if l.autowrap_mode == TextServer.AUTOWRAP_OFF:
+		for part in l.text.split("\n"):
+			w = maxf(w, f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	else:
+		w = f.get_multiline_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, fs, l.max_lines_visible,
+			TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE).x
+	w = minf(w, r.size.x)
+	var at := r.position.x
+	if l.horizontal_alignment == HORIZONTAL_ALIGNMENT_CENTER:
+		at += (r.size.x - w) / 2.0
+	elif l.horizontal_alignment == HORIZONTAL_ALIGNMENT_RIGHT:
+		at += r.size.x - w
+	return Rect2(at, r.position.y, w, r.size.y)
+
 func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String) -> void:
 	var text := String(c.text) if c is Label or c is Button else ""
 	_rects.append("%s | %s | %s | %s" % [shot, c.get_class(), text.replace("\n", " / "), Rect2i(r)])
@@ -124,7 +143,7 @@ func _judge(c: Control, r: Rect2, clip: Rect2, by: ScrollContainer, shot: String
 	var tall := r.position.y < clip.position.y - 1.5 or r.end.y > clip.end.y + 1.5
 	if (side or tall) and (text != "" or not c is Label):
 		_fault(shot, "%s at %s is past %s" % [what, Rect2i(r), "the window" if by == null else "the list %s %s" % [by.name, Rect2i(clip)]])
-	if _covered(r, by):
+	if _covered(_drawn(c, r) if c is Label else r, by):
 		_fault(shot, "%s at %s lies under the bar of the list %s" % [what, Rect2i(r), by.name])
 	if text == "":
 		return

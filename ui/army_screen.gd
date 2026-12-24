@@ -89,6 +89,7 @@ var _sig := -1
 var _fit_key := ""
 var _narrow := Vector2.ZERO          # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
 var _tabs_row: HBoxContainer
+var _list_pad: MarginContainer       # round the list: holds the scroll bar's room in the narrow layout
 var _small: Array = []               # buttons drawn compact (static ones)
 var _styles := {}                    # compact styleboxes at the current scale
 var _selected := PackedInt32Array()  # squad ids main has selected
@@ -166,7 +167,10 @@ func _init() -> void:
 	body.name = "Body"
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	GameTheme.set_sep(body, ROW_GAP)
-	scroll.add_child(body)
+	_list_pad = MarginContainer.new()
+	_list_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_list_pad)
+	_list_pad.add_child(body)
 	market_slot = VBoxContainer.new()
 	market_slot.name = "ArmsMarketPanel"   # L20 hosts ui/arms_market_panel.gd here; empty until then
 	market_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -227,14 +231,22 @@ func _fit_width(vp: Vector2) -> void:
 				EconPhone.restore(market_slot)
 		_narrow = now
 		GameTheme.set_min(panel, Vector2(w if w > 0.0 else float(PANEL_W), 0))
+		_list_pad.add_theme_constant_override(&"margin_right", (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale if w > 0.0 else 0)
+		_show_gaps(w <= 0.0)
 		_fit_key = ""
 	if w <= 0.0:
 		return
+	_show_gaps(false)
 	var sb := panel.get_theme_stylebox(&"panel")
 	var room := w * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
 	EconPhone.settle(_tabs_row, room)
 	sb = (scroll.get_parent() as Control).get_theme_stylebox(&"panel")
 	EconPhone.settle(body, room - (sb.get_minimum_size().x if sb != null else 0.0) - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale)
+
+## The rows' own room for the bar (_scroll_gap) goes on to the next line where a row wraps: the narrow list has a margin instead.
+func _show_gaps(on: bool) -> void:
+	for g: Control in body.find_children("ScrollGap*", "Control", true, false):
+		g.visible = on
 
 # --- Public API --------------------------------------------------------------------------------
 
@@ -1387,6 +1399,7 @@ func _build_mine_row() -> void:
 ## Room at the end of a row: keeps its last button clear of the scroll bar, which is drawn over the list.
 func _scroll_gap(r: Control) -> void:
 	var gap := Control.new()
+	gap.name = "ScrollGap"
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	GameTheme.set_min(gap, Vector2(10, 0))
 	r.add_child(gap)

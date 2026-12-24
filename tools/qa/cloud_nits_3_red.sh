@@ -30,6 +30,7 @@ done <<'LIST'
 ui/trade_screen.gd scene_test_n3_trade_stands_in_a_small_window
 ui/trade_screen.gd scene_test_n3_trade_bar_covers_no_button 0d140877b
 ui/army_screen.gd scene_test_n3_army_stands_in_a_small_window
+ui/army_screen.gd scene_test_n3_army_bar_covers_no_button a481840bc
 ui/tech_screen.gd scene_test_n3_research_stands_in_a_small_window
 ui/people_screen.gd scene_test_n3_people_stand_in_a_small_window
 ui/people_screen.gd scene_test_n3_people_show_every_line_on_a_phone 9bcb49fa2
