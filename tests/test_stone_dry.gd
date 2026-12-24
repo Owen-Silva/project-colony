@@ -261,6 +261,7 @@ func test_rock_nobody_gets_to_is_not_told(t) -> void:
 				s.world.set_tile(q.x, q.y, T.GRAVEL)
 	_clear(s, p, 60)
 	_paint(s, p, 60)                                   # the only rock out there
+	d.c._reach_memo.clear()       # _far asked before the wall stood; in play the ground never changes like this
 	t.check(d.c._cut_off(p.x, p.y, Vector2i(2, 2)), "the place is cut off")
 	var tried := false
 	var n := 0
