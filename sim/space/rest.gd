@@ -49,12 +49,13 @@ static func tick(u) -> void:
 		if id != u.HOME:
 			_note(u, id)
 	var look: bool = u.tick % LOOK == 0
+	var off: Array = range(u.home.players.size()).filter(func(pid): return u.home.away(pid)) if look and not u.naps.is_empty() else []
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
 		if look:
 			_pacts_over(u, n)
 			var had := int(n.books.ticks)
-			Books.catch_up(n.books, u.tick - int(n.since))
+			Books.catch_up(n.books, u.tick - int(n.since), off)
 			if int(n.books.ticks) != had:
 				n.sum = Books.books_hash(n.books)
 			if int(n.wake) < 0 and not n.has("bad") and n.war.any(func(pid): return u.online(pid) and Flights.cap_error(u, pid, id, false) == ""):

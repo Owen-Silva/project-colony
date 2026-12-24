@@ -12,6 +12,7 @@ const Books = preload("res://sim/space/books.gd")
 const Census = preload("res://sim/space/census.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Diplo = preload("res://sim/civs/diplo.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const CivWar = preload("res://sim/civs/civ_war.gd")
 const F = preload("res://tests/test_space_flights.gd")
 
@@ -412,6 +413,30 @@ func test_rest_a_war_waits_for_its_owner(t) -> void:
 		_steps(w, 2 * Rest.LOOK)
 		t.check(w.awake(to) and int(w.bodies[to].diplo.rows[cid * 8][Diplo.WAR]) == 1, "and it stays so, still at war")
 	t.check(F._hash(u) == F._hash(v), "the same on both")
+
+## v0.3.2: while a town's player is out of the game nobody is born there. The same in a town that sleeps.
+func test_rest_nobody_is_born_while_he_is_away(t) -> void:
+	for off: bool in [false, true]:
+		var g := _away()
+		var u = g[0]
+		var to: int = g[1]
+		_steps(u, Rest.LOOK)
+		t.check(u.asleep(to), "it sleeps")
+		if not u.asleep(to):
+			return
+		if off:
+			u.enqueue_net(Commands.player_offline(0, 0))
+			_steps(u, 2)
+			var col: int = Relations.K_OFF_SINCE           # he left long ago: his shelter is up
+			u.home.relations.cols[col] -= Relations.OFFLINE_GRACE_TICKS + 1
+		t.check(u.home.away(0) == off, "away: %s" % off)
+		var town: Dictionary = Books._town_of(u.naps[to].books, 0)
+		town.merge({"stock": Books._zeros(), "cap": 2000 * Books.K, "beds": 10 * Books.K, "cribs": 2 * Books.K, "born": Books.K}, true)
+		town.stock[Defs.Res.BREAD] = 900 * Books.K
+		u.naps[to].since -= Defs.DAY_TICKS                 # a day goes by
+		_steps(u, Rest.LOOK)
+		t.check(int(u.naps[to].books.ticks) == Defs.DAY_TICKS, "the day is counted")
+		t.check(int(town.kids) == (0 if off else Books.K), "away %s: %d thousandths of a child" % [off, int(town.kids)])
 
 ## One awake planet a player: at another one his war at the first waits, with the same time left, and nobody hears twice.
 func test_rest_a_war_gives_way_to_a_cap(t) -> void:

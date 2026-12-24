@@ -199,22 +199,23 @@ static func _zeros() -> Array:
 # --- Asleep: the days ----------------------------------------------------------------------------------------------
 
 ## One day of an asleep colony.
-static func day(books: Dictionary) -> void:
-	_step(books, Defs.DAY_TICKS)
+static func day(books: Dictionary, off: Array = []) -> void:
+	_step(books, Defs.DAY_TICKS, off)
 
 ## Counts the whole days that have passed once the colony has slept `ticks` in all. Calling it every turn, once a day or
-## only at the end gives the same books: the piece of a day left over is counted by land().
-static func catch_up(books: Dictionary, ticks: int) -> void:
+## only at the end gives the same books: the piece of a day left over is counted by land(). `off` = the players out of the
+## game as the day ends (Sim.away): nobody is born in their towns (Families.step). Nobody grows older here at all.
+static func catch_up(books: Dictionary, ticks: int, off: Array = []) -> void:
 	while int(books.ticks) + Defs.DAY_TICKS <= ticks:
-		day(books)
+		day(books, off)
 
-static func _step(books: Dictionary, ticks: int) -> void:
+static func _step(books: Dictionary, ticks: int, off: Array = []) -> void:
 	books.ticks = int(books.ticks) + ticks
 	for t in books.towns:
 		if int(t.still) == 0:
-			_step_town(t, ticks)
+			_step_town(t, ticks, not off.has(int(t.pid)))
 
-static func _step_town(t: Dictionary, ticks: int) -> void:
+static func _step_town(t: Dictionary, ticks: int, births := true) -> void:
 	var stock: Array = t.stock
 	var make: Array = []
 	for r in Defs.RES_COUNT:
@@ -267,7 +268,7 @@ static func _step_town(t: Dictionary, ticks: int) -> void:
 	var stored := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		stored += int(stock[r]) * int(Defs.MEAL_VALUE[r])
-	if stored >= int(t.pop) * BIRTH_MEALS:
+	if births and stored >= int(t.pop) * BIRTH_MEALS:
 		var kids: int = mini(int(t.born) * ticks / Defs.DAY_TICKS, mini(int(t.cribs) - int(t.kids), Defs.POP_MAX * K - int(t.pop)))
 		if kids > 0:
 			t.kids = int(t.kids) + kids
