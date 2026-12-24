@@ -122,9 +122,10 @@ func test_away_tribute_rests(t) -> void:
 		TCD._run(s, s.tick + DAY)
 		var moved := int(c.stock[Defs.Res.FOOD]) - have
 		t.check(moved == (-5 if side == 0 else 5), "side %d: a day with him here moves 5 food, got %d" % [side, moved])
+		_host(s, [Commands.player_offline(0, 1)])
+		TCD._run(s, s.tick + Rel.OFFLINE_GRACE_TICKS)      # (a tribute day inside the grace is paid as ever)
 		have = int(c.stock[Defs.Res.FOOD])
 		var until := int(d.until)
-		_host(s, [Commands.player_offline(0, 1)])
 		TCD._run(s, s.tick + 3 * DAY)
 		t.check(int(c.stock[Defs.Res.FOOD]) == have, "side %d: food moved while he was away: %d, had %d" % [side, c.stock[Defs.Res.FOOD], have])
 		t.check(int(d.until) == until + 3 * DAY, "side %d: the term ran on: %d days more" % [side, (int(d.until) - until) / DAY])
@@ -145,6 +146,8 @@ func test_away_no_missed_day(t) -> void:
 	var cid: int = r[1]
 	var d := TCD._signed(s, cid, [{"k": "tribute", "s": 0, "n": 20, "res": "food"}, {"k": "peace"}], 20, 0, 1)
 	_host(s, [Commands.player_offline(0, 1)])
+	s.tick += Rel.OFFLINE_GRACE_TICKS + 1                  # (no tribute day inside the grace)
+	s.diplo._after(s, s.tick)
 	TCD._run(s, s.tick + 6 * DAY)
 	t.check(String(d.state) == "signed" and s.diplo.at_peace(cid, 1), "the peace broke while he was away: " + String(d.state))
 	t.check(TCD._news(s, "could not pay", 1) == 0, "a missed day was counted")
@@ -199,9 +202,9 @@ func test_away_pact_offer_waits(t) -> void:
 	t.check(copy.state_hash() == s.state_hash(), "diverged after a load")
 	# made while he is away: a full day from his return; the sender can take it back meanwhile
 	_host(s, [Commands.player_offline(0, 1)])
-	TP._pact(s, 0, 1, "offer", "alliance")
+	TP._pact(s, 0, 1, "offer", "ally")
 	t.check(s.relations.offer_rests(0, 1) and s.relations.offer_left(0, 1, s.tick) == Rel.PACT_OFFER_TICKS, "a full day waits for him")
-	TP._pact(s, 0, 1, "withdraw", "alliance")
+	TP._pact(s, 0, 1, "withdraw", "ally")
 	t.check(s.relations.offer_of(0, 1) == 0 and s.relations.pacts.is_empty(), "taken back while he is away")
 	# the sender's own absence changes nothing for who is here
 	TP._pact(s, 1, 0, "offer", "peace")
@@ -239,3 +242,141 @@ func test_away_trade_offer_waits(t) -> void:
 	t.check(String(d.state) == "waiting" and Deals.rests(d) and s.deals.left(d, s.tick) == 3 * DAY, "arrived: %s" % [d])
 	TD._do(s, 0, Commands.deal_withdraw(s.tick, id))
 	t.check(String(d.state) == "withdrawn", "taken back while he is away")
+
+# --- 4b. A town with nobody left gets people again ----------------------------------------------------------------
+
+const LANDED := "New settlers have landed"
+const DC = preload("res://sim/citizens/defs_cit.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+
+static func _all_die(c) -> void:
+	for a in c.agents.duplicate():
+		c._kill(a, "a test")
+
+static func _said(s, words: String, pid: int) -> int:
+	var n := 0
+	for i in s.events.size():
+		if String(s.events[i]).contains(words) and int(s.event_to[i]) == pid:
+			n += 1
+	return n
+
+static func _world(diff: int, cit: bool):
+	var s = Sim.new()
+	var was: bool = Sim.citizens_new_worlds
+	Sim.citizens_new_worlds = cit
+	s.new_game(4242)
+	Sim.citizens_new_worlds = was
+	s.enqueue(Commands.set_difficulty(0, diff))
+	_steps(s, 31)
+	return s
+
+func test_away_empty_town_lands_again(t) -> void:
+	for cit in [true, false]:
+		for diff in 3:
+			var what := "citizens %s, difficulty %d" % [cit, diff]
+			var s = _world(diff, cit)
+			var c = s.colony
+			var people: int = int(DC.party(diff)["people"]) if cit else Defs.START_COLONISTS
+			t.check(c.agents.size() == people and (c.cit != null) == cit, "%s: it starts with %d" % [what, c.agents.size()])
+			t.check(not c.to_dict().has("relief") and not c.canonical_keys().has("relief"), "%s: a living town has the field" % what)
+			for round_no in 2:                       # it happens again when they die too
+				c.withdraw(Defs.Res.FOOD, int(c.stock[Defs.Res.FOOD]))
+				c.hunger = 3
+				_all_die(c)
+				var blds: int = c.buildings.size()
+				_steps(s, 30)
+				t.check(c.relief > s.tick + DAY - 31 and c.relief <= s.tick + DAY, "%s: due %d at %d" % [what, c.relief, s.tick])
+				t.check(c.canonical_keys().has("relief") and c.canonical_part("relief") == str(c.relief), "%s: not in the hash" % what)
+				c.relief = s.tick + 60               # (a day of waiting, cut short)
+				var had: PackedInt32Array = PackedInt32Array(c.stock)
+				var copy = WB._roundtrip(t, s, what)
+				_steps(s, 29)
+				t.check(c.agents.is_empty(), "%s: they came early" % what)
+				var next: int = c.next_id
+				_steps(s, 61)
+				_steps(copy, 90)
+				t.check(copy.state_hash() == s.state_hash(), "%s: diverged after a load" % what)
+				t.check(c.agents.size() == people, "%s: %d came, not %d" % [what, c.agents.size(), people])
+				t.check(c.relief == 0 and not c.to_dict().has("relief"), "%s: the wait is not over" % what)
+				t.check(c.hunger == 0 and c.buildings.size() == blds, "%s: hunger %d, %d buildings of %d" % [what, c.hunger, c.buildings.size(), blds])
+				t.check(c.next_id >= next + people, "%s: old ids came back" % what)
+				for i in had.size():
+					t.check(int(c.stock[i]) >= had[i] or i == Defs.Res.FOOD, "%s: goods %d went away" % [what, i])
+				if cit:
+					var fams: Array = DC.party(diff)["families"]
+					var homes := {}
+					for a in c.agents:
+						homes[c.cit.household_of(int(a.id))] = true
+					t.check(not homes.has(0) and homes.size() == fams.size(), "%s: families %s" % [what, homes.keys()])
+			t.check(_said(s, LANDED, 0) >= 1, "%s: nothing was said" % what)
+
+func test_away_empty_town_waits_a_day(t) -> void:
+	var s = _world(Defs.Difficulty.CHILL, true)
+	var c = s.colony
+	_all_die(c)
+	_steps(s, 30)
+	var due: int = c.relief
+	_steps(s, due - s.tick - 1)
+	t.check(c.agents.is_empty() and c.relief == due, "the wait moved: %d, was %d" % [c.relief, due])
+	_steps(s, 31)
+	t.check(c.agents.size() == int(DC.party(Defs.Difficulty.CHILL)["people"]), "a day later: %d people" % c.agents.size())
+
+func test_away_empty_town_not_when_someone_lives(t) -> void:
+	var s = _world(Defs.Difficulty.CHILL, true)
+	var c = s.colony
+	_all_die(c)
+	c.couriers = 1                                   # on the road with a letter: he comes home
+	_steps(s, 60)
+	t.check(c.relief == 0, "a courier is alive")
+	c.couriers = 0
+	_steps(s, 60)
+	t.check(c.relief > 0, "nobody is")
+	# Hard with the hero down is lost, as ever
+	s = _world(Defs.Difficulty.HARD, true)
+	c = s.colony
+	_all_die(c)
+	_steps(s, 60)
+	c.relief = s.tick + 60
+	s.hurt_hero(100000, "a test")
+	_steps(s, 120)
+	t.check(s.game_over and c.agents.is_empty() and c.relief == 0, "a lost colony got people: over %s, %d" % [s.game_over, c.agents.size()])
+
+func test_away_empty_town_under_attack(t) -> void:
+	var r: Array = WB._duo(t, WB.SEED_B)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var c = s.players[1].colony
+	_steps(s, 31)
+	_host(s, [Commands.player_offline(0, 1)])
+	s.relations.past_grace(1, s.tick)
+	s.raids.past_grace(1, s.tick)
+	_all_die(c)
+	_steps(s, 31)
+	t.check(c.relief > 0 and s.away(1), "nobody left, and he is away")
+	c.relief = s.tick
+	var at: Vector2i = WB._free_run(s, c, 2)
+	var u: int = s.army.spawn("militia", AD.Faction.BANDIT, at.x * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
+	t.check(s._foes_in(c), "a bandit at the stores is an attack")
+	t.check(not s._foes_in(s.players[0].colony), "the other town has none")
+	var had: int = c.relief
+	s._enter_player(s.players[1])
+	s._relief()
+	t.check(c.agents.is_empty() and c.relief == had, "they landed in the middle of an attack")
+	s._leave_player()
+	var copy = WB._roundtrip(t, s, "waiting for the attackers to go")
+	t.check(copy.players[1].colony.relief == had, "the wait was not saved")
+	s.army.kill(u)
+	_steps(s, 31)
+	t.check(c.agents.size() == Defs.START_COLONISTS, "the attackers are gone: %d people" % c.agents.size())
+	t.check(_said(s, LANDED, 1) == 1 and _said(s, LANDED, 0) == 0, "told: him %d, the other %d" % [_said(s, LANDED, 1), _said(s, LANDED, 0)])
+	# back at his desk he gets them at once, attack or not
+	_host(s, [Commands.player_online(0, 1)])
+	_all_die(c)
+	_steps(s, 31)
+	c.relief = s.tick
+	s.army.spawn("militia", AD.Faction.BANDIT, at.x * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
+	s._enter_player(s.players[1])
+	s._relief()
+	s._leave_player()
+	t.check(c.agents.size() == Defs.START_COLONISTS, "he is here: %d people" % c.agents.size())

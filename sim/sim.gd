@@ -1353,6 +1353,28 @@ func away(pid: int) -> bool:
 func away_from(pid: int) -> int:
 	return relations.away_from(pid)
 
+## A town with nobody left always starts again (v0.3.1 away; the acting player, once a second): one day after the last
+## one is gone a new landing party comes (Colony.land_again). Nothing is removed. Nobody lands in the middle of an
+## attack on a colony whose player is away, nor in a colony that is lost (Hard with the hero down).
+func _relief() -> void:
+	if colony.population() > 0 or game_over or (colony.cit_host != null and not colony.cit_host.landed):
+		colony.relief = 0
+	elif colony.relief == 0:
+		colony.relief = tick + Defs.DAY_TICKS
+	elif tick >= colony.relief and not (away(colony.pid) and _foes_in(colony)) and colony.land_again():
+		event("New settlers have landed: your town has people again.", colony.pid)
+
+## Somebody who fights colony c stands inside its square.
+func _foes_in(c) -> bool:
+	if army == null:
+		return false
+	var me := AD.player_faction(c.pid)
+	for u in army.alive_in_rect(Rect2i(c.home.x - Defs.COLONY_RADIUS, c.home.y - Defs.COLONY_RADIUS,
+			2 * Defs.COLONY_RADIUS + 1, 2 * Defs.COLONY_RADIUS + 1)):
+		if army.state[u] != AD.St.DOWNED and army.HOS[army.faction[u] * AD.FACTION_MAX + me] != 0:
+			return true
+	return false
+
 ## Every colony plays at the world's difficulty.
 func _set_difficulty(v: int) -> void:
 	for p in players:
@@ -1513,6 +1535,7 @@ func _step_multi() -> void:
 		if not game_over and hard and colony.population() == 0 and hero_down > 0:
 			game_over = true
 			event("The colony is lost: every colonist is dead.", p.pid)
+		if t30 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
 	if _acting != 0: _leave_player()   # acting is 0 after every step, every Hero current
@@ -1656,6 +1679,7 @@ func _step() -> void:
 	if not game_over and difficulty == Defs.Difficulty.HARD and colony.population() == 0 and hero_down > 0:
 		game_over = true
 		event("The colony is lost: every colonist is dead.", _acting)
+	if tick % 30 == 0 and (colony.relief > 0 or colony.agents.is_empty()): _relief()
 	# No flush here (lane mp-core5, perf): with one player nothing reads players[0].hero between ticks except through
 	# a flush of its own (player_state, _player_dict, a switch to another player), so the Hero may lag the compat
 	# fields until then (net/MP_CONTRACT.md, changes 11).

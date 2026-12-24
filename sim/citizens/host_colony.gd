@@ -1363,6 +1363,24 @@ func _land() -> void:
 	var p: Dictionary = DC.party(int(sim.difficulty))
 	cit.difficulty = int(sim.difficulty)
 	crate_store = int(p["crate"])
+	var groups := _party(p)
+	var sup: Array = p["supplies"]
+	for r in Defs.RES_COUNT:
+		var n: int = int(sup[r])
+		if n > 0:
+			c.stock[r] += n
+			cit.deposit(0, r, n)
+	cit.gov.food_in.fill(0)   # lane cit-idle r2: the landing's supplies are not public food income
+	c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
+	if bool(p["campfire"]):
+		_land_campfire()
+	landed = true
+	if _jobs_new:
+		jobs_switch_on(false)    # v0.2.1 jobs: before the landing families form (form_landing seeds their skills)
+	cit.form_landing(groups)
+
+## The people of party `p` (DefsCit.party) spawned round the crate: one Array of agent ids per family.
+func _party(p: Dictionary) -> Array:
 	var first: int = c.agents.size()
 	c.add_colonists(int(p["people"]))
 	var groups: Array = []
@@ -1382,20 +1400,20 @@ func _land() -> void:
 				g.append(int(a.id))
 		if not g.is_empty():
 			groups.append(g)
-	var sup: Array = p["supplies"]
-	for r in Defs.RES_COUNT:
-		var n: int = int(sup[r])
-		if n > 0:
-			c.stock[r] += n
-			cit.deposit(0, r, n)
-	cit.gov.food_in.fill(0)   # lane cit-idle r2: the landing's supplies are not public food income
-	c.eat_timer = Defs.EAT_INTERVAL / maxi(1, c.agents.size())
-	if bool(p["campfire"]):
-		_land_campfire()
+	return groups
+
+## v0.3.1 away: a town with nobody left gets a landing party again (Sim._relief): the families and the number a new
+## colony gets, people only (no supplies, crate or campfire). Returns how many landed.
+func land_again() -> int:
+	landed = false               # (_party: they form their households below, not one each as settlers do)
+	var groups := _party(DC.party(int(sim.difficulty)))
 	landed = true
-	if _jobs_new:
-		jobs_switch_on(false)    # v0.2.1 jobs: before the landing families form (form_landing seeds their skills)
+	if c.agents.is_empty():
+		return 0
 	cit.form_landing(groups)
+	for i in c.agents.size():
+		cit.count_stat("arrivals")
+	return c.agents.size()
 
 ## Lane cit-sbx: the sandbox Developed town (sim/sandbox.gd) lands its own families instead of the party: the
 ## colonists are already spawned (groups = one Array of agent ids per family); no party supplies, crate or campfire.
