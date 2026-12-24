@@ -287,7 +287,12 @@ func _place() -> void:
 	var b: Rect2 = _hud.bottom_rect()
 	var foot: float = b.position.y if b.size.y > 0.0 else _hud.root.size.y
 	card.size = sz
-	card.position = Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - 4.0 * GT.ui_scale)
+	var gap := 4.0 * GT.ui_scale
+	var at := Vector2(roundf((_hud.root.size.x - sz.x) * 0.5), foot - sz.y - gap)
+	var goals: Rect2 = _hud._goal_cards_rect()
+	if goals.has_area() and goals.intersects(Rect2(at, sz)) and goals.end.x + sz.x + gap * 2.0 <= _hud.root.size.x:
+		at.x = goals.end.x + gap         # they lie over it: beside them, or its left end is hidden
+	card.position = at
 
 func _process(delta: float) -> void:
 	if veil != null and veil.visible and not held:
