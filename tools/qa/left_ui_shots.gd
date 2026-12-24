@@ -29,6 +29,7 @@ var s
 var c
 var out := "shots"
 var size := Vector2i(1280, 720)
+var only := PackedStringArray()        # --only=a,b: just these pictures are kept (every step and row still runs)
 var errs := Errs.new()
 var bad := 0
 var nshot := 0
@@ -38,6 +39,8 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
+		elif a.begins_with("--only="):
+			only = a.substr(7).split(",", false)
 		elif a.begins_with("--size="):
 			var p := a.substr(7).split("x")
 			size = Vector2i(int(p[0]), int(p[1]))
@@ -61,6 +64,8 @@ func settle() -> void:
 
 func shot(name: String) -> void:
 	await qa.frames(3)
+	if not only.is_empty() and not only.has(name):
+		return
 	nshot += 1
 	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
 
