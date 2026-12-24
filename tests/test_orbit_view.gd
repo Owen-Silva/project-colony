@@ -11,6 +11,7 @@ const SpaceMap = preload("res://ui/space_map.gd")
 const Town = preload("res://tests/test_space_orders_ui.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Fly = preload("res://tests/test_space_flights.gd")
+const Away = preload("res://tests/test_orbit_away.gd")
 const MeView = preload("res://game/me_view.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -334,7 +335,12 @@ func scene_test_orbit_view_blocked(t) -> void:
 		var mine: Dictionary = g.u.fleet.ship(g.ship)
 		mine.ph = Ships.Ph.WAY
 		mine.t1 = g.u.tick
-		g.o.block_fn = func(_r): return true
+		t_.check(g.o.blockade(g.ship).is_empty(), "no blockade yet")
+		Away._open(g.u.home)                                      # the real rules: Kai may shoot at me, and his blockade stands
+		g.u.home.relations.pvp_setting = true
+		g.u.home.relations.difficulty = Defs.Difficulty.NORMAL
+		g.u.orbit.rows.append(Frame._row(g.to, 1, 0))
+		t_.check(not g.o.blockade(g.ship).is_empty(), "his blockade, by the real rules: %s" % [g.u.orbit.rows])
 		ui.flight.show_flight(g.u, g.u.ship(g.ship), true, 0.0)
 		ui.flight.open()
 		var words := _all_text(ui.flight.root)

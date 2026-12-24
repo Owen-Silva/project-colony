@@ -27,6 +27,7 @@ RULES = [
     ("the attack ends and the war stays", [(ORBIT, "\t\ts.relations.came_gone(by, foe)\n", "\t\tpass\n", 1)], J, ["joined_the_war_ends_with_the_later", "joined_over_while_it_sleeps"]),
     ("a warning is a war", [(ORBIT, "return int(r.rest) == 0 and _ran(r)", "return int(r.rest) == 0 and int(r.end) > 0", 1)], J, ["joined_a_warning_is_no_war"]),
     ("a planet wakes into a war that is over", [(REST, "\tOrbit.grounds(u, id)\n", "", 1)], J, ["joined_over_while_it_sleeps"]),
+    ("the view of the orbit asks about ships that are up already", [(UNI, "if not mine.is_empty() and Orbit.blocked(self, {\"pid\": pid, \"to\": body, \"ph\": Ships.Ph.WAY, \"t1\": tick})", "if mine.any(func(r): return Orbit.blocked(self, r))", 1)], J, ["joined_a_blockade_is_seen_from_above"]),
     ("a landing order is a way out of the attack", [(FLIGHTS, "\t\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\t\tu.orbit.leaves(u, r)\n", "", 1)],
         "test_orbit", ["orbit_landing_is_no_way_out"]),
     ("the way down and back up wipes who was attacked", [("sim/space/ship.gd", 'if not (hunted and k == "fled"):', "if true:", 1)],

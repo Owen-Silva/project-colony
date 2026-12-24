@@ -925,7 +925,7 @@ func orbit_view(pid: int, body: int) -> Dictionary:
 	return {"ships": mine.map(_ship_row), "foes": foes.map(_ship_row),
 		"rows": orbit.rows.filter(func(r): return here.call(r) and pid in [int(r.by), int(r.foe)]).duplicate(true),
 		"ground": orbit.falls.filter(here).duplicate(true) + orbit.marks.filter(here).duplicate(true),
-		"why": Orbit.E_BLOCKED if mine.any(func(r): return Orbit.blocked(self, r)) else ""}
+		"why": Orbit.E_BLOCKED if not mine.is_empty() and Orbit.blocked(self, {"pid": pid, "to": body, "ph": Ships.Ph.WAY, "t1": tick}) else ""}
 
 ## Why he can't give the orbit order `cmd` now, "" = he can.
 func orbit_why(pid: int, cmd: Dictionary) -> String:

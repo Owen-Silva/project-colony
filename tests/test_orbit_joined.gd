@@ -296,6 +296,25 @@ func test_joined_over_while_it_sleeps(t) -> void:
 	t.check(R.Rest.wake(u, to) == "", "it wakes")
 	t.check(u.bodies[to].relations.came == 0, "no war is left")
 
+# --- A blockade ------------------------------------------------------------------------------------------------------
+
+## The view of the orbit, the flight and the ship on its way down ask one question: do his ships stand in my way?
+func test_joined_a_blockade_is_seen_from_above(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	Away._ship(u, 0, to, TRANSPORT)
+	Away._ship(u, 1, to, FIGHTER, Orbit.Task.BLOCK, 0)
+	t.check(u.orbit_view(0, to).why == "", "no row: nobody stands in the way")
+	u.orbit.rows.append(Away.Frame._row(to, 1, 0))
+	t.check(u.orbit_view(0, to).why == Orbit.E_BLOCKED, "my ship up there can't land: '%s'" % u.orbit_view(0, to).why)
+	t.check(u.orbit_view(1, to).why == "", "his own can")
+	u.orbit.rows[0].warn = 100
+	t.check(u.orbit_view(0, to).why == "", "not in the warning")
+	u.orbit.rows[0].warn = 0
+	Away._leave(u, 1)
+	t.check(u.orbit_view(0, to).why == "", "nor while he is out of the game")
+
 # --- The words -------------------------------------------------------------------------------------------------------
 
 ## Every order has its real answer now: nothing in the orbit step says any more that it can't be done yet.
