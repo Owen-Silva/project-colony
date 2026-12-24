@@ -110,6 +110,7 @@ var page_scroll: ScrollContainer   # phone: the shown page scrolls in here
 var page_col: VBoxContainer
 var _top: HBoxContainer
 var _stack: Control
+var _tight := false                # lane gov-phone: a phone held upright (EconPhone.narrow); 1024x768 has the phone layout too, not this
 var _phone_sig := 0                # the lists the page was last fitted with
 var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
@@ -282,8 +283,13 @@ func _relayout() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(maxi(GameTheme.ui_scale, 1))
 	var want := vp.x >= 320.0 and vp.x / k < PANEL_ART.x + 2.0 * PHONE_MARGIN     # under 320: a test window
+	var was := _tight
+	_tight = want and EconPhone.narrow(root)
 	if want != phone:
 		_set_phone(want)
+	elif phone and _tight != was:
+		_set_phone(false)         # the thumb sizes go with the narrow window
+		_set_phone(true)
 	if phone:
 		var tall := (vp.y - GameMenuBar.reserve_px(vp)) / k
 		GameTheme.set_min(panel, Vector2(vp.x / k - 2.0 * PHONE_MARGIN, minf(tall, maxf(tall * PHONE_TALL, PANEL_ART.y))))
@@ -316,7 +322,12 @@ func phone_page_w() -> float:
 func fit_phone() -> void:
 	_phone_sig = _sig.hash()
 	var w := phone_page_w()
+	if _tight:
+		for lever in school_ctl:
+			EconPhone.own_line(school_ctl[lever].note, w)
 	for c: Control in [_top, tabs, status_label, pages[current]]:
+		if _tight:
+			EconPhone.thumbs(c)
 		for i in 4:
 			if EconPhone.fit(c, w) == 0:
 				break
@@ -856,7 +867,7 @@ func _step_school(lever: String, d: int) -> void:
 			what = "%s: %s a day" % [row[1], school_meals(v)]
 	var off = _officials(s)
 	var r := DE.ROLE_IDS.find("education")
-	if off.filled(r) and not off.is_held(r, "school:" + lever):
+	if not _tight and off.filled(r) and not off.is_held(r, "school:" + lever):     # on a phone the row right above says it
 		var who: String = off.official_name(r)
 		what = "You overruled %s (%s). %s stays on." % [who, EUI.role_name(r).to_lower(), OF.pronoun_of(who)]
 	_send(CE.set_school(int(s.tick), lever, v), what)

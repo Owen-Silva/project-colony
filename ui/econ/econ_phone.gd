@@ -15,6 +15,46 @@ const GameTheme = preload("res://ui/game_theme.gd")
 ## Smallest button on a phone, art px (the desktop pages use 11..16 art px buttons; 20 is the phone tap floor).
 const TAP_ART := 20
 const META := &"econ_phone"
+## Lane gov-phone: in a window narrower than NARROW_ART art px (a phone held upright; 1024x768 is 512) a button is at
+## least THUMB_ART each way.
+const THUMB_ART := 24
+const NARROW_ART := 480.0
+
+static func narrow(c: Control) -> bool:
+	if c == null or not c.is_inside_tree():
+		return false
+	var w := c.get_viewport().get_visible_rect().size.x
+	return w >= 320.0 and w / float(maxi(GameTheme.ui_scale, 1)) < NARROW_ART      # under 320: a test window
+
+## Every button under `c` at least THUMB_ART each way, and in a row as tall as itself, not as the tallest text beside it.
+static func thumbs(c: Control) -> void:
+	if c is BaseButton:
+		var t := float(GameTheme.px(THUMB_ART))
+		var m := c.custom_minimum_size
+		if m.x < t or m.y < t:
+			_keep(c, "min", m)
+			c.custom_minimum_size = Vector2(maxf(m.x, t), maxf(m.y, t))
+		var p := c.get_parent()
+		if (p is HBoxContainer or p is HFlowContainer) and c.size_flags_vertical == Control.SIZE_FILL \
+				and not c.get_children().any(func(x): return x is Container):
+			_keep(c, "sfv", c.size_flags_vertical)
+			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for ch in c.get_children():
+		if ch is Control:
+			thumbs(ch)
+
+## Give a cut note beside buttons the whole width: fit() then flows its row, and the note stands under the buttons.
+static func own_line(l: Label, w: float) -> void:
+	_keep(l, "aw", l.autowrap_mode)
+	_keep(l, "clip", l.clip_text)
+	_keep(l, "ovr", l.text_overrun_behavior)
+	_keep(l, "sfh", l.size_flags_horizontal)
+	_keep(l, "min", l.custom_minimum_size)
+	l.clip_text = false
+	l.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.custom_minimum_size.x = w
 
 ## Reflow `c` (and its subtree) to fit `w` screen px across. Returns how many nodes it changed this call.
 static func fit(c: Control, w: float) -> int:
@@ -148,6 +188,8 @@ static func restore(c: Node) -> void:
 			(c as Button).autowrap_mode = int(d.baw)
 		if d.has("sfh"):
 			(c as Control).size_flags_horizontal = int(d.sfh)
+		if d.has("sfv"):
+			(c as Control).size_flags_vertical = int(d.sfv)
 		if d.has("min"):
 			# A scale-tagged minimum (GameTheme.set_min) is re-derived at today's scale; else the kept value.
 			var cc := c as Control
