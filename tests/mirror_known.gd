@@ -148,9 +148,9 @@ const KNOWN := [
 	}],
 	["the second place of a pair: what the screen asked for, kept apart from what the rules ask for", {
 		"colony.gd": "_beds2 _beds_gen2 _beds_tick2",
-		"host_colony.gd": "_bank2 _bank_tick2 _need2 _room2 _room_tick2 _short2 _short_tick2",
+		"host_colony.gd": "_bank2 _bank_tick2 _mk_kind2 _mk_need2 _need2 _room2 _room_tick2 _short2 _short_tick2",
 	}],
 	["stamped with sim.tick, which has moved on before the first order of a turn asks", {
-		"host_colony.gd": "_fr_tick2 _need_tick _need_tick2",
+		"host_colony.gd": "_fr_tick2 _mk_tick _mk_tick2 _need_tick _need_tick2",
 	}],
 ]

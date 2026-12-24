@@ -110,6 +110,21 @@ var _need_far2 := [{}, {}]
 var _need_far: Dictionary:
 	get: return _need_far2[Look.on]
 	set(v): _need_far2[Look.on] = v
+## derived (lane brick-first): the sim tick _mk_need was counted for; -1 whenever _need is counted anew (never saved)
+var _mk_tick2 := PackedInt64Array([-1, -1])
+var _mk_tick: int:
+	get: return _mk_tick2[Look.on]
+	set(v): Look.put(_mk_tick2, v)
+## derived: res -> what the town's own kiln, cement works and glassworks still take of it for the goods public sites lack
+var _mk_need2 := [{}, {}]
+var _mk_need: Dictionary:
+	get: return _mk_need2[Look.on]
+	set(v): _mk_need2[Look.on] = v
+## derived with _mk_need: res -> the kind it is left for (words only)
+var _mk_kind2 := [{}, {}]
+var _mk_kind: Dictionary:
+	get: return _mk_kind2[Look.on]
+	set(v): _mk_kind2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -1610,7 +1625,7 @@ func avail_for(b: Dictionary, r: int) -> int:
 		if own != 0:
 			keep += _site_need(0, r)
 		if not good_waited_for(b):          # v0.3.1: its stone may be drawn, so it must be carried too
-			keep += _state_keep(r)
+			keep += maxi(_state_keep(r), _makers_keep(b, r))
 	return have - keep
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
@@ -1673,6 +1688,7 @@ func _site_need(own: int, r: int) -> int:
 	var t := int(sim.tick)
 	if _need_tick != t:
 		_need_tick = t
+		_mk_tick = -1
 		_need.clear()
 		_need_up.clear()
 		_need_far.clear()
@@ -1795,8 +1811,71 @@ func _input_reserved(b: Dictionary, part: int) -> bool:
 func good_waited_for(b: Dictionary) -> bool:
 	if not Defs.TOWN_MAKERS.has(String(b.kind)) or int(b.get("own", 0)) != 0 or b.has("eo"):
 		return false
+	return _good_short(b)
+
+func _good_short(b: Dictionary) -> bool:
 	var good: int = Automation.output_res(c, b)
-	return cit.held(0, good) < _site_need(0, good)
+	return good >= 0 and cit.held(0, good) < _site_need(0, good)
+
+## Lane brick-first (v0.3.2 built 40 level 3 buildings where v0.3.1 built 82: the public mason cut the stone the public
+## kiln needed, and every level 3 waits for bricks): what workshop b must leave of input r for the town's own kiln,
+## cement works and glassworks while public sites wait for their goods. 0 for a workshop whose own good public sites
+## lack too (cut stone for a level 3): it works on for that shortage.
+func _makers_keep(b: Dictionary, r: int) -> int:
+	var n := makers_need(r)
+	return 0 if n <= 0 or _good_short(b) else n
+
+## Input r for exactly the units public sites still lack, whole batches, less what already lies in those workshops. Only
+## one that stands, may make its good and can have workers counts. Counted once a tick, in a fixed order.
+func makers_need(r: int) -> int:
+	_site_need(0, r)                       # a new count of the sites makes this one stale
+	var t := int(sim.tick)
+	if _mk_tick != t:
+		_mk_tick = t
+		_mk_need.clear()
+		_mk_kind.clear()
+		for kind: String in Defs.TOWN_MAKERS:          # the last one found names it: bricks before concrete before glass
+			var craft: Dictionary = Defs.bdef(kind).craft
+			var good := int(craft.out)
+			var miss: int = _site_need(0, good) - cit.held(0, good)
+			if miss <= 0:
+				continue
+			var stands := false
+			var has := {}
+			for b in c.buildings:
+				if b.kind != kind or not _may_make(b):
+					continue
+				stands = true
+				miss -= int(b.out[good])
+				for row in craft.ins:
+					has[int(row[0])] = int(has.get(int(row[0]), 0)) + int(b.inp[int(row[0])])
+			if not stands or miss <= 0:
+				continue
+			var batches: int = (miss + int(craft.out_n) - 1) / int(craft.out_n)
+			for row in craft.ins:
+				var ri := int(row[0])
+				var n: int = batches * int(row[1]) - int(has[ri])
+				if n > 0:
+					_mk_need[ri] = int(_mk_need.get(ri, 0)) + n
+					_mk_kind[ri] = kind
+	return int(_mk_need.get(r, 0))
+
+## Can this kiln, cement works or glassworks of the town's own work at all: finished, no fire, a way to it, no player's
+## stop line reached, and people in it or allowed in.
+func _may_make(b: Dictionary) -> bool:
+	if not b.done or not _state_staffs(b) or int(b.get("fire", 0)) > 0 or c._skip_unreachable(b):
+		return false
+	var stop := int(b.get("target", 0))
+	if stop > 0 and int(c.stock[Automation.output_res(c, b)]) >= stop:
+		return false
+	return int(b.workers) > 0 or int(held.get(int(b.id), 1)) > 0
+
+## The workshop b leaves input r for, "" = the town keeps it for its building anyway (the words on b's card).
+func kept_for(b: Dictionary, r: int) -> String:
+	var kept: int = _state_keep(r) + _site_need(0, r)
+	if _makers_keep(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
+		return ""
+	return String(_mk_kind.get(r, ""))
 
 ## The input the town keeps from b's workers (a resource), -1 = none.
 func input_kept(b: Dictionary, part: int = 4) -> int:
@@ -1806,10 +1885,11 @@ func input_kept(b: Dictionary, part: int = 4) -> int:
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
 		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
-		var line: int = k + _site_need(0, ri) if k > 0 else 0
 		if wanted:
 			k = 0
-			line = _site_need(0, ri)
+		else:
+			k = maxi(k, _makers_keep(b, ri))
+		var line: int = k + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1

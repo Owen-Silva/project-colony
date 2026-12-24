@@ -239,6 +239,7 @@ static func _site_on_way(c, st: Dictionary) -> Array:
 ## Stamped with a tick on the host and not on the loaded one, and that is safe: they are stamped with sim.tick, which
 ## has moved on before the first order of a turn asks.
 const STAMPS := ["host_colony.gd:_lit_tick", "host_colony.gd:_need_tick", "host_colony.gd:_need_tick2",
+	"host_colony.gd:_mk_tick", "host_colony.gd:_mk_tick2",
 	"host_colony.gd:_fr_tick", "host_colony.gd:_fr_tick2"]
 
 ## Not a stamp: ticks since the hero was last hurt, the same number as the clock while nobody has hurt him. The live count

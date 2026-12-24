@@ -2146,6 +2146,8 @@ static func target_lines(c, b: Dictionary) -> Array:
 		# panel_keeps_minimap). The Stop at row right under it shows the number and the resource icon.
 		return ["Status: paused till below %d" % t]
 	var kept := Contract.saved_input(c, b)       # v0.3.1: it rests for want of stone it may use, not for want of need
+	if kept != "" and Contract.left_for(c, b) != "":
+		return ["Status: leaves the %s" % kept]      # the whole sentence stands with its crew (bldg_crew.gd)
 	if kept != "":
 		return ["Status: the town saves its %s" % kept]
 	return ["Status: paused, town has enough"]
