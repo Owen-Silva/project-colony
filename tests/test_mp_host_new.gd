@@ -5,6 +5,7 @@ extends RefCounted
 ## the signal fire). Uses only user://test_tmp/<pid>/mp_host_new*/ and a test key: never the player's key or name.
 
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const Contract = preload("res://ui/contract.gd")
 const Sim = preload("res://sim/sim.gd")
 
@@ -15,11 +16,8 @@ static func _tmp(t) -> String:
 	return String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()
 
 ## A port nobody listens on (never the game's own 41730: a real game on the runner must not matter).
-static func free_port(from := 41790) -> int:
-	for p in range(from, from + 200):
-		if Session.port_problem(p) == "":
-			return p
-	return -1
+static func free_port() -> int:
+	return NetPorts.own_port()
 
 func _new_main(t, tag: String):
 	var m = load("res://game/main.gd").new()

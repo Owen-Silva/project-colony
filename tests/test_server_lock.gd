@@ -42,7 +42,7 @@ func test_world_lock_take_refuse_stale_release(t) -> void:
 	t.check(not WorldLock.take(dir, "server", 41999).is_empty() and String(WorldLock.read(dir).get("kind", "")) == "game", "take is refused, the lock unchanged")
 	t.check(not WorldLock.release(dir) and FileAccess.file_exists(WorldLock.path(dir)), "release never removes another process's lock")
 	# A server lock: live in its start grace, then only while its port answers.
-	var port: int = App.free_port(41880)
+	var port: int = App.free_port()
 	_write(dir, {"pid": me, "port": port, "kind": "server", "started": int(Time.get_unix_time_from_system()), "exe": ""})
 	t.check(not WorldLock.holder(dir).is_empty(), "a server lock is live while it starts (port not open yet)")
 	_write(dir, {"pid": me, "port": port, "kind": "server", "started": int(Time.get_unix_time_from_system()) - 1000, "exe": ""})
@@ -110,7 +110,7 @@ func scene_test_world_lock_title_joins_running_server(t) -> void:
 	var dir: String = App._tmp(t) + "world_lock_join/"
 	var m = App._game(t, dir)
 	var id := String(m.world_store.create_world("Lock Join", 8642, Defs.Difficulty.CHILL, "").get("id", ""))
-	var port: int = App.free_port(41900)
+	var port: int = App.free_port()
 	var sm = App._server(t, dir, ["--server", id, "--port=%d" % port])
 	var srv = sm.server
 	t.check(srv != null and srv.state == "ready" and srv.net != null, "a server runs the world")

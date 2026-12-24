@@ -29,6 +29,28 @@ static func start_host(h, sim, name: String) -> String:
 			return err
 	return err
 
+## A port free right now from this process's own range, for a test that must name the port before anything listens on it
+## (a main's host_port, --port=). Two suite parts run side by side on one machine: when both counted up from 41790 they
+## took the same port between the probe and the bind ("Already in use", v0.3.0). Now each process has OWN_SPAN ports of
+## its own by its id (OWN_SLOTS is a prime: Windows ids are all multiples of 4), below Linux's ephemeral range (32768 up)
+## and never the game's 41730. Every call moves on, so two calls never give the same port in a row. -1: none is free.
+const OWN_FROM := 20000
+const OWN_SPAN := 50
+const OWN_SLOTS := 241
+static var _own_next := 0
+
+static func own_port() -> int:
+	var first := OWN_FROM + OS.get_process_id() % OWN_SLOTS * OWN_SPAN
+	for i in OWN_SPAN:
+		var p := first + _own_next
+		_own_next = (_own_next + 1) % OWN_SPAN
+		var probe := TCPServer.new()
+		var err := probe.listen(p, "127.0.0.1")
+		probe.stop()
+		if err == OK:
+			return p
+	return -1
+
 ## The port a started host listens on.
 static func port_of(h) -> int:
 	return h._server.get_local_port()

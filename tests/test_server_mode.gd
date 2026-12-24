@@ -2,12 +2,13 @@ extends RefCounted
 ## Server mode (net/MP_CONTRACT.md "Server mode + Link another PC"): the host process plays no colony; the PC with the
 ## server's own key (or a PC linked to colony 0) plays colony 0 from a client and is the admin; one PC per colony;
 ## the server holds still with nobody here; normal hosting is unchanged. Real WebSockets on 127.0.0.1, fixed test keys
-## (never the player's), mp.json in t.tmp_dir, free ports from 41820 up (tests/test_mp_link.gd uses 41790-41819).
+## (never the player's), mp.json in t.tmp_dir, this process's own ports (NetPorts.own_port).
 
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 
 const HOST_KEY := "srv-host-key-0123456789abcdef"
 const LINK_KEY := "srv-link-key-0123456789abcdef"
@@ -55,12 +56,6 @@ static func _h(key: String) -> String:
 	return Session.PlayerId.labelled(key).id
 
 ## A free port from `from` up (Session.port_problem: nothing else listens there).
-static func _free_port(from: int) -> int:
-	var p := from
-	while Session.port_problem(p) != "" and p < from + 9:
-		p += 1
-	return p
-
 func _start(t, port: int, mp: String, as_server: bool):
 	var s = Sim.new()
 	s.new_game(515)
@@ -150,7 +145,7 @@ func _admin(t, h, url: String, key := HOST_KEY, claim := ""):
 ## The server plays no colony and holds still while empty; the server's own key joins as colony 0 with admin; the
 ## colony comes online, both ends agree; it goes offline again when the admin leaves.
 func test_server_mode_host_key_is_colony_0_admin(t) -> void:
-	var port := _free_port(41820)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_admin/mp.json", true)
 	if h == null:
 		return
@@ -186,7 +181,7 @@ func test_server_mode_host_key_is_colony_0_admin(t) -> void:
 ## A link code adds a PC to colony 0; opening the colony there drops the PC that had it ("Opened on another PC");
 ## a second link drops the first linked PC too; unlink forgets a linked PC; the own PC can't be unlinked.
 func test_server_mode_link_drops_older_pc(t) -> void:
-	var port := _free_port(41830)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_link/mp.json", true)
 	if h == null:
 		return
@@ -247,7 +242,7 @@ func test_server_mode_link_drops_older_pc(t) -> void:
 ## Admin ops over the wire: a non-admin is refused ("Only the host can do that.", at once and on the server); the
 ## admin's codes, links, claims and kicks work.
 func test_server_mode_admin_ops(t) -> void:
-	var port := _free_port(41840)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_ops/mp.json", true)
 	if h == null:
 		return
@@ -305,7 +300,7 @@ func test_server_mode_admin_ops(t) -> void:
 ## Normal hosting is unchanged: the host's own key is refused, colony 0 can't be linked or claimed (not even with
 ## codes planted in mp.json), a key linked to colony 0 is refused, and players get no server/admin in the welcome.
 func test_server_mode_normal_host_refuses(t) -> void:
-	var port := _free_port(41850)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_normal/mp.json", false)
 	if h == null:
 		return
@@ -337,7 +332,7 @@ func test_server_mode_normal_host_refuses(t) -> void:
 
 ## The server runs no turns with nobody here, resumes when a player joins, and stops again when they leave.
 func test_server_mode_idle_until_someone_joins(t) -> void:
-	var port := _free_port(41860)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_idle/mp.json", true)
 	if h == null:
 		return
@@ -368,7 +363,7 @@ func test_server_mode_idle_until_someone_joins(t) -> void:
 
 ## The admin's stop: every player is told "The server was stopped." and the server emits stop_requested.
 func test_server_mode_stop(t) -> void:
-	var port := _free_port(41870)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "srv_stop/mp.json", true)
 	if h == null:
 		return

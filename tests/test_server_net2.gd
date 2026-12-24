@@ -3,13 +3,14 @@ extends RefCounted
 ## normal host is the host's world_request, answered with grant / deny (the wire is unchanged); on a server it goes to
 ## the admin client (world_ask) and only colony 0's grant / deny comes back (world_done says why not); one request per
 ## colony per type, ASK_SECONDS to answer. idle() reads none of the lockstep's privates. Real WebSockets on 127.0.0.1,
-## fixed test keys (never the player's), mp.json in t.tmp_dir, free ports from 41880 up.
+## fixed test keys (never the player's), mp.json in t.tmp_dir, this process's own ports (NetPorts.own_port).
 
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Defs = preload("res://sim/defs.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const WorldRequests = preload("res://ui/world_requests.gd")
 
 const HOST_KEY := "net2-host-key-0123456789abcdef"
@@ -42,12 +43,6 @@ class WNote extends RefCounted:
 		c.world_note.connect(_on_note)
 	func _on_note(why: String) -> void:
 		got.append(why)
-
-static func _free_port(from: int) -> int:
-	var p := from
-	while Session.port_problem(p) != "" and p < from + 9:
-		p += 1
-	return p
 
 func _start(t, port: int, mp: String, as_server: bool):
 	var s = Sim.new()
@@ -112,7 +107,7 @@ static func _ask(s, cmd: Dictionary) -> void:
 ## runs it for everyone in the next bundle; one request per colony per type; it runs out after ASK_SECONDS. Sam's end
 ## sees none of the server-only messages (world_ask / world_done).
 func test_server_net2_normal_host_world_requests(t) -> void:
-	var port := _free_port(41880)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "net2_host/mp.json", false)
 	if h == null:
 		return
@@ -187,7 +182,7 @@ func test_server_net2_normal_host_world_requests(t) -> void:
 ## deny counts (Sam's own, or a forged admin message from Sam, is NOT_ADMIN); a second answer is ASK_GONE; with no
 ## admin online the request is dropped.
 func test_server_net2_server_asks_the_admin(t) -> void:
-	var port := _free_port(41883)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "net2_srv/mp.json", true)
 	if h == null:
 		return
@@ -274,7 +269,7 @@ func test_server_net2_idle_without_lockstep_privates(t) -> void:
 	for path in ["res://net/session.gd", "res://game/server_main.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		t.check(src != "" and src.find("ls._") < 0, "%s reads none of the lockstep's privates (no ls._)" % path)
-	var port := _free_port(41886)
+	var port := NetPorts.own_port()
 	var h = _start(t, port, t.tmp_dir + "net2_idle/mp.json", true)
 	if h == null:
 		return

@@ -67,7 +67,7 @@ func test_cheat_shape_checked(t) -> void:
 ## colony 1 both times, and Allow gives it to Sam. A broken cheat asks nobody.
 func test_guest_cheat_request_is_for_his_own_colony(t) -> void:
 	var n = Net2.new()
-	var port: int = Net2._free_port(41900)
+	var port: int = Net2.NetPorts.own_port()
 	var h = n._start(t, port, t.tmp_dir + "v030_last2/mp.json", false)
 	if h == null:
 		return

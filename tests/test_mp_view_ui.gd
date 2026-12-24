@@ -6,6 +6,7 @@ extends RefCounted
 
 const Sim = preload("res://sim/sim.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const Contract = preload("res://ui/contract.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 
@@ -19,6 +20,7 @@ func _new_main(t):
 	m.worlds_dir = dir + "worlds/"
 	t.root.add_child(m)
 	m.quick_path = m.save_dir + "quick.json"
+	m.host_port = NetPorts.own_port()   # never the game's own 41730
 	return m
 
 static func _tmp(t) -> String:
@@ -86,7 +88,7 @@ func scene_test_mp_view_ui_host_civ_pvp_bind(t) -> void:
 	m.title.host_pvp = false
 	m.host_world(meta.id)
 	if m.net == null:
-		t.check(false, "host_world did not host (port %d busy?): toast '%s'" % [Session.PORT, m.hud._toast])
+		t.check(false, "host_world did not host (port %d busy?): toast '%s'" % [m.host_port, m.hud._toast])
 	else:
 		m.net.log_lines = false
 		t.check(String(m.net.role) == "host", "hosting: role '%s'" % m.net.role)

@@ -5,6 +5,7 @@ extends RefCounted
 
 const Sim = preload("res://sim/sim.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const WorldMp = preload("res://net/world_mp.gd")
 
 const A_KEY := "link-a-key-0123456789abcdef"
@@ -12,13 +13,6 @@ const B_KEY := "link-b-key-0123456789abcdef"
 const C_KEY := "link-c-key-0123456789abcdef"
 const D_KEY := "link-d-key-0123456789abcdef"
 const HOST_KEY := "link-host-key-0123456789abcdef"
-
-## A free port from 41790 up (this file: 41790-41819; tests/test_server_mode.gd uses 41820 up).
-static func _free_port(from: int) -> int:
-	var p := from
-	while Session.port_problem(p) != "" and p < from + 10:
-		p += 1
-	return p
 
 static func _wm(path: String):
 	var wm = WorldMp.new()
@@ -106,7 +100,7 @@ func test_link_codes_unique(t) -> void:
 	h.key_override = HOST_KEY
 	h.mp_path = t.tmp_dir + "link_unique_host/mp.json"
 	h.server = true
-	var port := _free_port(41790)
+	var port := NetPorts.own_port()
 	var err: String = h.start_host(s, "Owen", port)
 	t.check(err == "", "server listens on %d: %s" % [port, err])
 	if err == "":

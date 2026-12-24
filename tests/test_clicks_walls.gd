@@ -13,6 +13,7 @@ const Defences = preload("res://sim/army/defences.gd")
 const CommandsArmy = preload("res://sim/army/commands_army.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const WallInspector = preload("res://ui/wall_inspector.gd")
 const ScreenTest = preload("res://tests/test_army_screen.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
@@ -244,9 +245,7 @@ func _guest_press(t, h, c, ins, btn: Button, what: String) -> void:
 ## The guest empties and takes down his own tower with the card's buttons; the host's pieces open no card for him, and a
 ## made-up command on them changes nothing. Both machines agree after each step.
 func scene_test_clicks_guest_and_host_walls(t) -> void:
-	var port := 41980
-	while Session.port_problem(port) != "" and port < 41989:
-		port += 1
+	var port := NetPorts.own_port()
 	var s = Sim.new()
 	s.new_game(515)
 	var h = Session.new()

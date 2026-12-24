@@ -3,9 +3,10 @@ extends RefCounted
 ## title's Multiplayer > Run as server (game/main.gd run_server). The server runs in-process here: main gets its args
 ## in `server_argv` and a `server_quit` hook instead of quitting the test run; the title's spawn goes through
 ## `server_spawn`. The real two-process run (a headless server + a client joining it) is tools/cloud_server_win.sh.
-## Uses only user://test_tmp/<pid>/server_app*/, fixed test keys and ports from 41790: never the player's key or name.
+## Uses only user://test_tmp/<pid>/server_app*/, fixed test keys and this process's own ports (NetPorts.own_port): never the player's key or name.
 
 const Session = preload("res://net/session.gd")
+const NetPorts = preload("res://tests/net_ports.gd")
 const Contract = preload("res://ui/contract.gd")
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -19,11 +20,8 @@ static func _tmp(t) -> String:
 	return String(d) if d != null else "user://test_tmp/%d/" % OS.get_process_id()
 
 ## A port nobody listens on (never the game's own 41730).
-static func free_port(from := 41790) -> int:
-	for p in range(from, from + 200):
-		if Session.port_problem(p) == "":
-			return p
-	return -1
+static func free_port() -> int:
+	return NetPorts.own_port()
 
 ## net/session.gd has this field (sm-net's server mode).
 ## A main that runs as a server: `args` are its user args (after --), its worlds under `dir`.
@@ -312,7 +310,7 @@ func scene_test_server_app_stop_flushes(t) -> void:
 	var dir := _tmp(t) + "server_app_flush/"
 	var store = WorldStore.new(dir + "worlds/")
 	var id := String(store.create_world("Srv Flush", 1357, Defs.Difficulty.CHILL, "").get("id", ""))
-	var port := free_port(41896)
+	var port := free_port()
 	var m = _server(t, dir, ["--server", id, "--port=%d" % port])
 	var s = m.server
 	t.check(s != null and s.net != null and s.state == "ready", "the server is up")
