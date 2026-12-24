@@ -149,8 +149,8 @@ func _run() -> void:
 	var p = LV._built(c, h, "house", 17, -2)
 	var sh = LV._built(c, h, "house", 12, 4)
 	if sh != null:                       # hook: an L2 stone house (as tests/test_levels_view.gd), L3 waits on research
-		sh.lv = 2
 		sh.kind = "stone_house"
+		c.set_lv(sh, 2)
 	main._attach(s)
 	if main.title != null and main.title.visible:
 		main.title.visible = false
@@ -285,9 +285,9 @@ func panel_power(sh, p) -> void:
 	for n in Tech.LEVELS_NODES:
 		if int(n.stage) <= Tech.STAGE_OPEN_MAX:
 			c.tech.done[n.id] = true
-	sh.lv = 3                            # hook: both stand at L3, the next level draws power
+	c.set_lv(sh, 3)                      # hook: both stand at L3, the next level draws power
 	p.kind = "stone_house"
-	p.lv = 3
+	c.set_lv(p, 3)
 	p.own = 1
 	await ff(1)
 	await select(int(sh.id))
@@ -336,7 +336,7 @@ func panel_power(sh, p) -> void:
 	if well == null or pole2 == null or other == null:
 		return
 	other.kind = "stone_house"
-	other.lv = 3
+	c.set_lv(other, 3)
 	var started: String = Levels.apply_upgrade(c, {"id": int(other.id), "to": 4, "by": 0})
 	check(started == "", w, "the neighbour's step", "starts", started)
 	gen.fuel = 50

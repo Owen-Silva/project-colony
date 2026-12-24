@@ -107,6 +107,7 @@ func _charter() -> void:
 	var c = main.sim.colony
 	var hid := _site("town_hall", 0)
 	c.building(hid).done = true
+	c._bld_changed()
 	c.tech.unlock("civics")
 	main.select_building(hid)
 	main.hud_colony.charter.press_sign()

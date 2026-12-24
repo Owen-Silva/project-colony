@@ -530,7 +530,7 @@ func _raise_town(s, at: Vector2i, first := 2) -> void:
 		while lv != null and lv.lv(b) < first + n % 6 and lv.apply_upgrade(c, cmds.upgrade(s.tick, id, lv.lv(b) + 1)) == "":
 			lv.finish_upgrade(c, b)
 		if lv != null and lv.lv(b) == 6 and first + n % 6 > 6 and lv.needs_district(String(b.kind), 7):
-			b.lv = 7                      # picture hook: the level 7 rule (a tower district) is not what this shows
+			c.set_lv(b, 7)                      # picture hook: the level 7 rule (a tower district) is not what this shows
 		got.append("%s L%d" % [kind, lv.lv(b) if lv != null else 0])
 		n += 1
 	s.events.clear()

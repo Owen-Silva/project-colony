@@ -266,7 +266,7 @@ func _agent_breakdown(c, n: int) -> void:
 		c._cap_hold = -1
 		c._idle_left = Colony.IDLE_THINKS_PER_TICK
 		if has_memo:              # lane perf-city2: step()'s capacity memo around the agent loop (absent on older trees)
-			c._cap_memo = -1
+			c._bld_changed()
 			c._cap_live = true
 		var t_all := Time.get_ticks_usec()
 		for a in c.agents:
@@ -310,7 +310,7 @@ func _agent_breakdown(c, n: int) -> void:
 		total += Time.get_ticks_usec() - t_all
 		if has_memo:
 			c._cap_live = false
-			c._cap_memo = -1
+			c._bld_changed()
 		c._idle_left = -1
 	print("PCP AGENTS ticks=%d total_us_per_tick=%d" % [n, total / n])
 	_idle_pieces(c)

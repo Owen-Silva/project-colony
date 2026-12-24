@@ -98,7 +98,8 @@ func _pick(a, n: int):
 func _town(s, pid: int, _n: int) -> void:
 	var c = s.players[pid].colony
 	for m in ["population", "capacity", "stock_total", "storage_free", "productivity", "housing_capacity",
-			"sheltered_count", "idle_count", "downed_count", "food_stored", "food_room", "shelter_capacity"]:
+			"sheltered_count", "idle_count", "downed_count", "food_stored", "food_room", "shelter_capacity",
+			"campfire_tiles", "idle_blds"]:
 		_r(c, m)
 	for r in Defs.RES_COUNT:
 		_r(c, "room_for", [r])

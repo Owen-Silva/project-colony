@@ -61,7 +61,7 @@ func _next() -> void:
 			c.debug_complete(int(_b.id))
 			break
 	if int(CASES[_i][1]) > 0:
-		_b.lv = int(CASES[_i][1])
+		c.set_lv(_b, int(CASES[_i][1]))
 	main.hud_colony.levels.unfold[Levels.family(kind)] = true
 	main.select_building(int(_b.id))
 

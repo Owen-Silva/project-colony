@@ -184,7 +184,7 @@ func raise(b, to: int) -> void:
 func _raise(b, to: int) -> void:
 	while Levels.lv(b) < to:
 		if Levels.needs_district(String(b.kind), Levels.lv(b) + 1):
-			b.lv = Levels.lv(b) + 1       # picture hook: the level 7 rule (a tower district) is not what this shows
+			c.set_lv(b, Levels.lv(b) + 1)       # picture hook: the level 7 rule (a tower district) is not what this shows
 			continue
 		var e := Levels.apply_upgrade(c, Commands.upgrade(s.tick, int(b.id), Levels.lv(b) + 1))
 		if e != "":

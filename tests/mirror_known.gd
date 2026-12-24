@@ -30,7 +30,7 @@ const KNOWN := [
 		"army.gd": "_avoid _dg_sea _dg_w _posts _sqft difficulty",
 		"citizens.gd": "_bkind _bown _hh_of _kind_n",
 		"civ_war.gd": "difficulty",
-		"colony.gd": "_bld_epoch _cap_memo_crate _cap_memo_tech _gcand _op_n _opc _paths_left _reach_area_memo "
+		"colony.gd": "_bld_epoch _bver _cap2 _cap_big2 _cap_crate2 _cap_key2 _fires2 _fires_key2 _ib2 _ib_key2 _gcand _op_n _opc _paths_left _reach_area_memo "
 			+ "_reach_memo _wupg ocl ocl_ok wx_ap_gen wx_ap_home wx_ap_key wx_ap_out wx_quiet",
 		"contracts.gd": "_bl",
 		"deals.gd": "_rh",
