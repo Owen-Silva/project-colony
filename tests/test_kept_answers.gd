@@ -189,6 +189,39 @@ func test_kept_load(t) -> void:
 	t.check(SaveSystem.from_json(text, b[0]) == "", "it loads over a running world")
 	t.check(_stale(b[0].players[0].colony) == "", "after a load over it:" + _stale(b[0].players[0].colony))
 
+## Colony.from_dict on a colony that already answered (the case above makes a new Colony): the other town has as many
+## buildings, so only _bld_changed() tells that the answers are old.
+func test_kept_load_in_place(t) -> void:
+	var a := _town()
+	var c = a[1]
+	_built(c, a[2], "campfire", 12, 12)
+	_built(c, a[2], "storage", 15, 24)
+	var b := _town()
+	var o = b[1]
+	_built(o, b[2], "sawmill", 12, 12)
+	var site: int = o.place("house", b[2].x + 12, b[2].y - 14)
+	t.check(site > 0, "a house site")
+	t.check(o.buildings.size() == c.buildings.size(), "as many buildings (%d, %d)" % [o.buildings.size(), c.buildings.size()])
+	var was := _fresh(c)
+	t.check(_stale(c) == "", "before the load:" + _stale(c))      # both slots hold an answer
+	c.from_dict(JSON.parse_string(JSON.stringify(o.to_dict())))
+	var now := _fresh(c)
+	for i in 3:
+		t.check(now[i] != was[i], "the load changes no %s: the check is empty" % ["capacity", "campfire_tiles", "idle_blds"][i])
+	t.check(now == _fresh(o), "it is the other town now: %s, not %s" % [now, _fresh(o)])
+	t.check(_stale(c) == "", "after a load in place:" + _stale(c))
+	# its own save again: the same ids, but the lists must hold the loaded buildings, not the old ones
+	c.from_dict(JSON.parse_string(JSON.stringify(c.to_dict())))
+	for slot in [Look.STEP, Look.LOOK]:
+		Look.on = slot
+		var n := 0
+		for l in c.idle_blds():
+			for x in l:
+				n += 1
+				t.check(is_same(x, c.building(int(x.id))), "slot %d: building %d in the list is the old town's" % [slot, int(x.id)])
+		t.check(n > 0, "slot %d: some buildings in the lists" % slot)
+	Look.on = Look.LOOK
+
 ## A panel's read fills only the panel's slot; the next step works its own out.
 func test_kept_look_and_step_apart(t) -> void:
 	var a := _town()
