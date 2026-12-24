@@ -483,7 +483,7 @@ func test_recheck_cost(t) -> void:
 	t.check(far.x >= 0, "a pond off the lines")
 	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
 	print("B2COST clear-after-change usec=%s" % [_cost(tr, s)])
-	TR._run_to(s, tr, 5399)
+	TR._run_to(s, tr, 5401)           # past the recheck at 5400, so the next one is the first to need the new water
 	w.set_tile(far.x, far.y, Defs.Terrain.WATER)
 	var worst := _run_ahead(s, tr, 5999)
 	s.tick = 6000
@@ -552,20 +552,24 @@ func test_new_block_is_seen_at_the_next_check(t) -> void:
 	s1.world = w1
 	var tr1 = _fleet(t, s1, _rows(w1).slice(0, 1), 1)
 	var l: Dictionary = tr1.lines_of(0)[0]
-	_run_ahead(s1, tr1, 700)
+	while _sailing(tr1).is_empty() and s1.tick < 5000:   # loading 400 goods takes a while
+		_run_ahead(s1, tr1, s1.tick + 1)
 	var v := _sailing(tr1)
-	t.check(int(l.state) == Lines.ST_OK and not v.is_empty(), "a ship at sea on an open line, checked at 600")
+	t.check(not v.is_empty(), "a ship leaves (tick %d)" % s1.tick)
 	if v.is_empty():
 		return
+	var at: int = (s1.tick / DT.RECHECK + 1) * DT.RECHECK     # its first recheck at sea; the block comes 100 ticks later
+	_run_ahead(s1, tr1, at + 100)
+	t.check(int(l.state) == Lines.ST_OK and int(v.st) == Vessel.ST_SAILING, "at sea on an open line, checked at %d" % at)
 	w1.tile(x, y)
 	w1.set_tile(x, y, Defs.Terrain.GRAVEL)
-	_run_ahead(s1, tr1, 1199)
+	_run_ahead(s1, tr1, at + DT.RECHECK - 1)
 	t.check(int(l.state) == Lines.ST_OK, "not looked at before the recheck")
-	_run_ahead(s1, tr1, 1200)
+	_run_ahead(s1, tr1, at + DT.RECHECK)
 	t.check(int(l.state) == Lines.ST_BLOCKED and int(l.reason) == Lines.R_BLOCKED, "the block is seen at the next check (state %d, reason %d)" % [int(l.state), int(l.reason)])
 	t.check(int(v.wait) == Lines.R_BLOCKED, "and the ship turns back")
 	w1.set_tile(x, y, Defs.Terrain.WATER)
-	_run_ahead(s1, tr1, 1800)
+	_run_ahead(s1, tr1, at + 2 * DT.RECHECK)
 	t.check(int(l.state) == Lines.ST_OK, "open again at the check after that")
 
 ## An answer belongs to one world: the same line on another world is asked again.
