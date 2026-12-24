@@ -4434,7 +4434,7 @@ func _farm_job(b: Dictionary) -> Array:
 			if plant.is_empty() and not (shared and reserved_by_other(tk)):
 				plant = [tk, "plant"]
 		elif till.is_empty() and TILLABLE.has(t) and not (shared and reserved_by_other(tk)) \
-				and (_dk.is_empty() or not _dk.has(tk)):   # v0.2.2: never till a bridge deck
+				and (_dk.is_empty() or not _dk.has(tk)) and not roads.has(tk):   # v0.2.2: never till a bridge deck; cross-fix a7: nor a road
 			till = [tk, "till"]
 	return plant if not plant.is_empty() else till
 
@@ -5061,7 +5061,9 @@ func _work(a: Dictionary) -> void:
 			reserved.erase(t.t)
 			match t.op:
 				"till":
-					if TILLABLE.has(cur) and not _dk.has(t.t):
+					# cross-fix a7: the farm may have gone or grown past this field on the way here, or a road been laid
+					var fm = building(t.b)
+					if TILLABLE.has(cur) and not _dk.has(t.t) and not roads.has(t.t) and fm != null and fm.field.has(t.t):
 						world.set_tile(p.x, p.y, T.FARMLAND)
 					_end(a)
 				"plant":

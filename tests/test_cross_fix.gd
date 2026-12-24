@@ -93,3 +93,39 @@ func test_cross_a_company_home_is_not_public(t) -> void:
 		b["eo"] = eo
 		t.check(not ids.call().has(bid), "one of account %d is not: %s" % [eo, ids.call()])
 		t.check(int(c.cit_host.cit_public_homes()[0]) == beds, "its beds still count")
+
+# --- tilling a field (colony._farm_job, _work) ---
+
+## The tilling of `tk` for farm b is worked to its end; the ground there after it.
+static func _tilled(c, b, tk: int) -> int:
+	var p := Defs.key_tile(tk)
+	c.world.set_tile(p.x, p.y, T.GRASS)
+	var a := FL._agent(c, {"k": "farm", "s": "go", "b": int(b.id), "t": tk, "op": "till", "w": true})
+	a.work = 1
+	for i in 50:
+		if a.task.is_empty():
+			break
+		c._work(a)
+	return c.world.tile(p.x, p.y)
+
+func test_cross_till_only_its_own_ground(t) -> void:
+	var w := FL._open(21)
+	var c = w[1]
+	var b = FL._put(c, "farm", w[2].x + 20, w[2].y)
+	t.check(b != null and b.field.size() >= 3, "a farm with fields")
+	if b == null or b.field.size() < 3:
+		return
+	var plain := int(b.field[0])
+	var lost := int(b.field[1])
+	var road := int(b.field[2])
+	t.check(_tilled(c, b, plain) == T.FARMLAND, "a field of the farm is tilled")
+	b.field.erase(lost)
+	t.check(_tilled(c, b, lost) == T.GRASS, "ground the farm gave up on the way stays grass")
+	c.roads[road] = true
+	t.check(_tilled(c, b, road) == T.GRASS, "a road laid on the way stays a road")
+	b.field = [road]
+	t.check(c._farm_job(b).is_empty(), "nobody is sent to till a road: %s" % [c._farm_job(b)])
+	c.roads.erase(road)
+	t.check(c._farm_job(b) == [road, "till"], "without the road they are: %s" % [c._farm_job(b)])
+	var gone := {"id": 999999}
+	t.check(_tilled(c, gone, plain) == T.GRASS, "the farm is gone: the ground stays as it is")
