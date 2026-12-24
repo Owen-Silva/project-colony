@@ -1,14 +1,17 @@
 extends SceneTree
 ## Lane first-hour: does keeping the first woodcutter's logs out of the shelter grants cost lives? One citizens world,
-## one difficulty, days 1 to 3, with a player who places one woodcutter 60 s in (--place=1) or never (--place=0) and
+## one difficulty, --days days, with a player who places one woodcutter 60 s in (--place=1) or never (--place=0) and
 ## does nothing else. READ-ONLY (runs on a base tree too). CPU-heavy: cloud only (tools/qa/cloud_first_wood.sh).
-##   godot --headless --path . -s tools/qa/first_wood_probe.gd -- --seed=1 --diff=1 --place=1 --side=lane [--days=3]
-## Prints one FIRSTWOOD line: homes / families at each nightfall, downs and deaths by cause, the woodcutter's ticks.
+##   godot --headless --path . -s tools/qa/first_wood_probe.gd -- --seed=1 --diff=1 --place=1 --side=lane [--days=3] [--charter=10]
+## Prints one FIRSTWOOD line: homes / families at each nightfall, downs and deaths by cause, the woodcutter's ticks,
+## the shared logs 1 / 5 / 10 minutes in, homes / families / people at the end of days 5, 10 and 20, companies opened and
+## bankrupt (companies exist only after a charter: --charter=N signs one at the end of day N).
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const LOGS := Defs.Res.LOGS
 
 func _arg(name: String, def: String) -> String:
@@ -34,6 +37,13 @@ func _initialize() -> void:
 	var fams: int = c.cit.household_ids().size()
 	var logs0: int = int(c.cit.pub[LOGS])
 	var logs60 := -1
+	var logs5 := -1
+	var logs10 := -1
+	var sign_at: int = _arg("charter", "0").to_int() * Defs.DAY_TICKS
+	var signed := "never"
+	var seq := 0
+	var firms := [0, 0]
+	var marks := PackedStringArray()
 	var wid := -1
 	var placed := -1
 	var paid := -1
@@ -47,6 +57,14 @@ func _initialize() -> void:
 	while s.tick < end:
 		if s.tick == 60 * Defs.TICK_RATE:
 			logs60 = int(c.cit.pub[LOGS])
+		if s.tick == 300 * Defs.TICK_RATE:
+			logs5 = int(c.cit.pub[LOGS])
+		if s.tick == 600 * Defs.TICK_RATE:
+			logs10 = int(c.cit.pub[LOGS])
+		if sign_at > 0 and s.tick >= sign_at:
+			sign_at = 0
+			var why := Sandbox.charter(s)
+			signed = "day%d" % (s.tick / Defs.DAY_TICKS) if why == "" else why.replace(" ", "_")
 		if place and wid < 0 and s.tick >= 60 * Defs.TICK_RATE and s.tick % 30 == 0:
 			var p := Sandbox._spot(s, "woodcutter", c.home)
 			if p.x >= 0:
@@ -72,20 +90,32 @@ func _initialize() -> void:
 					paid = s.tick
 				if b.done:
 					stands = s.tick
+		if c.econ != null and c.econ.chartered() and s.tick % 600 == 0:
+			for it in c.econ.news.since(seq):
+				firms[0] += int(int(it.kind) == DE.NewsKind.FIRM_OPEN)
+				firms[1] += int(int(it.kind) == DE.NewsKind.FIRM_BANKRUPT)
+			seq = c.econ.news.seq()
+		if s.tick % Defs.DAY_TICKS == 0 and s.tick / Defs.DAY_TICKS in [5, 10, 20]:
+			marks.append("%d:%s:%d" % [s.tick / Defs.DAY_TICKS, _homes(c), c.agents.size()])
 		if s.tick % 30 == 0:
 			for a in c.agents:
 				minhp = mini(minhp, int(a.hp))
 		var n: bool = s.is_night()
 		if n and not night:
-			var home := 0
-			for h in c.cit.household_ids():
-				home += int(int(c.cit.hh.home[h]) != 0)
-			falls.append("%d/%d@%d" % [home, c.cit.household_ids().size(), s.tick])
+			falls.append("%s@%d" % [_homes(c), s.tick])
 		night = n
-	print("FIRSTWOOD side=%s diff=%d place=%d seed=%d people=%d fams=%d logs0=%d logs60=%d homes=%s placed=%d paid=%d stands=%d minhp=%d downs=%s deaths=%s left=%d logs=%d" % [
+	print("FIRSTWOOD side=%s diff=%d place=%d seed=%d people=%d fams=%d logs0=%d logs60=%d homes=%s placed=%d paid=%d stands=%d minhp=%d downs=%s deaths=%s left=%d logs=%d logs5=%d logs10=%d days=%s charter=%s firms=%d bankrupt=%d" % [
 		_arg("side", "?"), diff, int(place), sd, people, fams, logs0, logs60, ",".join(falls), placed, paid, stands, minhp,
-		JSON.stringify(downs).replace(" ", "_"), JSON.stringify(deaths).replace(" ", "_"), c.agents.size(), int(c.cit.pub[LOGS])])
+		JSON.stringify(downs).replace(" ", "_"), JSON.stringify(deaths).replace(" ", "_"), c.agents.size(), int(c.cit.pub[LOGS]),
+		logs5, logs10, ",".join(marks), signed, firms[0], firms[1]])
 	quit(0)
+
+## "with a home/families"
+func _homes(c) -> String:
+	var home := 0
+	for h in c.cit.household_ids():
+		home += int(int(c.cit.hh.home[h]) != 0)
+	return "%d/%d" % [home, c.cit.household_ids().size()]
 
 func _events(s, downs: Dictionary, deaths: Dictionary) -> void:
 	for e in s.events:
