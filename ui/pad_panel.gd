@@ -35,7 +35,7 @@ var flight_why: Label            # why Launch can't be pressed
 var load_btn: Button
 var where_btn: Button
 var launch_btn: Button
-var flight_view := Callable()    # (sim, pad id) -> {"info", "why"}: set by game/space_ui.gd, asked while a rocket is ready
+var flight_view := Callable()    # (sim, pad id) -> {"info", "why", "load", "fly"}: set by game/space_ui.gd, asked while a rocket is ready
 var building_id := -1
 var asking := false              # Stop building was pressed once
 var _sim = null
@@ -196,6 +196,9 @@ func _show_flight(sim, id: int, on: bool) -> void:
 	_text(flight_info, String(f.get("info", "")))
 	_text(flight_why, String(f.get("why", "")))
 	_show(flight, on)
+	_show(load_btn, bool(f.get("load", true)))             # a platform takes nothing aboard and lands nowhere
+	_show(where_btn, bool(f.get("fly", true)))
+	_show(launch_btn, bool(f.get("fly", true)))
 	if on and launch_btn.disabled != (f.why != ""):
 		launch_btn.disabled = f.why != ""
 	if on and launch_btn.tooltip_text != f.why:

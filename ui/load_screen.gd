@@ -4,6 +4,7 @@ extends CanvasLayer
 ## still fits. Nothing leaves the town until "Load the ship" is pressed: the numbers here are a plan, started from what
 ## is already on the ship. More than that is sent as one load; less goes back first (the sim only takes all of it back)
 ## and the plan is sent as soon as the ship is empty. game/space_ui.gd owns it and calls refresh() four times a second.
+## A space fighter takes only its pilot: then nothing but the hero's own button is there to press.
 
 signal command(cmd: Dictionary)
 signal closed
@@ -16,6 +17,9 @@ const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Families = preload("res://sim/families.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Pad = preload("res://sim/space/pad.gd")
 const R = Defs.Res
 
 const WHY_RED := Color(0.62, 0.12, 0.08)
@@ -34,6 +38,7 @@ const FOODS := [R.BREAD, R.MEAT, R.FOOD]
 const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any. It has room for %d goods."
 const SHORT_LINE := "Not enough in town. %s."
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
+const NO_PILOT := "Pick your hero as the pilot."
 
 var root: Control
 var panel: PanelContainer
@@ -41,6 +46,7 @@ var title: Label
 var hero_lbl: Label
 var hero_btn: Button
 var crew_lbl: Label
+var crew_row: HBoxContainer
 var crew_minus: Button
 var crew_plus: Button
 var crew_note: Label
@@ -54,6 +60,7 @@ var none_lbl: Label
 var note: Label
 var load_btn: Button
 var scroll: ScrollContainer
+var goods_box: Control               # the whole right side
 var rows: Array = []                 # per good: {cells, have, n, btns}
 var pad := -1
 var plan := {"hero": false, "people": 0, "goods": {}}
@@ -100,8 +107,12 @@ func _init() -> void:
 	var cols := HBoxContainer.new()
 	GT.set_sep(cols, 6)
 	col.add_child(cols)
-	_left(_box(cols))
-	_right(_box(cols))
+	var who := _box(cols)
+	who.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL       # a fighter's screen has only this side
+	_left(who)
+	var goods := _box(cols)
+	goods_box = goods.get_parent()
+	_right(goods)
 	note = _label(col, "", "LoadNote")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GT.set_min(note, Vector2(300, 9))
@@ -135,6 +146,7 @@ func _left(v: VBoxContainer) -> void:
 		refresh(_uni, _sim))
 	crew_lbl = _label(v, "", "CrewLine")
 	var h := HBoxContainer.new()
+	crew_row = h
 	GT.set_sep(h, 3)
 	v.add_child(h)
 	crew_minus = _button(h, "One less", "CrewMinus")
@@ -291,6 +303,14 @@ static func ship_on(uni, sim, me: int, p_pad: int) -> Dictionary:
 		if int(s.phase) == 0 and int(s.pad) == p_pad and int(s.from) == here:
 			return s
 	return {}
+
+## What stands on this pad (Ships.Kind): asked of the ship when one is being loaded, else of the pad itself.
+static func kind_on(uni, sim, me: int, p_pad: int) -> int:
+	var s := ship_on(uni, sim, me, p_pad)
+	if not s.is_empty():
+		return int(s.kind)
+	var b = sim.colony.building(p_pad) if sim != null and sim.colony != null and p_pad > 0 else null
+	return Pad.kind_of(b) if b != null else 0
 
 func _crew(by: int) -> void:
 	_short = ""
@@ -453,6 +473,12 @@ func refresh(uni, sim) -> void:
 	_uni = uni
 	_sim = sim
 	_can = _who_can(sim.colony)
+	var pilot := kind_on(uni, sim, _me, pad) == Ships.Kind.FIGHTER
+	if pilot:
+		plan = {"hero": plan.hero, "people": 0, "goods": {}}
+		_short = ""
+	for n in [crew_lbl, crew_row, base_btn, goods_box]:
+		_show(n, not pilot)
 	var on := aboard()
 	if _wait > 0:
 		if empty(on):                       # everything is back in town: now the smaller plan
@@ -476,9 +502,9 @@ func refresh(uni, sim) -> void:
 	_off(crew_minus, "" if int(plan.people) > 0 else "Nobody is picked yet.")
 	var full := "The ship has room for %d settlers." % Manifest.MAX_PEOPLE
 	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town.")
-	_text(crew_note, "%d grown colonists can leave the town." % (_can.size() + int(on.people)))
+	_text(crew_note, Flights.E_FIGHTER if pilot else "%d grown colonists can leave the town." % (_can.size() + int(on.people)))
 	var fresh: bool = _to >= 0 and not uni.planets_of(_me).has(_to)
-	_show(base_line, fresh)
+	_show(base_line, fresh and not pilot)
 	_text(short_lbl, _short)
 	_show(short_lbl, _short != "")
 	var left := Manifest.MAX_GOODS - _count(plan)
@@ -510,6 +536,8 @@ func refresh(uni, sim) -> void:
 	_show(none_lbl, not any)
 	_show(scroll, any)
 	var why := why_not(on)
+	if pilot and _wait == 0 and empty(plan) and empty(on):
+		why = NO_PILOT
 	var over := over_line(plan) if fresh and _wait == 0 else ""
 	_text(note, over if over != "" else why if why != "" else load_line(plan))
 	note.add_theme_color_override("font_color", WHY_RED if over != "" or (why != "" and not same(plan, on)) else Inventory.HEADING)
@@ -565,7 +593,7 @@ func _fit() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GT.scale_for(vp))
 	var want := (scroll.get_child(0) as Control).get_combined_minimum_size().y
-	var other := panel.get_combined_minimum_size().y - (scroll.custom_minimum_size.y if scroll.visible else 0.0)
+	var other := panel.get_combined_minimum_size().y - (scroll.custom_minimum_size.y if scroll.is_visible_in_tree() else 0.0)
 	var key := "%s|%d|%d" % [vp, int(want), int(other)]
 	if key == _fit_key:
 		return

@@ -14,6 +14,8 @@ const LandingSearch = preload("res://game/landing_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Ships = preload("res://sim/space/ship.gd")
 const World = preload("res://sim/world.gd")
 const MeView = preload("res://game/me_view.gd")
 const PlanetView = preload("res://game/planet_view.gd")
@@ -26,6 +28,7 @@ const SurvivalHud = preload("res://ui/survival_hud.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const HOME := 0
 const PICK_FIRST := "Pick a place to land first. Press Where to."
+const NO_PILOT := "No pilot is aboard. Press Load."
 const NO_PLANET := "No planet near here has ground to land on."
 const STAY := "You stay on %s."        # the question before a ship flies home without my hero
 const STAY_WHY := "Another rocket has to come and get you."
@@ -364,25 +367,37 @@ static func _cargo(ship: Dictionary) -> Dictionary:
 
 ## What the pad's panel says over and under its three buttons, asked 4 times a second while a ready rocket's panel is open.
 func flight_view(_sim, pad: int) -> Dictionary:
+	var kind := _kind(pad)
+	if kind == Ships.Kind.PLATFORM:
+		return {"info": Flights.E_NO_CARGO, "why": Flights.E_PLATFORM, "load": false, "fly": false}
 	var ship := _ship(pad)
 	var pick := _pick(pad)
 	var cargo := _cargo(ship)
 	var words := LoadScreen.load_line(cargo)
+	if kind == Ships.Kind.FIGHTER and LoadScreen.empty(cargo):
+		words = Flights.E_FIGHTER
 	if goal() >= 0 and not main.uni.planets_of(main.me).has(goal()):
 		var over := LoadScreen.over_line(cargo)
 		if over != "":
 			words += "\n" + over
 	if not pick.is_empty():
 		words += "\nLanding on %s: %s" % [main.uni.body_name(pick.to), pick.line]
-	return {"info": words, "why": why_not(pad, ship, pick)}
+	return {"info": words, "why": why_not(pad, ship, pick), "load": true, "fly": true}
+
+## What stands on this pad: Ships.Kind.
+func _kind(pad: int) -> int:
+	return LoadScreen.kind_on(main.uni, main.sim, main.me, pad)
 
 ## "" = the ship can take off now, else the one thing to do first.
 func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
+	var kind := _kind(pad)
+	if kind == Ships.Kind.PLATFORM:
+		return Flights.E_PLATFORM
 	var to := goal()
 	if to < 0:
 		return NO_PLANET
 	if ship.is_empty() or LoadScreen.empty(_cargo(ship)):
-		return Manifest.E_EMPTY
+		return NO_PILOT if kind == Ships.Kind.FIGHTER else Manifest.E_EMPTY
 	if pick.is_empty() or int(pick.to) != to:
 		return PICK_FIRST
 	var why: String = main.uni.why_launch(main.me, pad, to, here())
@@ -393,6 +408,8 @@ func why_not(pad: int, ship: Dictionary, pick: Dictionary) -> String:
 func _flight(what: String, pad: int) -> void:
 	match what:
 		"load":
+			if _kind(pad) == Ships.Kind.PLATFORM:
+				return
 			main._release_hands()
 			load_screen.open(main.uni, main.sim, main.me, pad, goal())
 		"where":

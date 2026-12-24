@@ -671,3 +671,62 @@ func scene_test_craft_panel(t) -> void:
 	p.show_building(s, int(b.id))
 	t.check(p.info.text == "Ready to go up.", p.info.text)
 	p.queue_free()
+
+# --- What each kind takes aboard, by the real buttons ------------------------------------------------------------------
+
+const Orders = preload("res://tests/test_space_orders_ui.gd")
+const SpaceUi = preload("res://game/space_ui.gd")
+
+## A transport's screen has everything on it, before and after a fighter's.
+func _all_there(t, ls, on: bool) -> void:
+	for name in ["CrewLine", "CrewMinus", "CrewPlus", "PackBase", "RoomLine", "LoadScroll"]:
+		t.check(ls.root.find_child(name, true, false).is_visible_in_tree() == on, "%s shown: %s" % [name, on])
+	t.check(ls.root.find_child("HeroGoes", true, false).is_visible_in_tree(), "the hero's button is always there")
+
+func scene_test_craft_load_for_each_kind(t) -> void:
+	Orders.new()._with_town(t, "orbit_load/", _load_kinds)
+
+func _load_kinds(t, m, s, pad: int) -> void:
+	var ls = m.space_ui.load_screen
+	var row = m.hud_colony.pad_row
+	var b: Dictionary = s.colony.building(pad)
+	var orders := Orders.new()
+	row.show_building(s, pad)
+	t.check(row.flight.visible and row.load_btn.visible and row.where_btn.visible and row.launch_btn.visible, "a transport: Load, Where to, Launch")
+	row.load_btn.pressed.emit()
+	t.check(ls.is_open(), "Load opens the screen")
+	_all_there(t, ls, true)
+	ls.close()
+
+	b.rk["k"] = Ships.Kind.PLATFORM
+	row.show_building(s, pad)
+	t.check(row.visible and not row.load_btn.visible and not row.where_btn.visible and not row.launch_btn.visible, "a platform has none of the three")
+	t.check(row.flight_info.text == Flights.E_NO_CARGO and row.flight_why.text == Flights.E_PLATFORM, "it says why: '%s' '%s'" % [row.flight_info.text, row.flight_why.text])
+	m.space_ui._flight("load", pad)
+	t.check(not ls.is_open(), "nothing opens for a platform")
+	t.check(m.space_ui.why_not(pad, {}, {}) == Flights.E_PLATFORM, "and it never asks for a load")
+
+	b.rk["k"] = Ships.Kind.FIGHTER
+	row.show_building(s, pad)
+	t.check(row.load_btn.visible and row.where_btn.visible and row.launch_btn.visible, "a fighter has all three")
+	t.check(row.flight_info.text == Flights.E_FIGHTER and row.launch_btn.disabled, "only the pilot: '%s'" % row.flight_info.text)
+	t.check(m.space_ui.goal() >= 0 and row.flight_why.text == SpaceUi.NO_PILOT, "it asks for the pilot: '%s'" % row.flight_why.text)
+	row.load_btn.pressed.emit()
+	t.check(ls.is_open(), "Load opens for a fighter")
+	_all_there(t, ls, false)
+	t.check(not ls.base_line.visible and ls.crew_note.text == Flights.E_FIGHTER, "the words: '%s'" % ls.crew_note.text)
+	t.check(ls.load_btn.disabled and ls.note.text == ls.NO_PILOT, "nobody picked: '%s'" % ls.note.text)
+	ls.pack_base()                       # not even by the ways behind the hidden buttons
+	ls._crew(1)
+	ls._good(Defs.Res.LOGS, 10)
+	t.check(int(ls.plan.people) == 0 and ls.plan.goods.is_empty() and not ls.short_lbl.visible, "nobody else and no goods: %s" % [ls.plan])
+	if ls.plan.hero:
+		orders._press(t, m, "HeroGoes")
+	t.check(not ls.plan.hero, "he stays")
+	if not orders._press(t, m, "HeroGoes") or not orders._press(t, m, "LoadShip"):
+		return
+	m.uni.step()
+	var ships: Array = m.uni.ships(m.me)
+	t.check(ships.size() == 1 and bool(ships[0].hero) and int(ships[0].people) == 0 and ships[0].goods.is_empty() and int(ships[0].kind) == Ships.Kind.FIGHTER, "the sim took him: %s" % [ships])
+	row.show_building(s, pad)
+	t.check(row.flight_info.text == "On the ship: your hero." and row.flight_why.text == SpaceUi.PICK_FIRST, "now a place: '%s' '%s'" % [row.flight_info.text, row.flight_why.text])
