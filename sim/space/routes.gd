@@ -105,6 +105,19 @@ static func sound(v) -> bool:
 		d.erase(k)
 	return clean(d) != null
 
+## The host banned `pid`: nobody could stop his routes any more, and each of them would wake a planet on every machine for
+## good. His ships stay his: one on its way lands like any other, with all that is aboard.
+static func stop_all(u, pid: int) -> void:
+	if pid <= 0:
+		return
+	for r: Dictionary in u.fleet.rows:
+		if int(r.pid) == pid and on(r):
+			_stop(r)
+
+static func _stop(r: Dictionary) -> void:
+	r.route.on = 0
+	r.route.w = 0
+
 ## Set, change, stop or clear ({}) the route of a ship: `ship` = its id, or 0 and `pad` = the pad a rocket stands on.
 static func order(u, pid: int, cmd: Dictionary) -> String:
 	var F = _flights()
@@ -347,7 +360,7 @@ static func step(u, r: Dictionary) -> void:
 	if why == "":
 		why = F._launch(u, pid, here, int(r.pad), there, -1, -1)
 	if why != "":                       # state() knows every reason; should it ever miss one, its player reads it
-		r.route.on = 0
+		_stop(r)
 		F.tell(u, pid, here, "%s stopped its route. %s" % [ship_name(r), why])
 	elif here == u.HOME:
 		r.route.left = u.tick

@@ -667,6 +667,49 @@ func test_routes_its_player_leaves(t) -> void:
 	_look(u, id, 2 * Defs.DAY_TICKS / Routes.STEP)
 	t.check(int(r.route.told) == 0, "no news for somebody who is not there")
 
+## A ban stops his routes and nobody else's: the ship in the air lands with all it has, the ship on its pad stays there.
+func test_routes_its_player_is_banned(t) -> void:
+	var g := _two()
+	var u = g[0]
+	var to: int = g[2]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	var sam: Dictionary = u.fleet.ship(u.fleet.add(1, 0, to, u.tick))        # Sam's, on its way with bread and no town there
+	sam.merge({"ph": Ships.Ph.WAY, "from": 0, "to": to, "t0": int(r.t0), "t1": int(r.t1), "at": [], "load": {"goods": [[R.BREAD, 10]]}}, true)
+	sam["route"] = r.route.duplicate(true)
+	var on_pad: Dictionary = u.fleet.ship(u.fleet.add(1, 0, 0, u.tick))
+	on_pad["pad"] = 99999
+	on_pad["route"] = r.route.duplicate(true)
+	var was := F._hash(u)
+	for pid in [-1, 0, 2, 99]:
+		Routes.stop_all(u, pid)
+	t.check(F._hash(u) == was, "a ban of nobody stops nothing")
+	F._do(u, Commands.towns_home(0, 1), -1)
+	F._do(u, Commands.player_offline(0, 1), -1)
+	t.check(int(sam.route.on) == 0 and int(on_pad.route.on) == 0 and int(r.route.on) == 1, "his two are stopped, not mine: %s" % [u.fleet.rows])
+	t.check(sam.route.out == r.route.out and int(sam.ph) == Ships.Ph.WAY and sam.load == {"goods": [[R.BREAD, 10]]}, "it flies on, with its bread: %s" % [sam])
+	was = F._hash(u)
+	F._do(u, Commands.towns_home(0, 1), -1)
+	t.check(F._hash(u) == was, "twice is once")
+	var got := RestTest._reload(u)
+	t.check(got[0] == "" and F._hash(got[1]) == F._hash(u), "saved like that: %s" % got[0])
+	# Mine, by the same road: it lands by itself with everything, and no route starts it again.
+	r["pid"] = 1
+	_stop_and_land(t, u, to, id)
+
+static func _stop_and_land(t, u, to: int, id: int) -> void:
+	var r: Dictionary = u.fleet.ship(id)
+	Routes.stop_all(u, 1)
+	r["pid"] = 0
+	var logs: int = _stock(u, to)[R.LOGS]
+	_jump(u, int(r.t1) - u.tick)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.from) == to and _stock(u, to)[R.LOGS] + Manifest.goods_in(r.load) == logs + 40, "down with all of it: %s" % [r])
+	_look(u, id, 5)
+	t.check(int(r.ph) == Ships.Ph.LOADING and _line(u, id) == "Stopped", "and it stays: %s" % [r])
+
 # --- A planet asleep -----------------------------------------------------------------------------------------------------
 
 func test_routes_a_planet_asleep(t) -> void:

@@ -497,6 +497,7 @@ func _tell_all(cmd: Dictionary) -> void:
 			Rest.wake(self, where(pid))
 	if ty == "towns_home":
 		Rest.towns_home(self, pid)
+		Rest.Routes.stop_all(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:
