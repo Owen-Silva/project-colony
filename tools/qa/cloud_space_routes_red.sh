@@ -4,7 +4,7 @@
 # Which rules, by the first argument (each group is one cloud run):
 #   flights  the hooks in sim/space/flights.gd, one by one and all together, with every test
 #   routes   the rules in sim/space/routes.gd and in the files round it; without the 200 trips, which take minutes
-#   cost     the cheap way of asking (8a47f7d83), three times with and three times without, nothing beside it
+#   cost     a ship on a route is looked at every Routes.STEP ticks: each cut and the whole game three times, one by one
 #   screens  tools/qa/space_routes_qa.gd at 1920x1080 (cloudtest --display)
 # Cloud only. Judge by the closing "RED GATE OK|BAD <group>".
 set -u
@@ -81,29 +81,12 @@ CUTS = {
 	"no_away_pad": ("a_refusal_says_why", [(RT, "return E_AWAY_PAD", "pass")]),
 },
 "cost": {
-	"dear": ("cost", [
-		(FL, """		var id: int = r.id
-		if (tick + id) % Routes.STEP != 0 and r.has("route"):
-			var rt: Dictionary = r.route
-			var on: int = rt.on
-			if on != 0:
-				var ph: int = r.ph
-				if ph == Ships.Ph.LOADING:
-					var hold: Dictionary = r.load
-					if hold.is_empty():
-						continue
-				else:
-					var at: Array = r.at
-					if at.is_empty():
-						continue
-""", """		if r.has("route") and (tick + int(r.id)) % Routes.STEP != 0 and int(r.route.on) != 0 \\
-				and (r.load if int(r.ph) == Ships.Ph.LOADING else r.at).is_empty():
-			continue
-"""),
-		(RT, "\t\t\tif not some:\n\t\t\t\treturn [short, []]\n", ""),
-		(RT, 'if short == "" or not (must and out.is_empty()):', 'if short == "" or (some and not (must and out.is_empty())):'),
-		(RT, "\tvar pid := int(r.pid)\n\tvar here := int(r.from)\n\tvar s = u.bodies.get(here)\n", "\tvar _f = _flights()\n\tvar pid := int(r.pid)\n\tvar here := int(r.from)\n\tvar s = u.bodies.get(here)\n"),
-		("sim/space/universe.gd", "\tif _goal == NOT_YET:", "\tif true:"),
+	# test_routes_cost holds a fixed limit, so it can only see what costs a lot. The small savings of 8a47f7d83 are about
+	# 1 us of 12 (measured): no limit that holds on every cloud machine sees them, so no cut here claims it does.
+	"no_skip": ("cost", [(FL, 'if (tick + id) % Routes.STEP != 0 and r.has("route"):', 'if false and r.has("route"):')]),
+	"every_tick": ("cost", [
+		(FL, 'if (tick + id) % Routes.STEP != 0 and r.has("route"):', 'if false and r.has("route"):'),
+		(RT, "\treturn (u.tick + int(r.id)) % STEP == 0\n", "\treturn true\n"),
 	]),
 },
 "screens": {
@@ -179,13 +162,13 @@ export -f one
 export G ROOT GROUP
 NAMES=$(python3 red_cut.py names "$GROUP") || exit 1
 case "$GROUP" in
-	cost) for i in 1 2 3; do one none "$i"; one dear "$i"; done | tee shots/red/result.txt ;;
+	cost) for i in 1 2 3; do for k in $NAMES; do one "$k" "$i"; done; done | tee shots/red/result.txt ;;
 	screens) for k in $NAMES; do one "$k"; done | tee shots/red/result.txt ;;
 	*) echo "$NAMES" | tr ' ' '\n' | xargs -P 3 -I{} bash -c 'one {}' | tee shots/red/result.txt ;;
 esac
 bad=0
 want=$(($(echo "$NAMES" | wc -w) - 1))
-[ "$GROUP" = cost ] && want=3
+[ "$GROUP" = cost ] && want=$((want * 3))
 green=1
 [ "$GROUP" = cost ] && green=3
 [ "$(grep -cE '^== none[0-9]*: GREEN' shots/red/result.txt)" = $green ] || bad=1
