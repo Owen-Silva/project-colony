@@ -17,6 +17,7 @@ const FOOT_ROW := 214
 const SHOES := 60                                          # px right of the rocket's middle its lowest shadow reaches
 ## A ship on the pad by its kind (Ships.Kind): its picture, the rows from nose to feet, how far right its shadow starts.
 const SHIPS := [["rocket", NOSE_ROW, FOOT_ROW, SHOES], ["fighter", 0, 88, 22], ["platform", 0, 80, 68]]
+const FUEL := ["pad.fuel", "pad.fuel.fighter", "pad.fuel.platform"]    # its hoses: they end on that ship
 
 static var _made := {}            # name -> {"im": Image, "o": origin, "st": key mask stamps}: written by the worker
 static var _task := -1            # the worker's task while it runs
@@ -59,20 +60,20 @@ static func finish() -> void:
 		ready()
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
-	_frames = SpriteFrames.new()
-	_frames.add_animation("fill")
-	_frames.set_animation_speed("fill", SpaceArt.FPS)
 	for n: String in _made:
-		var t := ImageTexture.create_from_image(_made[n].im)
-		_tex[n] = t
+		_tex[n] = ImageTexture.create_from_image(_made[n].im)
 		_made[n].im = null
-		if n.begins_with("pad.fuel"):
-			_frames.add_frame("fill", t)
+	_frames = SpriteFrames.new()
+	for b: String in FUEL:
+		_frames.add_animation(b)
+		_frames.set_animation_speed(b, SpaceArt.FPS)
+		for n: String in SpaceArt.frames(b):
+			_frames.add_frame(b, _tex[n])
 
 static func _draw_all() -> void:
 	var out := {}
 	var moving: Array = ["rocket.down"]
-	for n: String in ["pad.fuel", "pad.start", "pad.launch", "flame.up", "flame.down", "trail"]:
+	for n: String in FUEL + ["pad.start", "pad.launch", "flame.up", "flame.down", "trail"]:
 		moving.append_array(SpaceArt.frames(n))
 	for n: String in STAGES + ["rocket", "pad.arms"] + moving:
 		var im := SpaceArt.make(n)
@@ -186,7 +187,6 @@ func track(b: Dictionary, now := 0) -> void:
 		f.sprite_frames = _frames
 		f.centered = false
 		f.offset = -Vector2(_made["pad.fuel0"].o)
-		f.play("fill")
 		r.fuel = f
 		for k in ["rs", "rk", "arms", "fuel"]:
 			r.s.add_child(r[k])
@@ -200,6 +200,8 @@ func track(b: Dictionary, now := 0) -> void:
 		r.rs.visible = r.rk.visible
 		r.arms.visible = st != Pad.EMPTY and ship[0] == "rocket"      # the tower's arms reach for a tall hull only
 		r.fuel.visible = st == Pad.FILLING
+		if r.fuel.visible:
+			r.fuel.play(FUEL[Pad.kind_of(b)])
 		if r.rk.visible:
 			_cut(r, ship, top)
 	_night(int(b.id), r, look, st, ship[0], _top_row(b))

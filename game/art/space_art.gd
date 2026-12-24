@@ -39,7 +39,7 @@ const ROCKET_H := 196
 const PIECES := {
 	"pad.b1": [Vector2i(5, 5), 0, PAD_O], "pad.b2": [Vector2i(5, 5), 0, PAD_O], "pad.b3": [Vector2i(5, 5), 0, PAD_O],
 	"pad": [Vector2i(5, 5), 0, PAD_O], "pad.arms": [Vector2i(0, 0), 0, PAD_O],
-	"pad.fuel": [Vector2i(0, 0), 4, PAD_O],
+	"pad.fuel": [Vector2i(0, 0), 4, PAD_O], "pad.fuel.fighter": [Vector2i(0, 0), 4, PAD_O], "pad.fuel.platform": [Vector2i(0, 0), 4, PAD_O],
 	"pad.start": [Vector2i(0, 0), 4, Vector2i(160, 176)], "pad.launch": [Vector2i(0, 0), 4, Vector2i(160, 176)],
 	"rocket": [Vector2i(3, 2), 0, ROCKET_O], "rocket.down": [Vector2i(3, 2), 0, ROCKET_O],
 	"flame.up": [Vector2i(0, 0), 4, Vector2i(68, 14)], "flame.down": [Vector2i(0, 0), 4, Vector2i(68, 14)],
@@ -213,8 +213,8 @@ static func make(n: String) -> Image:
 			return _pad(4)
 		"pad.arms":
 			return _arms()
-		"pad.fuel":
-			return _fuel(i)
+		"pad.fuel", "pad.fuel.fighter", "pad.fuel.platform":
+			return _fuel(i, b)
 		"pad.start":
 			return _blast(i, false)
 		"pad.launch":
@@ -1035,11 +1035,19 @@ static func _arms() -> Image:
 	B._stamp(im, h)
 	return im
 
-## Fuelling, over the rocket: two hoses, cold vapour rolling off the tanks, a red lamp that blinks.
-static func _fuel(i: int) -> Image:
+## Where the two hoses end on each ship and the cold vapour leaves it on its right and its left, px from its foot.
+const HOSES := {
+	"pad.fuel": [Vector2i(-16, -60), Vector2i(30, -40), Vector2i(38, -78), Vector2i(-38, -46)],
+	"pad.fuel.fighter": [Vector2i(-9, -30), Vector2i(19, -38), Vector2i(20, -52), Vector2i(-13, -22)],
+	"pad.fuel.platform": [Vector2i(-26, -40), Vector2i(26, -12), Vector2i(34, -38), Vector2i(-34, -34)],
+}
+
+## Fuelling, over the ship: two hoses, cold vapour rolling off the tanks, a red lamp that blinks.
+static func _fuel(i: int, what: String) -> Image:
 	var im := Px.img(PAD_SIZE.x, PAD_SIZE.y)
 	var rk := PAD_O + ROCKET_ON_PAD
-	for q in [[52, rk.y - 78, 76, rk.y - 60, P.CLOTH_TEAL], [153, rk.y - 26, 122, rk.y - 40, P.ROOF]]:
+	var to: Array = HOSES[what]
+	for q in [[52, rk.y - 78, rk.x + to[0].x, rk.y + to[0].y, P.CLOTH_TEAL], [153, rk.y - 26, rk.x + to[1].x, rk.y + to[1].y, P.ROOF]]:
 		var h := B._lay(im)
 		var ramp: Array = q[4]
 		for k in 25:
@@ -1051,9 +1059,9 @@ static func _fuel(i: int) -> Image:
 		B._box(h, int(q[2]) - 3, int(q[3]) - 3, 6, 6, P.BRASS[4], P.BRASS[3], P.BRASS[1])
 		B._stamp(im, h)
 	var puffs: Array = []
-	for k in 12:                                      # off the round tank, off both sides of the rocket
+	for k in 12:                                      # off the round tank, off both sides of the ship
 		var ph := fposmod(k * 0.37 + i * 0.25, 1.0)
-		var at: Vector2 = [Vector2(156, 156), Vector2(rk.x + 38, rk.y - 78), Vector2(rk.x - 38, rk.y - 46)][k % 3]
+		var at: Vector2 = [Vector2(156, 156), Vector2(rk + to[2]), Vector2(rk + to[3])][k % 3]
 		var dir := -1.0 if k % 3 == 2 else 1.0
 		puffs.append([at.x + dir * 15.0 * ph, at.y + (16.0 if k % 3 else -12.0) * ph, 5.5 * sin(PI * minf(0.95, 0.2 + 0.75 * ph)), false])
 	_cloud(im, puffs)

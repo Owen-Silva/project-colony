@@ -75,7 +75,8 @@ func test_pad_view_rocket(t) -> void:
 	_rk(b, 4, 0)
 	cv._update_building(b)
 	t.check(not r.rk.region_enabled and r.fuel.visible and r.fuel.is_playing(), "whole, and the fuel hoses are on")
-	t.check(r.fuel.sprite_frames.get_frame_count("fill") == 4, "four pictures of the fuelling")
+	for n: String in SpaceView.FUEL:
+		t.check(r.fuel.sprite_frames.get_frame_count(n) == 4, "four pictures of the fuelling (%s)" % n)
 	var order: Array = []
 	for n in [r.rs, r.rk, r.arms, r.fuel]:
 		order.append(n.get_index())
@@ -130,8 +131,12 @@ func test_pad_view_fighter_and_platform(t) -> void:
 			t.check(r.rs.visible and r.rs.get_meta("n") == n + ".shadow", "%s: its own shadow" % n)
 			t.check(not r.arms.visible, "%s: no arms, they are for the tall rocket" % n)
 			last = top
+		b["rk"] = {"s": 4, "n": 0, "k": k}
+		cv._update_building(b)
+		t.check(r.fuel.visible and r.fuel.is_playing() and r.fuel.animation == SpaceView.FUEL[k], "%s: its own hoses (%s)" % [n, r.fuel.animation])
 		b["rk"] = {"s": 5, "n": 0, "k": k}
 		cv._update_building(b)
+		t.check(not r.fuel.visible, "%s: ready, the hoses are off" % n)
 		t.check(not r.rk.region_enabled and r.rk.texture == SpaceView._tex[n], "%s: whole" % n)
 		t.check(cv.space_view.mask.more[id].size() == 2, "%s: pad and ship may shine at night" % n)
 		t.check(not r.tall, "%s: too low to hide anybody" % n)
@@ -144,6 +149,23 @@ func test_pad_view_fighter_and_platform(t) -> void:
 			"another kind, another picture: %s" % q.rk.get_meta("n"))
 	t.check(q.arms.visible and q.tall, "the rocket has its arms back")
 	_drop(cv)
+
+## Both hoses of every kind end on its hull: the ends lay in the air beside the slim fighter.
+func test_pad_hoses_end_on_the_ship(t) -> void:
+	SpaceView.finish()
+	for k in SpaceView.SHIPS.size():
+		var n: String = SpaceView.SHIPS[k][0]
+		var im: Image = SpaceView._tex[n].get_image()
+		var foot: Vector2i = SpaceView._made[n].o
+		for side in 2:
+			var end: Vector2i = foot + SpaceArt.HOSES[SpaceView.FUEL[k]][side]
+			var on := 0
+			for y in range(-3, 3):
+				for x in range(-3, 3):
+					var p := end + Vector2i(x, y)
+					if Rect2i(Vector2i.ZERO, im.get_size()).has_point(p) and im.get_pixelv(p).a > 0.5:
+						on += 1
+			t.check(on >= 12, "%s, hose %d: %d of 36 px of its end lie on the ship" % [n, side, on])
 
 func test_pad_art_and_dock(t) -> void:
 	var art = Art.get_set()
