@@ -7,6 +7,10 @@ extends RefCounted
 ## the same water as my harbour, then lets the transport lines' planner (sim/transport/water_route.gd) find the way
 ## from there to my berth. The screen calls `step` once a frame, so a search never holds a frame up (STEP_US). A route
 ## that was found (or not) is kept until the water, the harbour or their capital changes.
+##
+## Following a whole known way tile by tile again takes some 30 ms too. The sim does that when it must (a command, the
+## daily check) and remembers it; the screen reads what the sim remembers and else follows the way itself, a piece a
+## frame (CheckJob, `check`). It never writes into the sim's memory.
 
 const Defs = preload("res://sim/defs.gd")
 const Trade = preload("res://sim/trade.gd")
@@ -19,6 +23,9 @@ const FINDING := 0
 const OK := 1
 const BAD := 2
 const TRIES := 4                 # shores tried when the way from the nearest one is too narrow or on other water
+const UNKNOWN := -2              # `check` / `mode_now`: a way is being followed, ask again later
+const PIECE := 64                # tiles followed in one go, about
+const KNOWN_MAX := 512           # answers remembered
 const TRY_GAP := 12              # ... each at least this many tiles from the ones that failed
 
 ## The search for one civ and one harbour. pts: their shore first, my berth last ([] with `reason` set: none).
@@ -178,6 +185,72 @@ class SeaJob:
 				return true
 		return false
 
+## WaterRoute.validate for a ship, a piece at a time: the same answer. rc once `step` said true.
+class CheckJob:
+	extends RefCounted
+	var pts: Array
+	var rc := 0
+	var _w
+	var _deep: bool
+	var _p: Array = []           # the same way with its long legs cut where the walk along them passes
+	var _i := 0
+	var _tight := 0              # a tile too shallow or narrow was met; land further on still goes before it
+	var _over := false
+
+	func _init(world, route: Array) -> void:
+		var vd := DT.vdef(DT.V_SHIP)
+		pts = route.duplicate()
+		_w = world
+		_deep = bool(vd.get("deep", false))
+		rc = WaterRoute.validate(world, pts, _deep, 0)       # nothing is that short: only the points are looked at
+		if rc == Lines.R_FAR and WaterRoute.length_of(world, pts) <= int(vd.get("range", 0)):
+			rc = 0
+		_over = rc != 0
+		if not _over:
+			_cut()
+
+	## A leg's walk repeats itself gcd(dx, dy) times, so it can be cut there and stays the same walk.
+	func _cut() -> void:
+		_p = [pts[0]]
+		for i in range(1, pts.size()):
+			var a: Vector2i = pts[i - 1]
+			var d := Vector2i(Defs.wrap_dx(pts[i].x, a.x), pts[i].y - a.y)
+			var n := absi(d.x) + absi(d.y)
+			if n > PIECE:
+				var g := absi(d.x)
+				var h := absi(d.y)
+				while h != 0:
+					var x := g % h
+					g = h
+					h = x
+				var u := d / g
+				var per := maxi(1, PIECE / (n / g))
+				for k in range(per, g, per):
+					_p.append(Vector2i(Defs.wrap_x(a.x + u.x * k), a.y + u.y * k))
+			_p.append(pts[i])
+
+	func step(budget: int) -> bool:
+		var end := Time.get_ticks_usec() + budget
+		while not _over:
+			var j := _i
+			var n := 0
+			while j < _p.size() - 1 and n < PIECE:
+				n += absi(Defs.wrap_dx(_p[j + 1].x, _p[j].x)) + absi(_p[j + 1].y - _p[j].y)
+				j += 1
+			var c: int = WaterRoute.validate(_w, _p.slice(_i, j + 1), _deep, 1 << 30)
+			_i = j
+			if c == Lines.R_BLOCKED:
+				rc = c
+				_over = true
+			else:
+				_tight = c if c != 0 else _tight
+				if _i == _p.size() - 1:
+					rc = _tight
+					_over = true
+			if Time.get_ticks_usec() >= end:
+				break
+		return _over
+
 var job_fn := Callable()         # tests: (world, capital, berth) -> a job like SeaJob
 var searches := 0                # tests: searches started
 var worst_us := 0                # tests: the longest single step
@@ -185,11 +258,17 @@ var _done := {}                  # key -> {pts, rc, map}
 var _run = null
 var _run_key := ""
 var _run_map: Array = []
+var checked := false             # a followed way is over since the screen last looked
+var _known := {}                 # a ship way's points -> its check, for the water of _known_ver
+var _known_ver: Array = []
+var _check = null                # the running CheckJob
 
 func clear() -> void:
 	_done = {}
 	_run = null
 	_run_key = ""
+	_known = {}
+	_check = null
 
 func busy() -> bool:
 	return _run != null
@@ -208,8 +287,52 @@ static func ports(sim, tr, mode: int) -> Array:
 	out.sort()                   # the distance, then the id
 	return out
 
+## Trade.route_check without ever following a whole way in one go: UNKNOWN while that is being done (`step`).
+func check(sim, tr, cid: int, r: Dictionary) -> int:
+	if int(r.mode) != DT.M_SHIP or sim.transport == null or sim.transport.water != WaterRoute:
+		return tr.route_check(sim, cid, r)
+	var rc: int = tr.route_check(sim, cid, {"mode": r.mode, "port": r.port, "pts": []})
+	if rc != Lines.R_TAMPERED:                             # TAMPERED: all is well but the route itself, left out here
+		return rc
+	var pts: Array = r.pts
+	if pts.size() < 2 or pts[pts.size() - 1] != sim.transport.port(int(r.port)).berth:
+		return rc
+	if Trade.road_tiles(tr._capital(sim, cid), pts[0]) > Trade.COAST_R:
+		return Trade.R_NOT_COASTAL
+	var ver := _ver_of(sim.world)
+	if tr._water_seen == ver and tr._water_ok.has(pts):    # the sim followed it on this very water
+		return int(tr._water_ok[pts])
+	if ver != _known_ver or _known.size() >= KNOWN_MAX:
+		_known_ver = ver
+		_known = {}
+		_check = null
+	if _known.has(pts):
+		return int(_known[pts])
+	if _check == null:
+		_check = CheckJob.new(sim.world, pts)
+	return UNKNOWN
+
+static func _ver_of(world) -> Array:                      # the one Trade._check_water remembers by
+	return [world.get_instance_id(), int(world.water_ver), int(world.load_ver)]
+
+## Trade.mode_for from `check`, or UNKNOWN.
+func mode_now(sim, tr, cid: int) -> int:
+	var r: Dictionary = tr.routes.get(cid, {})
+	if r.is_empty() or int(r.mode) != DT.M_SHIP:
+		return tr.mode_for(sim, cid)
+	var by_land: bool = tr.land_ok(cid)
+	var rc := check(sim, tr, cid, r)
+	if rc == UNKNOWN:
+		return UNKNOWN
+	if rc != 0:
+		return DT.M_FOOT if by_land else -1
+	if bool(r.force) or not by_land:
+		return DT.M_SHIP
+	return DT.M_SHIP if tr.route_eta(sim, cid, r) * 100 < tr.eta_of(sim, cid, DT.M_FOOT) * Trade.SEA_PICK_PCT else DT.M_FOOT
+
 ## How civ cid's traders can come by `mode` (ship or plane) to my port `port_id`:
-## {st: FINDING / OK / BAD, rec (a routes[] record), rc (Trade.route_reason_text)}; again: the last answer, asked anew.
+## {st: FINDING / OK / BAD, rec (a routes[] record), rc (Trade.route_reason_text)}; again: the last answer, asked anew;
+## check: FINDING because a way that is known already is being followed again.
 func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 	var rec := {"mode": mode, "port": port_id, "pts": [], "force": true, "bad": 0}
 	if mode == DT.M_PLANE:
@@ -218,9 +341,13 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 	if mode == DT.M_PLANE or rc != Lines.R_TAMPERED:      # TAMPERED: all is well but the route itself, still empty
 		return {"st": OK if rc == 0 else BAD, "rec": rec, "rc": rc}
 	var cur: Dictionary = tr.routes.get(cid, {})
-	if not cur.is_empty() and int(cur.mode) == mode and int(cur.port) == port_id and tr.route_check(sim, cid, cur) == 0:
-		rec.pts = (cur.pts as Array).duplicate()
-		return {"st": OK, "rec": rec, "rc": 0}
+	if not cur.is_empty() and int(cur.mode) == mode and int(cur.port) == port_id:
+		rc = check(sim, tr, cid, cur)
+		if rc == UNKNOWN:
+			return {"st": FINDING, "rec": rec, "rc": 0, "check": true}
+		if rc == 0:
+			rec.pts = (cur.pts as Array).duplicate()
+			return {"st": OK, "rec": rec, "rc": 0}
 	var a: Vector2i = tr._capital(sim, cid)
 	var b: Vector2i = sim.transport.port(port_id).berth
 	var key := "%s|%s" % [a, b]
@@ -230,7 +357,9 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 		rec.pts = (got.pts as Array).duplicate()
 		rc = int(got.rc)
 		if rc == 0 and got.map != map:                     # the planner found it on this very water: nothing to follow again
-			rc = tr.route_check(sim, cid, rec)
+			rc = check(sim, tr, cid, rec)
+			if rc == UNKNOWN:
+				return {"st": FINDING, "rec": rec, "rc": 0, "check": true}
 		if rc == 0 or got.map == map:                      # a way that still passes stays good after a change elsewhere
 			return {"st": OK if rc == 0 else BAD, "rec": rec, "rc": rc}
 	if _run == null:
@@ -242,11 +371,23 @@ func way(sim, tr, cid: int, mode: int, port_id: int) -> Dictionary:
 		return {"st": BAD, "rec": rec, "rc": rc, "again": true}   # the last answer stands while the new search runs
 	return {"st": FINDING, "rec": rec, "rc": 0}
 
-## One step of the search. True = it finished in this call.
+## One step of the search, or of the way being followed (that goes first). True = it finished in this call.
 func step(budget: int = STEP_US) -> bool:
-	if _run == null:
+	if _run == null and _check == null:
 		return false
 	var t0 := Time.get_ticks_usec()
+	if _check != null:
+		var done := true
+		if _ver_of(_check._w) != _known_ver:                # the water changed under it: whoever asks again starts anew
+			_check = null
+		elif _check.step(budget):
+			_known[_check.pts] = _check.rc
+			_check = null
+		else:
+			done = false
+		worst_us = maxi(worst_us, Time.get_ticks_usec() - t0)
+		checked = checked or done
+		return done
 	var fin: bool = _run.step(budget)
 	worst_us = maxi(worst_us, Time.get_ticks_usec() - t0)
 	if fin:

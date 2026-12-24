@@ -396,6 +396,7 @@ func test_real_water_routes(t) -> void:
 	var worst_sim := 0
 	var all_steps := 0
 	var slow_steps := 0                              # over 4 ms
+	var bench := {"whole": [], "step": 0, "steps": 0, "slow": 0, "ask": 0, "tiles": 0, "pts": 0}
 	for seed in [4242, 6330, 77]:
 		var s = Sim.new()
 		s.new_game(seed, -1, -1, Sim.GEN_GAME)       # the kind of world the game makes: continents and seas
@@ -445,6 +446,11 @@ func test_real_water_routes(t) -> void:
 				worst_sim = maxi(worst_sim, Time.get_ticks_usec() - t2)
 				t.check(int(tr.last_reason) == 0 and tr.routes.has(cid), "seed %d civ %d: the sim takes the route (%d)" % [seed, cid, tr.last_reason])
 				_water_edit(t, s, tr, cid)
+				_pieces(t, s, tr, cid, bench)
+	bench.whole.sort()
+	print("reach3 following a known way again: %d ways, in one go %d..%d us (middle %d), in pieces the longest %d us, %d of %d steps over 3.5 ms, longest question %d us, longest way %d tiles, %d points" % [
+		bench.whole.size() / 4, bench.whole[0], bench.whole[-1], bench.whole[bench.whole.size() / 2], bench.step, bench.slow, bench.steps, bench.ask, bench.tiles, bench.pts])
+	t.check(bench.step < 16000 and bench.ask < 16000, "following it in pieces holds no frame up (%d, %d us)" % [bench.step, bench.ask])
 	print("reach3 found %d routes, longest step %d us, %d of %d steps over 4 ms, longest search %d us, asking again %d us, mode_for %d us" % [
 		found, worst, slow_steps, all_steps, worst_all, worst_ask, worst_sim])
 	t.check(found > 0, "some civs can come by ship (%d)" % found)
@@ -486,6 +492,96 @@ static func _shore_job(w, cap: Vector2i, berth: Vector2i, longest: int):
 	return j
 
 ## A route's check is remembered, never past a change of the water: land on the way shuts it at once, water again opens it.
+## Lane reach-fix: the screen never follows a whole way in one go, and gets the sim's answer: for the way as it is, with
+## land in it, with a tight spot in it, and with both (land counts first, also when it comes later).
+func _pieces(t, s, tr, cid: int, bench: Dictionary) -> void:
+	var r: Dictionary = tr.routes[cid]
+	var tiles := WaterRoute.tiles_of(r.pts)
+	bench.tiles = maxi(bench.tiles, tiles.size())
+	bench.pts = maxi(bench.pts, r.pts.size())
+	var tight := Defs.key_tile(tiles[tiles.size() / 3])
+	var land := Defs.key_tile(tiles[tiles.size() * 3 / 4])
+	for k in 4:
+		var was := []
+		var put := []
+		if k & 1:
+			put.append(land)
+		if k & 2:
+			for q: Vector2i in [Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+				put.append(Sea._wrap(tight + q))
+		for v: Vector2i in put:
+			was.append(s.world.terrain_peek(v.x, v.y))
+			s.world.set_tile(v.x, v.y, Defs.Terrain.GRASS)
+		tr._water_seen = []
+		tr._water_ok = {}
+		var tw := TradeWay.new()
+		var got := TradeWay.UNKNOWN
+		var asked := 0
+		while got == TradeWay.UNKNOWN and asked < 2000:
+			var t0 := Time.get_ticks_usec()
+			got = tw.check(s, tr, cid, r)
+			bench.ask = maxi(bench.ask, Time.get_ticks_usec() - t0)
+			asked += 1
+			if got == TradeWay.UNKNOWN:
+				tw.worst_us = 0
+				tw.step()
+				bench.step = maxi(bench.step, tw.worst_us)
+				bench.steps += 1
+				bench.slow += 1 if tw.worst_us > 3500 else 0
+		t.check(asked > 1 and tr._water_ok.is_empty(), "civ %d, %d: not followed in the question itself, nothing written into the sim" % [cid, k])
+		var mode := tw.mode_now(s, tr, cid)
+		var t1 := Time.get_ticks_usec()
+		var want: int = tr.route_check(s, cid, r)
+		bench.whole.append(Time.get_ticks_usec() - t1)
+		t.check(got == want, "civ %d, %d: in pieces %d, the sim %d" % [cid, k, got, want])
+		t.check((want == 0) == (k == 0) and mode == int(tr.mode_for(s, cid)), "civ %d, %d: the way is judged (%d), mode %d" % [cid, k, want, mode])
+		for i in range(put.size() - 1, -1, -1):
+			s.world.set_tile(put[i].x, put[i].y, was[i])
+
+## Lane reach-fix: the Trade screen opened on a loaded game (the sim remembers no way yet): it fills by itself without
+## one frame that follows the whole way, and a press in the first frame is not lost.
+func scene_test_known_way_followed_in_pieces(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242, -1, -1, Sim.GEN_GAME)
+	var tr = s.trade
+	s.transport = Transport.new()
+	var port: int = s.transport.add_port(s, tr.pid, DT.P_HARBOUR, Sea.BID, _berth(s.world, s.colony.home), s.colony.home)
+	var tw := TradeWay.new()
+	var cid := -1
+	for id in s.civs.civ_ids():
+		if cid != -1 or not s.civs.life.civ[id].alive:
+			continue
+		tr.meet(s, id, "explored")
+		var w: Dictionary = tw.way(s, tr, id, DT.M_SHIP, port)
+		while int(w.st) == TradeWay.FINDING:
+			tw.step()
+			w = tw.way(s, tr, id, DT.M_SHIP, port)
+		if int(w.st) == TradeWay.OK:
+			cid = int(id)
+			s.enqueue(Trade.cmd_route(id, DT.M_SHIP, port, w.rec.pts, true))
+			s.apply_due()
+	t.check(tr.routes.has(cid), "a civ comes by ship")
+	if not tr.routes.has(cid):
+		return
+	tr._water_seen = []
+	tr._water_ok = {}
+	var scr = TradeScreen.new()
+	scr.sim = s
+	t.root.add_child(scr)
+	var g := {"s": s, "tr": tr, "cid": cid, "scr": scr, "sent": []}
+	scr.open(s)
+	t.check(_note(g).contains("Checking the ways here...") and _marked(g) == [], "first it is being checked (%s)" % _note(g))
+	var n := 0
+	while not _part(g).has("full") and n < 5000:
+		n += 1
+		scr.ways.worst_us = 0
+		_frames(g, 1)
+	_frames(g, 1)
+	t.check(n > 0 and _marked(g) == [DT.M_SHIP] and not _note(g).contains("Checking"), "then by ship is marked (%d frames, %s)" % [n, _note(g)])
+	t.check((_part(g).times as Label).text.contains("by ship"), "with its time (%s)" % (_part(g).times as Label).text)
+	t.check(tr._water_ok.is_empty(), "no frame followed it in one go")
+	_close(t, g)
+
 func _water_edit(t, s, tr, cid: int) -> void:
 	var r: Dictionary = tr.routes[cid]
 	var tiles := WaterRoute.tiles_of(r.pts)

@@ -314,6 +314,9 @@ func refresh(p_sim) -> void:
 	var found: bool = ways.step()
 	var hit := _answers(tr)
 	hit = _send_wanted(tr) or hit            # before the cards: their questions start the next search
+	if ways.checked:                         # the cards' own lines hang on it too: all of it next frame
+		ways.checked = false
+		_ver = -1
 	if hit or found:
 		for p in _parts:
 			_fill_way(p_sim, p)
@@ -405,9 +408,11 @@ func _on_way(cid: int, mode: int) -> void:
 		var port := _way_port(tr, cid, mode)
 		var w: Dictionary = ways.way(sim, tr, cid, mode, port)
 		var cur: Dictionary = tr.routes.get(cid, {})
-		var same: bool = not cur.is_empty() and int(cur.port) == port and bool(cur.force) and int(tr.mode_for(sim, cid)) == mode
+		var same: bool = not cur.is_empty() and int(cur.port) == port and bool(cur.force) and ways.mode_now(sim, tr, cid) == mode
 		if int(w.st) == TradeWay.OK and not same:
 			_ask(tr, cid, w.rec, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
+		elif w.has("check"):
+			_want[cid] = [mode, port, true]      # its way is followed once more first
 	_fill_way_of(cid)
 
 ## rec = the routes[] record the sim would keep (by land: only its mode); had = the one it holds now.
@@ -439,7 +444,8 @@ func _send_wanted(tr) -> bool:
 		var mode := int(_want[cid][0])
 		var port := int(_want[cid][1])
 		var cur: Dictionary = tr.routes.get(cid, {})
-		if cur.is_empty() or int(cur.mode) != mode or int(cur.port) == port or _way_port(tr, cid, mode) != port:
+		var pressed: bool = _want[cid].size() > 2
+		if _way_port(tr, cid, mode) != port or (not pressed and (cur.is_empty() or int(cur.mode) != mode or int(cur.port) == port)):
 			_want.erase(cid)
 			hit = true
 			continue
@@ -449,6 +455,8 @@ func _send_wanted(tr) -> bool:
 		_want.erase(cid)
 		hit = true
 		if int(w.st) == TradeWay.OK:
+			if pressed and ways.mode_now(sim, tr, cid) == mode and int(cur.port) == port and bool(cur.force):
+				continue                     # in use already
 			_ask(tr, cid, w.rec, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
 		else:                                # the list goes back to the one in use
 			_port_of.erase([cid, mode])
@@ -644,7 +652,11 @@ func _build_civ_cards(ids: Array) -> void:
 func _fill_civ_cards(s) -> void:
 	var tr = Contract.trade(s)
 	for p in _parts:
-		var d: Dictionary = tr.summary_of(s, int(p.id))
+		var m := ways.mode_now(s, tr, int(p.id))
+		if m == TradeWay.UNKNOWN:            # what it said last, else the way as it was chosen
+			m = int(p.get("mode", int(tr.routes[int(p.id)].mode)))
+		p.mode = m
+		var d: Dictionary = tr.summary_of(s, int(p.id), m)
 		var alive := bool(d.get("alive", true))
 		(p.name as Label).text = String(d.get("name", ""))
 		(p.tag as Label).text = ("coin" if bool(d.get("coin", false)) else "barter") if alive else "gone"
@@ -742,7 +754,7 @@ func _taken(tr, cid: int, a: Dictionary) -> bool:
 func _why_not(tr, cid: int, a: Dictionary, alone: bool) -> String:
 	var rc := int(tr.last_reason) if alone else 0
 	if rc == 0 and int(a.mode) != DT.M_FOOT:
-		rc = int(tr.route_check(sim, cid, a.rec))
+		rc = maxi(0, ways.check(sim, tr, cid, a.rec))
 	return Trade.route_reason_text(rc, int(a.mode)) if rc != 0 else "that did not work, try again"
 
 func _fill_way_of(cid: int) -> void:
@@ -761,7 +773,16 @@ func _fill_way(s, p: Dictionary) -> void:
 		for m in p.ports:
 			(p.ports[m] as Control).visible = false
 		return
-	var now := int(tr.mode_for(s, cid))
+	var now := ways.mode_now(s, tr, cid)
+	if now == TradeWay.UNKNOWN or ways.way(s, tr, cid, DT.M_SHIP, _way_port(tr, cid, DT.M_SHIP)).has("check"):
+		if not p.has("full"):                # else the card stays as it is for these few frames
+			for m in WAYS:
+				(p.ways[m] as Button).disabled = true
+				_set_toggle(p.ways[m], false)
+			(p.times as Label).visible = false
+			(p.note as Label).text = "Checking the ways here..."
+		return
+	p.full = true
 	var ask: Dictionary = _asked.get(cid, {})
 	var times: Array = []
 	var notes: Array = []
@@ -793,7 +814,7 @@ func _fill_way(s, p: Dictionary) -> void:
 				"Looking for a way to %s..." % LinesPanel.port_label(s, int(_want[cid][1])))
 	var cur: Dictionary = tr.routes.get(cid, {})
 	if not cur.is_empty():
-		var rc := int(tr.route_check(s, cid, cur))
+		var rc := ways.check(s, tr, cid, cur)
 		if rc != 0:
 			var how: String = WAY_NAMES[int(cur.mode)]
 			notes.push_front("%s does not work now: %s. %s" % [how, Trade.route_reason_text(rc, int(cur.mode)),
