@@ -389,8 +389,8 @@ func test_held_an_order_of_one_who_left(t) -> void:
 	var two := Z._reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "the save knows it %s" % two[0])
 	F._do(two[1], Commands.player_online(0, 0), -1)
-	two[1].step()
-	var three := Z._reload(two[1])           # as every machine does for one who joins, right after he is online
+	Z._steps(two[1], 3)                      # the turn he comes back in, at the fastest speed
+	var three := Z._reload(two[1])           # as every machine does for one who joins, at the end of that turn
 	t.check(three[0] == "" and F._hash(three[1]) == F._hash(two[1]) and _said(three[1]) == 0, "not said before he can read it %s" % three[0])
 	Z._steps(three[1], F.Flights.BACK_WAIT + 5)
 	t.check(_said(three[1]) == 1 and three[1].left.is_empty(), "back in the game he hears it once for both: %d" % _said(three[1]))
