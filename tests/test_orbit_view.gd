@@ -389,13 +389,45 @@ func scene_test_orbit_view_flight_on_a_phone(t) -> void:
 		var f = g.m.space_ui.flight
 		g.o.close()
 		var k := float(OrbitView.GT.ui_scale)
-		f.line.text = "The Blue Whale is above Skamern I"
-		var wide: float = f._panel.get_combined_minimum_size().x / k
-		t_.check(wide > 320.0, "setup: a long line, %s" % wide)
-		f._shape(true)
-		t_.check(f._panel.get_combined_minimum_size().x / k <= 312.0, "%s px wide in a window of 320" % (f._panel.get_combined_minimum_size().x / k))
-		f._shape(false)
-		t_.check(f._panel.get_combined_minimum_size().x / k == wide and f._panel.size_flags_horizontal == Control.SIZE_SHRINK_CENTER, "a wide window: as it was"))
+		var mine: Dictionary = g.u.fleet.ship(g.ship)
+		mine.ph = Ships.Ph.WAY
+		mine.t1 = g.u.tick
+		for blocked: bool in [true, false]:              # as the game shows it: each state has its own buttons
+			g.u.fleet.ship(g.foe).merge({"task": Orbit.Task.BLOCK if blocked else Orbit.Task.NONE, "foe": 0}, true)
+			g.o.block_fn = func(_r): return blocked
+			f.show_flight(g.u, g.u.ship(g.ship), true, 0.0)
+			t_.check(f.run_btn.visible == blocked and f.pick_btn.visible != blocked, "setup: blocked %s" % blocked)
+			f.line.text = "The Blue Whale is above Brash Drikhor III"
+			f._shape(false)
+			var wide: float = f._panel.get_combined_minimum_size().x / k
+			t_.check(wide > 320.0, "setup: a long line, %s" % wide)
+			f._shape(true)
+			var slim: float = f._panel.get_combined_minimum_size().x / k
+			t_.check(slim <= 320.0, "blocked %s: %s px wide in a window of 320" % [blocked, slim])
+			f._shape(false)
+			t_.check(f._panel.get_combined_minimum_size().x / k == wide and f._panel.size_flags_horizontal == Control.SIZE_SHRINK_CENTER, "a wide window: as it was"))
+
+## Short news ("Saved") stands where the banner stands: the banner lay on it.
+func scene_test_orbit_view_banner_and_news(t) -> void:
+	_with(t, "orbit_news/", func(t_, g):
+		var ui = g.m.space_ui
+		g.o.close()
+		g.u.orbit.rows.append(Frame._row(g.to, 1, 0, 5400, 18000))
+		ui.refresh()
+		var b = ui.alarm
+		var hud = g.m.hud
+		b._place()
+		var before: Vector2 = b.position
+		hud.toast("Ships can't do that yet.")
+		hud._place_toast()
+		hud.toast_box.size = hud.toast_box.get_combined_minimum_size()
+		var news: Rect2 = hud.toast_box.get_global_rect()
+		t_.check(b.visible and news.has_area() and news.intersects(Rect2(before, b.size)), "setup: both in one place, %s %s" % [news, Rect2(before, b.size)])
+		b._place()
+		t_.check(not b.get_global_rect().intersects(news), "the banner is off the news: %s %s" % [b.get_global_rect(), news])
+		hud.toast_box.visible = false
+		b._place()
+		t_.check(b.position == before, "the news is gone: back in its place"))
 
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:

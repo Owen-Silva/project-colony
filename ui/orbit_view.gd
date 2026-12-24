@@ -1326,6 +1326,10 @@ class Alarm extends PanelContainer:
 		var army: Rect2 = hud.army_banner_rect()
 		if army.has_area() and army.intersects(get_global_rect()):
 			position.y += army.end.y + 3.0 * k - get_global_rect().position.y
+		if hud.toast_box != null and hud.toast_box.visible:     # short news stands in the same place for some seconds: under it
+			var news: Rect2 = hud.toast_box.get_global_rect()
+			if news.intersects(get_global_rect()):
+				position.y += news.end.y + 3.0 * k - get_global_rect().position.y
 
 	func _others() -> Array:
 		var map = map_fn.call() if map_fn.is_valid() else null
