@@ -33,6 +33,7 @@ signal back_pressed                     # to where he came from
 signal close_pressed                    # all space screens go
 
 const ART := "res://ui/orbit_art.gd"
+const SHOT_SHIP := 0                     # kinds of shot: 0 ship at ship, 1 ship at the ground, 2 ground launcher at a ship
 const HOME := 0
 const TICKS_S := 30
 const CARD_W := 150
@@ -1097,6 +1098,18 @@ func _draw_ships(area: Rect2) -> void:
 			var dir := 1 if s == 0 else -1
 			art("glow", [sky, int(r.kind), _at[int(r.id)], dir, _t])
 			art("ship", [sky, int(r.kind), _at[int(r.id)], dir, _t, int(r.task)])
+	_draw_fire(sides)
+	for s in 2:
+		for r: Dictionary in sides[s]:
+			var at: Vector2 = _at[int(r.id)] + Vector2(-11, 15)
+			sky.draw_rect(Rect2(at, Vector2(22, 4)), GT.INK)
+			var part := clampf(int(r.hp) / float(maxi(1, int(r.hp_max))), 0.0, 1.0)
+			sky.draw_rect(Rect2(at + Vector2.ONE, Vector2(maxf(1.0, roundf(20.0 * part)), 2)), Bar.paint(part))
+	for x in _wrecks:
+		art("wreck", [sky, x.kind, x.at, x.t / WRECK_S])
+
+## The shots of a fight between ships.
+func _draw_fire(sides: Array) -> void:
 	if _v.get("rows", []).any(func(r): return phase_of(r, uni.tick) == "fight"):
 		for s in 2:
 			if sides[1 - s].is_empty():
@@ -1110,17 +1123,9 @@ func _draw_ships(area: Rect2) -> void:
 				var to: Dictionary = sides[1 - s][(int(beat) + i) % sides[1 - s].size()]
 				var end: Vector2 = _at[int(to.id)]
 				if p < 0.7:
-					art("shot", [sky, _at[int(r.id)] + Vector2(12 if s == 0 else -12, 0), end, int(r.kind), p / 0.7])
+					art("shot", [sky, _at[int(r.id)] + Vector2(12 if s == 0 else -12, 0), end, SHOT_SHIP, p / 0.7])
 				else:
 					art("hit", [sky, end, (p - 0.7) / 0.3])
-	for s in 2:
-		for r: Dictionary in sides[s]:
-			var at: Vector2 = _at[int(r.id)] + Vector2(-11, 15)
-			sky.draw_rect(Rect2(at, Vector2(22, 4)), GT.INK)
-			var part := clampf(int(r.hp) / float(maxi(1, int(r.hp_max))), 0.0, 1.0)
-			sky.draw_rect(Rect2(at + Vector2.ONE, Vector2(maxf(1.0, roundf(20.0 * part)), 2)), Bar.paint(part))
-	for x in _wrecks:
-		art("wreck", [sky, x.kind, x.at, x.t / WRECK_S])
 
 func _draw_ground(mid: Vector2) -> void:
 	var launchers := 0

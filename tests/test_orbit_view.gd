@@ -61,6 +61,14 @@ func _all_text(n: Node) -> String:
 			out += "|" + String(c.text)
 	return out
 
+## Stands where ui/orbit_art.gd stands and writes down what it is told to draw.
+class Pencil:
+	static var shots: Array = []
+	static func shot(_ci, _from, _to, kind: int, _p: float) -> void:
+		shots.append(kind)
+	static func hit(_ci, _at, _p) -> void:
+		pass
+
 # --- The tests -------------------------------------------------------------------------------------------------------
 
 func test_orbit_view_words(t) -> void:
@@ -199,6 +207,24 @@ func scene_test_orbit_view_tick_box(t) -> void:
 				t_.check(c.get_theme_icon(n).get_height() == 11 * maxi(k, 2), "%s at scale %d: %d px" % [n, k, c.get_theme_icon(n).get_height()])
 		OrbitView.GT.ui_scale = was
 		g.o._size(c))
+
+## A ship that shoots at a ship fires shot 0, whatever ship it is (1 = at the ground, 2 = the launcher's rocket).
+func scene_test_orbit_view_shots(t) -> void:
+	_with(t, "orbit_shots/", func(t_, g):
+		var was := [OrbitView._looked, OrbitView._made, OrbitView._has]
+		Pencil.shots.clear()
+		OrbitView._looked = true
+		OrbitView._made = Pencil
+		OrbitView._has = {"shot": true, "hit": true}
+		g.o._v = {"rows": [{"body": g.to, "by": 0, "foe": 1, "warn": 0, "end": g.u.tick + 900, "off": 0, "rest": 0}]}
+		g.o._at = {1: Vector2(10, 10), 2: Vector2(90, 10)}
+		for i in 40:
+			g.o._t = i * 0.1
+			g.o._draw_fire([[{"id": 1, "kind": Ships.Kind.FIGHTER}], [{"id": 2, "kind": Ships.Kind.PLATFORM}]])
+		OrbitView._looked = was[0]
+		OrbitView._made = was[1]
+		OrbitView._has = was[2]
+		t_.check(Pencil.shots.size() > 20 and Pencil.shots.all(func(k): return k == 0), "all are 0: %s" % str(Pencil.shots)))
 
 ## Land is grey, with the reason, when no tile there would take the ship.
 func scene_test_orbit_view_land_why(t) -> void:
