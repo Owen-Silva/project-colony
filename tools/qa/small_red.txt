@@ -1,0 +1,7 @@
+game/world_store.gd,game/world_lock.gd,game/server_backup.gd,net/world_mp.gd 62d699cdb test_small_rules test_small_rules_name_card_cut_off
+game/world_store.gd,game/world_lock.gd,game/server_backup.gd,net/world_mp.gd 62d699cdb test_small_rules test_small_rules_friends_list_cut_off
+game/world_store.gd,game/world_lock.gd,game/server_backup.gd,net/world_mp.gd 62d699cdb test_small_rules test_small_rules_first_save_cut_off
+game/world_store.gd,game/world_lock.gd,game/server_backup.gd,net/world_mp.gd 62d699cdb test_small_rules test_small_rules_restore_cut_off
+sim/industry.gd 62d699cdb test_small_rules test_small_rules_power_station_without_fuel errors
+net/session.gd 62d699cdb test_small_rules test_small_rules_allow_too_late
+sim/transport/transport.gd 62d699cdb test_small_rules test_small_rules_new_block_behind_a_ship

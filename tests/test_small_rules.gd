@@ -46,6 +46,11 @@ static func _zeros(path: String, n: int) -> void:
 static func _text(path: String) -> String:
 	return FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
 
+## The object in a file by itself, {} = none (the store's own reading looks at the copies too).
+static func _obj(path: String) -> Dictionary:
+	var j := JSON.new()
+	return j.data if j.parse(_text(path)) == OK and j.data is Dictionary else {}
+
 static func _gone(path: String) -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
@@ -79,7 +84,7 @@ func test_small_rules_name_card_cut_off(t) -> void:
 		var want := "First" if c[4] == a else "Second"
 		var m: Dictionary = st.world_meta(id)
 		t.check(String(m.get("name", "")) == want and st.list_worlds().size() == 1, "%s: the world is '%s' (want %s)" % [c[0], m.get("name", "GONE"), want])
-		t.check(st.rename_world(id, "Third") and String(st.world_meta(id).name) == "Third" and not WorldStore._json(card).is_empty(), "%s: the next write lands" % c[0])
+		t.check(st.rename_world(id, "Third") and String(st.world_meta(id).get("name", "")) == "Third" and not _obj(card).is_empty(), "%s: the next write lands" % c[0])
 		_zeros(card, 200)
 		t.check(not st.world_meta(id).is_empty(), "%s: and that one can be cut too" % c[0])
 	# Two writes within a second (each save does that): neither may be on the disk yet, so the copy that is stays.
@@ -179,7 +184,7 @@ func test_small_rules_restore_cut_off(t) -> void:
 	r = Backup.restore(dir, String(made.name), now + 120)
 	t.check(r.error == "" and _text(dir + "world.prev.json") == newer, "the save it replaces is the previous one ('%s')" % r.error)
 	t.check(not FileAccess.file_exists(dir + "world.json.old") and not FileAccess.file_exists(dir + "world.json.new"), "no second big copy stays")
-	var d := WorldStore._json(dir + "mp.json")
+	var d := _obj(dir + "mp.json")
 	t.check(d.get("code") == "NEW" and d.get("banned") == ["bad"] and d.get("players", {}).has("k"), "today's door, the backup's colonies (%s)" % [d])
 	_gone(dir + "world.json")   # (cut between the two renames)
 	var got = Sim.new()
