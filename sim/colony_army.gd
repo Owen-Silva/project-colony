@@ -617,6 +617,9 @@ static func _insert_agent(c, a: Dictionary) -> void:
 		else:
 			hi = mid
 	c.agents.insert(lo, a)
+	var ch = c.get("cit_host")
+	if ch != null:
+		ch.back(a)
 
 # --- Tick and army events ----------------------------------------------------------------------------------
 
