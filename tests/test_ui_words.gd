@@ -587,6 +587,12 @@ func scene_test_ui_words_messages_no_name_before_we_meet(t) -> void:
 	s.event_to.clear()
 	s.event(line)
 	m._process(0.3)                    # the HUD reads the messages four times a second
+	# Lane news-said: the new message waits until the first one has been read. It names the civ from the start, and it
+	# is the next one up.
+	var said: Array = m.hud.news_waiting() + [m.hud._toast_label.text]
+	t.check(said.any(func(w): return String(w).contains("made peace") and String(w).contains(bn)), "after we meet, what is said: %s" % [said])
+	m.hud.drop_toast(shown)
+	m._process(0.3)
 	t.check(m.hud._toast_label.text.contains(bn), "after we meet: '%s'" % m.hud._toast_label.text)
 	t.check(String(TradeScreen.news_lines(s)[0].text).contains(bn), "after we meet, the News tab names it")
 	m.queue_free()
