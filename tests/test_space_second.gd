@@ -460,3 +460,49 @@ func test_second_who_is_where_costs(t) -> void:
 			u._sync_afar()
 		print("AFAR players=%d asleep=%d awake=%d hard=%s ns_per_call=%d" % [u.home.players.size(), u.naps.size(), u.ids.size(), hard, (Time.get_ticks_usec() - t0) / 5])
 	t.check(u.home.players.size() == 6 and u.naps.size() == 5 and u.home.kept.get(0, false), "six players, five planets asleep, and he has a town there")
+
+# --- The joined v0.3.1: offers, bans and an opened world on every planet ------------------------------------------------------
+
+## Player `from` offers player `to` something here, and peace too; both wait for the answer. -> the deal
+static func _offers(s, from: int, to: int) -> Dictionary:
+	if s.deals == null:
+		s.deals = Deals.new()
+	var d := {"id": s.deals.next_id, "state": "waiting", "made": s.tick, "at": s.tick, "until": s.tick + 5000, "letter": 0,
+		"prev": 0, "next": 0, "mode": 0, "route": "", "pts": [], "parties": []}
+	for pid in [from, to]:
+		d.parties.append({"pid": pid, "res": PLANKS, "n": 1, "map": false, "goods": "none", "letter": 0, "got": -1})
+	s.deals.next_id += 1
+	s.deals.deals.append(d)
+	s.deals._reschedule()
+	var r = s.relations
+	if r.pacts.is_empty():
+		r.pacts.resize(Relations.PAIRS * Relations.S_N)
+		r.pacts.fill(0)
+	r._offer_set(from, to, Relations.PACT_PEACE, s.tick + 5000)
+	r._pact_derive()
+	return d
+
+## [is the deal open, does the offer of peace stand]
+static func _stand(s, d: Dictionary, from: int, to: int) -> Array:
+	return [Deals.is_open(s.deals.deal(int(d.id))), s.relations.offer_of(from, to) != 0]
+
+## In the game, but his hero stands on another planet: the clock of an offer made to him runs on, also after a load.
+func test_second_an_offer_from_afar_after_a_load(t) -> void:
+	var g := Z._away()
+	var u = g[0]
+	Apart._sam_lands(t, u, g[1])
+	var s = u.bodies[g[1]]
+	var d := _offers(s, 1, 0)
+	t.check(not s.players[0].present and u.online(0), "setup: he is in the game, his hero is at home")
+	t.check(_stand(s, d, 1, 0) == [true, true], "setup: both offers wait %s" % [_stand(s, d, 1, 0)])
+	var v = Apart._again(t, u, "offers from afar")
+	var e: Dictionary = v.bodies[g[1]].deals.deal(int(d.id))
+	t.check(int(e.until) == int(d.until) and not Deals.rests(e), "the same clock: until %d, not %d" % [int(d.until), int(e.until)])
+	for w in [u, v]:
+		Z._steps(w, 5)
+	t.check(F._hash(v) == F._hash(u), "the same game after the load")
+	# (offline, the clock stands still, as it did)
+	Empty._offline(u)
+	t.check(Deals.rests(s.deals.deal(int(d.id))) and s.relations.offer_rests(1, 0), "offline: both rest")
+	v = Apart._again(t, u, "offers, offline")
+	t.check(int(v.bodies[g[1]].deals.deal(int(d.id)).until) == int(s.deals.deal(int(d.id)).until), "and rest as long after a load")

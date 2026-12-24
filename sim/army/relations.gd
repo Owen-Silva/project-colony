@@ -287,6 +287,10 @@ func past_grace(pid: int, t: int) -> void:
 		var o := pid * K_N
 		cols[o + K_BACK_UNTIL] = maxi(cols[o + K_BACK_UNTIL], cols[o + K_OFF_SINCE]) + OFFLINE_GRACE_TICKS
 
+## Is pid in the game, as this world was last told (set_presence)? Not whether his hero stands here.
+func is_on(pid: int) -> bool:
+	return _ok(pid) and cols[pid * K_N + K_ONLINE] != 0
+
 ## Offline for less than the five minutes, by the world's own clock.
 func just_left(pid: int, t: int) -> bool:
 	return _ok(pid) and cols[pid * K_N + K_ONLINE] == 0 and t < cols[pid * K_N + K_OFF_SINCE] + OFFLINE_GRACE_TICKS

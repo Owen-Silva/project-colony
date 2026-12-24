@@ -98,9 +98,10 @@ func presence(pid: int, online: bool, now: int) -> void:
 
 ## After a load: in a world from before v0.3.1 the clock of an offer ran on while its receiver was offline. It stands
 ## still from here, with what it had left. (An offer that rests already is left alone: a newer save is unchanged.)
+## SPACE: a player who is in the game with his hero on another planet is not `present` here, but his clocks run.
 func load_rest(sim) -> void:
 	for p in sim.players:
-		if not p.present:
+		if not p.present and not (sim.relations != null and sim.relations.is_on(p.pid)):
 			presence(p.pid, false, sim.tick)
 
 static func mine(d: Dictionary, pid: int) -> Dictionary:
