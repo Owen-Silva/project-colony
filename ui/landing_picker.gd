@@ -4,7 +4,7 @@ extends CanvasLayer
 ##   open({"to": body, "planet": its name, "ship": ship id (0 = still on the pad), "at": the tile picked before
 ##         (Vector2i(-1, -1) = none)}, search, explore, check, mine)
 ##   search   game/landing_search.gd: that planet's ground (read only) and at most five good places, best first. The
-##            window opens at once, both come in while it looks
+##            window opens at once, both come in while it looks. game/drop_search.gd has its own words too: line(at)
 ##   explore  my sim/explore.gd there, or null: only what somebody has seen is shown, plus the ground round the spots
 ##   check    (x, y) -> "" or the reason why not (Universe.landing)
 ##   mine     the middles of my towns there (Vector2i)
@@ -323,7 +323,8 @@ func _say() -> void:
 	var i := spots.find(spot)
 	var t := why
 	if why == "":
-		t = _good + ("" if i < 0 or lines[i] == "" else " " + String(lines[i]))
+		var about: String = lines[i] if i >= 0 else (_search.line(spot) if _search.has_method("line") else "")
+		t = _good + ("" if about == "" else " " + about)
 	if line_lbl.text != t:
 		line_lbl.text = t
 	line_lbl.add_theme_color_override("font_color", GREEN if why == "" else RED)
@@ -435,7 +436,7 @@ func _process(_delta: float) -> void:
 			return
 	var i := lines.find("")
 	if i >= 0:
-		lines[i] = place_line(_world, spots[i], _mine)
+		lines[i] = _search.line(spots[i]) if _search.has_method("line") else place_line(_world, spots[i], _mine)
 		_rows[i].text = "%d. %s" % [i + 1, lines[i]]
 		_say()
 

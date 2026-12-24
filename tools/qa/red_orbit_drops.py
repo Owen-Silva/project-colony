@@ -171,7 +171,11 @@ RULES = [
     ("news stays when the screen opens", [("ui/hud.gd", "\t\t\t_say.push_front(_toast_news)     # it was up when the screen opened\n", "\t\t\tpass\n", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
     ("a phone says point", [("ui/orbit_view.gd", "\tvar t := TAP if Picker.thumb(root) > 0 else POINT\n", "\tvar t := POINT\n", 1)], "test_orbit_view", ["orbit_view_no_pointing_on_a_phone"]),
     ("the orbit screen leaves its worker behind", [("ui/orbit_view.gd", "func _exit_tree() -> void:\n\tArt.settle()\n", "func _exit_tree() -> void:\n\tpass\n", 1)], "test_space_map", ["space_planets_no_worker_left_behind"]),
-    ("the flight screen leaves its worker behind", [("ui/flight_screen.gd", "func _exit_tree() -> void:\n\tArt.settle()\n", "func _exit_tree() -> void:\n\tpass\n", 1)], "test_space_map", ["space_planets_no_worker_left_behind"]),
+    ("drop places: a founder's places for soldiers", [("game/space_ui.gd", "DropSearch.new(main.uni, to, main.me, _find(to)) if drop else _find(to)", "_find(to)", 1)], "test_orbit_view", ["orbit_view_drop_places"]),
+    ("drop places: under trees", [("game/drop_search.gd", "if world.tile(at.x + ox, at.y + oy) == Defs.Terrain.FOREST or not", "if not", 1)], "test_orbit_view", ["orbit_view_drop_places"]),
+    ("drop places: a town nobody has seen is told", [("game/drop_search.gd", "\t\tif me.explore.is_explored(at.x, at.y):\n", "\t\tif true:\n", 1)], "test_orbit_view", ["orbit_view_drop_places"]),
+    ("drop places: my own pick has no words", [("ui/landing_picker.gd", "(_search.line(spot) if _search.has_method(\"line\") else \"\")", "\"\"", 1)], "test_orbit_view", ["orbit_view_drop_places"]),
+    ("the flight screen leaves its worker behind",[("ui/flight_screen.gd", "func _exit_tree() -> void:\n\tArt.settle()\n", "func _exit_tree() -> void:\n\tpass\n", 1)], "test_space_map", ["space_planets_no_worker_left_behind"]),
 ]
 
 

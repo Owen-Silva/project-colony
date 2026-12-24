@@ -233,6 +233,10 @@ func scene_test_orbit_view_drop_places(t) -> void:
 		for seen in [false, true]:
 			if seen:
 				s.player(0).explore.reveal_disc(s.world, town.x, town.y, 12)
+				for far in range(30, 40):                          # one tree each way where he would look first
+					for e: Vector2i in [Vector2i(far, 0), Vector2i(-far, 0), Vector2i(0, far), Vector2i(0, -far)]:
+						if s.world.passable(town.x + e.x, town.y + e.y):
+							s.world.set_tile(posmod(town.x + e.x, Defs.WORLD_W), town.y + e.y, Defs.Terrain.FOREST)
 			g.o.refresh()
 			_press(t_, g.o, "OrbitDrop")
 			t_.check(pk.is_open(), "Drop opens the ground")
@@ -255,18 +259,19 @@ func scene_test_orbit_view_drop_places(t) -> void:
 				_in_the_woods(t_, s, pk)
 			pk.close())
 
-## A tile I pick myself under trees is allowed, and the window says what it is.
+## A tile I pick myself under trees is allowed, and the window says what it is: a wood of 25 trees beside the first place.
 func _in_the_woods(t, s, pk) -> void:
-	for at: Vector2i in pk.spots:
-		for dy in range(-24, 25, 2):
-			for dx in range(-24, 25, 2):
-				var w := Vector2i(posmod(at.x + dx, Defs.WORLD_W), at.y + dy)
-				if _round_it(s.world, w)[0] >= 10 and Orbit.Drops.error(s, 0, w.x, w.y) == "":
-					pk.pick(w)
-					if pk.why == "":
-						t.check(pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods."), "in the woods: '%s'" % pk.line_lbl.text)
-						return
-	print("  note: no wood near the places of this planet")
+	for d: Vector2i in [Vector2i(0, 2), Vector2i(0, -2), Vector2i(2, 0), Vector2i(-2, 0)]:
+		var at := Vector2i(posmod(pk.spots[0].x + d.x, Defs.WORLD_W), pk.spots[0].y + d.y)
+		if Orbit.Drops.error(s, 0, at.x, at.y) != "":
+			continue
+		for oy in range(-2, 3):
+			for ox in range(-2, 3):
+				s.world.set_tile(posmod(at.x + ox, Defs.WORLD_W), at.y + oy, Defs.Terrain.FOREST)
+		pk.pick(at)
+		t.check(pk.why == "" and pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods."), "in the woods: '%s'" % pk.line_lbl.text)
+		return
+	t.check(false, "no tile beside the first place will do")
 
 ## Two soldiers of mine drop at `at`, by the real button and the picker's answer, and are on their way down.
 func _drop_to(t, g, at: Vector2i) -> void:

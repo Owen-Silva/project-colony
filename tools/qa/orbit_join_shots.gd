@@ -247,6 +247,16 @@ func _drop() -> void:
 			at = p
 	check("there is open ground", at.x >= 0, str(at))
 	MeView.explore(there, 0).reveal_disc(there.world, at.x, at.y, 30)
+	if there.players.size() == 1:
+		there.add_absent("Kai", "", 1)
+	if there.player(1) != null and there.player(1).colony == null:      # Kai's town, which I have seen: the places lie near it
+		for near: Vector2i in uni.good_spots(to, 1):
+			if Defs.tile_dist(near, at) > 60:
+				Manifest._found(there, there.player(1), near)
+				Away._open(there)
+				MeView.explore(there, 0).reveal_disc(there.world, near.x, near.y, 40)
+				break
+	check("Kai has a town there", there.player(1) != null and there.player(1).colony != null)
 	SS._grow(s, 0, 30)
 	var sq: int = SS._squad(s, 0, 1, 8, -1, [0, 1])
 	check("a squad of eight", sq >= 0, str(sq))
@@ -287,12 +297,13 @@ func _drop() -> void:
 	await qa.until(func(): return not pk.looking(), 12.0)
 	await qa.wait(0.5)
 	var ground = qa.node("Ground")
+	check("the first place is picked and open", not pk.ok_btn.disabled and pk.line_lbl.text.contains("Open ground."), pk.line_lbl.text)
 	for d: Vector2 in [Vector2(0.5, 0.5), Vector2(0.4, 0.5), Vector2(0.6, 0.5), Vector2(0.5, 0.4), Vector2(0.5, 0.6), Vector2(0.3, 0.4), Vector2(0.7, 0.6)]:
+		if not pk.ok_btn.disabled:
+			break
 		var r: Rect2 = QA.rect_of(ground)
 		await qa.click(r.position + r.size * d)
 		await qa.wait(0.4)
-		if not pk.ok_btn.disabled:
-			break
 	at = pk.spot
 	await qa.shot("drop_2_place")
 	if not check("a place can be picked", not pk.ok_btn.disabled, pk.line_lbl.text):

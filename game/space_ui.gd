@@ -11,6 +11,7 @@ const LoadScreen = preload("res://ui/load_screen.gd")
 const SpaceMap = preload("res://ui/space_map.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 const LandingSearch = preload("res://game/landing_search.gd")
+const DropSearch = preload("res://game/drop_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -268,7 +269,7 @@ func _orbit_spot(what: Dictionary, check: Callable, done: Callable) -> void:
 	var drop: bool = not what.get("fire", false) and not what.get("land", false)
 	what.merge({"planet": main.uni.body_name(to), "done": _dropped.bind(int(what.ship), to, done) if drop else done})
 	if not what.get("fire", false):
-		_open_picker(what, _find(to), check)
+		_open_picker(what, DropSearch.new(main.uni, to, main.me, _find(to)) if drop else _find(to), check)
 		return
 	what["no_list"] = true
 	var s = main.uni.bodies.get(to)
