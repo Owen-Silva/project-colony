@@ -216,7 +216,7 @@ func test_outpost_in_logs_only_when_there_is_no_other_way(t) -> void:
 		TW._set_town(c, R.LOGS, 200)
 		t.check(s.placement_error("outpost", p.x, p.y) == "", "%s: '%s'" % [tag, s.placement_error("outpost", p.x, p.y)])
 		var keep: int = c.rock.none
-		c.rock.none = 0
+		c.rock.erase("none")
 		t.check(s.placement_error("outpost", p.x, p.y) == "no stone, an outpost needs 20", "%s: a place left at home: stone it is ('%s')" % [
 			tag, s.placement_error("outpost", p.x, p.y)])
 		c.rock.none = keep
