@@ -102,6 +102,7 @@ CUTS = {
 	"no_wait": ("waits_for_ground", [(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n")]),
 	"wait_stays": ("finds_ground_again", [(RT, '\tr["route"] = rt\n\tr.erase("gnd")\n', '\tr["route"] = rt\n')]),
 	"any_wait": ("finds_ground_again", [("sim/space/ship.gd", 'if r.has("gnd") and not (g is Array', "if false and not (g is Array")]),
+	"reach_last": ("crowd_cost", [("sim/space/manifest.gd", "if walk and not p.colony.crate_reach(q, NEAR):", "if false:")]),
 	"gate": ("plans_at_the_gate", [("sim/cmd_check.gd", 'load("res://sim/space/routes.gd").clean(rt) == null:', "false:")]),
 },
 "cost": {

@@ -1417,6 +1417,9 @@ func test_routes_crowd_cost(t) -> void:
 		for i in 5:
 			Manifest.near_town(s, 0, Routes.BARE)
 		var one := (Time.get_ticks_usec() - from) / 5000.0
+		t.check(one < 1000.0, "one search in vain takes %.0f ms (cut off %s)" % [one, cut])
+		if one >= 1000.0:
+			return                               # 40 ships would take many minutes
 		var got: Array = []
 		for old in [true, false]:
 			for r: Dictionary in u.fleet.rows:

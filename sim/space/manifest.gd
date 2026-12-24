@@ -435,12 +435,18 @@ static func near_town(sim, pid: int, load_: Dictionary, how := 0) -> Vector2i:
 	if p == null or p.colony == null:
 		return Vector2i(-1, -1)
 	var no := {}                           # 4 by 4 blocks that already answered no: their neighbours say the same
+	# put_error() asks this last, after counting the room round the tile, which takes seconds for a town walled off from
+	# all the clear ground. The same tiles say no either way.
+	var walk: bool = how & SURE == 0 and (load_.has("people") or load_.has("squads") or load_.has("goods"))
 	for d in NEAR + 1:
 		for oy in range(-d, d + 1):
 			for ox in range(-d, d + 1, 1 if absi(oy) == d or d == 0 else 2 * d):
 				var q := Vector2i(posmod(p.colony.home.x + ox, Defs.WORLD_W), p.colony.home.y + oy)
 				var k := Vector2i(q.x >> 2, q.y >> 2)
 				if no.has(k) or not Landing._clear5(sim.world, q.x, q.y):
+					continue
+				if walk and not p.colony.crate_reach(q, NEAR):
+					no[k] = true
 					continue
 				var why := put_error(sim, pid, load_, q, how)
 				if why == "":
