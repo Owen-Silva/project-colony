@@ -52,7 +52,7 @@ func test_orbit_art_table(t) -> void:
 
 func test_orbit_art_every_picture(t) -> void:
 	var names: Array = OA.names()
-	t.check(names.size() == 110, "110 pictures (%d)" % names.size())
+	t.check(names.size() == 119, "119 pictures (%d)" % names.size())
 	for what: String in names:
 		var im: Image = OA.image(what)
 		var r := im.get_used_rect()
