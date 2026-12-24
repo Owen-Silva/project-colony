@@ -166,6 +166,10 @@ RULES = [
     ("the map draws a rocket for every kind", [("ui/space_map.gd", "Art.craft(int(s.get(\"kind\", 0)))", "Art.craft(0)", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
     ("one icon for every kind", [("ui/space_map_art.gd", "\tvar k := clampi(kind, 0, CRAFT.size() - 1)\n", "\tvar k := 0\n", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
     ("the hoses end beside the fighter", [("game/art/space_art.gd", "\"pad.fuel.fighter\": [Vector2i(-8, -44), Vector2i(8, -30)", "\"pad.fuel.fighter\": [Vector2i(-16, -60), Vector2i(30, -40)", 1)], V, ["pad_hoses_end_on_the_ship"]),
+    ("the town's news lies over the ships", [("ui/hud.gd", "\treturn news_off.is_valid() and news_off.call()\n", "\treturn false\n", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
+    ("news over the landing window", [("game/space_ui.gd", "return orbit.root.visible or picker.root.visible", "return orbit.root.visible", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
+    ("news stays when the screen opens", [("ui/hud.gd", "\t\t\t_say.push_front(_toast_news)     # it was up when the screen opened\n", "\t\t\tpass\n", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
+    ("a phone says point", [("ui/orbit_view.gd", "\tvar t := TAP if Picker.thumb(root) > 0 else POINT\n", "\tvar t := POINT\n", 1)], "test_orbit_view", ["orbit_view_no_pointing_on_a_phone"]),
 ]
 
 
