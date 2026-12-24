@@ -69,7 +69,7 @@ wait
 for s in $SEEDS; do for side in $SIDES; do
 	f=$OUT/${side}_$s.log
 	echo "$side $(grep -a "^WORKS " "$f") errors=$(errs "$f")"
-	grep -aE "^(CHARTER|YT|YF|YE|YC|TOT|NEUTRAL|VAL|JN|CL|JM|HASH) " "$f" | sed "s/^/$side /"
+	grep -aE "^(CHARTER|YT|YF|YE|YC|YS|TOT|NEUTRAL|VAL|JN|CL|JM|HASH) " "$f" | sed "s/^/$side /"
 	[ "$(errs "$f")" = 0 ] && grep -aqE "^WORKS .* OK$" "$f" || bad=1
 done; done
 echo "WORKS GATE $([ $bad = 0 ] && echo OK || echo BAD)"

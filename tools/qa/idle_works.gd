@@ -23,6 +23,7 @@ extends SceneTree
 ## so two such games show how far equal games drift apart.
 ##   YT   (lane young-towns) every day from day 14 to the charter: the public food, what came in and where it went, the
 ##        crew and its places, what the charter still misses; YF one public food building; YE who ate public food
+##        YS the open public sites and the goods they lack, rock near home, the public quarries
 ## --late=N (town): every order of the scripted player after day 1 goes out N ticks later. --crew=auto: he never touches
 ## the crew's places or pay, so the game's own rule sets them.
 ## Runs in a v0.3.0 tree too (copy it there together with bricks_town.gd).
@@ -230,6 +231,35 @@ class Probe extends RefCounted:
 				str(c.tech.unlocked("civics")), c.tech.current if c.tech.current != "" else "none",
 				int(c.tech.progress(c.tech.current)) if c.tech.current != "" else 0, str(labs).replace(" ", ""),
 				"none" if hall == null else ("done" if hall.done else "site"), str(goods).replace(" ", ""), size, str(host._public_site_open())])
+			var open_sites: Array = []
+			for b in c.buildings:
+				if b.done or int(b.get("own", 0)) != 0:
+					continue
+				var cost: Array = Defs.bdef(b.kind).cost
+				var lacks := ""
+				for r in cost.size():
+					if int(b.delivered[r]) < int(cost[r]):
+						lacks += "%s%s:%d/%d(public:%d)" % ["" if lacks == "" else ",", Defs.RES_NAMES[r], int(b.delivered[r]), int(cost[r]),
+							int(cit.held(0, r))]
+				open_sites.append("%s#%d[%s]" % [b.kind, int(b.id), lacks if lacks != "" else "nothing"])
+			for id in c._upg:
+				var u = c.building(int(id))
+				if u != null and int(u.get("own", 0)) == 0:
+					open_sites.append("%s#%d^" % [u.kind, int(id)])
+			var rock := [0, 0]           # rock and boulders within 25 and within 50 tiles of the first fire, reachable or not
+			for dy in range(-50, 51):
+				for dx in range(-50, 51):
+					var tt: int = c.world.tile(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+					if tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER:
+						rock[1] += 1
+						if maxi(absi(dx), absi(dy)) <= 25:
+							rock[0] += 1
+			var pits: Array = []
+			for b in c.buildings:
+				if b.kind == "quarry" and b.done and int(b.get("own", 0)) == 0:
+					pits.append("#%d:%d/%d_left=%d" % [int(b.id), int(b.workers), Levels.crew_max(b), int(c.gather_tiles("quarry", b.x, b.y))])
+			print("YS seed=%d day=%d open=%s rock25,50=%s quarries=%s stone=%d" % [sd, day, str(open_sites).replace(" ", "_"),
+				str(rock).replace(" ", ""), str(pits).replace(" ", ""), int(cit.held(0, Defs.Res.STONE))])
 		yt.start = int(yt.food)
 		yt["in"] = 0
 		yt.paid = 0
