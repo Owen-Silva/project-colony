@@ -95,6 +95,7 @@ class Probe extends RefCounted:
 		if chart_at < 0 and c.cit.chartered:
 			chart_at = t
 			print("CHARTER seed=%d day=%.1f hash=%d" % [sd, float(t) / DAY, s.state_hash()])
+			_signed(c)
 		if made0.is_empty():
 			made0 = Array(c.produced).duplicate()
 		var m := t / MIN
@@ -110,6 +111,17 @@ class Probe extends RefCounted:
 			_day(c, t / DAY)
 		if t > 0 and t % (every * DAY) == 0:
 			report()
+
+	## Lane brick-first: what the state office will keep of each building good, set on signing day, next to what the public
+	## store holds and what the open public sites still lack at that moment.
+	func _signed(c) -> void:
+		if c.econ == null or c.econ.gov == null:
+			return
+		var o := ""
+		for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS, Defs.Res.CUT_STONE, Defs.Res.BRICKS]:
+			o += " %s=%d/%d/%d" % [Defs.RES_NAMES[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r]), int(c.cit._site_need(0, r))]
+		c.cit._need_tick = -1        # the sum was taken between two steps: the next step counts its own
+		print("RS seed=%d (reserve/public store/open public sites)%s" % [sd, o])
 
 	## One day: the works crew and its places, and the empty places split by who should fill them.
 	func _day(c, day: int) -> void:
@@ -809,8 +821,9 @@ class Probe extends RefCounted:
 
 class ProbedTown extends BT.TownPlayer:
 	var probe: Probe = null
-	var shift := 0               # --neutral: ticks the first order after the charter waits
+	var shift := 0               # --neutral: ticks each order after the charter waits (the first one alone ended in the same HASH in 11 of 14 towns)
 	var due := -1
+	var told := false
 
 	func _init(sd: int, diff: int) -> void:
 		super(sd, diff)
@@ -827,9 +840,9 @@ class ProbedTown extends BT.TownPlayer:
 			due = -1
 			var n: int = s.pending_count()
 			super._think()
-			if s.pending_count() > n:
-				print("NEUTRAL first order after the charter %d ticks late, at day %.4f" % [shift, float(s.tick) / DAY])
-				shift = 0
+			if s.pending_count() > n and not told:
+				told = true
+				print("NEUTRAL orders after the charter %d ticks late, the first at day %.4f" % [shift, float(s.tick) / DAY])
 		if probe != null:
 			probe.step()
 
