@@ -31,6 +31,7 @@ var main                      # game/main.gd
 var me := 0                   # MP-VIEW: my pid (main._push_me): my waypoints in a shared world
 var canvas: Control
 var redraws := 0              # how often the layer actually drew (needs a renderer)
+var dry := false              # nits-2b, tests: places everything (mark_rects), draws nothing (the engine only draws in a frame)
 var requests := 0             # how often _process asked for a redraw (tests: unchanged state = no request)
 
 static var _pins := {}        # colour index -> ImageTexture
@@ -276,8 +277,9 @@ func _draw_markers() -> void:
 			var dist := _dist_label(id, roundi(float(lay.dist)), font, fs)
 			# Pin with its tip on the tile centre; name above, distance below the tip.
 			var tl := pin_box(lay).position
-			canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
-			canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
+			if not dry:
+				canvas.draw_rect(Rect2((p + Vector2(-2.5 * ps, -0.5 * ps)).round(), Vector2(5 * ps, ps * 1.5)), Color(P.INK, 0.45))
+				canvas.draw_texture_rect(tex, Rect2(tl, Vector2(PIN_W, PIN_H) * ps), false)
 			var nw := _name_width(id, String(wp.name), font, fs)
 			# lane polish (10c): the name and the distance never print over an earlier marker's ("QA camp" sat on
 			# "Home" at 0.5x): the usual spot (name above the pin, distance under its tip), else right of the pin,
@@ -288,8 +290,9 @@ func _draw_markers() -> void:
 				Vector2(p.x - side - nw * 0.5, tl.y + fs)], nw, fs)
 			var db := _free_box([Vector2(p.x, p.y + fs + sc), Vector2(p.x + side + dw * 0.5, p.y),
 				Vector2(p.x - side - dw * 0.5, p.y)], dw, fs)
-			canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
-			canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+			if not dry:
+				canvas.draw_string(font, Vector2(nb.position.x, nb.end.y), String(wp.name), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, NAME_COL)
+				canvas.draw_string(font, Vector2(db.position.x, db.end.y), String(dist[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 			_marks.append_array([Rect2(tl, Vector2(PIN_W, PIN_H) * ps), nb, db])
 			continue
 		# Pinned: keep clear of the minimap, then pin + arrow pointing the way + the distance.
@@ -306,8 +309,9 @@ func _draw_markers() -> void:
 		var c := (p - Vector2(0, pin_r.y * 0.25)).round()
 		var dir: Vector2 = lay.dir
 		var ext := absf(dir.x) * pin_r.x + absf(dir.y) * pin_r.y
-		_arrow(c + dir * (ext + 2.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
-		canvas.draw_texture_rect(tex, Rect2(c - pin_r, pin_r * 2.0), false)
+		if not dry:
+			_arrow(c + dir * (ext + 2.0 * sc), dir, sc, Color(Explore.wp_color_hex(int(wp.color))))
+			canvas.draw_texture_rect(tex, Rect2(c - pin_r, pin_r * 2.0), false)
 		var below := c + Vector2(0, pin_r.y + fs + sc)
 		# Labels of pins close together: try below, then above the pin, else the distance only.
 		var above := c - Vector2(0, pin_r.y + 3.0 * sc)
@@ -327,7 +331,8 @@ func _draw_markers() -> void:
 			var box := _label_box(spots[0], float(dl[2]), fs)
 			at = box.position
 			_taken.append(box)
-		canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
+		if not dry:
+			canvas.draw_string(font, Vector2(at.x, at.y + fs), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIST_COL)
 		_marks.append_array([Rect2(c - pin_r, pin_r * 2.0), _taken[_taken.size() - 1]])
 
 ## The bottom of what stands across the top of the screen (the resource bar, the clock card): _safe_rect's edge without

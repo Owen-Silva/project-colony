@@ -353,8 +353,8 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
-## Lane nits-2: a waypoint near the top edge stood half under the resource bar, its name wholly. The layer is drawn for
-## real here (the engine prints that drawing is not allowed outside a frame; the places it notes are what is checked).
+## Lane nits-2: a waypoint near the top edge stood half under the resource bar, its name wholly. The layer
+## places its pins and names here without drawing them (`dry`: the engine only draws inside a frame).
 func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(393, 852)]:
@@ -374,7 +374,8 @@ func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 			ex.waypoints.append({"id": 900 + up, "x": posmod(h.x + 1, Defs.WORLD_W), "y": h.y - up, "name": "Lake", "color": 2, "hidden": false, "auto": ""})
 			ex.version += 1
 			mk._process(0.016)
-			mk.canvas.draw.emit()
+			mk.dry = true
+			mk._draw_markers()
 			for r: Rect2 in mk.mark_rects():
 				seen += 1
 				t.check(r.position.y >= bar, "%s: a waypoint %d tiles up: %s is under the bar, which ends at %.0f" % [vp, up, r, bar])
