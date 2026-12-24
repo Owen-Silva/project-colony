@@ -207,7 +207,7 @@ static func _far(t, s, show: bool) -> Vector2i:
 			break
 	t.check(p.x != -1, "a place beyond home")
 	var n := _paint(s, p, 60)
-	t.check(n >= 40, "rock painted there: %d" % n)
+	t.check(n >= 56, "rock painted there, a quarry's worth: %d" % n)
 	if show:
 		s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
 	return p
@@ -228,6 +228,23 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	TW._site(c, "mill", 6)
 	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % SEEN), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
 	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
+
+## Rock seen farther out counts from a quarry's worth on (112 stone, 56 rock tiles); less is not worth an outpost.
+func test_poor_rock_farther_out_is_not_told(t) -> void:
+	var d := _dry_town(t, 0)
+	var s = d.s
+	var c = d.c
+	var p := _far(t, s, true)
+	_clear(s, p, 60)
+	t.check(_paint(s, p, 50) == 50, "a poor place, 100 stone")
+	_steps(s, HOUR + LOOK)
+	t.check(int(c.rock.get("out", -1)) == 0, "100 stone is not told: %s" % [c.rock])
+	t.check(c.rock_way() == GO, "'%s'" % c.rock_way())
+	_clear(s, p, 60)
+	t.check(_paint(s, p, 60) == 60, "a rich place, 120 stone")
+	_next_day(s)
+	t.check(int(c.rock.get("out", -1)) == 1, "120 stone is: %s" % [c.rock])
+	t.check(c.rock_way() == SEEN, "'%s'" % c.rock_way())
 
 ## The land beside the rock is explored, the rock itself is not.
 func test_rock_in_the_dark_is_not_told(t) -> void:
