@@ -123,6 +123,51 @@ func test_crew_refill_vacancy_at_zero(t) -> void:
 	ho.posts = {farm: 1}
 	t.check(ho._take_post(who) and int(c.building(farm).workers) == 1, "without his 0 the vacancy is taken")
 
+## Whoever gathers for the family, builds its site or studies has work, though no building: the daily hiring leaves them.
+func test_crew_refill_leaves_people_at_work(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var cit = c.cit
+	var kinds := {}
+	for aid in c.cit_host.cit_idle_adults():
+		var j := int(c.agent(int(aid)).get("job", 0))
+		kinds[j] = int(kinds.get(j, 0)) + 1
+	print("  [crew-refill] jobs of the idle in a signed town (job: people): %s" % str(kinds))
+	var site := 0
+	for off: Vector2i in c._rings(20):
+		if site <= 0 and c.placement_error("storage", c.home.x + off.x, c.home.y + off.y) == "":
+			site = int(c.place("storage", c.home.x + off.x, c.home.y + off.y))
+	t.check(site > 0 and not c.building(site).done, "a site stands open")
+	_empty(cit)
+	cit._dry = {}
+	var ids: PackedInt32Array = c.cit_host.cit_idle_adults()
+	t.check(ids.size() >= 8, "8 people without a building (%d)" % ids.size())
+	if ids.size() < 8 or site <= 0:
+		return
+	var logs := int(Defs.Res.LOGS)
+	for aid in ids:
+		cit.set_job(int(aid), DC.Job.COMMONS, logs)
+		c.agent(int(aid)).erase("hg")
+	cit.set_job(ids[0], DC.Job.SITE, site)
+	cit.set_job(ids[1], DC.Job.STUDY, site)
+	# free: no job, sent to gather because out of work, a site that is gone, a bounty that is gone
+	cit.set_job(ids[2], DC.Job.NONE, 0)
+	c.agent(ids[3])["hg"] = 1
+	cit.set_job(ids[4], DC.Job.SITE, 999999)
+	cit.set_job(ids[5], DC.Job.BOUNTY, 999999)
+	var want := [ids[2], ids[3], ids[4], ids[5]]
+	want.sort()
+	_places(cit, mini(DC.CREW_SLOTS_MAX, ids.size()), PAY)
+	_food(s, 50000)
+	cit._crew_refill()
+	t.check(Array(cit.crew_ids()) == want, "only the 4 without work are hired: %s, not %s" % [want, Array(cit.crew_ids())])
+	# one gatherer's family finds no more logs: its gatherers are free
+	var hid: int = cit.household_of(ids[6])
+	cit._dry[hid * 8 + logs] = int(cit._tick) + 5000
+	cit._crew_refill()
+	t.check(cit.crew_ids().has(ids[6]), "a gatherer who finds nothing is hired")
+	t.check(not cit.crew_ids().has(ids[0]) and not cit.crew_ids().has(ids[1]), "the builder and the student stay")
+
 ## 2 places at a pay of 20, both taken at sunrise, and public food that opens more places only at a lower pay.
 func _dear(t):
 	var s = PayT._town_signed()

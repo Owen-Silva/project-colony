@@ -364,6 +364,9 @@ func hungry_hands() -> void:
 func cit_idle_adults() -> PackedInt32Array:
 	return PackedInt32Array()
 
+func cit_jobless_adults() -> PackedInt32Array:
+	return PackedInt32Array()
+
 ## Lane v021-crewsim: no public buildings, so no qualified posts to fill first.
 func crew_qual_gaps() -> Array:
 	return []

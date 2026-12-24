@@ -1120,6 +1120,29 @@ func cit_idle_adults() -> PackedInt32Array:
 	out.sort()
 	return out
 
+## Lane crew-fix: the idle grown-ups (above) who do no work without a building either: whoever gathers by hand for the
+## family, builds its site, fills a bounty or studies is not idle. Free all the same: hungry_hands' gatherers (out of
+## work, "hg"), a gatherer who finds nothing (commons_dry) and a job whose site or bounty is gone. Ascending id.
+func cit_jobless_adults() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for aid in cit_idle_adults():
+		var a = _agent(int(aid))
+		var jt := int(a.get("jt", 0))
+		var busy := false
+		match int(a.get("job", 0)):
+			DC.Job.COMMONS:
+				busy = int(a.get("hg", 0)) != 1 and not cit.commons_dry(int(a.hh), jt)
+			DC.Job.SITE:
+				var b = c.building(jt)
+				busy = b != null and not b.done
+			DC.Job.BOUNTY:
+				busy = cit.gov.bounty_res(jt) >= 0
+			DC.Job.STUDY:
+				busy = true
+		if not busy:
+			out.append(int(aid))
+	return out
+
 ## Lane v021-crewwage: after the charter the works crew is paid in money by the economy (WAGE_PUBLIC on the state's
 ## heads): at each sunrise (citizens._charter_crew_day) the state's public posts are set from the live crew,
 ## a building's crew x ECON_SCALE and the rest on the camp row (government.sync_crew_rows). Same order on every peer.

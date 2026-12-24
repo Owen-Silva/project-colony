@@ -1246,12 +1246,13 @@ func _crew_refill() -> void:
 		pf += int(pub[r])
 	need = mini(need, pf / (pay * CREW_REFILL_DAYS) - _crew.size())
 	if need > 0:
-		_crew_hire(need)
+		_crew_hire(need, true)
 
 ## Lane fs-fix-econ #2: (2) of the sunrise above: the state hires `need` idle grown-ups onto the works crew (a qualified
 ## hand for a post that needs one first, then the lowest ids). Also run when Owen adds a place after the charter
 ## (cit_crew: Add crew on a building, or the Government tab), so the hand starts that tick, not the next sunrise.
-func _crew_hire(need: int) -> int:
+## jobless (lane crew-fix, _crew_refill): only people without any work; the player's own order also takes a gatherer.
+func _crew_hire(need: int, jobless := false) -> int:
 	var hired := 0
 	var took := {}
 	# Lane v021-crewsim (research hut #63 at 0 of 2 in the crewwage shots): a post that needs a qualification
@@ -1280,7 +1281,7 @@ func _crew_hire(need: int) -> int:
 			took[int(aid)] = true
 			hired += 1
 			open -= 1
-	for aid in host.cit_idle_adults():
+	for aid in (host.cit_jobless_adults() if jobless else host.cit_idle_adults()):
 		if hired >= need:
 			break
 		if household_of(int(aid)) <= 0 or _crew.has(int(aid)) or took.has(int(aid)):
