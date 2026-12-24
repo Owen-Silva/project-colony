@@ -33,7 +33,7 @@ const FAMILY := {
 ## factory kind, farms and ranches. Homes, storage, mines, research and power do not need one for an upgrade.
 const DISTRICT_FAMILIES := ["works", "farm", "ranch"]
 const COMPANY_OWNS := "a company owns it"   # rel-fix-net 3: colony.gd's COMPANY_KEEPS_REASON is this text
-const NO_DISTRICT := "only homes can reach level 7 outside a tower district"
+const NO_DISTRICT := "it needs a tower district to reach level 7"
 
 ## The cost shell each family scales from L2 (doc 2.1). Commerce has no kinds yet; it uses the works shell.
 const SHELL := {
@@ -356,7 +356,15 @@ static func place_level_error(c, kind: String, level: int) -> String:
 		return ""
 	if not has_levels(kind):
 		return "this building has no levels"
-	return level_unlocked(c, kind, level)
+	var why := level_unlocked(c, kind, level)
+	if why == "" and needs_own_good(kind, level):
+		return "it takes %s to build. Place level 1 first, then level it up" % String(Defs.RES_NAMES[int(Defs.row_lv(kind).craft.out)]).to_lower()
+	return why
+
+## v0.3.1: a kiln, cement works or glassworks at a level that is built from the very good it makes. The town has only
+## one of each, so placed like that it would wait for itself for ever.
+static func needs_own_good(kind: String, level: int) -> bool:
+	return Defs.TOWN_MAKERS.has(kind) and level > base_level(kind) and int(cost(kind, level)[int(Defs.row_lv(kind).craft.out)]) > 0
 
 # --- Stats ---------------------------------------------------------------------------------------------------------
 
@@ -932,6 +940,7 @@ static func _grow(c, b: Dictionary, at: Vector2i, s: Vector2i) -> void:
 	for k in fresh:
 		var p := Defs.key_tile(k)
 		c.unroad(p.x, p.y)   # Industry._unroad through the colony (LV-B2: Industry preloads Levels)
+	c.claim_forget(b)   # lane kept-fix: the centre moved
 	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the grown lot
 	c._bld_changed()    # lane late-fast: the lot moved
 	c._note_change(b, true, false, crate0)
@@ -955,6 +964,7 @@ static func _shrink(c, b: Dictionary) -> void:
 	b.y = int(f[1])
 	b.w = int(f[2])
 	b.h = int(f[3])
+	c.claim_forget(b)   # lane kept-fix: the centre moved
 	c._bld_epoch += 1   # rel-fix: the power graph is kept by this; a joiner builds it from the old lot
 	c._bld_changed()    # lane late-fast: the lot moved
 	c._note_change(big, false, false, crate0)
