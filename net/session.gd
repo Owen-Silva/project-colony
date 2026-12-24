@@ -101,6 +101,13 @@ const PROTO := 16                   # 16: a civ's host can come by sea (lane war
 									# 4: ping / pong / pings messages and "wait".pids (lane ping-list; session layer only)
 									# 5: sys / letter_no messages and the letter / letter_read PLAYER commands (lanes chat-gift,
 									#    letters: courier-carried letters replace chat; MP_CONTRACT "Letters and couriers")
+# orders-hard S2: this many pings of one player are answered in PING_EVERY_MS, the rest are dropped unanswered. A real game
+# sends one; a line that stood still for as long as a line may (10 s) hands over five at once, so nobody's bars suffer.
+const PINGS_MOST := 12
+# orders-hard S3: one player's WORLD requests reach the host (or the admin) once in this time, so nobody can fill the
+# screen with cards. What comes sooner waits (the newest of each type) and follows by itself; an Allow ends the wait.
+const ASK_EVERY_MS := 10000
+const PARTS_ASKED := 8              # orders-hard S4: this many "parts?" of one player can be open at once
 const PING_EVERY_MS := 2000         # ping round + pings table broadcast interval
 const MAX_COLONIES := 6
 const NAMING_TIMEOUT_MS := 300000   # a new player picking names (MP-UI) may take its time
@@ -180,6 +187,9 @@ var _unsent_next := false           # host: one was queued while a bundle was be
 var _in_build := false              # host: ls.request fired, so a bundle is being built (bundle_out ends it)
 var _asks := {}                     # WORLD requests waiting: "<pid>:<type>" -> {id, pid, cmd, until} (host; admin client)
 var _ask_n := 0                     # host: the last request id
+var ask_every_ms := ASK_EVERY_MS    # host: (tests make it shorter)
+var _ask_at := {}                   # host: pid -> when that player's last request went on to who answers
+var _ask_wait := {}                 # host: pid -> {type: cmd}: asked too soon after it, sent on later (_late_asks)
 
 var _server: TCPServer
 var _peers := {}                    # peer id -> {"ws", "slot", "state" (hello/proving/naming/joining/active/closing), "q", "t0",
@@ -355,6 +365,7 @@ func tick(delta: float) -> void:
 	if ls.sim != null and role != "" and Time.get_ticks_msec() >= _ping_at:
 		_ping_round(Time.get_ticks_msec())
 	if role == "host":
+		_late_asks(Time.get_ticks_msec())
 		_flush_all()
 	_update_line()
 
@@ -547,11 +558,12 @@ func _poll_host() -> void:
 			continue
 		st = ws.get_ready_state()
 		if st == WebSocketPeer.STATE_CLOSED or peer_late(p, now):
-			_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
-				String(p.name), int(p.pid), String(p.state), "closed" if st == WebSocketPeer.STATE_CLOSED else "silence timer",
-				now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
-				("since %d ms" % (now - int(p.get("load_ms", 0)))) if int(p.get("load_ms", 0)) > 0 else "no",
-				gap, ws.get_close_code(), ws.get_close_reason()])
+			if int(p.pid) >= 0 or _log_due("drop"):   # orders-hard S-a: a connection that never became a player: one line at a time
+				_log("drop %s (pid %d, %s): %s; heard %d ms ago, world sent %s, loading %s, my frame gap %d ms, close %d '%s'" % [
+					String(p.name), int(p.pid), String(p.state), "closed" if st == WebSocketPeer.STATE_CLOSED else "silence timer",
+					now - int(p.seen), ("%d ms ago" % (now - int(p.get("snap_ms", 0)))) if int(p.get("snap_ms", 0)) > 0 else "never",
+					("since %d ms" % (now - int(p.get("load_ms", 0)))) if int(p.get("load_ms", 0)) > 0 else "no",
+					gap, ws.get_close_code(), ws.get_close_reason()])
 			if st == WebSocketPeer.STATE_CLOSED or String(p.state) == "closing":
 				_drop(id, "left")
 			else:
@@ -599,7 +611,9 @@ func _host_msg(id: int, m: Dictionary, bytes := 0, gap := 0) -> void:   # bytes:
 			if p.state == "naming":
 				_names(id, m)
 		"parts":
-			if p.state == "active" and m.get("p") is Array:
+			# orders-hard S4: only what this host asked for (_want_parts), once: every record is compared and logged
+			if p.state == "active" and m.get("p") is Array and p.get("parts_u", []).has(_num(m.get("u"))):
+				p["parts_u"].erase(_num(m.get("u")))
 				ls.host_parts(int(p.slot), _num(m.get("u")), m.p)
 		"in":
 			if int(p.slot) >= 0 and m.get("c") is Array:
@@ -612,7 +626,7 @@ func _host_msg(id: int, m: Dictionary, bytes := 0, gap := 0) -> void:   # bytes:
 			if p.state == "active":
 				ls.host_hash(int(p.slot), _num(m.get("u")), _num(m.get("h"), 0), _num(m.get("tick"), 0))
 		"ping":   # a client measuring its own round trip: echo at once (queued, sent this frame)
-			if p.state == "active":
+			if p.state == "active" and _ping_ok(p, Time.get_ticks_msec()):
 				_queue(id, JSON.stringify({"t": "pong", "ms": _num(m.get("ms"), 0)}))
 		"pong":
 			if p.state == "active" and (m.get("ms") is float or m.get("ms") is int):
@@ -627,6 +641,14 @@ func _host_msg(id: int, m: Dictionary, bytes := 0, gap := 0) -> void:   # bytes:
 				_log("%s saw a desync: %s" % [String(p.name), JSON.stringify(info).left(DESYNC_LOG_CHARS)])
 			ls.host_resync(int(p.slot), _num(info.get("turn", -1)) if info is Dictionary else -1)
 
+## orders-hard S2: is this ping of `p` one of the first PINGS_MOST in its PING_EVERY_MS?
+static func _ping_ok(p: Dictionary, now: int) -> bool:
+	if now - int(p.get("ping_t", -PING_EVERY_MS)) >= PING_EVERY_MS:
+		p["ping_t"] = now
+		p["ping_n"] = 0
+	p["ping_n"] = int(p.get("ping_n", 0)) + 1
+	return int(p.ping_n) <= PINGS_MOST
+
 ## hello {proto, ver, code, pub[, claim]} -> prove {nonce} -> proof {addr, sig[, old]} -> who {known, name, civ}.
 ## The version comes first, before anything about the key is read. Nothing is looked up or worked on for a connection
 ## that has not proven who it is (lane net-key); hello and proof share one HELLO_TIMEOUT_MS from connecting.
@@ -634,7 +656,7 @@ func _hello(id: int, m: Dictionary) -> void:
 	var p: Dictionary = _peers[id]
 	var ver := _str(m.get("ver")).left(40).c_escape()   # net-fix C1: every field may be missing or of any type
 	if _num(m.get("proto"), 0) != PROTO or ver != game_version():
-		_refuse(id, DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version()))
+		_refuse(id, DevBuild.channel_mismatch_text(ver if ver != "" else "?", game_version()), "version")
 		return
 	var pub := _str(m.get("pub"))
 	if PlayerId.public_key(pub) == null:
@@ -868,14 +890,16 @@ func _seat(pid: int) -> Array:
 		return [String(s.players[pid].name), String(s.players[pid].civ)]
 	return _new_seats.get(pid, ["player %d" % pid, ""])
 
-func _refuse(id: int, why: String) -> void:
+## `kind`: names the reason in the log's limit when `why` holds words the other end wrote (_log_at must not grow with them).
+func _refuse(id: int, why: String, kind := "") -> void:
 	var p: Dictionary = _peers[id]
 	_queue(id, JSON.stringify({"t": "refuse", "why": why}))
 	_flush(id)
 	p.ws.close(4001, why.left(120))   # the reason rides on the close too
 	p.state = "closing"
 	p["closing_ms"] = Time.get_ticks_msec()   # net-fix A4: gone KICK_AFTER_MS from now, whatever it still sends
-	_log("refused a player: " + why)
+	if _log_due("refused:" + (kind if kind != "" else why)):   # orders-hard S-a: anybody can knock as often as he likes
+		_log("refused a player: " + why)
 
 ## fix13 #3: colony `f` found no place to land; Lockstep already moved its roster (slot `slot` -> pid -1, every pid > f
 ## down one) the same way on every machine. Host: move its own pid-keyed records the same way and refuse that joiner
@@ -883,6 +907,8 @@ func _refuse(id: int, why: String) -> void:
 ## that failed (the host's refuse says the same; whichever comes first ends it).
 func _on_landing_failed(f: int, slot: int) -> void:
 	if role == "host":
+		_ask_at.clear()   # (by pid, and those move)
+		_ask_wait.clear()
 		for k in wm.players.keys():
 			var p := int(wm.players[k])
 			if p == f:
@@ -1399,19 +1425,56 @@ func _on_request(_slot: int, pid: int, cmd: Dictionary) -> void:
 		# player's request is for his own colony, whatever his client wrote.
 		cmd = cmd.duplicate()
 		cmd["pid"] = pid
+	if ask_every_ms > 0 and _ask_at.has(pid) and Time.get_ticks_msec() - int(_ask_at[pid]) < ask_every_ms:
+		_ask_wait.get_or_add(pid, {})[String(cmd.get("type", ""))] = cmd
+		return
+	_pass_on(pid, cmd)
+
+## Host: hand a player's request to whoever answers it, and start his ask_every_ms.
+func _pass_on(pid: int, cmd: Dictionary) -> void:
 	_ask_n += 1
 	var ask_id := str(_ask_n)
+	if server and _admin_peer() < 0:
+		if _log_due("no_admin"):   # net-fix B8: a player may ask every turn
+			_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
+		return
+	_ask_at[pid] = Time.get_ticks_msec()
 	if not server:
 		_hold(ask_id, pid, cmd)
 		world_request.emit(pid, cmd)
 		return
-	var to := _admin_peer()
-	if to < 0:
-		if _log_due("no_admin"):   # net-fix B8: a player may ask every turn
-			_log("dropped colony %d's world request (%s): no admin online" % [pid, String(cmd.get("type", "?"))])
-		return
 	_hold(ask_id, pid, cmd)
-	_queue(to, JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
+	_queue(_admin_peer(), JSON.stringify({"t": "world_ask", "id": ask_id, "pid": pid, "cmd": cmd}))
+
+## Host: the requests that came too soon (ask_every_ms), one per player each time his wait is over.
+func _late_asks(now: int) -> void:
+	for pid: int in _ask_wait.keys():
+		if _ask_at.has(pid) and now - int(_ask_at[pid]) < ask_every_ms:
+			continue
+		var waiting: Dictionary = _ask_wait[pid]
+		if _peer_of_pid(pid) < 0:   # (he left)
+			waiting.clear()
+		while not waiting.is_empty():
+			var ty: String = waiting.keys()[0]
+			var cmd: Dictionary = waiting[ty]
+			waiting.erase(ty)
+			if not _is_held(pid, ty, cmd):
+				_pass_on(pid, cmd)
+				break
+		if waiting.is_empty():
+			_ask_wait.erase(pid)
+
+## Is this very request (its tick aside) on the card already?
+func _is_held(pid: int, ty: String, cmd: Dictionary) -> bool:
+	_prune_asks()
+	var a: Dictionary = _asks.get("%d:%s" % [pid, ty], {})
+	if a.is_empty():
+		return false
+	var x: Dictionary = (a.cmd as Dictionary).duplicate()
+	var y := cmd.duplicate()
+	x.erase("tick")
+	y.erase("tick")
+	return x == y
 
 ## Host (server): the connection playing colony 0 (the admin), -1 = none online.
 func _admin_peer() -> int:
@@ -1467,6 +1530,7 @@ func _world_answer(id: int, p: Dictionary, op: String, ask_id: String) -> void:
 			var a: Dictionary = _asks[hit]
 			_asks.erase(hit)
 			if op == "grant":
+				_ask_at.erase(int(a.pid))   # orders-hard S3: he was heard: the next one need not wait
 				_host_sys(a.cmd)
 			why = ""
 			_log("admin %s colony %d's world request (%s)" % [op, int(a.pid), String(a.cmd.get("type", "?"))])
@@ -1547,6 +1611,8 @@ func _answer(op: String, cmd: Dictionary, pid: int) -> String:
 	var k := _ask_key(cmd, pid)
 	if role == "host":
 		if k != "":
+			if op == "grant":
+				_ask_at.erase(int(_asks[k].pid))   # orders-hard S3: he was heard: the next one need not wait
 			_asks.erase(k)
 		if op == "grant":
 			_host_sys(cmd)
@@ -1716,7 +1782,13 @@ func _note_for(t: String) -> void:
 ## Host: a window hash differed; ask that player for its per-part records to name the part (section 2 report).
 func _want_parts(slot: int, u: int) -> void:
 	var id := _peer_of_slot(slot)
-	if id >= 0:
+	if id < 0:
+		return
+	var open: Array = _peers[id].get_or_add("parts_u", [])
+	if not open.has(u):
+		open.append(u)
+		if open.size() > PARTS_ASKED:
+			open.pop_front()
 		_queue(id, JSON.stringify({"t": "parts?", "u": u}))
 
 ## Host: the part that differs is known (the desync is healing meanwhile); it goes in every log, for the bug report.
@@ -2224,6 +2296,8 @@ func close() -> void:
 	_unsent_next = false
 	_in_build = false
 	_asks.clear()
+	_ask_at.clear()
+	_ask_wait.clear()
 	sys_lines.clear()
 	_lost_said.clear()
 	_slow_at.clear()
