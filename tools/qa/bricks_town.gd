@@ -11,7 +11,7 @@ extends SceneTree
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
 ## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
-##   [--stuck=40] [--wall=9000] [--trace=60]
+##   [--stuck=40] [--wall=9000] [--trace=60]  [--rock=1: R rows] [--outpost=1: he follows the stone warning, O rows]
 ## Cloud: tools/qa/cloud_bricks_town.sh.
 
 const Defs = preload("res://sim/defs.gd")
@@ -25,6 +25,7 @@ const Levels = preload("res://sim/levels.gd")
 const Power = preload("res://sim/power.gd")
 const Automation = preload("res://sim/automation.gd")
 const Charter = preload("res://sim/charter.gd")
+const Outp = preload("res://sim/outposts.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
@@ -492,6 +493,7 @@ class TownPlayer extends S3.S3Player:
 		_staff4()
 		_crew4()
 		_sign4()
+		_outpost4()
 		_build4()
 		_poles4()
 		_upgrade4()
@@ -629,6 +631,115 @@ class TownPlayer extends S3.S3Player:
 		said["charter"] = no
 		if no == "":
 			s.enqueue(CE.charter(s.tick))
+
+	# --- Stone from an outpost (--outpost=1): the player follows the warning ---
+
+	## Once the town is told that rock near home runs low: an outpost at the nearest rock outside, two quarries on its
+	## land, and the next one when that rock is gone. _staff4 fills the porters and the crews as any other.
+	const OUT_SEE := 176         # tiles from home he looks
+	const OUT_ROCK := 150        # rock tiles in a square of 30 round an outpost worth building
+	var out_on := false
+	var out_next := 0
+	var out_rows := 0
+	func _outpost4() -> void:
+		var c = s.colony
+		if not out_on or c.rock.is_empty():
+			return
+		mark("stone_warned", "store=%d" % _have(R.STONE))
+		_out_row()
+		if int(s.tick) < out_next:
+			return
+		out_next = int(s.tick) + MIN
+		var ops := 0
+		var room := false            # an outpost that is not done yet, or whose quarries still have rock
+		for b in pubs:
+			if b.kind != "outpost":
+				continue
+			ops += 1
+			if not b.done:
+				room = true
+				continue
+			mark("outpost_done", "id=%d" % int(b.id))
+			var live := 0
+			for q in pubs:
+				if q.kind == "quarry" and int(c.claim_op(q)) == int(b.id):
+					live += int(int(q.get("dry", 0)) == 0)
+					if q.done:
+						mark("outpost_quarry_done", "id=%d" % int(q.id))
+			if live < 2 and _may("outq %d" % int(b.id), RETRY):
+				var p: Vector2i = c.quarry_place(c.center(b), Defs.OUTPOST_R, b)
+				if p.x >= 0:
+					var no: String = s.placement_error("quarry", p.x, p.y)
+					said["outpost quarry"] = no
+					if no == "":
+						s.enqueue(Commands.place(s.tick, "quarry", p.x, p.y))
+						live += 1
+				else:
+					said["outpost quarry"] = "no place on outpost %d" % int(b.id)
+			room = room or live > 0
+		if room or ops >= Defs.OUTPOST_MAX or not _may("outpost", RETRY):
+			return
+		var at := _out_spot()
+		if at.x < 0:
+			return
+		mark("outpost_ordered", "at=%s dist=%d store=%d cost=%s" % [at, Defs.tile_dist(c.home, at), _have(R.STONE), c.outpost_cost()])
+		s.enqueue(Commands.place(s.tick, "outpost", at.x, at.y))
+
+	## The nearest place the game takes an outpost now with enough rock round it; said[] keeps why the nearest rock is not.
+	func _out_spot() -> Vector2i:
+		var c = s.colony
+		var m := OUT_SEE + 30
+		var w := 2 * m + 1
+		var terr: PackedByteArray = c._tile_rect(c.home.x - m, c.home.y - m, w, w)
+		var v := w + 1
+		var sum := PackedInt32Array()
+		sum.resize(v * v)
+		for y in w:
+			var row := 0
+			for x in w:
+				var tt := terr[y * w + x]
+				row += int(tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER)
+				sum[(y + 1) * v + x + 1] = sum[y * v + x + 1] + row
+		var spots: Array = []
+		for oy in range(-OUT_SEE, OUT_SEE + 1, 4):
+			for ox in range(-OUT_SEE, OUT_SEE + 1, 4):
+				if maxi(absi(ox), absi(oy)) <= Defs.COLONY_RADIUS:
+					continue
+				var a := (oy + m - 30) * v + ox + m - 30
+				var n := sum[a + 61 * v + 61] - sum[a + 61 * v] - sum[a + 61] + sum[a]
+				if n >= OUT_ROCK:
+					spots.append([ox * ox + oy * oy, ox, oy])
+		spots.sort()
+		var no := {}
+		for e in spots:
+			var x := posmod(c.home.x + int(e[1]), Defs.WORLD_W)
+			var y: int = c.home.y + int(e[2])
+			if y < 0 or y >= Defs.WORLD_H:
+				continue
+			var err: String = s.placement_error("outpost", x, y)
+			if err == "":
+				return Vector2i(x, y)
+			no[err.left(40)] = int(no.get(err.left(40), 0)) + 1
+		said["outpost"] = "%d spots with rock: %s" % [spots.size(), no]
+		return Vector2i(-1, -1)
+
+	## O row, twice a day: each outpost with its store and porters, each quarry on its land, what the town has.
+	func _out_row() -> void:
+		if int(s.tick) < out_rows:
+			return
+		out_rows = int(s.tick) + DAY / 2
+		var c = s.colony
+		var line := ""
+		for b in pubs:
+			if b.kind == "outpost":
+				line += " op%d[%s d%d stone%d all%d porters%d/%d]" % [int(b.id), "done" if b.done else "site %s" % [b.delivered.slice(0, 2)],
+					Defs.tile_dist(c.home, c.center(b)), int(Outp.store_of(c, int(b.id)).get(R.STONE, 0)), c.op_stored(int(b.id)),
+					int(b.workers), Levels.crew_max(b)]
+			elif b.kind == "quarry" and int(c.claim_op(b)) > 0:
+				line += " q%d[%s dry%d tiles%d crew%d/%d]" % [int(b.id), "done" if b.done else "site", int(b.get("dry", 0)),
+					c.gather_tiles("quarry", b.x, b.y), int(b.workers), Levels.crew_max(b)]
+		say("O seed=%d %s store=%d made=%d people=%d rock=%s%s said=[%s|%s]" % [seed_v, clock4(s.tick), _have(R.STONE),
+			int(c.produced[R.STONE]), c.population(), c.rock, line, said.get("outpost", ""), said.get("outpost quarry", "")])
 
 	# --- Building ---
 
@@ -899,6 +1010,7 @@ func _initialize() -> void:
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	p.rock_on = _arg("rock", "0") == "1"
+	p.out_on = _arg("outpost", "0") == "1"
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
 	p.rock_next = 0
