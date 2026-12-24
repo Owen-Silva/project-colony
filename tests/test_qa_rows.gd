@@ -332,7 +332,8 @@ func scene_test_army_card_stays_inside_a_narrow_window(t) -> void:
 				m.hud.place_banner(box)
 				_lay(box)
 			t.check(words.get_line_count() == 1, "no goal cards: one line again (%d)" % words.get_line_count())
-		_gone(m.get_parent(), keep)
+		m.get_parent().queue_free()        # stays in the tree till then: the next tests' button sounds play in the newest game
+		GameTheme.ui_scale = keep
 
 # --- row 23: stone stood at a red 0 with a quarry working, and nothing said who took it ---
 
