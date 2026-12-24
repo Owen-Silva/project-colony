@@ -199,6 +199,7 @@ func _fit() -> void:
 	var t := thumb(root)
 	GT.set_min(ok_btn, Vector2(150, maxi(22, t)))
 	GT.set_min(close_btn, Vector2(0, t))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
 	_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_FILL
 	ground.queue_redraw()
