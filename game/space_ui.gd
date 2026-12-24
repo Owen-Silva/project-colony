@@ -38,6 +38,7 @@ const SAY_MS := 7000
 const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
 const NEW_FULL_ALL := "Your new town on %s is full. Build Storage first, then gather more."
 const WAITING_GOODS := "%d goods wait on the ship: your town on %s has no room for them."
+const DROP_WAIT := 10 * Defs.TICK_RATE  # ticks: so long my eyes wait for an order to drop, and for me to be free after it
 
 var main
 var view                             # game/planet_view.gd: which planet I look at, and from where
@@ -59,6 +60,7 @@ var _copy_of := -1
 var _trips := {}                     # my ships in the air: id -> [planet they fly to, I had a town there]
 var _quiet := {}                     # body id -> msec until which the red storage box waits there
 var _say := ""                       # a word about a landing, said when the ship is down and seen
+var _drop := {}                      # soldiers of mine on their way down: ship, body, at, till (tick), fell
 var _finds := {}                     # body id -> its good places (landing_search.gd) while the travel map or the picker is open
 
 ## The ground to pick a tile on when no good places are looked for (game/landing_search.gd has the same face).
@@ -179,6 +181,7 @@ func reset() -> void:
 	_copy_of = -1
 	_finds.clear()
 	_trips.clear()
+	_drop = {}
 	_quiet.clear()
 	_say = ""
 	main.hud_survival.box_waits = false
@@ -245,6 +248,7 @@ func _orbits() -> void:
 		if t != "":
 			all.append([int(r.body), int(r.by), t])
 	alarm.tell(all)
+	_follow_drop()
 
 ## The ships that stand in the way of ship `id`, {} = none (ui/orbit_view.gd blockade()).
 func _blockade(id: int) -> Dictionary:
@@ -262,7 +266,8 @@ func _turn_back(id: int) -> void:
 ## the view starts there and offers no landing places.
 func _orbit_spot(what: Dictionary, check: Callable, done: Callable) -> void:
 	var to := int(what.to)
-	what.merge({"planet": main.uni.body_name(to), "done": done})
+	var drop: bool = not what.get("fire", false) and not what.get("land", false)
+	what.merge({"planet": main.uni.body_name(to), "done": _dropped.bind(int(what.ship), to, done) if drop else done})
 	if not what.get("fire", false):
 		_open_picker(what, _find(to), check)
 		return
@@ -274,6 +279,45 @@ func _orbit_spot(what: Dictionary, check: Callable, done: Callable) -> void:
 			what["centre"] = Vector2i(int(d.x), int(d.y))
 			break
 	_open_picker(what, Ground.new(ground_of(to)), check)
+
+## The order to drop is out: my eyes go to that place once my soldiers stand there. A second drop takes over from the first.
+func _dropped(at: Vector2i, ship: int, body: int, done: Callable) -> void:
+	done.call(at)
+	_drop = {"ship": ship, "body": body, "at": at, "till": int(main.uni.tick) + DROP_WAIT, "fell": false}
+	Bake.preload_recipes()                # the ground there is painted while they fall
+
+## Only when I still look at that planet, from above or from near. My eyes stay when my hero flies or stands there himself,
+## when the soldiers could not land or fell with their ship, and when I am busy with something else.
+func _follow_drop() -> void:
+	if _drop.is_empty():
+		return
+	var uni = main.uni
+	var to := int(_drop.body)
+	var above: bool = orbit.is_open() and orbit.body == to
+	var looks: bool = above or (not orbit.is_open() and here() == to)
+	if uni.orbit.falls.any(func(f): return int(f.ship) == int(_drop.ship)):
+		_drop.fell = true
+		_drop.till = int(uni.tick) + DROP_WAIT
+		if looks:
+			_paint_ahead(to)
+		return
+	var hero: int = uni.where(main.me)
+	var r: Dictionary = uni.ship(int(_drop.ship))
+	if uni.tick > int(_drop.till) or hero < 0 or hero == to \
+			or (_drop.fell and (not looks or r.is_empty() or int(r.soldiers) > 0)):
+		_drop = {}
+		return
+	var busy: bool = picker.is_open() or load_screen.is_open() or main.mp_confirm.is_open() if above \
+			else main._modal() or main.map_view.visible
+	if not _drop.fell or busy or view.turning() or not uni.bodies.has(to):
+		return
+	var at: Vector2i = _drop.at
+	_drop = {}
+	if here() == to:
+		orbit.close()
+		space_map.close()
+		main.close_map()
+	view.watch(to, at)                    # another planet: the orbit stays on the screen until its ground is painted
 
 ## My hero flies: my eyes are at the pad when it starts, and where it comes down when it lands (a planet nobody is awake on
 ## has no ground to look at yet: ui/flight_screen.gd stays until he stands there).

@@ -197,6 +197,93 @@ func scene_test_orbit_view_spots(t) -> void:
 			if w[0] == "OrbitFire":
 				_press(t_, g.o, "OrbitTick1"))
 
+## Two soldiers of mine drop at `at`, by the real button and the picker's answer, and are on their way down.
+func _drop_to(t, g, at: Vector2i) -> void:
+	var ui = g.m.space_ui
+	g.u.fleet.ship(g.ship)["load"] = {"squads": [{"men": [1, 2]}]}
+	g.o.refresh()
+	_press(t, g.o, "OrbitDrop")
+	t.check(ui.picker.is_open(), "Drop opens the ground")
+	ui.picker.done.call(at)
+	ui.picker.close()
+	ui.refresh()
+	t.check(g.o.is_open() and not ui.view.turning(), "the order is on its way: my eyes stay")
+	g.u.orbit.falls = [{"ship": g.ship, "body": g.to, "x": at.x, "y": at.y, "t": int(g.u.tick) + Orbit.FALL}]
+	ui.refresh()
+	t.check(g.o.is_open() and not ui.view.turning(), "they fall: my eyes stay")
+
+## The fall is over; `left` is what the ship has aboard now.
+func _down(g, left: Dictionary) -> void:
+	g.u.orbit.falls = []
+	g.u.fleet.ship(g.ship)["load"] = left
+	g.m.space_ui.refresh()
+
+## After Drop my eyes go to that place once my soldiers stand there, from another planet and on the same one.
+func scene_test_orbit_view_drop_takes_my_eyes(t) -> void:
+	_with(t, "orbit_eyes/", func(t_, g):
+		var ui = g.m.space_ui
+		var at := Vector2i(41, 22)
+		t_.check(g.u.open_body(g.to) != null and ui.here() == 0, "setup: the planet is awake, and I look at home")
+		_drop_to(t_, g, at)
+		_down(g, {})
+		t_.check(ui.view.turning() and ui.view._turn == g.to and ui.view._turn_at == at, "they stand: my eyes turn to %s on %d" % [ui.view._turn_at, ui.view._turn])
+		for i in 1000:                                 # its ground is painted on other threads: 8 seconds at the most
+			if not ui.view.turning():
+				break
+			OS.delay_msec(10)
+			ui.view.step(0.016)
+		t_.check(ui.here() == g.to and ui.view.tile() == at and not ui.is_open(), "I see %d at %s, a screen open: %s" % [ui.here(), ui.view.tile(), ui.is_open()])
+		var next := Vector2i(90, 30)
+		ui.open_orbit(g.to)
+		_drop_to(t_, g, next)
+		_press(t_, g.o, "OrbitDrop")
+		_down(g, {})
+		t_.check(ui.picker.is_open() and ui.view.tile() == at, "I pick a place for others: nothing is taken from my hand")
+		ui.picker.close()
+		ui.refresh()
+		t_.check(not ui.is_open() and not ui.view.turning() and ui.view.tile() == next, "then I see them, at %s" % ui.view.tile()))
+
+## My eyes stay: no place for the soldiers, I look elsewhere, my hero flies or is there himself, the order was refused, the
+## ship is lost with them, and for the landing of a ship.
+func scene_test_orbit_view_drop_leaves_my_eyes(t) -> void:
+	_with(t, "orbit_eyes_stay/", func(t_, g):
+		var ui = g.m.space_ui
+		var at := Vector2i(41, 22)
+		t_.check(g.u.open_body(g.to) != null, "setup: the planet is awake")
+		_drop_to(t_, g, at)
+		_down(g, {"squads": [{"men": [1, 2]}]})
+		t_.check(g.o.is_open() and not ui.view.turning(), "no place for them, they are aboard again")
+		_drop_to(t_, g, at)
+		g.o.close()
+		_down(g, {})
+		ui.open_orbit(g.to)
+		ui.refresh()
+		t_.check(not ui.view.turning(), "I had gone back to my town")
+		for w in [[-g.fighter, "my hero flies"], [g.to, "my hero is there himself"]]:
+			_drop_to(t_, g, at)
+			g.u.set_where(0, w[0])
+			_down(g, {})
+			g.u.set_where(0, 0)
+			ui.refresh()
+			t_.check(g.o.is_open() and not ui.view.turning(), w[1])
+		_press(t_, g.o, "OrbitDrop")
+		ui.picker.done.call(at)
+		ui.picker.close()
+		ui._drop.till = int(g.u.tick) - 1
+		ui.refresh()
+		t_.check(ui._drop.is_empty(), "the order was refused: it is forgotten")
+		g.u.fleet.ship(g.ship)["load"] = {"people": [{"a": {}}]}
+		g.o.refresh()
+		_press(t_, g.o, "OrbitLand")
+		ui.picker.done.call(at)
+		ui.picker.close()
+		t_.check(ui._drop.is_empty(), "a ship that lands is no drop")
+		_drop_to(t_, g, at)
+		g.u.fleet.rows.erase(g.u.fleet.ship(g.ship))
+		g.u.orbit.falls = []
+		ui.refresh()
+		t_.check(g.o.is_open() and not ui.view.turning(), "the ship is lost, and they with it"))
+
 ## The tick box of a ship grows with the window's scale: at 1920x1080 the engine's own was a dot.
 func scene_test_orbit_view_tick_box(t) -> void:
 	_with(t, "orbit_tick/", func(t_, g):

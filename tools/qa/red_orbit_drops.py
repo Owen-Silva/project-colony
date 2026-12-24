@@ -144,6 +144,14 @@ RULES = [
     ("recruiting is offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: true, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),
     ("men without a town can be discharged", [(SCREEN, "\t\tif c == null:\n\t\t\tpass\n\t\telif _confirm == s:", "\t\tif _confirm == s:", 1)], J, ["joined_army_screen_without_a_town"]),
     ("a foe without a town is gone", [(SCREEN, "if not rel.live(p) and not rel.may_deal(me, p):", "if not rel.live(p):", 1)], J, ["joined_the_army_screen_names_the_foe"]),
+    ("after Drop my eyes stay in the sky", [("game/space_ui.gd", "\talarm.tell(all)\n\t_follow_drop()\n", "\talarm.tell(all)\n", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
+    ("my eyes do not wait for the fall", [("game/space_ui.gd", "\t\t\t_paint_ahead(to)\n\t\treturn\n\tvar hero", "\t\t\t_paint_ahead(to)\n\tvar hero", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
+    ("the ground opens and my eyes leave it", [("game/space_ui.gd", "var busy: bool = picker.is_open() or load_screen", "var busy: bool = load_screen", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
+    ("soldiers without a place take my eyes", [("game/space_ui.gd", "r.is_empty() or int(r.soldiers) > 0)", "r.is_empty())", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
+    ("lost soldiers take my eyes", [("game/space_ui.gd", "not looks or r.is_empty() or int(r.soldiers) > 0", "not looks or int(r.get(\"soldiers\", 0)) > 0", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
+    ("my eyes are taken from another planet", [("game/space_ui.gd", "not looks or r.is_empty()", "r.is_empty()", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
+    ("my eyes leave my hero in flight", [("game/space_ui.gd", "or hero < 0 or hero == to", "or hero == to", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
+    ("a landing counts as a drop", [("game/space_ui.gd", " and not what.get(\"land\", false)", "", 1)], "test_orbit_view", ["orbit_view_drop_leaves_my_eyes"]),
     ("any empty pad will do", [(SHIP, "\t\tif went > last:", "\t\tif went > from:", 1)], S, ["ship_view_an_empty_one_goes_up"]),
 ]
 
