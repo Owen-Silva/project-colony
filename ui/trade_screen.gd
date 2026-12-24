@@ -128,7 +128,7 @@ var _sub: Label
 var _title_gap: Control
 var _civ_ids: Array = []
 var ways := TradeWay.new()               # reach-3: the search for ship routes (one at a time, a little each frame)
-var _asked := {}                         # civ id -> {mode, port, seq, until}: pressed, not answered yet
+var _asked := {}                         # civ id -> {mode, rec, had, seq, until}: pressed, not answered yet
 var _said := {}                          # civ id -> [text, until]: why the sim refused the last press
 var _port_of := {}                       # [civ id, mode] -> the port picked in the list
 var _for_sim := 0                        # instance ids the caches belong to
@@ -396,18 +396,19 @@ func _on_way(cid: int, mode: int) -> void:
 	_said.erase(cid)
 	if mode == DT.M_FOOT:
 		if tr.routes.has(cid):
-			_ask(tr, cid, mode, 0, Trade.cmd_route(cid, DT.M_FOOT))
+			_ask(tr, cid, {"mode": mode}, Trade.cmd_route(cid, DT.M_FOOT))
 	else:
 		var port := _way_port(tr, cid, mode)
 		var w: Dictionary = ways.way(sim, tr, cid, mode, port)
 		var cur: Dictionary = tr.routes.get(cid, {})
 		var same: bool = not cur.is_empty() and int(cur.port) == port and bool(cur.force) and int(tr.mode_for(sim, cid)) == mode
 		if int(w.st) == TradeWay.OK and not same:
-			_ask(tr, cid, mode, port, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
+			_ask(tr, cid, w.rec, Trade.cmd_route(cid, mode, port, w.rec.pts, true))
 	_fill_way_of(cid)
 
-func _ask(tr, cid: int, mode: int, port: int, cmd: Dictionary) -> void:
-	_asked[cid] = {"mode": mode, "port": port, "seq": int(tr.route_seq) + _asked.size(), "until": Time.get_ticks_msec() + ASK_MS}
+## rec = the routes[] record the sim would keep (by land: only its mode); had = the one it holds now.
+func _ask(tr, cid: int, rec: Dictionary, cmd: Dictionary) -> void:
+	_asked[cid] = {"mode": int(rec.mode), "rec": rec, "had": tr.routes.get(cid), "seq": int(tr.route_seq) + _asked.size(), "until": Time.get_ticks_msec() + ASK_MS}
 	command.emit(cmd)
 
 ## A harbour (airport) picked in the list: used at once when that way is in use, else kept for the next press.
@@ -666,11 +667,12 @@ func _way_port(tr, cid: int, mode: int) -> int:
 func _answers(tr) -> bool:
 	var now := Time.get_ticks_msec()
 	var hit := false
+	var alone := _asked.size() == 1
 	for cid in _asked.keys():
 		var a: Dictionary = _asked[cid]
 		if int(tr.route_seq) > int(a.seq):
-			if int(tr.last_reason) != 0:
-				_said[cid] = ["%s: %s." % [WAY_NAMES[int(a.mode)], Trade.route_reason_text(int(tr.last_reason), int(a.mode))], now + SAID_MS]
+			if not _taken(tr, cid, a):
+				_said[cid] = ["%s: %s." % [WAY_NAMES[int(a.mode)], _why_not(tr, cid, a, alone)], now + SAID_MS]
 		elif now < int(a.until):
 			continue
 		_asked.erase(cid)
@@ -680,6 +682,19 @@ func _answers(tr) -> bool:
 			_said.erase(cid)
 			hit = true
 	return hit
+
+## Did the sim do what was asked for this civ? A route it takes is always a new record. (tr.last_reason is only the
+## last answer of all: with two civs asked at once it can belong to the other one.)
+func _taken(tr, cid: int, a: Dictionary) -> bool:
+	if int(a.mode) == DT.M_FOOT:
+		return not tr.routes.has(cid)
+	return tr.routes.has(cid) and not is_same(tr.routes[cid], a.had)
+
+func _why_not(tr, cid: int, a: Dictionary, alone: bool) -> String:
+	var rc := int(tr.last_reason) if alone else 0
+	if rc == 0 and int(a.mode) != DT.M_FOOT:
+		rc = int(tr.route_check(sim, cid, a.rec))
+	return Trade.route_reason_text(rc, int(a.mode)) if rc != 0 else "that did not work, try again"
 
 func _fill_way_of(cid: int) -> void:
 	for p in _parts:

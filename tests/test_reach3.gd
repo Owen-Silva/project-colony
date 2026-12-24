@@ -184,6 +184,38 @@ func scene_test_ship_not_answered(t) -> void:
 	t.check(_marked(g) == [DT.M_FOOT], "still by land")
 	_close(t, g)
 
+## Lane reach-fix: two civs asked in the same tick, one refused. The refusal stands on that civ's card only, whichever
+## of the two the sim answered last.
+func scene_test_refusal_on_its_own_card(t) -> void:
+	for k in 2:
+		var g := _open(t, 2)
+		var s = g.s
+		var tr = g.tr
+		var other := -1
+		var bd := 1 << 30
+		for id in s.civs.civ_ids():
+			var d: int = tr.dist_of(id)
+			if int(id) != int(g.cid) and s.civs.life.civ[id].alive and d >= 0 and d < bd:
+				bd = d
+				other = int(id)
+		tr.meet(s, other, "explored")
+		var h: Dictionary = g.duplicate()
+		h.cid = other
+		var far_port := int(TradeWay.ports(s, tr, DT.M_SHIP)[1][1])
+		g.scr._port_of[[other, DT.M_SHIP]] = far_port
+		_frames(g, 12)
+		for one in ([g, h] if k == 0 else [h, g]):
+			_press(t, one, DT.M_SHIP)
+		t.check(g.sent.size() == 2, "both asked (%d)" % g.sent.size())
+		s.transport.remove_port(s, BID2)
+		s.apply_due()
+		_frames(g, 1)
+		t.check(tr.routes.has(g.cid) and not tr.routes.has(other), "one taken, one refused")
+		var why: String = Trade.route_reason_text(Lines.R_NO_PORT, DT.M_SHIP)
+		t.check(_note(h).contains("By ship: %s." % why), "%d: the refused one says why (%s)" % [k, _note(h)])
+		t.check(not _note(g).contains("By ship"), "%d: the other one says nothing about it (%s)" % [k, _note(g)])
+		_close(t, g)
+
 func scene_test_two_harbours(t) -> void:
 	var g := _open(t, 2)
 	_frames(g, 6)
