@@ -865,16 +865,18 @@ func _stack_names(inner: float, k: float) -> void:
 		_row_room = floorf((inner - fixed) / k)
 		var stack := _name_cut(parts)
 		tx.vertical = stack
-		nm.clip_text = not stack
 		nm.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING if stack else TextServer.OVERRUN_TRIM_ELLIPSIS
 		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if stack else TextServer.AUTOWRAP_OFF
 		(parts[3] as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if stack else HORIZONTAL_ALIGNMENT_RIGHT
 		var h := WP_ROW_H
+		var name_h := 0.0   # set here: a wrapping label's own minimum height belongs to its width before this layout
 		if stack:
 			var line := font.get_height(PixelFont.SIZE)
 			var lines := roundf(font.get_multiline_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT, _row_room, PixelFont.SIZE, -1,
 				TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE).y / line)
-			h = maxf(h, ceilf((lines + 1.0) * (line + 1.0)) + 2.0)   # + 1: the labels' line spacing
+			name_h = ceilf(lines * (line + 1.0))   # + 1: the labels' line spacing
+			h = maxf(h, name_h + WP_TEXT_SEP + ceilf(line + 1.0))
+		GameTheme.set_min(nm, Vector2(0, name_h))
 		GameTheme.set_min(parts[0], Vector2(0, h))
 
 ## True = the row's name and distance do not fit side by side.

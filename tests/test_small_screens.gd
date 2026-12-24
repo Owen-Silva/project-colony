@@ -293,6 +293,7 @@ func scene_test_waypoint_names_are_whole(t) -> void:
 			var need: Vector2 = nm.get_theme_font(&"font").get_multiline_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT,
 				nm.size.x if nm.autowrap_mode != TextServer.AUTOWRAP_OFF else -1.0, nm.get_theme_font_size(&"font_size"))
 			t.check(nm.size.x >= need.x and nm.size.y >= need.y, "%s: '%s' is whole: it has %s, needs %s" % [vp, nm.text, nm.size, need])
+			t.check(nm.get_visible_line_count() == nm.get_line_count(), "%s: every line of '%s' shows: %d of %d" % [vp, nm.text, nm.get_visible_line_count(), nm.get_line_count()])
 			t.check(row.grow(0.5).encloses(nm.get_global_rect()) and row.grow(0.5).encloses(p[3].get_global_rect()),
 				"%s: '%s' and its distance are in their row %s: %s, %s" % [vp, nm.text, row, nm.get_global_rect(), p[3].get_global_rect()])
 			t.check(i == 0 or row.position.y >= last.end.y, "%s: row %d is below the one before it (%s, %s)" % [vp, i, row, last])
@@ -303,8 +304,9 @@ func scene_test_waypoint_names_are_whole(t) -> void:
 		sv.queue_free()
 	GameTheme.ui_scale = keep
 
-## A level 3 farm's card fits a 568x320 window's height, so it lay over the hotbar and the menu bar. Its middle scrolls now;
-## at 1280x720 nothing scrolls.
+## A level 3 farm's card fits a 568x320 window's height, so it lay over the hotbar and the menu bar. Its middle scrolls now.
+## How tall the card is depends on the town, so an empty box in its middle part takes it through every height.
+## At 1280x720 the plain card does not scroll.
 func scene_test_farm_card_keeps_off_the_bars(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var ul = UL.new()
@@ -321,11 +323,20 @@ func scene_test_farm_card_keeps_off_the_bars(t) -> void:
 		m.hud_colony.show_building(m.sim, int(b.id))
 		ul._settle(m, [], true)
 		var h = m.hud_colony
-		var card: Rect2 = h.panel.get_global_rect()
-		t.check(h.panel.is_visible_in_tree() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "%s: the card %s is on the screen" % [vp, card])
-		t.check(not card.intersects(h._hotbar_rect()) and not card.intersects(h.menu_bar_rect()),
-			"%s: the card %s is clear of the hotbar %s and the menu bar %s" % [vp, card, h._hotbar_rect(), h.menu_bar_rect()])
-		var scrolls: bool = h._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
-		t.check(scrolls == (vp.y < 360), "%s: the middle part scrolls: %s" % [vp, scrolls])
+		var scrolls := func() -> bool: return h._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+		if vp.y >= 360:
+			t.check(h.panel.is_visible_in_tree() and not scrolls.call(), "%s: the card is open and its middle part does not scroll" % vp)
+			m.get_parent().queue_free()
+			continue
+		var more := Control.new()
+		h._mid.add_child(more)
+		for add in range(0, 161, 10):
+			more.custom_minimum_size.y = add
+			ul._settle(m, [], true)
+			var card: Rect2 = h.panel.get_global_rect()
+			t.check(h.panel.is_visible_in_tree() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(card), "%s, %d px more: the card %s is on the screen" % [vp, add, card])
+			t.check(not card.intersects(h._hotbar_rect()) and not card.intersects(h.menu_bar_rect()),
+				"%s, %d px more: the card %s is clear of the hotbar %s and the menu bar %s" % [vp, add, card, h._hotbar_rect(), h.menu_bar_rect()])
+		t.check(scrolls.call(), "%s: the tallest card's middle part scrolls" % vp)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
