@@ -19,6 +19,7 @@ const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Defs = preload("res://sim/defs.gd")
 
@@ -836,7 +837,8 @@ static func about_spot(no: String) -> bool:
 	return false
 
 ## The first ticked ship that may do it; when none may, what the first one that is of the right kind is told.
-func _one(make: Callable, tip: String, spot := false) -> Dictionary:
+## `more` (ship row) -> a reason the order itself does not know.
+func _one(make: Callable, tip: String, spot := false, more := Callable()) -> Dictionary:
 	var no := {}
 	var wrong := _const(Orbit, "E_WRONG")
 	for r: Dictionary in _ticked():
@@ -844,6 +846,8 @@ func _one(make: Callable, tip: String, spot := false) -> Dictionary:
 		var w := _why(cmd)
 		if spot and about_spot(w):
 			w = ""
+		if w == "" and more.is_valid():
+			w = more.call(r)
 		var p := {"cmd": cmd, "ship": r, "why": w, "tip": tip % r.name if tip.contains("%s") else tip}
 		if w == "":
 			return p
@@ -876,12 +880,19 @@ func _plan(n: String) -> Dictionary:
 		"OrbitLift":
 			return _one(func(id): return Commands.orbit_lift(now, id, _drop_row()), "Your soldiers on the ground come back aboard %s.")
 		"OrbitLand":
-			var p := _one(func(id): return Commands.orbit_task(now, [id], Orbit.Task.STAND), "%s lands on " + planet + ". You pick the place.")
-			if p.why == "" and int(p.ship.kind) == Ships.Kind.PLATFORM:
-				p.why = _const(Orbit, "E_STAYS") if _const(Orbit, "E_STAYS") != "" else Orbit.E_LATER
-			return p
+			return _one(func(id): return Commands.orbit_task(now, [id], Orbit.Task.STAND), "%s lands on " + planet + ". You pick the place.", false, _no_landing)
 	var to: int = uni.target() if body == HOME else HOME
 	return _one(func(id): return Commands.orbit_go(now, id, to), "%s flies to " + String(uni.body_name(to)) + " and stays in orbit there.")
+
+## Why this ship can't land here wherever I point: a platform stays up, and a load that can't start or join a town there.
+## Told on the button; the ground would refuse every tile.
+func _no_landing(r: Dictionary) -> String:
+	if int(r.kind) == Ships.Kind.PLATFORM:
+		return _const(Orbit, "E_STAYS") if _const(Orbit, "E_STAYS") != "" else Orbit.E_LATER
+	var s = uni.bodies.get(body)
+	if s == null or Manifest.pad_at(s, me).x >= 0:      # asleep: the ground tells; my own pad takes every ship
+		return ""
+	return Manifest.put_error(s, me, uni.fleet.ship(int(r.id)).get("load", {}), PROBE, Manifest.SURE | Manifest.ROOM)
 
 ## Which landing of soldiers on this planet is mine.
 func _drop_row() -> int:

@@ -173,6 +173,7 @@ func scene_test_orbit_view_orders(t) -> void:
 func scene_test_orbit_view_spots(t) -> void:
 	_with(t, "orbit_spots/", func(t_, g):
 		var p = g.m.space_ui.picker
+		g.u.fleet.ship(g.ship)["load"] = {"people": [{"a": {}}]}      # who may start a town there
 		for w in [["OrbitDrop", "orbit_drop", g.ship], ["OrbitFire", "orbit_fire", g.fighter], ["OrbitLand", "space_land", g.ship]]:
 			if w[0] == "OrbitFire":
 				_press(t_, g.o, "OrbitTick1")
@@ -184,6 +185,20 @@ func scene_test_orbit_view_spots(t) -> void:
 			_same(t_, g.sent, {"type": w[1], "ship": w[2], "x": 41, "y": 22}, w[0])
 			if w[0] == "OrbitFire":
 				_press(t_, g.o, "OrbitTick1"))
+
+## Land is grey, with the reason, when no tile there would take the ship.
+func scene_test_orbit_view_land_why(t) -> void:
+	_with(t, "orbit_land/", func(t_, g):
+		t_.check(g.u.open_body(g.to) != null, "setup: the planet is awake")
+		_press(t_, g.o, "OrbitTick2")
+		for w in [[{}, Manifest.E_EMPTY], [{"squads": [{"men": [1, 2]}]}, Manifest.E_FOUND], [{"people": [{"a": {}}]}, ""]]:
+			g.u.fleet.ship(g.ship)["load"] = w[0]
+			g.o.refresh()
+			var b := _btn(t_, g.o, "OrbitLand")
+			b.mouse_entered.emit()
+			t_.check(b.disabled == (w[1] != ""), "with %s aboard Land is %s" % [w[0], "grey" if b.disabled else "not grey"])
+			t_.check(w[1] == "" or g.o.hint.text == w[1], "it says '%s'" % g.o.hint.text)
+			b.mouse_exited.emit())
 
 func scene_test_orbit_view_says_why(t) -> void:
 	_with(t, "orbit_why/", func(t_, g):
