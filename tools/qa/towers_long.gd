@@ -5,7 +5,7 @@ extends SceneTree
 ## side big: b with a large city in which a few buildings are RAISED for nothing: power stations on day 2, level 6 on
 ## day 5, level 7 on day 10 (raised, not grown). side biga: the same large city as side a, nothing raised.
 ## The town is the Developed city (chartered, normal stock). Every game hour a simple player acts by the real commands.
-## Lines: P people/food/power, L levels, M money/prices, W orders waiting, G why homes and works do not grow, T time per
+## Lines: B building goods (stock, made a day by the town and by companies, the town's makers), P people/food/power, L levels, M money/prices, W orders waiting, G why homes and works do not grow, T time per
 ## tick (every --every days); S one line per step to level 6 or 7; END at the end. --secs ends a run early, said in END.
 
 const Defs = preload("res://sim/defs.gd")
@@ -31,6 +31,7 @@ const RESERVES := {"planks": 200, "cut_stone": 80, "bricks": 80, "steel": 120, "
 	"electronics": 60, "alloy": 40, "coal": 200, "parts": 60, "iron": 60, "stone": 100, "logs": 200}
 
 const FOOD_GOODS := ["food", "wheat", "flour", "bread", "meat"]
+const BUILD_GOODS := ["logs", "planks", "stone", "cut_stone", "bricks", "iron", "steel"]
 const R = Defs.Res
 
 var makers := {}                        # the town's own makers: resource -> [low mark, kind, most]
@@ -569,16 +570,16 @@ func _goods() -> int:
 		var m: Array = makers[r]
 		var kind: String = m[1]
 		var n := 0
-		var busy := false
+		var busy := 0
 		for b in c.buildings:
-			if b.kind == kind:
+			if b.kind == kind and _public(b):    # a company's sawmill that waits for planks must not stop the town's
 				n += 1
-				busy = busy or not b.done or b.has("up")
+				busy += 1 if not b.done or b.has("up") else 0
 		var wanted: Array = firms.get(String(Defs.RES_IDS[r]), [0, 0])
 		var co: bool = int(wanted[0]) >= 10 and int(c.stock[r]) < int(m[0]) * 4   # ten company orders wait for it
 		if co:
 			short[r] = int(wanted[1])
-		if busy or (int(c.stock[r]) >= int(m[0]) and not co):
+		if busy >= (2 if co else 1) or (int(c.stock[r]) >= int(m[0]) and not co):
 			continue
 		var plant: bool = kind in ["steel_mill", "electronics_plant", "alloy_foundry"]
 		if not (n == 0 and plant) and not short.has(r) and r != R.COAL:
@@ -587,7 +588,7 @@ func _goods() -> int:
 			if n < int(m[2]) and _mine(r):
 				return 1
 			continue
-		if _more(kind, int(m[2])) > 0:
+		if _more(kind, int(m[2]) * (2 if co else 1), 2 if co else 1) > 0:
 			return 1
 	return 0
 
@@ -689,11 +690,11 @@ func _beds_free() -> int:
 	return int(e.households.beds) - int(e.households.pop_total())
 
 
-## What the food companies made in the last hour (prod_d starts again at 0 every firm day).
+## What the companies made of food and building goods in the last hour (prod_d starts again at 0 every firm day).
 func _firm_food() -> void:
 	for i in e.firms.n:
 		var out := String(DE.SECTORS[int(e.firms.kind[i])].out)
-		if not (out in FOOD_GOODS):
+		if not (out in FOOD_GOODS or out in BUILD_GOODS):
 			continue
 		var now := int(e.firms.prod_d[i])
 		var was := int(firm_was.get(i, 0))
@@ -847,6 +848,20 @@ func _report() -> void:
 			ground[g] = c.ground.count_res(r)
 		made[g] = int((int(c.produced[r]) - int(produced0[r])) / dd)
 		firms[g] = int(int(firm_made.get(g, 0)) / dd)
+	var bs := ""
+	for g in BUILD_GOODS:
+		var r: int = Defs.RES_IDS.find(g)
+		bs += " %s=%d/%d/%d" % [g, int(c.stock[r]), int((int(c.produced[r]) - int(produced0[r])) / dd), int(int(firm_made.get(g, 0)) / dd)]
+	var mk := {}                         # the town's makers: kind and level -> [stand, crew, in an upgrade]
+	for b in c.buildings:
+		if b.done and _public(b) and b.kind in ["woodcutter", "quarry", "sawmill", "mason", "kiln", "mine", "smelter", "steel_mill"]:
+			var mkk := "%s_L%d" % [b.kind, Levels.lv(b)]
+			if not mk.has(mkk):
+				mk[mkk] = [0, 0, 0]
+			mk[mkk][0] += 1
+			mk[mkk][1] += int(b.workers)
+			mk[mkk][2] += 1 if b.has("up") else 0
+	say("B %s (stock/town makes a day/companies make a day)%s town_makers(n,crew,upgrading)=%s" % [tag(), bs, _d(mk)])
 	firm_made.clear()
 	say("F %s town_farms(farms,crew)=%s town_made_meals_per_day=%d eaten_per_day=%d company_farms(farms,workers,empty)=%s town_makes=%s companies_make=%s eaten_units=%d in_buildings=%s on_ground=%s" % [tag(), _d(pf),
 		int(_meals(c.produced, produced0) / dd), pop * 5, _d(co), _d(made), _d(firms), ep * 3, _d(lie), _d(ground)])
