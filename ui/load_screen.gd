@@ -20,7 +20,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const R = Defs.Res
 
 const WHY_RED := Color(0.62, 0.12, 0.08)
-const LEFT_W := 158                  # art px
+const LEFT_W := 144                  # art px
 const FIT_MARGIN := 4
 const MIN_ROWS := 40
 const STEPS := [-10, -1, 1, 10]
@@ -37,7 +37,7 @@ const NO_TOWN := C.NO_COLONY + "."
 const NO_GOODS := "There are no free goods in storage."
 const SHORT_LINE := "Not enough in town. %s."
 const NO_SOLDIERS := "You have no soldiers here. Train some at a Barracks."
-const SOLDIERS_H := 44               # art px: the squads' own list scrolls when it is longer, so the goods keep their room
+const SOLDIERS_H := 56               # art px: the squads' own list scrolls when it is longer, so the goods keep their room
 const RIGHT_W := 238
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 
@@ -203,6 +203,7 @@ func _men_row(i: int) -> Dictionary:
 		w["lbl"] = _label(h, "", "Squad")
 		w.lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		w["btn"] = _button(h, "", "SquadGoes")
+		GT.set_min(w.btn, Vector2(52, 0))   # "Go along" and "Stay here" are one width: the buttons stand in a column
 		w.btn.pressed.connect(func(): _squad(int(w.id)))
 		var room := Control.new()        # the scroll bar stands beside the buttons, not on them
 		GT.set_min(room, Vector2(9, 0))
