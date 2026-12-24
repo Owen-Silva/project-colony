@@ -3,6 +3,7 @@ extends RefCounted
 ## hud._place_toast: with a window open the toast goes into the strip under it (centred between the window and the
 ## menu bar, else beside the bar). Checked for every menu-bar window at 1280x720 and 1920x1080, citizens on.
 
+const UL = preload("res://tests/test_ui_left.gd")
 const EconFake = preload("res://tools/econ_ui_fake.gd")   # a chartered town, so the Economy shows its tabs
 const Sim = preload("res://sim/sim.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -87,6 +88,18 @@ func scene_test_toast_never_covers_an_open_screen(t) -> void:
 				t.check(scr.toast.visible and own.has_area() and not own.intersects(scr.tabs.get_global_rect()),
 					"%s %s: its own message %s covers the tabs %s" % [vp, nm, own, scr.tabs.get_global_rect()])
 				scr.toast.visible = false
+				t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(toast), "%s %s: toast %s off screen" % [vp, nm, toast])
+				scr.close()
+				continue
+			if m.hud.toast_over and scr.panel.find_child("NewsRoom", true, false) != null:
+				# phone-hud: a full page keeps a strip for it (as the Diplomacy desk does): the toast shows at once, inside
+				# the page, on none of its words, off its title row and its tabs
+				print("toast-screens %s %s: in the page's strip (window %s, toast %s)" % [vp, nm, panel, toast])
+				t.check(panel.encloses(toast), "%s %s: toast %s outside the window %s" % [vp, nm, toast, panel])
+				for hr: Rect2 in m.hud.open_screen_heads(Vector2(vp)):
+					t.check(not toast.intersects(hr), "%s %s: toast %s on the title row %s" % [vp, nm, toast, hr])
+				for word: Array in UL._words(scr.panel):
+					t.check(not toast.intersects(word[1]), "%s %s: toast %s covers '%s' %s" % [vp, nm, toast, word[0], word[1]])
 				t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(toast), "%s %s: toast %s off screen" % [vp, nm, toast])
 				scr.close()
 				continue

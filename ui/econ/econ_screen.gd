@@ -45,6 +45,7 @@ const PANEL_ART := Vector2(632, 340)
 const HINT_CLOSE := "6, G or Esc to close"
 const HINT_CLOSE_CIT := "Y, 6, G or Esc to close"
 const UiApi = preload("res://sim/citizens/ui_api.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const TOP_ART := 10.0               # the panel sits 10 art px lower so the HUD speed badge (hud.gd, layer 10) clears its frame
 const POLL_S := 0.25
 ## v023-econphone: a window narrower than the desktop panel (+ this margin each side, art px) gets the phone layout
@@ -222,6 +223,7 @@ func _init() -> void:
 	page_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_scroll.visible = false
 	col.add_child(page_scroll)
+	NewsRoom.add(panel, page_scroll, [stack_scroll])
 	page_col = EUI.vbox(page_scroll, 3)
 	page_col.name = "PageCol"
 	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL

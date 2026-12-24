@@ -32,6 +32,7 @@ const TALL_ART := 600              # nits-3: a phone page in a window this tall 
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const Inventory = preload("res://ui/inventory.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
@@ -182,6 +183,7 @@ func _init() -> void:
 	log_label.add_theme_color_override(&"font_color", DIM_TEXT)
 	GameTheme.set_min(log_label, Vector2(PANEL_ART.x - 16, 18))
 	log_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	NewsRoom.add(panel, _body, [_body])
 	root.visible = false
 	set_process(false)
 

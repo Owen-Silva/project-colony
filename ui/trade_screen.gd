@@ -50,6 +50,7 @@ const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const TradeWay = preload("res://ui/transport/trade_way.gd")      # reach-3: how a civ's traders can come here
 const LinesPanel = preload("res://ui/transport/lines_panel.gd")  # reach-3: the times and port names of the boat lines
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 
 signal command(cmd: Dictionary)
 signal agreements(cid: int)              # civs-c2: "Agreements" on a civ's card (game/main.gd opens the Diplomacy desk there)
@@ -195,6 +196,7 @@ func _init() -> void:
 	_build_levers(mid)
 	_build_deals(col)
 	_esc = _label(col, "Esc to close", DIM)
+	NewsRoom.add(panel, _mid, [_mid])
 	_reset_caches()
 	root.visible = false
 	_restyle(GameTheme.ui_scale)

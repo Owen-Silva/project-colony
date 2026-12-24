@@ -70,6 +70,7 @@ const ARMS_HOWTO := "How to: add an order below. Your arms workshops make it int
 const ARMS_SHOP_KINDS := ["arms_factory", "arsenal", "smithy"]   # newest first: Place arms workshop offers the best unlocked one
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")                    # the gov / people screens' card and note look
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 const SHIELD_NAMES := ["", "grace period", "offline shield", "just back"]
 const WOUND_NAMES := ["", "wounded", "badly wounded"]
 
@@ -184,6 +185,7 @@ func _init() -> void:
 	GameTheme.set_font(foot, 1)
 	foot.add_theme_color_override(&"font_color", DIM)
 	col.add_child(foot)
+	NewsRoom.add(panel, card, [scroll])
 	root.visible = false
 	set_process(false)
 	_restyle(GameTheme.ui_scale)
@@ -241,7 +243,7 @@ func _fit_width(vp: Vector2) -> void:
 	var sb := panel.get_theme_stylebox(&"panel")
 	var room := w * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
 	EconPhone.settle(_tabs_row, room)
-	sb = (scroll.get_parent() as Control).get_theme_stylebox(&"panel")
+	sb = (scroll.get_parent().get_parent() as Control).get_theme_stylebox(&"panel")
 	EconPhone.settle(body, room - (sb.get_minimum_size().x if sb != null else 0.0) - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale)
 
 ## The rows' own room for the bar (_scroll_gap) goes on to the next line where a row wraps: the narrow list has a margin instead.

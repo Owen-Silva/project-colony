@@ -39,6 +39,7 @@ const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire 
 const CE = preload("res://sim/econ/commands_econ.gd")   # lane own-levers: set_school, hand_back
 const DE = preload("res://sim/econ/defs_econ.gd")
 const OF = preload("res://sim/econ/officials.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
 	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
@@ -246,6 +247,7 @@ func _init() -> void:
 	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page_scroll.visible = false
 	col.add_child(page_scroll)
+	NewsRoom.add(panel, page_scroll, [_stack])
 	page_col = EUI.vbox(page_scroll, 3)
 	page_col.name = "PageCol"
 	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
