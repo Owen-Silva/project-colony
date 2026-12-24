@@ -691,6 +691,8 @@ func _set_phone(on: bool) -> void:
 		if on:
 			page_col.add_child(c)
 		else:
+			for l in c.find_children("AxisLo", "Label", true, false):
+				l.get_parent().gutter = false
 			EconPhone.restore(c)
 			stack.add_child(c)
 			c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -751,6 +753,8 @@ func fit_phone() -> void:
 		if _tight:                     # a chart as wide as its least width is never resized: its corner numbers keep the
 			for l in c.find_children("AxisLo", "Label", true, false):     # height of the font they had before the page stood
 				l.get_parent()._place_labels()
+				l.get_parent().gutter = true
+				l.get_parent()._fit_gutter()       # also when it was on: a page put back and fitted again lost its height
 	WholeRows.note(page_col)
 
 func _unhandled_key_input(e: InputEvent) -> void:

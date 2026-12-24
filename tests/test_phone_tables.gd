@@ -274,3 +274,35 @@ func scene_test_pt_economy_wide_again_is_the_desktop_page(t) -> void:
 				off.append("%s was %s" % [got[1][i], got[0][i]])
 		t.check(got[0].size() == got[1].size() and off.is_empty(), "%s: as on a desktop (%d and %d): %s" % [id, got[0].size(), got[1].size(), off.slice(0, 4)])
 	GameTheme.ui_scale = was
+
+# --- The economy window's charts ----------------------------------------------------------------------------------
+
+## The two numbers of a chart lie neither over each other nor over its line.
+func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
+	var was := GameTheme.ui_scale
+	for vp: Vector2i in UPRIGHT:
+		for id: String in ["overview", "prices", "freight", "exchange"]:
+			var pair: Array = _econ(t, vp, id)
+			var seen := 0
+			for lo: Label in pair[1].pages[id].find_children("AxisLo", "Label", true, false):
+				var ch = lo.get_parent()
+				var hi: Label = ch.get_node("AxisHi")
+				if not lo.is_visible_in_tree() or ch._tex == null:
+					continue
+				seen += 1
+				var what := "%s economy %s, %s" % [vp, id, ch.get_parent().get_path_to(ch)]
+				t.check(not hi.get_global_rect().intersects(lo.get_global_rect()), "%s: the numbers stand apart: %s and %s" % [what, hi.get_global_rect(), lo.get_global_rect()])
+				var img: Image = ch._tex.get_image()
+				var line: Array = ch.colors.map(func(c): return (c as Color).to_html(false))
+				var k := Vector2(img.get_size()) / ch.size
+				var under := 0
+				for l: Label in [hi, lo]:
+					var r := Rect2i(Rect2(l.position * k, l.size * k)).intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+					for y in range(r.position.y, r.end.y):
+						for x in range(r.position.x, r.end.x):
+							if img.get_pixel(x, y).to_html(false) in line:
+								under += 1
+				t.check(under == 0, "%s: no line under a number (%d px)" % [what, under])
+			t.check(seen > 0, "%s economy %s: has a chart with numbers (%d)" % [vp, id, seen])
+			pair[0].free()
+	GameTheme.ui_scale = was
