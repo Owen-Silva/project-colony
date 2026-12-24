@@ -1,34 +1,316 @@
 extends RefCounted
 ## Soldiers who came down from orbit onto one planet, kept with that planet's Sim (sim.drops) on its own tick: who sent
-## them, against whom, where the ship can lift them, and each one's record so he goes home as he came.
-## ROUND 0: every name the later lanes call, with the empty answer. No Sim holds one yet (lane O3). No rows = {}.
+## them, against whom, where they landed, and what a town would know about each of them (rank paid for, kit, the
+## colonist he is), so he goes home as he came. Only for a player with no town there: with one, they join its army.
+## No rows = {}. Nothing here runs per tick: land() and lift() on an order, on_dead() when a man falls.
+## A row's number is its place in `rows`: it goes down when a row before it is gone. Who else fights whom is
+## relations.came (sim/army/relations.gd); what they rob waits in the row ("goods") for the ship.
+
+const Defs = preload("res://sim/defs.gd")
+const AD = preload("res://sim/army/army_defs.gd")
+const Relations = preload("res://sim/army/relations.gd")
+const Manifest = preload("res://sim/space/manifest.gd")
 
 const MAX_PID := 6
 const MAX_ROWS := 4096
 const FAR := 30                                     # tiles from any building where soldiers may come down
-const LIFT_NEAR := 8                                # tiles from the row's place where a ship picks them up
-const E_LATER := "Soldiers can't drop from orbit yet."
+const LIFT_NEAR := 8                                # tiles from the pick-up place where a ship takes them
+const RINGS := 6                                    # tiles round the place the soldiers may step out on
+const GUNS := 5                                     # guns that hit a fall, at most
+const GUN_PCT := 10                                 # of a soldier's full health, for each
 
-var rows: Array = []                                # {pid, foe, x, y, men: unit id -> the soldier's record}, in landing order
+const E_EDGE := "That is off the map."
+const E_WATER := "That is water. Pick dry land."
+const E_BLOCKED := "Nobody can stand there. Pick open ground."
+const E_NEAR := "Too close to a house. Pick a place %d tiles away."
+const E_NEAR_CIV := "Too close to a town. Pick a place %d tiles away."
+const E_NOBODY := "There are no soldiers to drop."
+const E_ROW := "Those soldiers are not yours or are gone."
+const E_FIGHT := "Your soldiers are fighting. Call them back first."
+
+var rows: Array = []                                # {pid, foe, x, y, men: unit id -> record, goods: [[res, n]] if any}, in landing order
+# record: {cls, t0, grad, kit, who, lo, down}: the first three as in colony.mil.sol, on this planet's ticks; lo = his
+# squad's standing order for arms; down = the tick he landed, so his colonist grows no older here
 
 func is_empty() -> bool:
 	return rows.is_empty()
 
+# --- Down --------------------------------------------------------------------------------------------------------------
+
 ## Why player `pid` can't drop soldiers on tile (x, y) of planet `sim`, "" = he can. Only looks.
-static func error(_sim, _pid: int, _x: int, _y: int) -> String:
-	return E_LATER
+static func error(sim, _pid: int, x: int, y: int) -> String:
+	if y < 0 or y >= Defs.WORLD_H:
+		return E_EDGE
+	x = posmod(x, Defs.WORLD_W)
+	if int(sim.world.tile(x, y)) == Defs.Terrain.WATER:
+		return E_WATER
+	if not sim.world.passable(x, y):
+		return E_BLOCKED
+	var at := Vector2i(x, y)
+	for p in sim.players:
+		if p.colony != null:
+			for b in p.colony.buildings:
+				if p.colony.dist_to_building(at, b) < FAR:
+					return E_NEAR % FAR
+	if sim.civs != null:
+		for id: int in sim.civs.sets:
+			var s: Dictionary = sim.civs.sets[id]
+			var d := FAR + int(s.r)
+			var dx := Defs.wrap_dx(x, int(s.x))
+			if dx * dx + (y - int(s.y)) * (y - int(s.y)) < d * d:
+				return E_NEAR_CIV % FAR
+	return ""
 
-## Player `pid`'s squads step out at tile `at` to fight player `foe`. "" or why not.
-static func land(_sim, _pid: int, _foe: int, _squads: Array, _at: Vector2i) -> String:
-	return E_LATER
+## Player `pid`'s squads (as a load holds them) step out at tile `at` to fight player `foe`. "" or why not, and then
+## nothing has changed. They come down whoever is in the game: for one who left, nobody can hurt or be hurt
+## (relations.came_down). `who` {name, civ, color}: for a planet that never heard of him.
+static func land(sim, pid: int, foe: int, squads: Array, at: Vector2i, who := {}) -> String:
+	if Manifest.soldiers_in({"squads": squads}) == 0:
+		return E_NOBODY
+	if at.y < 0 or at.y >= Defs.WORLD_H:
+		return E_EDGE
+	var p = sim.player(pid)
+	if p == null:
+		if pid != sim.players.size() or who.is_empty():
+			return Manifest.E_PLAYER
+		p = sim.add_absent(String(who.get("name", "")), String(who.get("civ", "")), int(who.get("color", 0)))
+		if p == null:
+			return Manifest.E_FULL
+	var spot := Vector2i(posmod(at.x, Defs.WORLD_W), at.y)
+	var tiles := _tiles(sim, spot, Manifest.soldiers_in({"squads": squads}))
+	var hurt := _shot_at(sim, pid, foe, spot)
+	if p.colony != null:                            # his own town is here: they are its soldiers, under the usual rules
+		var fam := {}
+		var i := 0
+		for s: Dictionary in squads:
+			i = Manifest._put_squad(sim, p.colony, pid, _wounded(s, hurt), tiles, i, fam)
+		return ""
+	var A = sim.army
+	var fac: int = AD.player_faction(pid)
+	var men := {}
+	var k := 0
+	for s0: Dictionary in squads:
+		if (s0.men as Array).is_empty():
+			continue
+		var s := _wounded(s0, hurt)
+		var sq: int = A.squads.create(fac)
+		A.squads.form[sq] = int(s.form)
+		A.squads.stance[sq] = int(s.stance)
+		for v: Dictionary in s.men:
+			var q: Vector2i = tiles[k % tiles.size()]
+			k += 1
+			var u := Manifest.unit_in(A, v.unit, fac, q.x * AD.SUB + AD.SUB / 2, q.y * AD.SUB + AD.SUB / 2, sq)
+			men[u] = {"cls": int(v.cls), "t0": int(sim.tick) - int(v.ago), "grad": -1 if int(v.left) < 0 else int(sim.tick) + int(v.left),
+				"kit": (v.kit as Array).duplicate(), "who": (v.who as Dictionary).duplicate(true), "lo": (s.lo as Array).duplicate(),
+				"down": int(sim.tick)}
+		Manifest.packs_in(A, sq, s.food)
+	sim.drops.rows.append({"pid": pid, "foe": foe, "x": spot.x, "y": spot.y, "men": men})
+	sim.relations.came_down(pid, foe, sim.online(pid), sim.tick)
+	sim._rel_sync()
+	return ""
 
-## The soldiers of row `row` who stand near enough go back up: their records, taken off the planet.
-static func lift(_sim, _pid: int, _row: int) -> Array:
-	return []
+## Up to n open tiles round the place, nearest first; the place itself when there is none.
+static func _tiles(sim, at: Vector2i, n: int) -> Array:
+	var out := []
+	for r in RINGS + 1:
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r or out.size() >= n:
+					continue
+				var q := Vector2i(posmod(at.x + dx, Defs.WORLD_W), at.y + dy)
+				if q.y >= 0 and q.y < Defs.WORLD_H and sim.world.passable(q.x, q.y):
+					out.append(q)
+	return out if not out.is_empty() else [at]
 
-## Takes the men who died off the rows and tells their families at home. After the planet's step.
-func on_dead(_u) -> void:
-	pass
+## How much of his full health, in percent, the foe's anti-air guns take off each man on the way down. None while either
+## of the two is out of the game, or where the foe may not hurt him.
+static func _shot_at(sim, pid: int, foe: int, at: Vector2i) -> int:
+	if foe == pid or sim.defences == null or not sim.defences.has_method("fall_guns") or not sim.online(pid) or not sim.online(foe):
+		return 0
+	var rel = sim.relations
+	if not rel.war(sim.tick) or rel.pact_of(pid, foe) != 0 or rel.shielded(pid, sim.tick) or rel.shielded(foe, sim.tick) \
+			or (sim.player(pid).colony != null and rel.protected(pid, sim.tick)):
+		return 0
+	return GUN_PCT * clampi(int(sim.defences.fall_guns(foe, at.x, at.y, sim.tick)), 0, GUNS)
+
+## The squad after `pct` of everyone's full health was shot off. The guns on the way down kill nobody.
+static func _wounded(s: Dictionary, pct: int) -> Dictionary:
+	if pct <= 0:
+		return s
+	var out := s.duplicate(true)
+	for v: Dictionary in out.men:
+		v.unit.hp = maxi(1, int(v.unit.hp) - int(AD.UNITS[int(v.unit.kind)].hp) * AD.MILLI * pct / 100)
+	return out
+
+# --- Up ----------------------------------------------------------------------------------------------------------------
+
+## Why the soldiers of row `row` can't go up into a ship that holds `load_`, "" = they can. Only looks.
+static func up_error(sim, pid: int, row: int, load_ := {}) -> String:
+	if sim.drops == null or row < 0 or row >= sim.drops.rows.size() or int(sim.drops.rows[row].pid) != pid:
+		return E_ROW
+	var us := _at_hand(sim, sim.drops.rows[row], false)
+	if us.is_empty():
+		return E_ROW
+	if Manifest.soldiers_in(load_) >= Manifest.MAX_SOLDIERS:
+		return Manifest.E_SOLDIERS % Manifest.MAX_SOLDIERS
+	return "" if us.all(func(u: int) -> bool: return _calm(sim.army, u)) else E_FIGHT
+
+## The soldiers of row `row` who stand together go back up, at most `room` of them: their squads as a load holds them,
+## taken off the planet, for Manifest.take_up(). [] when up_error() has something to say. Who stands too far away, or has
+## no room, stays in the row. The knocked out are carried aboard. What the row robbed is with the first squad ("goods").
+static func lift(sim, pid: int, row: int, room := Manifest.MAX_SOLDIERS) -> Array:
+	if room <= 0 or up_error(sim, pid, row) != "":
+		return []
+	var r: Dictionary = sim.drops.rows[row]
+	return _take(sim, r, _at_hand(sim, r, false).slice(0, room))
+
+static func _calm(A, u: int) -> bool:
+	return int(A.state[u]) != AD.St.FIGHT and int(A.state[u]) != AD.St.ROUT
+
+## The row's soldiers within LIFT_NEAR of the one most of them stand round, or `all` of them. Ascending.
+static func _at_hand(sim, r: Dictionary, all: bool) -> Array:
+	var A = sim.army
+	var fac: int = AD.player_faction(int(r.pid))
+	var us := _ids(r.men).filter(func(u: int) -> bool:
+		return A.is_live(u) and int(A.faction[u]) == fac and not (r.men[u] as Dictionary).is_empty())
+	if all:
+		return us
+	var best := []
+	for u: int in us:
+		var near := us.filter(func(w: int) -> bool:
+			return maxi(absi(Defs.wrap_delta_sub(A.x[u], A.x[w])), absi(A.y[u] - A.y[w])) <= LIFT_NEAR * AD.SUB)
+		if near.size() > best.size():
+			best = near
+	return best
+
+static func _take(sim, r: Dictionary, us: Array) -> Array:
+	var A = sim.army
+	var by := {}                                    # squad -> its men who go
+	for u: int in us:
+		var sq := int(A.squad[u])
+		if not by.has(sq):
+			by[sq] = []
+		by[sq].append(u)
+	var out := []
+	var now := int(sim.tick)
+	for sq: int in _ids(by):
+		var s := {}
+		if sq >= 0:
+			s = Manifest.squad_out(sim, sq, r.men[by[sq][0]].lo)
+			var size := int(A.squads.size(sq))
+			if by[sq].size() < size:                # some stay: they keep their share of the packs
+				var left := []
+				for f: Array in s.food:
+					var goes: int = int(f[1]) * by[sq].size() / size
+					left.append([f[0], int(f[1]) - goes, f[2]])
+					f[1] = goes
+				Manifest.packs_in(A, sq, left)
+		else:
+			s = {"men": [], "food": [], "lo": [], "form": 0, "stance": 0}
+		for u: int in by[sq]:
+			var m: Dictionary = r.men[u]
+			var who: Dictionary = m.who.duplicate(true)
+			who["age"] = int(who.get("age", 0)) + now - int(m.down)
+			if who.has("baby"):
+				who["baby"] = maxi(0, int(who.baby) - (now - int(m.down)))
+			var unit := Manifest.unit_out(A, u)
+			unit.hp = maxi(1, int(unit.hp))
+			s.men.append({"cls": m.cls, "ago": now - int(m.t0), "left": -1 if int(m.grad) < 0 else maxi(0, int(m.grad) - now),
+				"kit": m.kit, "unit": unit, "who": who})
+		out.append(s)
+	if r.has("goods") and not out.is_empty():
+		out[0]["goods"] = r.goods
+		r.erase("goods")
+	for u: int in us:
+		r.men.erase(u)                              # before army.kill: he did not die
+		A.kill(u)
+	sim.drops.tidy(sim.relations)
+	sim._rel_sync()
+	return out
+
+# --- Who falls, what they rob ------------------------------------------------------------------------------------------
+
+## Soldier u died: out of his row. True when he was in one (then call tidy()).
+func on_dead(u: int) -> bool:
+	for r: Dictionary in rows:
+		if r.men.erase(u):
+			return true
+	return false
+
+## Rows with nobody left go, and with the last row of a pair its war (relations.came).
+func tidy(relations) -> void:
+	for i in range(rows.size() - 1, -1, -1):
+		var r: Dictionary = rows[i]
+		if not r.men.is_empty():
+			continue
+		rows.remove_at(i)
+		if relations != null and not rows.any(func(q: Dictionary) -> bool: return q.pid == r.pid and q.foe == r.foe):
+			relations.came_gone(int(r.pid), int(r.foe))
+
+## Where these soldiers (a squad's) put what they rob, null = they did not come from orbit.
+func bag(us) -> Bag:
+	for r: Dictionary in rows:
+		for u in us:
+			if r.men.has(int(u)):
+				return Bag.new(r)
+	return null
+
+## A row's robbed goods, filled like a town's store.
+class Bag extends RefCounted:
+	var r: Dictionary
+
+	func _init(row: Dictionary) -> void:
+		r = row
+
+	func room() -> int:
+		return maxi(0, Manifest.MAX_GOODS - Manifest.goods_in(r))
+
+	func deposit_goods(res: int, n: int) -> int:
+		n = mini(n, room())
+		if n > 0:
+			Manifest._add_goods(r, res, n)
+		return maxi(0, n)
+
+# --- Left behind -------------------------------------------------------------------------------------------------------
+
+## The rows whose player has been out of the game for the length of a neighbour's shield (5 minutes), or left after their
+## war was over: their soldiers go home (send_home). Highest first, so that sending one home moves no other.
+static func overdue(sim) -> Array:
+	var out := []
+	for i in range(sim.drops.rows.size() - 1, -1, -1):
+		var r: Dictionary = sim.drops.rows[i]
+		if sim.online(int(r.pid)):
+			continue
+		var since := 0
+		for u: int in _ids(r.men):
+			since = maxi(since, int(r.men[u].get("down", 0)))
+		if sim.relations.came_any(int(r.pid)):
+			since = maxi(since, int(sim.relations.cols[int(r.pid) * Relations.K_N + Relations.K_OFF_SINCE]))
+		if int(sim.tick) >= since + Relations.OFFLINE_GRACE_TICKS:
+			out.append(i)
+	return out
+
+## Everyone of row `row` on planet `id` is back in his player's nearest town, without what they robbed. "" or why not:
+## then they are still where they were. sims: {body id: Sim}.
+static func send_home(gal, sims: Dictionary, id: int, row: int) -> String:
+	var sim = sims[id]
+	if row < 0 or row >= sim.drops.rows.size():
+		return E_ROW
+	var r: Dictionary = sim.drops.rows[row]
+	var pid := int(r.pid)
+	var to: int = Manifest.nearest_home(gal, sims, pid, id)
+	if to < 0:
+		return Manifest.E_NO_TOWN
+	var us := _at_hand(sim, r, true)
+	if us.is_empty():
+		return E_ROW
+	r.erase("goods")
+	var there = sims[to]
+	var home: Vector2i = there.player(pid).colony.home
+	var why: String = Manifest.put(there, pid, {"squads": _take(sim, r, us)}, home, {}, Manifest.SURE | Manifest.ROOM | Manifest.QUIET)
+	if why == "":
+		there.event("Your soldiers are back home.", pid)
+	return why
 
 # --- Save / hash -------------------------------------------------------------------------------------------------------
 
@@ -40,7 +322,10 @@ func to_dict() -> Dictionary:
 		var men := []
 		for id: int in _ids(r.men):
 			men.append([id, r.men[id].duplicate(true)])
-		out.append({"pid": r.pid, "foe": r.foe, "x": r.x, "y": r.y, "men": men})
+		var e := {"pid": r.pid, "foe": r.foe, "x": r.x, "y": r.y, "men": men}
+		if r.has("goods"):
+			e["goods"] = r.goods.duplicate(true)
+		out.append(e)
 	return {"rows": out}
 
 func from_dict(d: Dictionary) -> void:
@@ -48,16 +333,35 @@ func from_dict(d: Dictionary) -> void:
 	for e: Dictionary in d.get("rows", []):
 		var men := {}
 		for m: Array in e.men:
-			men[int(m[0])] = (m[1] as Dictionary).duplicate(true)
-		rows.append({"pid": int(e.pid), "foe": int(e.foe), "x": int(e.x), "y": int(e.y), "men": men})
+			men[int(m[0])] = _ints(m[1])
+		var r := {"pid": int(e.pid), "foe": int(e.foe), "x": int(e.x), "y": int(e.y), "men": men}
+		if e.has("goods"):
+			r["goods"] = _ints(e.goods)
+		rows.append(r)
 
+## Who is where and what they carry. A man's record changes nothing on the planet until he goes up.
 func canonical() -> Array:
-	return rows.map(func(r: Dictionary) -> Array: return [r.pid, r.foe, r.x, r.y, _ids(r.men)])
+	return rows.map(func(r: Dictionary) -> Array:
+		var a := [r.pid, r.foe, r.x, r.y, _ids(r.men)]
+		if r.has("goods"):
+			a.append(r.goods)
+		return a)
 
 static func _ids(men: Dictionary) -> Array:
 	var ids := men.keys()
 	ids.sort()
 	return ids
+
+## A copy with the whole numbers JSON turned into floats back as ints.
+static func _ints(v):
+	if v is Dictionary:
+		var d := {}
+		for k in v:
+			d[k] = _ints(v[k])
+		return d
+	if v is Array:
+		return v.map(func(e): return _ints(e))
+	return int(v) if v is float and _whole(v) else v
 
 ## What is wrong with the "drops" part of a planet's save, "" = fine.
 static func problem(d) -> String:
@@ -68,16 +372,30 @@ static func problem(d) -> String:
 	for r in d.get("rows", []):
 		if typeof(r) != TYPE_DICTIONARY or not ["pid", "foe", "x", "y"].all(func(k): return _whole(r.get(k))) \
 				or r.pid < 0 or r.pid >= MAX_PID or r.foe < 0 or r.foe >= MAX_PID or int(r.pid) == int(r.foe) \
-				or typeof(r.get("men")) != TYPE_ARRAY:
+				or typeof(r.get("men")) != TYPE_ARRAY or not _goods_ok(r.get("goods", [])):
 			return BAD
-		var last := 0
+		var last := -1                              # (unit ids start at 0)
 		for m in r.men:
 			if typeof(m) != TYPE_ARRAY or m.size() != 2 or not _whole(m[0]) or m[0] <= last or seen.has(int(m[0])) \
-					or typeof(m[1]) != TYPE_DICTIONARY:
+					or typeof(m[1]) != TYPE_DICTIONARY or not _record_ok(m[1]):
 				return BAD
 			last = int(m[0])
 			seen[last] = true
 	return ""
+
+static func _record_ok(m: Dictionary) -> bool:
+	return m.is_empty() or (["cls", "t0", "grad", "down"].all(func(k): return _whole(m.get(k))) \
+		and m.get("kit") is Array and m.get("lo") is Array and m.get("who") is Dictionary)
+
+static func _goods_ok(v) -> bool:
+	if not v is Array:
+		return false
+	var sum := 0
+	for g in v:
+		if not g is Array or g.size() != 2 or not _whole(g[0]) or not _whole(g[1]) or g[0] < 0 or g[0] >= Defs.RES_COUNT or g[1] < 1:
+			return false
+		sum += int(g[1])
+	return sum <= Manifest.MAX_GOODS
 
 static func _whole(v) -> bool:
 	return typeof(v) == TYPE_INT or (typeof(v) == TYPE_FLOAT and v == floor(v) and absf(v) < 9.0e15)
