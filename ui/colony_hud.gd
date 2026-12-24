@@ -2127,13 +2127,34 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var w := int(b.get("wear", 0))
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
-	if S3_STATUS.has(st) or st.begins_with("waiting for "):
+	var dry := no_coal_line(c, st)
+	if dry != "":
+		lines.insert(int(fire > 0), dry)              # why it stands still: read without scrolling
+	elif S3_STATUS.has(st) or st.begins_with("waiting for "):
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached":
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
 		elif st != "no power" and st != "low power":     # the power line above says it already
-			lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
+			lines.append("Status: " + status_words(c, b, st))
 	return lines
+
+## coal-way: a generator that stands still because the town has no coal ("" = it doesn't), and the next step in the words
+## of the town's own warning, with what must be researched first (Colony._way_line).
+static func no_coal_line(c, st: String) -> String:
+	if st != "no fuel" or c._town_held(Defs.Res.COAL) > 0:
+		return ""
+	var way: String = "" if c._way_note(Defs.Res.COAL).is_empty() else c._way_line(Defs.Res.COAL)
+	return ("No coal in the store. " + way).strip_edges()
+
+## coal-way: a status and the next step where there is one. For coal it is the town's own (Colony.way_out).
+static func status_words(c, b: Dictionary, st: String) -> String:
+	var good := int(b.get("ore", -1))
+	if st != "deposit used up":
+		return st
+	if not c.WAYS.has(good):
+		return st + " - " + String(DEPOSIT_NEXT[st])
+	var way: String = "" if c._way_note(good).is_empty() else c.way_out(good)
+	return st + " - " + ("remove it (refund)" if way == "" else way)
 
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its

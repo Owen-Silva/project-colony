@@ -233,3 +233,60 @@ func test_citizens_barter_property_200(t) -> void:
 	t.check(bad.is_empty(), "200 random days keep every guarantee: %s" % [bad])
 	t.check(worst_steps <= MAX_STEPS, "worst steps %d <= %d" % [worst_steps, MAX_STEPS])
 	t.check(traded > 0, "the random days trade something: %d units moved" % traded)
+
+# --- Lane left-fix: saves from before v0.2.1 (15 goods), v0.2.4 (22) -------------------------------------------------
+
+## A flat rows * RES array as a build with `wide` goods wrote it.
+static func _narrow(a: Array, wide: int) -> Array:
+	var out: Array = []
+	for i in a.size() / RES:
+		for r in wide:
+			out.append(a[i * RES + r])
+	return out
+
+func test_barter_old_saves_keep_their_rows(t) -> void:
+	for wide: int in [15, 22, RES]:
+		for rows: int in [1, 2, 16]:
+			var a: Array = []
+			for i in rows * RES:
+				a.append(i + 1 if i % RES < wide else 0)
+			t.check(DefsCit.restride(_narrow(a, wide), rows) == a, "%d goods, %d rows: every number at its place" % [wide, rows])
+
+## A whole town of families saved by v0.1.x: each family owns after the load what it owned before.
+func test_barter_old_town_families_keep_their_goods(t) -> void:
+	var SaveSystem = preload("res://sim/save_system.gd")
+	var Sim = preload("res://sim/sim.gd")
+	var s = preload("res://tests/test_words_1222.gd")._town(true)
+	var c = s.colony
+	var hh = c.cit_host.cit.hh
+	var hids: Array = Array(c.cit.household_ids())
+	t.check(hids.size() >= 2, "a town with families: %d" % hids.size())
+	for i in hids.size():
+		for r: int in [Defs.Res.LOGS, Defs.Res.STONE]:
+			hh.add_claim(int(hids[i]), r, 10 * (i + 1) + r)
+			c.stock[r] = int(c.stock[r]) + 10 * (i + 1) + r
+	var d: Dictionary = SaveSystem.to_save_copy(s, 1)
+	var now = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_text(d), now) == "", "today's save loads")
+	for wide: int in [15, 22]:
+		var o: Dictionary = d.duplicate(true)
+		var cit: Dictionary = o.sim.citizens
+		var rows: int = (cit.mk_ids as Array).size()
+		cit.hh["claims"] = _narrow(cit.hh.claims, wide)
+		cit.hh["carry"] = _narrow(cit.hh.carry, wide)
+		t.check((cit.hh.claims as Array).size() == int(cit.hh.cap) * wide, "the old layout: %d goods a family" % wide)
+		for k: String in ["mk_offer", "mk_want", "mk_value", "mk_escrow"]:
+			cit[k] = _narrow(cit[k], wide) if rows > 0 else cit[k]
+		var s2 = Sim.new()
+		var e: String = SaveSystem.from_json(SaveSystem.to_text(o), s2)
+		t.check(e == "", "a town of %d goods loads: '%s'" % [wide, e])
+		if e != "":
+			continue
+		var bad: Array = []
+		for hid in hids:
+			for r in wide:
+				var was: int = now.colony.cit.hh.claims[int(hid) * RES + r]
+				var got: int = s2.colony.cit.hh.claims[int(hid) * RES + r]
+				if was != got and bad.size() < 4:
+					bad.append([hid, r, was, got])
+		t.check(bad.is_empty(), "%d goods: each family has its own goods [family, good, had, has]: %s" % [wide, bad])

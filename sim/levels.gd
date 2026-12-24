@@ -826,10 +826,9 @@ static func finish_upgrade(c, b) -> void:
 		c.set_lv(b, -1)
 	else:
 		c.set_lv(b, to)
-	var state_paid := int(b.get("up_by", 0)) == 0
 	_clear_up(c, b)
-	if state_paid:
-		c.company_level_up(b, to)   # firm-grow: the company in it runs the bigger building from now on
+	c.company_level_up(b, to)   # firm-grow: the company in it runs the bigger building from now on, whoever paid (left-fix:
+	                            # a family's own step, begun before the charter, too)
 	var nk := String(b.kind)
 	b.progress = Defs.build_of(b) * 100
 	c._beds_tick = -1

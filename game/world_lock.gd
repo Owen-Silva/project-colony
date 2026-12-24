@@ -26,13 +26,7 @@ static func path(dir: String) -> String:
 
 ## The lock as written ({} = none, or unreadable).
 static func read(dir: String) -> Dictionary:
-	var p := path(dir)
-	if dir == "" or not FileAccess.file_exists(p):
-		return {}
-	var j := JSON.new()
-	if j.parse(FileAccess.get_file_as_string(p)) != OK or not (j.data is Dictionary):
-		return {}
-	return j.data
+	return WorldStore.read_atomic(path(dir)) if dir != "" else {}
 
 ## The live lock of another process in this folder ({} = free: none, stale, or this process's own).
 static func holder(dir: String) -> Dictionary:
@@ -62,7 +56,9 @@ static func release(dir: String, kind: String = "") -> bool:
 	var l := read(dir)
 	if l.is_empty() or int(l.get("pid", 0)) != me() or (kind != "" and String(l.get("kind", "")) != kind):
 		return false
-	return DirAccess.remove_absolute(path(dir)) == OK
+	if FileAccess.file_exists(path(dir) + ".tmp"):   # (left by a crash: read() would take it for the lock)
+		DirAccess.remove_absolute(path(dir) + ".tmp")
+	return not FileAccess.file_exists(path(dir)) or DirAccess.remove_absolute(path(dir)) == OK
 
 ## A server lock is serving while its port answers, or while it may still be loading.
 static func serving(l: Dictionary) -> bool:

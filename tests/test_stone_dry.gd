@@ -675,6 +675,62 @@ func test_outpost_in_logs_is_finished_with_logs_alone(t) -> void:
 	b.delivered[R.LOGS] = 80
 	t.check(c._supplied(b), "80 logs are")
 
+## left-fix 6: an outpost begun in stone that then finds none pays the stone still missing in logs, and only that: what was
+## brought or is on its way counts, it is done once, and cancelling gives back what was brought.
+func test_outpost_begun_in_stone_goes_on_in_logs(t) -> void:
+	for cit in [false, true]:
+		var tag := "citizens %s" % cit
+		var d := _dry_town(t, 0, cit)
+		var s = d.s
+		var c = d.c
+		TW._set_town(c, R.LOGS, 200)
+		TW._set_town(c, R.STONE, 40)
+		var p := _op_site(s)
+		_steps(s, HOUR + LOOK)
+		t.check(int(c.rock.get("none", 0)) == 1, "%s: no place left at home" % tag)
+		TW._set_town(c, R.LOGS, 90)
+		TW._set_town(c, R.STONE, 20)
+		var b = c.building(c.place("outpost", p.x, p.y))
+		t.check(b != null and Defs.cost_of(b) == Defs.bdef("outpost").cost, "%s: begun at the usual price" % tag)
+		b.delivered[R.LOGS] = 30
+		b.delivered[R.STONE] = 6
+		b.incoming[R.STONE] = 2
+		TW._set_town(c, R.STONE, 12)
+		var now: int = c.tick
+		while c.tick / 30 % 25 != c.pid % 25:
+			c.tick += 30
+		c.rock["look"] = [0, 0, 0, 0]                 # (no new look starts here)
+		c._tick_rock()
+		t.check(int(Defs.cost_of(b)[R.STONE]) == 20, "%s: the town still has the 12 stone: nothing changes" % tag)
+		TW._set_town(c, R.STONE, 0)
+		var keep: int = c.rock.none
+		c.rock.erase("none")
+		c._tick_rock()
+		t.check(int(Defs.cost_of(b)[R.STONE]) == 20, "%s: a place for a quarry left at home: stone it is" % tag)
+		c.rock.none = keep
+		c._tick_rock()
+		var cost: Array = Defs.cost_of(b)
+		t.check(int(cost[R.STONE]) == 8 and int(cost[R.LOGS]) == 64, "%s: 12 missing stone = 24 logs more: %s" % [tag, cost])
+		t.check(_count(s, "logs replace the 12 stone still missing") == 1, "%s: and it says so: %s" % [tag, _said(s)])
+		c._tick_rock()
+		t.check(Defs.cost_of(b) == cost, "%s: once" % tag)
+		t.check(int(Defs.bdef("outpost").cost[R.STONE]) == 20, "%s: the table itself is untouched" % tag)
+		c.rock.erase("look")
+		c.tick = now
+		b.delivered[R.STONE] = 8
+		b.incoming[R.STONE] = 0
+		b.delivered[R.LOGS] = 63
+		t.check(not c._supplied(b), "%s: 63 logs and 8 stone are not enough" % tag)
+		b.delivered[R.LOGS] = 64
+		t.check(c._supplied(b), "%s: 64 logs and 8 stone are" % tag)
+		var s2 = Sim.new()
+		s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+		t.check(s2.state_hash() == s.state_hash() and Defs.cost_of(s2.colony.building(b.id)) == cost, "%s: loaded, the same" % tag)
+		TW._set_town(c, R.LOGS, 0)
+		t.check(c.cancel(b.id), "%s: cancelled" % tag)
+		t.check(int(c.stock[R.LOGS]) == 64 and int(c.stock[R.STONE]) == 8, "%s: 64 logs and 8 stone are back: %d, %d" % [
+			tag, int(c.stock[R.LOGS]), int(c.stock[R.STONE])])
+
 ## The kept list of quarries is the town's quarries, whatever is built or taken down.
 func test_kept_quarries_are_the_towns_quarries(t) -> void:
 	var d := _dry_town(t, 60)
