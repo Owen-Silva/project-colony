@@ -33,6 +33,7 @@ const Inventory = preload("res://ui/inventory.gd")
 const POLL_S := 0.5
 const REASONS_SHOWN := 6
 const WHY_ART_H := 10 * (REASONS_SHOWN + 1)   # art px: one pixel-font line (10) per row of the Why list
+const WHY_MIN := 30                 # nits-3: the least a narrow page leaves the Why list (3 lines; the rest scrolls)
 const LOG_SHOWN := 2
 const WORK_LINES := 5               # lane v021-J4: the Work row's member lines (the tooltip has them all)
 ## v021-simp-names (simplicity review fix 7): plain row names; the node names (Row_plan, D_goods, ...) stay.
@@ -73,6 +74,7 @@ var log_label: Label
 var polls := 0
 var _sig := {}
 var _open := false
+var _why_art := float(WHY_ART_H)   # the Why list's height the shown family asks for, art px
 var _narrow := Vector2.ZERO        # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
 var _top: HBoxContainer
 var _list_col: VBoxContainer
@@ -248,6 +250,7 @@ func _fit() -> void:
 		GameTheme.set_min(_list_col, Vector2(lw, LIST_ART.y))
 		for sc: Control in [list_box.get_parent(), notables.list_box.get_parent()]:
 			GameTheme.set_min(sc, Vector2(lw, LIST_ART.y - 18))
+		GameTheme.set_min(why_box.get_parent(), Vector2(0, _why_art))
 	if w <= 0.0:
 		return
 	var sb := panel.get_theme_stylebox(&"panel")
@@ -266,6 +269,14 @@ func _fit() -> void:
 				EconPhone.settle(ch.get_child(0), side_w - bar)
 			else:
 				EconPhone.settle(ch, side_w)
+	# the second lines made the page taller: the Why list gives that back, so the page stays off the menu bar
+	var vp := root.get_viewport().get_visible_rect().size
+	var over := panel.get_combined_minimum_size().y - (vp.y - GameMenuBar.reserve_px(vp) - 8.0 * k)
+	var why: Control = why_box.get_parent()
+	var had := why.custom_minimum_size.y / k
+	var h := clampf(floorf(had - over / k), WHY_MIN, _why_art)
+	if h != had:
+		GameTheme.set_min(why, Vector2(0, h))
 
 func _page_w() -> float:
 	return _narrow.x if _narrow.x > 0.0 else PANEL_ART.x
@@ -513,7 +524,9 @@ func _fit_summary(js: String) -> String:
 	var font := jobs_label.get_theme_font(&"font")
 	var fs := jobs_label.get_theme_font_size(&"font_size")
 	var wide := font.get_string_size(js.get_slice("\n", 0), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w
-	GameTheme.set_min(why_box.get_parent(), Vector2(0, WHY_ART_H - (12 if wide else 0)))   # a line, and the art px that touched the menu bar
+	_why_art = WHY_ART_H - (12 if wide else 0)   # a line, and the art px that touched the menu bar
+	if _narrow.x <= 0.0:                         # a narrow page: _fit gives it what the window has
+		GameTheme.set_min(why_box.get_parent(), Vector2(0, _why_art))
 	return js.replace("   Storage:", "\nStorage:") if wide else js
 
 ## Lane v021-uipolish: the card's Work row, UiApi.family_work's lines with member_line's pupil fix ("" with jobs off).
