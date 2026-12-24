@@ -6,6 +6,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const CJ = preload("res://game/art/recipes/civic_jobs.gd")
 const HM = preload("res://game/art/recipes/housing_marks.gd")
+const Icons = preload("res://game/art/recipes/icons.gd")   # dock and harbour are drawn there, not in civic_jobs
 const ArtSet = preload("res://game/art/art_set.gd")
 
 const SEED := 20261205   # game/art/art.gd ART_SEED
@@ -86,6 +87,18 @@ func test_art_jobs_sprites_sizes_origins(t) -> void:
 		t.check(ic.get_size() == Vector2i(16, 16), "icon/%s is 16x16" % k)
 		t.check(_opaque(ic) > 60, "icon/%s has a body" % k)
 	t.check(Px.digest(s.images["icon/school"]) != Px.digest(s.images["icon/clinic"]), "school and clinic icons differ")
+
+## Lane nits-1224 (look-1223 #27): Dock and Harbour had no icon of their own (the scaled-down building: a grey squiggle).
+func test_art_dock_harbour_icons(t) -> void:
+	var s = ArtSet.new()
+	Icons.build(s, SEED)
+	for k: String in ["dock", "harbour"]:
+		t.check(s.images.has("icon/" + k), "icon/%s is drawn" % k)
+		if not s.images.has("icon/" + k):
+			return
+		var ic: Image = s.images["icon/" + k]
+		t.check(ic.get_size() == Vector2i(16, 16) and _opaque(ic) > 120, "icon/%s fills its 16x16 (%d px)" % [k, _opaque(ic)])
+	t.check(Px.digest(s.images["icon/dock"]) != Px.digest(s.images["icon/harbour"]), "dock and harbour icons differ")
 
 func test_art_jobs_windows_glow(t) -> void:
 	var s = _art()

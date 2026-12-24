@@ -100,7 +100,7 @@ var keep_cash := 0                   # v021-govborrow: cash the player chose to 
                                      # leaves it; it shrinks as the treasury spends below it or the player pays back
 var last_note := ""                  # the toast of the last Borrow / Pay back (not saved: read right after the command)
 
-var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (not saved: reset at every day close)
+var _unpaid_d := PackedInt64Array()  # today's unpaid bills per arrears group (saved; reset at every day close)
 var _g_of_r := PackedInt64Array()    # derived: DE good of each Defs resource (-1 = none), built on first use
 var _bres := {}                       # derived (lane fs-fix-econ #1): Defs resource -> true for building materials
 var land_next := -1                  # next land-tax hour slice to bill (day * 24 + hour; saved)

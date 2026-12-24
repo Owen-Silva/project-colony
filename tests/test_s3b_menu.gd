@@ -56,6 +56,100 @@ func test_no_sim_locks_stage3(t) -> void:
 	t.check(got == ["research_hut"], "research hut pickable: %s" % [got])
 	inv.free()
 
+func _sort_tree(n: Node) -> void:
+	for ch in n.get_children():
+		_sort_tree(ch)
+	if n is Container:
+		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
+
+## Lane nits-1224 (look-1223 #22): a locked tile says "Needs Civics", not a bare "Civics" over "Town Hall" (two names).
+func scene_test_locked_tile_says_needs(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	for k: int in [2, 3]:
+		GameTheme.ui_scale = k
+		var s = _sim()
+		var inv = Inventory.new()
+		t.root.add_child(inv)
+		inv.open(s)
+		if inv._cit_tags.is_empty():       # citizens on: the crests stand on the tiles
+			inv._make_cit_marks()
+		GameTheme.rescale_tree(inv)
+		for i in 3:
+			_sort_tree(inv)
+		for id in ["mine", "smelter", "machine_shop", "town_hall"]:
+			var tile: Control = inv.tiles[id]
+			var needs := tile.get_node_or_null("LockNeeds") as Label
+			var why := tile.get_node_or_null("LockWhy") as Label
+			t.check(needs != null and why != null and needs.text == "Needs" and why.text == Inventory.lock_word(id),
+				"%s: the tags read Needs + the research" % id)
+			if needs == null or why == null:
+				continue
+			t.check(needs.visible and why.visible, "%s: both tags show while it is locked" % id)
+			var lock: Control = inv._lock_marks[id]
+			var name_l: Control = inv._tile_bodies[id].get_child(1)
+			var others: Array = [lock, why, name_l]
+			t.check(inv._cit_tags.has(id) == Inventory.families_build(id), "%s: the crest is there for a family-built kind" % id)
+			if inv._cit_tags.has(id):
+				others.append(inv._cit_tags[id])
+			for other: Control in others:
+				t.check(not needs.get_global_rect().intersects(other.get_global_rect()), "scale %d %s: Needs %s stays off %s %s" % [k,
+					id, needs.get_global_rect(), other.name, other.get_global_rect()])
+			t.check(tile.get_global_rect().encloses(needs.get_global_rect()), "scale %d %s: Needs inside its tile" % [k, id])
+			t.check(needs.global_position.y < why.global_position.y, "%s: Needs reads first" % id)
+		var free_tile: Control = inv.tiles["shelter"]
+		t.check(free_tile.get_node_or_null("LockNeeds") == null, "a building without research has no tag")
+		inv.queue_free()
+	GameTheme.ui_scale = keep
+
+## Lane nits-2: a tag on a locked tile read "naval_yards": every reason carries the name on the research card.
+func test_lock_reasons_use_the_research_name(t) -> void:
+	const Tech = preload("res://sim/tech.gd")
+	var names := {}
+	for l: Array in [Tech.NODES, Tech.JOBS_NODES, Tech.TRANSPORT_NODES, Tech.NAVY_NODES, Tech.LEVELS_NODES]:
+		for d in l:
+			names[String(d.id)] = String(d.name)
+	var s = _sim()
+	var seen := 0
+	for e in Contract.catalog_all() + Contract.picker_catalog() + Contract.catalog_transport():
+		var id := String(e.id)
+		var n: String = Contract.unlock_node(null, id)
+		if n != "":
+			seen += 1
+			t.check(names.has(n) and Inventory.lock_word(id) == names[n], "%s: the tag reads '%s', the card '%s'" % [id, Inventory.lock_word(id), names.get(n, "?")])
+		var why: String = Contract.locked_text(s, id)
+		t.check(not why.contains("_"), "%s: '%s'" % [id, why])
+	t.check(seen > 10, "locked kinds were checked (%d)" % seen)
+	for id in ["coastal_gun", "aa_gun", "radar_post"]:
+		t.check(names.values().has(Inventory.lock_word(id)), "%s: tag '%s'" % [id, Inventory.lock_word(id)])
+	var goals = load("res://sim/goals.gd")
+	for id: String in names:
+		t.check(Contract.tech_name(id) == names[id] and goals.tech_name(id) == names[id], "%s: '%s' and '%s'" % [id, Contract.tech_name(id), goals.tech_name(id)])
+	# lane nits-2b: the same names on the level buttons and in the army's refusals
+	const Levels = preload("res://sim/levels.gd")
+	seen = 0
+	for kind: String in Levels.FAMILY:
+		for lv in range(Levels.min_level(kind), Levels.max_level(kind) + 1):
+			var gates: Array = Levels.gate_techs(kind, lv)
+			if gates.is_empty():
+				continue
+			seen += 1
+			var bare: String = Levels.level_unlocked(null, kind, lv)
+			t.check(bare == "research %s first" % names.get(gates[0], "?"), "%s level %d: '%s'" % [kind, lv, bare])
+			var said: String = Levels.level_unlocked(s.colony, kind, lv)
+			t.check(not said.contains("_"), "%s level %d in a colony: '%s'" % [kind, lv, said])
+	t.check(seen > 10, "locked levels were checked (%d)" % seen)
+	const Barracks = preload("res://sim/army/barracks.gd")
+	var army = load("res://sim/colony_army.gd")
+	seen = 0
+	for row: Dictionary in Barracks.CLASSES:
+		if row.tech == "" or s.colony.tech.unlocked(row.tech):
+			continue
+		seen += 1
+		var no: String = army.retrain(s.colony, null, [1], row.id, 0)
+		t.check(no == Barracks.E_TECH % names.get(row.tech, "?"), "%s: '%s'" % [row.id, no])
+	t.check(seen > 0, "locked soldiers were checked (%d)" % seen)
+
 func scene_test_locked_items_unlock_after_research(t) -> void:
 	var s = _sim()
 	var inv = Inventory.new()
@@ -87,6 +181,9 @@ func scene_test_locked_items_unlock_after_research(t) -> void:
 	inv.pick("mine")
 	t.check(not inv.is_locked("mine") and got == ["mine"], "mine unlocked + pickable: %s" % [got])
 	t.check(not inv._lock_marks["mine"].visible and inv._tile_bodies["mine"].modulate == Color.WHITE, "mine tile normal again")
+	for nm in ["LockNeeds", "LockWhy"]:
+		var tag := inv.tiles["mine"].get_node_or_null(nm) as Control
+		t.check(tag != null and not tag.visible, "%s is gone with the lock" % nm)
 	t.check(inv.is_locked("smelter") and inv.is_locked(Contract.ROAD), "smelter + road still locked")
 	# Research finishing while the screen is open shows on the next refresh (no reopen).
 	_cheat(s, "unlock_tech", ["roads"])

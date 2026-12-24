@@ -26,10 +26,11 @@ const MODE_NAMES := ["On foot", "Barge", "Ship", "Plane"]
 var job_fn: Callable          # tests: (world, from, to) -> job
 var plan_fn: Callable         # tests: (world, from, to, deep, range) -> plan
 var searches := 0             # tests: searches started
-var _done := {}               # key -> way
+var _done := {}               # key -> way (with the map it was found on: `_map_stamp`)
 var _run = null               # the search on now
 var _run_key := ""
 var _run_mode := 0
+var _run_stamp: Array = []    # the map when that search started
 var _run_asked := 0           # msec: when the search on now was last asked for
 var _world = null
 
@@ -48,6 +49,40 @@ func stale(way: Dictionary, why: String, who: String) -> bool:
 		return false
 	clear()
 	return true
+
+## Lane nits-2: what the map was like, in two numbers: how many buildings came or went, and edits that change water or
+## where one can walk. Same numbers = no road can have changed.
+func _map_stamp() -> Array:
+	var chg = _world.get("chg") if _world != null else null
+	if chg == null:
+		return [0, 0]
+	return [int(_world.chg_base) + (chg as Array).size(), int(_world.water_ver) + int(_world.pass_ver)]
+
+## True while the way `got` still stands. Looked at only after the map changed. On foot the host's own road check says it
+## (the sim's refusal knows nothing of buildings: a road through one was refused at every press). Bridges and other
+## edits of the ground can also open or close a way on water, or one there was no way at all before: those are searched
+## again. So is a missing way on foot once a building went (it may have closed the road); a new building opens none.
+func _stands(got: Dictionary, mode: int, from: Vector2i) -> bool:
+	var now := _map_stamp()
+	var was: Array = got.map
+	if now == was:
+		return true
+	got.map = now
+	if mode == DT.M_FOOT:
+		if int(got.st) == OK:
+			return CourierRoute.land_ok(_world, from, String(got.route)) == ""
+		return now[1] == was[1] and not _gone_since(int(was[0]))
+	return now[1] == was[1]
+
+## True when a building went after change number `n`, or when the world's log no longer goes back that far.
+func _gone_since(n: int) -> bool:
+	var at := n - int(_world.chg_base)
+	if at < 0:
+		return true
+	for i in range(at, (_world.chg as Array).size()):
+		if not bool(_world.chg[i][4]):
+			return true
+	return false
 
 func busy() -> bool:
 	return _run != null
@@ -80,6 +115,8 @@ func ask(sim, me: int, to: int, mode: int) -> Dictionary:
 				return way
 	var eff := DT.M_FOOT if bool(way.foot) else mode
 	var key := "%d|%s|%s" % [eff, a, b]
+	if _done.has(key) and not _stands(_done[key], eff, a):
+		_done.erase(key)
 	if _done.has(key):
 		var got: Dictionary = _done[key]
 		for k in ["st", "route", "pts", "secs"]:
@@ -108,6 +145,7 @@ static func ports(sim, me: int, to: int, mode: int) -> Array:
 func _start(key: String, mode: int, a: Vector2i, b: Vector2i) -> void:
 	_run_key = key
 	_run_mode = mode
+	_run_stamp = _map_stamp()
 	searches += 1
 	if mode == DT.M_FOOT:
 		_run = job_fn.call(_world, a, b) if job_fn.is_valid() else CourierRoute.Job.new(_world, a, b)
@@ -123,7 +161,7 @@ func step() -> bool:
 		return false
 	if not bool(_run.step(STEP_US)):
 		return false
-	var got := {"st": BAD, "route": "", "pts": [], "secs": 0.0, "rc": 0}
+	var got := {"st": BAD, "route": "", "pts": [], "secs": 0.0, "rc": 0, "map": _run_stamp}
 	if _run_mode == DT.M_FOOT:
 		var keys: PackedInt32Array = _run.keys
 		if keys.size() >= 2:

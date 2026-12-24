@@ -51,11 +51,20 @@ var _shown_n := 0                # goods shown in the stock grid
 const KEY_W := 44                # art px: the least a row's name takes
 const DROUGHT_W := 76            # art px: "day 2: crops at" on one line
 const WholeRows = preload("res://ui/whole_rows.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const PHONE_ART := 560.0         # nits-2: a window narrower than this (art px) gets the cards one under the other
+const PHONE_MIN := 320.0         # the smallest window the game supports (a test window is smaller: desktop)
 var bld_scroll: ScrollContainer  # the Buildings card's list (QA V-2: it scrolls instead of growing the panel)
 var bld_pad: MarginContainer     # lane polish-1210d: the Buildings grid's right margin = the list's scrollbar + BAR_GAP
 var body: ScrollContainer        # the card row: all of it when it fits above the menu bar, else it scrolls
 var _cards: Control
 var _fit_key := ""
+var _top: HBoxContainer          # the title row
+var phone := false
+var _phone_watched := false
+var phone_fits := 0              # tests: how often the phone layout was worked out
+var _stock_cols := 2             # nits-2b: the stock grid's columns _set_compact asked for
+var _bld_sig := ""              # nits-2b: the numbers the Buildings table shows now
 var _open := false
 var _stock_box: VBoxContainer     # the Stock card's column (the citizens key goes under its head)
 var _stock_grid: GridContainer    # v0.2.1: the Stock card's grid (2 wide, 3 wide past 16 goods shown)
@@ -89,6 +98,7 @@ func _init() -> void:
 	panel.add_child(col)
 
 	var top := HBoxContainer.new()
+	_top = top
 	GameTheme.set_sep(top, 8)
 	col.add_child(top)
 	_label(top, "Colony overview", 28)
@@ -368,9 +378,10 @@ func _set_compact(on: bool, wide: int = 3) -> void:
 	if _stock_grid == null:
 		return
 	var cols := wide if on else 2
-	if _stock_grid.columns == cols:
+	if _stock_cols == cols:                # nits-2b: what was asked for: a phone may show fewer, and they stay
 		return
-	var was_on := _stock_grid.columns > 2
+	var was_on := _stock_cols > 2
+	_stock_cols = cols
 	_stock_grid.columns = cols
 	_stock_grid.add_theme_constant_override("h_separation", 10 if cols > 3 else 16)   # 4 wide: tighter, same card width
 	if was_on == on:
@@ -400,13 +411,18 @@ static func building_counts(colony) -> Dictionary:
 
 # --- Internals ---------------------------------------------------------------------------------
 
+## nits-2b: refresh() calls this for every frame the screen is open; the table is made again only when a number in it moved.
 func _fill_buildings(colony) -> void:
+	var counts := building_counts(colony)
+	var sig := str(counts)
+	if sig == _bld_sig and _bld_grid.get_child_count() > 0:
+		return
+	_bld_sig = sig
 	for ch in _bld_grid.get_children():
 		_bld_grid.remove_child(ch)
 		ch.queue_free()
 	for h in ["Building", "Built", "Sites", "Workers"]:
 		_label(_bld_grid, h, 15).add_theme_color_override("font_color", AMBER)
-	var counts := building_counts(colony)
 	var order: Array = ["crate"] + Defs.BUILD_ORDER + Defs.BUILD_ORDER_S3
 	for k in counts:
 		if not order.has(k):
@@ -435,6 +451,17 @@ func _fit() -> void:
 	var reserve := GameMenuBar.reserve_px(vp)
 	var frame := panel.get_theme_stylebox(&"panel").get_minimum_size().x
 	var width := vp.x - 2.0 * FIT_MARGIN * k - frame
+	var small := vp.x >= PHONE_MIN and vp.x / k < PHONE_ART
+	if small != phone:
+		_set_phone(small)
+	if phone:
+		var at := "phone|%s|%s|%s" % [vp, k, reserve]
+		if _fit_key == at + _phone_over(width):
+			return
+		root.offset_bottom = -reserve
+		panel.custom_minimum_size = Vector2(vp.x, vp.y - reserve) - Vector2.ONE * 2.0 * FIT_MARGIN * k
+		_fit_key = at + _phone_over(width) if _fit_phone(width, k) else ""
+		return
 	_tighten(vp, width)
 	var want := _cards.get_combined_minimum_size()
 	var other := panel.get_combined_minimum_size().y - body.custom_minimum_size.y
@@ -452,6 +479,53 @@ func _fit() -> void:
 	if want.x > width:
 		want.y += body.get_h_scroll_bar().get_combined_minimum_size().y
 	body.custom_minimum_size = Vector2(minf(width, want.x), floorf(clampf(avail, minf(want.y, MIN_BODY * k), want.y)))
+
+## nits-2: on a phone the panel fills the window, the cards stand one under the other and the whole of them scrolls.
+func _set_phone(on: bool) -> void:
+	phone = on
+	_fit_key = ""
+	_tight_vp = Vector2.ZERO
+	WholeRows.release(_cards)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+	# nits-2d: the cards get the page's whole width, so two stand side by side where they fit (a 1024x768 window)
+	_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+	clock_label.get_parent().remove_child(clock_label)      # a line of its own under the title
+	(_top.get_parent() if on else _top).add_child(clock_label)
+	clock_label.get_parent().move_child(clock_label, 1 if on else 2)
+	if on:
+		body.custom_minimum_size = Vector2.ZERO
+		if not _phone_watched:
+			_phone_watched = true
+			WholeRows.watch_deep(_cards)
+	else:
+		panel.custom_minimum_size = Vector2.ZERO
+		for n: Control in [_top, clock_label, _cards, footer]:
+			EconPhone.restore(n)
+		_stock_grid.columns = _stock_cols
+
+## True once a round changed nothing more.
+func _fit_phone(width: float, k: float) -> bool:
+	phone_fits += 1
+	body.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+	bld_pad.add_theme_constant_override("margin_right", 0)
+	for n: Control in [_top, clock_label, footer]:
+		EconPhone.fit(n, width)
+	var still := false
+	for i in 4:
+		if EconPhone.fit(_cards, width - body.get_v_scroll_bar().get_combined_minimum_size().x) == 0:
+			still = true
+			break
+	WholeRows.note(_cards)
+	return still
+
+## nits-2b: how far each part of the phone layout reaches past the side (0 = it fits). The layout is worked out again only
+## when this changes: a new number that still fits costs nothing.
+func _phone_over(width: float) -> String:
+	var out := ""
+	for n: Control in [_top, clock_label, footer, _cards]:
+		var room := width - (body.get_v_scroll_bar().get_combined_minimum_size().x if n == _cards else 0.0)
+		out += "|%.1f" % maxf(n.get_combined_minimum_size().x - room - 0.5, 0.0)
+	return out
 
 ## look-fix: the Buildings card's last column stays on screen. When the cards are wider than the window, the stock grid
 ## first drops the blank family cells, then goes from 4 wide to 3. Starts over for a new window size, never flips back

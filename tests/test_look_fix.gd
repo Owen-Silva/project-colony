@@ -196,6 +196,28 @@ func scene_test_g4_storage_box_holds_its_button(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Lane nits-2: a store building's own line and the plain status line say it as the top bar does ("215.4k", not "215382").
+func test_g4_storage_line_is_short(t) -> void:
+	const Defs = preload("res://sim/defs.gd")
+	const ColonyHud = preload("res://ui/colony_hud.gd")
+	var s = load("res://sim/sim.gd").new()
+	s.new_game(4242)
+	var c = s.colony
+	var b := {}
+	for q in c.buildings:
+		if Defs.BUILDINGS[q.kind].has("store"):
+			b = q
+			break
+	t.check(not b.is_empty(), "the colony has a store building")
+	if b.is_empty():
+		return
+	for n: int in [0, 215000]:
+		c.stock[Defs.Res.LOGS] += n
+		var want := "%s/%s" % [EUI.short(c.stock_total()), EUI.short(c.capacity())]
+		var row: String = "\n".join(ColonyHud.building_lines(s, b))
+		t.check(row.contains("Colony storage: " + want), "the building says %s: %s" % [want, row])
+		t.check(ColonyHud.status_text(c).contains("Storage " + want), "the status line says %s: %s" % [want, ColonyHud.status_text(c)])
+
 # --- 5. Cut text ---------------------------------------------------------------------------------------------------
 
 func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
@@ -224,6 +246,176 @@ func scene_test_g5_buildings_table_shows_its_last_column(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+# --- nits-2: phones ------------------------------------------------------------------------------------------------
+
+## Drawn at all: no hidden row above it.
+func _drawn_alpha(c: Control) -> float:
+	var a := 1.0
+	var n: Node = c
+	while n is Control:
+		a *= (n as Control).modulate.a
+		n = n.get_parent()
+	return a
+
+## The goods buttons on the Levers page of a phone: the page scrolls there, and at any place no button is cut.
+func scene_test_g5_phone_levers_show_whole_buttons(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var WR = load("res://ui/whole_rows.gd").new()
+	var help = load("res://tests/test_econ_ui.gd").new()
+	var both: Array = help._phone_screen(t, Vector2(393, 852), "boom")
+	var s = both[1]
+	s.open(null)
+	s.show_page("levers")
+	help._settle(s)
+	var picks: Array = s.pages["levers"].find_children("Pick_*", "Button", true, false)
+	t.check(s.phone and picks.size() > 6, "the phone layout with its goods buttons (%d)" % picks.size())
+	var top: int = int(s.page_scroll.get_v_scroll_bar().max_value - s.page_scroll.size.y)
+	var cut := 0
+	var hid := 0
+	var seen := 0
+	for y in range(0, maxi(top, 0) + 1, 9):
+		s.page_scroll.scroll_vertical = y
+		help._settle(s)
+		_drawn(WR)
+		var view: Rect2 = s.page_scroll.get_global_rect().grow(0.6)
+		for b: Button in picks:
+			var r := b.get_global_rect()
+			if not view.intersects(r):
+				continue
+			seen += 1
+			if view.encloses(r):
+				t.check(_drawn_alpha(b) > 0.0, "scrolled %d: %s fits and shows" % [y, b.name])
+			elif _drawn_alpha(b) > 0.0:
+				cut += 1
+			else:
+				hid += 1
+	print("SAY g5 phone levers: scroll 0..%d, %d seen, %d cut, %d waiting" % [top, seen, cut, hid])
+	t.check(seen > 0 and hid > 0, "buttons were seen, and some had to wait (%d, %d)" % [seen, hid])
+	t.check(cut == 0, "no goods button is cut at the page's edge (%d were)" % cut)
+	both[0].queue_free()
+	GameTheme.ui_scale = keep
+
+## Every shown word and button under `n` that reaches past the window's sides.
+func _past_sides(n: Node, w: float, out: Array) -> Array:
+	for ch in n.get_children():
+		if ch is CanvasItem and not (ch as CanvasItem).visible:
+			continue
+		if (ch is Label and (ch as Label).text != "") or ch is BaseButton:
+			var r: Rect2 = (ch as Control).get_global_rect()
+			if r.size.x > 0.0 and (r.position.x < -0.5 or r.end.x > w + 0.5):
+				out.append("%s '%s' %s" % [ch.name, ch.text if "text" in ch else "", r])
+		_past_sides(ch, w, out)
+	return out
+
+## A left click on a menu's button in the bar.
+func _press_slot(m, id: String) -> void:
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	m.menu_bar.slots[m.menus.slot_of(id)].gui_input.emit(click)
+
+func scene_test_g5_phone_overview_and_government_fit_across(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	const EconPhone = preload("res://ui/econ/econ_phone.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var m = help._main_at(t, vp)
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		for r in m.sim.colony.stock.size():
+			m.sim.colony.stock[r] += 2000 + r
+		var ov = m.overview
+		_press_slot(m, "more")           # as a player opens it: More, then Overview
+		t.check(m.menu_bar.more_open(), "%s: the More button opens its list" % vp)
+		m.menu_bar.more_buttons["overview"].pressed.emit()
+		t.check(ov.is_open(), "%s: More, Overview opens the Overview" % vp)
+		for i in 5:
+			ov.refresh(m.sim)
+			help._sort(ov.root)
+		var out: Array = _past_sides(ov.panel, vp.x, [])
+		t.check(out.is_empty(), "%s Overview: nothing past the sides: %s" % [vp, out.slice(0, 5)])
+		t.check(view.encloses(ov.panel.get_global_rect()), "%s Overview: the panel %s is on screen" % [vp, ov.panel.get_global_rect()])
+		t.check(ov._bld_grid.columns == 4, "%s Overview: the Buildings table keeps its four columns" % vp)
+		# nits-2b: a number that moves and still fits builds nothing again; a name too long for the phone does
+		var fits: int = ov.phone_fits
+		var cell: Node = ov._bld_grid.get_child(0)
+		for i in 10:
+			m.sim.colony.stock[0] += 1
+			ov.refresh(m.sim)
+			help._sort(ov.root)
+		t.check(ov.phone_fits == fits, "%s Overview: ten refreshes worked the layout out %d times more" % [vp, ov.phone_fits - fits])
+		t.check(ov._bld_grid.get_child(0) == cell, "%s Overview: the Buildings table was made again with the same numbers" % vp)
+		ov._fill_buildings({"buildings": [{"kind": "a very long name of a building that no phone has room for on one line", "done": false}]})
+		for i in 3:
+			ov._fit()
+			help._sort(ov.root)
+		t.check(ov.phone_fits > fits, "%s Overview: a name too long for the phone is laid out again" % vp)
+		out = _past_sides(ov.panel, vp.x, [])
+		t.check(out.is_empty(), "%s Overview, long name: nothing past the sides: %s" % [vp, out.slice(0, 5)])
+		ov.close()
+		var gov = m.cit_ui.gov
+		_press_slot(m, "economy")
+		t.check(gov.is_open(), "%s: its button in the bar opens Government" % vp)
+		for id: String in gov.pages:
+			gov.show_tab(id)
+			for i in 5:
+				gov.refresh()
+				help._sort(gov.root)
+			out = _past_sides(gov.panel, vp.x, [])
+			t.check(out.is_empty(), "%s Government %s: nothing past the sides: %s" % [vp, id, out.slice(0, 5)])
+			t.check(view.encloses(gov.panel.get_global_rect()), "%s Government %s: the panel %s is on screen" % [vp, id, gov.panel.get_global_rect()])
+		if vp.x == 393:             # the window is made wide: both are as they were
+			m.get_parent().size = Vector2i(1000, 600)
+			for sc in m.find_children("ThemeScaler", "", true, false):
+				sc._check()
+			ov.open(m.sim)
+			ov._fit()
+			gov._relayout()
+			t.check(not ov.phone and not EconPhone.touched(ov.panel), "wide again: the Overview is the desktop one")
+			t.check(not gov.phone and not EconPhone.touched(gov.panel) and gov.pages["laws"].get_parent().name == "Pages", "wide again: Government is the desktop one")
+			t.check(gov.panel.custom_minimum_size == gov.PANEL_ART * float(GameTheme.ui_scale), "wide again: Government's size %s" % gov.panel.custom_minimum_size)
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## nits-2d: 1024x768 is 512 art px wide: the Overview's phone page, with room for two cards side by side.
+func scene_test_g5_small_window_overview_stands_two_cards_side_by_side(t) -> void:
+	const GameTheme = preload("res://ui/game_theme.gd")
+	var keep: int = GameTheme.ui_scale
+	var help = load("res://tests/test_toast_screens.gd").new()
+	var vp := Vector2i(1024, 768)
+	var m = help._main_at(t, vp)
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
+	t.check(GameTheme.ui_scale == 2, "1024x768 is drawn at scale 2 (%d)" % GameTheme.ui_scale)
+	var ov = m.overview
+	ov.open(m.sim)
+	for i in 5:
+		ov.refresh(m.sim)
+		help._sort(ov.root)
+	t.check(ov.phone, "1024x768: the Overview takes its phone page")
+	var people: Control = ov.values["People"]
+	while people.get_parent() != null and not (people.get_parent() is HFlowContainer or people.get_parent() == ov._cards):
+		people = people.get_parent()
+	var stock: Control = ov._stock_box
+	while stock.get_parent() != null and not (stock.get_parent() is HFlowContainer or stock.get_parent() == ov._cards):
+		stock = stock.get_parent()
+	var a := people.get_global_rect()
+	var b := stock.get_global_rect()
+	print("SAY g5 1024 overview: people %s stock %s cards %s" % [a, b, ov._cards.get_global_rect()])
+	t.check(people != stock, "People and Stock stand in columns of their own")
+	t.check(b.position.x >= a.end.x and absf(b.position.y - a.position.y) < 1.0, "Stock %s stands beside People %s, not below" % [b, a])
+	var out: Array = _past_sides(ov.panel, vp.x, [])
+	t.check(out.is_empty(), "1024x768 Overview: nothing past the sides: %s" % [out.slice(0, 5)])
+	t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(ov.panel.get_global_rect()), "1024x768 Overview: the panel %s is on screen" % ov.panel.get_global_rect())
+	var fits: int = ov.phone_fits
+	for i in 5:
+		ov.refresh(m.sim)
+		help._sort(ov.root)
+	t.check(ov.phone_fits == fits, "1024x768 Overview: five refreshes worked the layout out %d times more" % (ov.phone_fits - fits))
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The window at scale k, as the game sets it.
 func _at_scale(s, k: int) -> void:
 	const GameTheme = preload("res://ui/game_theme.gd")
@@ -236,10 +428,13 @@ func _layout(n: Control, wr) -> void:
 	n.get_minimum_size()   # a ScrollContainer learns how far it can scroll when its parent box asks this
 	if n is PanelContainer:
 		n.size = n.get_combined_minimum_size()
-	_sort_all(n)
+	for i in 2:                      # the second sort is for boxes whose size the first one changed
+		_sort_all(n)
 	_drawn(wr)
 
 func _sort_all(n: Node) -> void:
+	if n is ScrollContainer:         # its bar learns the list's length only when its least size is asked, which
+		n.get_minimum_size()         # the engine does in an idle frame: without it the bar is 0 long and nothing scrolls
 	if n is Container:
 		n.notification(Container.NOTIFICATION_SORT_CHILDREN)
 		n.sort_children.emit()
@@ -306,6 +501,7 @@ func scene_test_g5_no_half_rows(t) -> void:
 	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_DISABLED, "a row that waits takes no click and shows no tooltip")
 	one.scroll_vertical = 30
 	_drawn(WR)
+	t.check(one.scroll_vertical == 30, "the list scrolled to 30 (%d, bar %.0f of %.0f)" % [one.scroll_vertical, one.get_v_scroll_bar().page, one.get_v_scroll_bar().max_value])
 	t.check(fourth.mouse_behavior_recursive == Control.MOUSE_BEHAVIOR_INHERITED, "shown again, it does")
 	t.check((v.get_child(3) as Control).modulate.a == 1.0 and (v.get_child(4) as Control).modulate.a == 0.0, "scrolled: the 4th shows, the 5th waits")
 	# one layout tells it many times (sort, resize, scroll): nothing is measured until the frame is drawn, then once
@@ -319,6 +515,41 @@ func scene_test_g5_no_half_rows(t) -> void:
 	t.root.remove_child(one)
 	one.free()
 	GameTheme.ui_scale = keep
+
+## Lane nits-2: a framed row whose words are all inside the list stays when only its frame's empty edge is cut ("Run by" on
+## the levers page left a gap); once the words are cut it waits.
+func scene_test_g5_a_framed_row_stays_while_its_words_fit(t) -> void:
+	const WR = preload("res://ui/whole_rows.gd")
+	for deep in [false, true]:
+		var sc := ScrollContainer.new()
+		sc.size = Vector2(100, 200)
+		t.root.add_child(sc)
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override(&"separation", 0)
+		sc.add_child(v)
+		for i in 10:
+			var row := PanelContainer.new()
+			var sb := StyleBoxFlat.new()
+			sb.set_content_margin_all(8)
+			row.add_theme_stylebox_override(&"panel", sb)
+			var words := Control.new()
+			words.custom_minimum_size = Vector2(50, 24)
+			row.add_child(words)
+			v.add_child(row)                      # 40 px a row, the words from 8 to 32
+		if deep:
+			WR.watch_deep(v)
+		else:
+			WR.watch(v)
+		_layout(sc, WR)
+		for c: Array in [[0, true, true], [6, true, false], [9, false, false], [34, false, true]]:   # scrolled, first row shown, sixth shown
+			sc.scroll_vertical = c[0]
+			t.check(sc.scroll_vertical == c[0], "deep %s: the list scrolled to %d (%d)" % [deep, c[0], sc.scroll_vertical])
+			_drawn(WR)
+			t.check(_shown(v.get_child(0)) == c[1], "deep %s, scrolled %d: the first row shows: %s" % [deep, c[0], _shown(v.get_child(0))])
+			t.check(_shown(v.get_child(5)) == c[2], "deep %s, scrolled %d: the sixth row shows: %s" % [deep, c[0], _shown(v.get_child(5))])
+			t.check(WR.ok_deep(v) if deep else WR.ok(v), "deep %s, scrolled %d: no words cut" % [deep, c[0]])
+		t.root.remove_child(sc)
+		sc.free()
 
 func wr_waiting(wr) -> int:
 	return wr.get("_todo").size() if wr.get("_todo") != null else -1

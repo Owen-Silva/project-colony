@@ -25,6 +25,7 @@ const P = preload("res://game/art/palette.gd")
 const EconSource = preload("res://ui/econ/econ_source.gd")
 const EconPage = preload("res://ui/econ/econ_page.gd")
 const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const WholeRows = preload("res://ui/whole_rows.gd")
 
 const PAGES := [
 	["overview", "Overview", "res://ui/econ/page_overview.gd"],
@@ -213,6 +214,7 @@ func _init() -> void:
 	page_col.name = "PageCol"
 	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	WholeRows.watch_deep(page_col)
 
 	status_label = EUI.note(col, "")
 	status_label.name = "Status"
@@ -675,6 +677,7 @@ func _set_phone(on: bool) -> void:
 	movers.append(idle_box)
 	for c: Control in movers:
 		c.get_parent().remove_child(c)
+		WholeRows.release(c)         # the page scrolls now, not the lists in it (or the other way round)
 		if on:
 			page_col.add_child(c)
 		else:
@@ -727,6 +730,7 @@ func fit_phone() -> void:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:
 				break
+	WholeRows.note(page_col)
 
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not _open or not e.is_pressed() or (e as InputEventKey).echo:

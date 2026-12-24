@@ -92,7 +92,7 @@ var _sim = null
 var _flows: Array = []           # per-category tile flows (separations rescaled in fit_to)
 var _locked := {}                # id -> "Research X first" for every locked catalog item
 var _lock_marks := {}            # id -> its tile's lock mark (TextureRect, shown when locked)
-var _lock_whys := {}             # id -> its tile's "LockWhy" tag (the unlocking tech's name, shown when locked)
+var _lock_whys := {}             # id -> its tile's two tags, "LockNeeds" + "LockWhy" ("Needs" / the tech's name; shown when locked)
 var _tile_bodies := {}           # id -> its tile's icon + name box (dimmed when locked)
 var _tech_n := -1                # _tech_key the lock states were computed for (-1 = never)
 var _tip_lock: Label
@@ -483,7 +483,8 @@ func _apply_locks(sim) -> void:
 		(_tile_bodies[id] as Control).modulate = LOCKED_TINT if txt != "" else Color.WHITE
 		(_lock_marks[id] as Control).visible = txt != ""
 		if _lock_whys.has(id):
-			(_lock_whys[id] as Control).visible = txt != ""
+			for tag: Control in _lock_whys[id]:
+				tag.visible = txt != ""
 		t.mouse_default_cursor_shape = Control.CURSOR_ARROW if txt != "" else Control.CURSOR_POINTING_HAND
 	if _hover_id != "" and tiles.has(_hover_id):
 		_hover(_hover_id, tiles[_hover_id])
@@ -645,7 +646,7 @@ func _pack_blocks(cw: float, k: int) -> void:
 		var seen := {}
 		var narrow := INF
 		for cap in [n, mini(n, 5), maxi(2, ceili(n / 2.0))]:
-			var w := _cap_width(ws, cap)
+			var w := _tight_width(ws, _cap_width(ws, cap))
 			narrow = minf(narrow, w)
 			if seen.has(w) or w > cw:          # wider than the catalog would force the panel wider
 				continue
@@ -710,6 +711,25 @@ static func _cap_width(ws: Array, cap: int) -> float:
 		i += cap
 	return w
 
+## The narrowest flow that puts tiles `ws` in no more rows than one `w` wide does. Lane nits-2: rows filled from the
+## front leave a short last row, so Power (3 tiles) took 162 where 140 does; beside the wider locked Industry tiles it
+## no longer fitted, went to a line of its own and fell below the fold.
+static func _tight_width(ws: Array, w: float) -> float:
+	var rows := _flow_rows(ws, w)
+	var widest := 0.0
+	for x in ws:
+		widest = maxf(widest, float(x))
+	var best := w
+	for i in ws.size():
+		var run := -4.0
+		for j in range(i, ws.size()):          # the answer is as wide as one of its rows: a run of tiles
+			run += 4.0 + float(ws[j])
+			if run >= best:
+				break
+			if run >= widest and _flow_rows(ws, run) <= rows:
+				best = run
+	return best
+
 ## Rows the HFlowContainer makes for tiles `ws` in a flow `w` wide (greedy, like the container).
 static func _flow_rows(ws: Array, w: float) -> int:
 	var rows := 1
@@ -768,19 +788,15 @@ func _make_tile(e: Dictionary) -> Control:
 	_lock_marks[id] = lock
 	var why_txt := lock_word(id)            # lane fix-screens: a locked tile says what unlocks it without a hover (QA 12-10:
 	if why_txt != "":                       # padlock + dim only). Over the lower half of the dimmed icon, outside the dimmed
-		var why := Label.new()              # body so it stays full colour; the full "Research X first" stays on hover.
-		why.name = "LockWhy"
-		why.text = why_txt
-		GameTheme.set_font(why, 1)
-		why.add_theme_color_override("font_color", LOCK_TEXT)
-		why.add_theme_stylebox_override("normal", _why_box())
-		why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		why.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		why.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		why.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		why.visible = false
-		t.add_child(why)
-		_lock_whys[id] = why
+		# body so it stays full colour; the full "Research X first" stays on hover.
+		# lane nits-1224 (look-1223 #22): "Civics" alone over "Town Hall" read as a second name of the building, so
+		# "Needs" stands in front of it, on the padlock's line in the tile's other corner.
+		# A family-built kind has its crest in that corner: there it stands between the crest and the padlock.
+		var needs := _lock_tag(t, "LockNeeds", NEEDS)
+		if not families_build(id):
+			needs.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		needs.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		_lock_whys[id] = [needs, _lock_tag(t, "LockWhy", why_txt)]
 	t.gui_input.connect(_on_tile_input.bind(id))
 	t.mouse_entered.connect(_hover.bind(id, t))
 	t.focus_entered.connect(_hover.bind(id, t))
@@ -789,7 +805,23 @@ func _make_tile(e: Dictionary) -> Control:
 	tiles[id] = t
 	return t
 
-## The LockWhy tag's backing (shared): cream, so the red name reads over the dimmed icon.
+## One red tag of a locked tile, in the tile's middle (hidden until the tile is locked).
+static func _lock_tag(tile: Control, node_name: String, text: String) -> Label:
+	var l := Label.new()
+	l.name = node_name
+	l.text = text
+	GameTheme.set_font(l, 1)
+	l.add_theme_color_override("font_color", LOCK_TEXT)
+	l.add_theme_stylebox_override("normal", _why_box())
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.visible = false
+	tile.add_child(l)
+	return l
+
+## The tags' backing (shared): cream, so the red name reads over the dimmed icon.
 static var _why_sb: StyleBoxFlat = null
 static func _why_box() -> StyleBoxFlat:
 	if _why_sb == null:
@@ -805,23 +837,24 @@ static func label_width(text: String) -> int:
 
 ## Catalog tile width in art px: TILE, or wider so the whole name shows (Slot frame 4 + 2 px air each side; lane
 ## fix-screens: was 1, the names touched the frame at 2560) and, for a kind research unlocks, its tech's name too
-## (the "LockWhy" tag on a locked tile, 1 px of tag on each side): the width never changes when the lock does.
+## (the "LockWhy" tag on a locked tile, 1 px of tag on each side) and, on a family-built one, crest + "Needs" + padlock
+## side by side (nits-1224): the width never changes when the lock does.
+const NEEDS := "Needs"
 static func tile_width(name: String, id: String = "") -> float:
 	var w := maxf(TILE.x / 2.0, label_width(name) + 11)
 	var why := lock_word(id)
-	return w if why == "" else maxf(w, label_width(why) + 13)
+	if why == "":
+		return w
+	if families_build(id):
+		w = maxf(w, label_width(NEEDS) + 2 + 2 * (OwnMarks.CHIP_SIZE.x + 1) + 8)
+	return maxf(w, label_width(why) + 13)
 
 ## The tech that unlocks catalog item `id` ("Mining"; "" = never locked): the short reason on a locked tile.
 static func lock_word(id: String) -> String:
 	if id == "":
 		return ""
 	var n := Contract.unlock_node(null, id)
-	if n == "":
-		return ""
-	for d in Tech.NODES:
-		if d.id == n:
-			return String(d.name)
-	return n
+	return "" if n == "" else Contract.tech_name(n)
 
 ## A recent-slot label that fits `max_w` art px: the name, else its first word, else that word cut + ".".
 ## The slot's tooltip carries the full name. Default 1 px under SLOT_NAME_W: a name that fills the label

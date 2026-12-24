@@ -626,6 +626,9 @@ func _build_toast() -> void:
 	toast_box.theme_type_variation = &"GameTooltip"
 	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_box.visible = false
+	toast_box.visibility_changed.connect(func():
+		if not toast_box.visible:
+			_desk_room(null, 0.0))
 	root.add_child(toast_box)
 	_toast_label = Label.new()
 	GameTheme.set_font(_toast_label, 1)
@@ -701,6 +704,20 @@ func _desk_panel() -> Control:
 			if n is Control and (n as Control).is_visible_in_tree():
 				return n
 	return null
+
+## nits-2: news on the desk covered its top line of words: while it stands there the desk keeps an empty strip `h` high
+## for it under its title row. No desk = the strip closes.
+var _news_room: Control
+func _desk_room(desk: Control, h: float) -> void:
+	var strip: Control = _news_room if desk != null and is_instance_valid(_news_room) and desk.is_ancestor_of(_news_room) \
+		else (desk.find_child("NewsRoom", true, false) as Control if desk != null else null)      # looked for once per desk
+	if _news_room != null and is_instance_valid(_news_room) and _news_room != strip:
+		_news_room.visible = false
+	_news_room = strip
+	if strip != null:
+		if strip.custom_minimum_size.y != h:
+			strip.custom_minimum_size.y = h
+		strip.visible = true
 
 ## ui-left 5: the desk is drawn above this HUD, so a toast standing on it moves to a layer above the desk while it is
 ## there, and back into the HUD after.
@@ -812,20 +829,33 @@ func _place_toast() -> void:
 			by = maxf(by, r.end.y + 4 * k)
 		if status_label.is_visible_in_tree() and status_label.text != "":   # the PAUSED / Zoom line under the minimap
 			by = maxf(by, status_label.get_global_rect().end.y + 2 * k)
-		# Long news wraps to that same column first (join-3: on the desk it hid the chosen civ's row); it goes on the
-		# desk only when the column is too narrow or too short for it.
+		# nits-1224: nor over the multiplayer row (Letters, the players chip) or the session chip in that column.
+		var row: Array = [session_chip_rect()]
+		for c in [players_chip, letters_button]:
+			if c is Control and is_instance_valid(c) and (c as Control).is_visible_in_tree():
+				row.append((c as Control).get_global_rect())
+		for r: Rect2 in row:
+			if r.has_area():
+				keep_off.append(r.grow(2 * k))
+				if r.end.x > dr.end.x:
+					by = maxf(by, r.end.y + 2 * k)
+		# Longer news may wrap to that same column, but never to a tall thin strip (nits-1224): then it keeps its usual
+		# wide shape and stands in a free row round the desk (join-3: on the desk it hid the chosen civ's row), else on it.
 		var room := view.x - dr.end.x - 4 * k
 		if sz.x > room:
 			_fit_toast_width(room, k)
 			sz = toast_box.get_combined_minimum_size()
 		pos = Vector2(floorf((dr.end.x + view.x - sz.x) * 0.5), by)
-		if sz.x > room or pos.y + sz.y > view.y - 4 * k or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
+		if sz.x > room or sz.x < sz.y * TOAST_SHAPE or pos.y + sz.y > view.y - 4 * k \
+				or _toast_spot([pos], sz, keep_off, Vector2(-1, -1)).x < 0.0:
 			_fit_toast_width(minf(dr.size.x, _toast_cap(view, k)), k)
 			sz = toast_box.get_combined_minimum_size()
-			var hd := desk.find_child("Header", true, false) as Control
-			pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
-			pos.x = floorf(dr.get_center().x - sz.x * 0.5)
-			toast_over = true
+			pos = _toast_below_screens([dr], sz, keep_off, view, k)
+			if pos.x < 0.0:
+				var hd := desk.find_child("Header", true, false) as Control
+				pos = toast_over_screens([dr], sz, view, k, [hd.get_global_rect()] if hd != null else [])
+				pos.x = floorf(dr.get_center().x - sz.x * 0.5)
+				toast_over = true
 	elif screens.is_empty():
 		var spots := [pos, Vector2(slid, pos.y), Vector2(pos.x, under_card), Vector2(slid, under_card)]
 		var fb := Vector2(pos.x, below)
@@ -878,6 +908,7 @@ func _place_toast() -> void:
 			pos = Vector2(gap.x, gap.y) if gap.x >= 0.0 else toast_over_screens(screens, sz, view, k, open_screen_heads(view))
 			toast_over = true
 	_lift_toast(desk != null and toast_over)
+	_desk_room(desk if toast_over else null, sz.y)
 	if menu.has_area() and Rect2(pos, sz).intersects(menu.grow(2 * k)):
 		toast_box.visible = false
 		_hold_toast()
@@ -906,6 +937,7 @@ func _toast_in_window(view: Vector2, k: float) -> Vector3:
 ## look-fix 3: the widest a message gets before it wraps (art px of text and bubble): one as wide as the window read as
 ## a bar across the game and hid whatever stood in that row. Never wider than the view.
 const TOAST_MAX_ART := 320
+const TOAST_SHAPE := 2.0        # nits-1224: a wrapped message is at least this many times wider than tall
 static func _toast_cap(view: Vector2, k: float) -> float:
 	return minf(view.x, (TOAST_MAX_ART + 8) * k)
 

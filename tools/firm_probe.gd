@@ -16,7 +16,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const Entry = preload("res://sim/econ/entry.gd")
 const AT := [3, 9, 12, 18, 24, 30, 36]
 
-var cfg := {"seed": 1, "bp": 0, "days": 36, "families": 60}
+var cfg := {"seed": 1, "bp": 0, "days": 36, "families": 60, "land": -1}   # land: the land tax in bp (-1 = the start one)
 var seen := {}        # serial -> {"lv0", "charter", "ups", "day"}: first seen open
 var why := {}         # serial -> the rule that refused it at the last quarterly check ("ok" = may start)
 var last := {}        # fid -> the FIRM text of the day before (a bankrupt company's last state)
@@ -48,6 +48,9 @@ func _initialize() -> void:
 	if int(cfg.bp) > 0:
 		for g in DE.G:
 			e.apply_command(CE.set_subsidy(s.tick, DE.GOOD_IDS[g], int(cfg.bp)), c)
+	if int(cfg.land) >= 0:
+		e.apply_command(CE.set_tax(s.tick, "land", -1, int(cfg.land)), c)
+		print("PROBE land=%d" % int(e.gov.tax[3]))
 	print("PROBE start seed=%d bp=%d people=%d buildings=%d hash=%d" % [cfg.seed, cfg.bp, c.agents.size(), c.buildings.size(), s.state_hash()])
 	for d in range(1, int(cfg.days) + 1):
 		for i in Defs.DAY_TICKS:

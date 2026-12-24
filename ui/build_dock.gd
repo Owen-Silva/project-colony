@@ -28,6 +28,7 @@ const ColonyHud = preload("res://ui/colony_hud.gd")  # its WARN: the HUD's missi
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const WholeRows = preload("res://ui/whole_rows.gd")
 const Levels = preload("res://sim/levels.gd")    # v0.2.4 LV-D: the level picker's families
 
 const HEADING := Color("#5e3424")    # the picker's category heading colour (dark brown on the parchment)
@@ -125,6 +126,8 @@ func _init() -> void:
 	scroll.clip_contents = true          # (the default, kept explicit: rows never draw over the header)
 	scroll.gui_input.connect(_on_scroll_input)
 	scroll.get_v_scroll_bar().changed.connect(_scroll_range_changed)
+	scroll.get_v_scroll_bar().gui_input.connect(_on_bar_input)
+	scroll.scroll_ended.connect(_rest_near)      # a finger let go of the list
 	col.add_child(scroll)
 	list = VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -144,6 +147,7 @@ func _init() -> void:
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(hint)
 	_build_rows()
+	WholeRows.watch(list)                # lane nits-1224: no row cut in half at the list's edges
 
 func follow_clock(dy: int) -> void:
 	_clock_shift = 0
@@ -767,9 +771,69 @@ func _restyle(r: Control) -> void:
 	r.add_theme_stylebox_override(&"panel", sb)
 
 ## Scroll so the row of `id` shows (the hand picked by E or the wheel may sit below the fold).
+## Once more on the next frame: a picked card's level buttons are laid out after this call and make it taller (lane nits-2).
 func show_row(id: String) -> void:
-	if rows.has(id) and scroll.is_inside_tree():
-		scroll.ensure_control_visible(rows[id])
+	if not rows.has(id) or not scroll.is_inside_tree():
+		return
+	_bring(id)
+	_show_id = id
+	if not get_tree().process_frame.is_connected(_show_again):
+		get_tree().process_frame.connect(_show_again, CONNECT_ONE_SHOT)
+
+var _show_id := ""
+
+func _show_again() -> void:
+	if _show_id == hand and rows.has(_show_id) and scroll.is_inside_tree():
+		_bring(_show_id)
+
+## The shortest scroll that shows the row of `id` whole (its top, when it is taller than the list's window).
+func _bring(id: String) -> void:
+	var row := rows[id] as Control
+	var y := _row_y(row)
+	var page := scroll.size.y
+	var v := float(scroll.scroll_vertical)
+	if y < v or row.size.y > page:
+		v = y
+	elif y + row.size.y > v + page:
+		v = _off_cut_card(INF, y + row.size.y - page, true)      # never at the cost of a card above it cut in two
+	if int(ceilf(v)) != scroll.scroll_vertical:
+		scroll.scroll_vertical = int(ceilf(v))
+
+# --- Lane nits-2: no tall card (level buttons) rests cut at the top of the list ------------------------------------
+
+## A row's top in the scrolled content.
+func _row_y(row: Control) -> float:
+	return list.position.y + row.position.y
+
+## Where a scroll from `was` to `v` rests: `v`, unless the list's top edge would cut a card that whole_rows leaves alone
+## (taller than half the window) and that fits the window. Then on the card's top or just past it: a scroll down stops
+## at the top first and passes it from there; a scroll up stops past it first when that is still a step up.
+func _off_cut_card(was: float, v: float, down: bool) -> float:
+	var gap := float(list.get_theme_constant(&"separation"))
+	for c in list.get_children():
+		var row := c as PanelContainer
+		if row == null or not row.visible or row.size.y <= scroll.size.y * 0.5 or row.size.y > scroll.size.y:
+			continue
+		var y := _row_y(row)
+		var past := y + row.size.y + gap
+		if v > y + 0.5 and v < past - gap - 0.5:
+			if down:
+				return y if was < y - 0.5 else past
+			return past if past < was - 0.5 else y
+	return v
+
+## The scroll bar or a finger was let go: the nearer end of a cut card.
+func _rest_near() -> void:
+	var v := float(scroll.scroll_vertical)
+	var a := _off_cut_card(-INF, v, true)
+	var b := _off_cut_card(INF, v, true)
+	if a != v or b != v:
+		scroll.scroll_vertical = int(ceilf(a if v - a < b - v else b))
+
+func _on_bar_input(ev: InputEvent) -> void:
+	var mb := ev as InputEventMouseButton
+	if mb != null and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+		_rest_near()
 
 # --- Lane fs-int (a): category chips + one row per wheel notch ---------------------------------------------------
 
@@ -837,5 +901,7 @@ func _on_scroll_input(ev: InputEvent) -> void:
 		return
 	var f: float = mb.factor if mb.factor > 0.0 else 1.0
 	var d := int(round(float(wheel_step()) * f))
-	scroll.scroll_vertical += -d if mb.button_index == MOUSE_BUTTON_WHEEL_UP else d
+	var down := mb.button_index == MOUSE_BUTTON_WHEEL_DOWN
+	var was := scroll.scroll_vertical
+	scroll.scroll_vertical = int(ceilf(_off_cut_card(was, was + (d if down else -d), down)))
 	scroll.accept_event()
