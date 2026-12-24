@@ -20,6 +20,7 @@ OLD = [
     ("4c", "an inherited site's goods", C, "\tfor bid in sites:\n", "\tfor bid in PackedInt32Array([hh.plan_site[hid]]):\n", T, "test_an_inherited_sites_goods_do_not_pay_the_debt"),
     ("5a", "a bounty's load in hand", P, "\t\t\ta[\"co\"] = _bounty_heir(co, hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
     ("5b", "a bounty's load to come", P, "\t\t\ta.task[\"co\"] = _bounty_heir(int(a.task.co), hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
+    ("6", "the food reserve at the store", C, "\t\t\tif r == Defs.Res.FOOD:      # lane estate-fix", "\t\t\tif false:      # lane estate-fix", T, "test_the_store_leaves_a_family_its_food"),
 ]
 
 

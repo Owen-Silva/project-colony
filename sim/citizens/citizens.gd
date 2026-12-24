@@ -755,6 +755,8 @@ func _store_sale(d: PackedInt64Array) -> String:
 			if purse[r] <= 0:
 				continue
 			purse[r] = mini(purse[r], held(hid, r))      # it may have used some since
+			if r == Defs.Res.FOOD:      # lane estate-fix: and its food for DC.RESERVE_FOOD_DAYS stays, counted now
+				purse[r] = clampi(held(hid, r) - _eat_half(hid) * DC.MEALS_PER_DAY / 2 * DC.RESERVE_FOOD_DAYS, 0, purse[r])
 			if r < nr.size() and int(nr[r]) > 0:      # never what its own site needs (lane store-fix)
 				var keep: int = maxi(0, int(nr[r]) - int(host.cit_incoming(hh.plan_site[hid], r)))
 				purse[r] = clampi(held(hid, r) - keep, 0, purse[r])

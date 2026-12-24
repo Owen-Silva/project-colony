@@ -250,3 +250,33 @@ func test_a_bounty_load_is_the_heirs(t) -> void:
 		t.check(int(a.co) == -(3 * DC.BOUNTY_CO + heir), "heir %d: the load in hand is its (%d)" % [heir, int(a.co)])
 		t.check(int(a.task.co) == -(4 * DC.BOUNTY_CO + heir), "heir %d: and so is the load to come (%d)" % [heir, int(a.task.co)])
 		t.check(int(b.co) == -(3 * DC.BOUNTY_CO + two[1]) and int(b.task.co) == int(b.co), "heir %d: another family's stays as it is" % heir)
+
+# === 6: the store charges a few ticks after the morning ==========================================================
+
+func test_the_store_leaves_a_family_its_food(t) -> void:
+	for used in [false, true]:
+		var w: Array = ss._town(2000)
+		var host = w[0]
+		var cit = w[1]
+		cit.store_sales = 1
+		var ids: PackedInt32Array = cit.household_ids().duplicate()
+		var h: int = ids[1]
+		var keep: int = cit._eat_half(h) * DC.MEALS_PER_DAY / 2 * DC.RESERVE_FOOD_DAYS
+		ss._site(host, cit, ids[0], "shelter")
+		ss._put(host, cit, ids[0], STONE, 60)
+		ss._site(host, cit, h, "shelter")
+		ss._put(host, cit, h, FOOD, keep + 40)
+		sf._open_market(t, host, cit)
+		var guard := 0
+		while guard < 5000 and (cit._mk_state == 2 or int(cit.held(ids[0], LOGS)) == 0):
+			cit._market_step(DC.MARKET_FROM_DAY, false)
+			guard += 1
+		t.check(cit._mk_state == 3 and int(cit.held(h, LOGS)) == 0, "used %s: its turn comes next tick (state %d)" % [used, cit._mk_state])
+		t.check(cit.held(h, FOOD) == keep + 40, "used %s: it has its food back (%d)" % [used, cit.held(h, FOOD)])
+		if used:
+			ss._put(host, cit, h, FOOD, keep + 1)
+		sf._end_market(cit)
+		t.check(cit.held(h, FOOD) >= keep, "used %s: the food it keeps is not spent (%d of %d)" % [used, cit.held(h, FOOD), keep])
+		if not used:
+			t.check(cit.held(h, FOOD) < keep + 40 and int(cit.held(h, LOGS)) > 0, "what is over does buy logs (%d food, %d logs)" % [cit.held(h, FOOD), cit.held(h, LOGS)])
+		_ledger(t, cit, "used %s" % used)
