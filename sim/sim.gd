@@ -1295,6 +1295,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		# MP-CORE SYS commands (net/MP_CONTRACT.md 3): the roster, written by the host.
 		"player_join":
 			var jp := int(cmd.get("pid", -1))
+			if jp == next_pid(): _wake_idle(jp)
 			if bool(cmd.get("spread", false)):   # JOINSPREAD: the landing search runs over ticks (pids stay in order)
 				if jp == players.size() + joining.size() and jp < Player.MAX:
 					var jn := String(cmd.get("name", ""))
@@ -1308,6 +1309,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				add_player(String(cmd.get("name", "")), String(cmd.get("civ", "")), int(cmd.get("color", 0)))
 		"player_online", "player_offline":
 			var pid_on := int(cmd.get("pid", -1))
+			if ty == "player_online" and (player(pid_on) != null or arriving(pid_on)): _wake_idle(pid_on)
 			for j: Dictionary in joining:   # JOINSPREAD: still on the way: it lands offline / online as last told
 				if int(j["pid"]) == pid_on:
 					j["off"] = ty == "player_offline"
@@ -1323,6 +1325,23 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				pl.color = clampi(int(cmd.get("color", 0)), 0, Player.COLORS.size() - 1)
 		_:
 			push_warning("Sim: unknown command %s" % [cmd])
+
+## Player pid comes in. When nobody was on, the world stood still and the five minutes of grace after leaving
+## (raids.gd, relations.gd) counted nothing: the others who are away get their shield now, not five minutes into his
+## visit. Who drops while others play keeps the grace, and so does pid himself: leaving and coming back is no shield.
+func _wake_idle(pid: int) -> void:
+	if relations == null or raids == null:
+		return
+	for p in players:
+		if p.present:
+			return
+	for j: Dictionary in joining:   # (on the way in and not dropped: he is here)
+		if not bool(j.get("off", false)):
+			return
+	for p in players:
+		if p.pid != pid:
+			relations.past_grace(p.pid, tick)
+			raids.past_grace(p.pid, tick)
 
 ## Every colony plays at the world's difficulty.
 func _set_difficulty(v: int) -> void:

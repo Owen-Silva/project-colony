@@ -275,6 +275,11 @@ func set_presence(pid: int, online: bool, t: int) -> void:
 		cols[o + K_ONLINE] = 0
 		cols[o + K_OFF_SINCE] = t
 
+## Nobody was on and somebody comes in now: pid, still away, is past the grace (raids.gd past_grace, Sim._wake_idle).
+func past_grace(pid: int, t: int) -> void:
+	if _ok(pid) and cols[pid * K_N + K_ONLINE] == 0:
+		cols[pid * K_N + K_OFF_SINCE] = mini(cols[pid * K_N + K_OFF_SINCE], t - OFFLINE_GRACE_TICKS)
+
 # --- Queries (O(1), no allocation) ------------------------------------------------------------------------------
 
 func active() -> bool:
