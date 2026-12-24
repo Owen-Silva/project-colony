@@ -737,6 +737,9 @@ static func retrain(c, army, ids_: Array, cls: String, now: int) -> String:
 			return B.E_RETRAIN
 		if B.group_of(oc) != B.group_of(ci) and B.era_of_cls(ci) <= B.era_of_cls(oc):
 			return B.E_RETRAIN
+		var why: String = army.discharge_block(u) if army != null else ""   # aboard: his new row would stand on the water
+		if why != "":
+			return why
 		var kr: Array = _kit_of(m.sol[u])
 		for i in range(0, kr.size() - 1, 2):
 			back[int(kr[i])] = int(back.get(int(kr[i]), 0)) + 1

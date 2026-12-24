@@ -95,6 +95,32 @@ func test_rider_ashore_again_may_climb_in(t) -> void:
 	D2._apply_now(s, [Commands.garrison(0, f.at.x, f.at.y, [f.men[0]])])
 	t.check(s.defences.garrison_tower(f.men[0]) >= 0, "set ashore, he climbs in (%s)" % D2._last_event(s))
 
+## retrain gives him a new row: before, it stood on the craft's tile (open water, at sea) and the craft lost him.
+func test_rider_retrain_refused(t) -> void:
+	var f := _scene(t)
+	if f.is_empty():
+		return
+	var s = f.s
+	var c = s.colony
+	c.tech.unlock_all(true)
+	if c.mil == null:
+		c.mil = CA.new()
+	for u in [f.men[0], f.dry]:
+		var r: Array = [B.cls_index("rifleman"), 0, 0, -1, {"id": 9000 + u}]
+		CA._pad_rec(r)
+		c.mil.sol[u] = r
+	if c.arms == null:
+		c.arms = ArmsScr.new()
+	for i in ArmsScr.ARMS_COUNT:
+		c.arms.add(i, 1, 9)
+	var before := _place(s, f.craft, f.men)
+	D2._apply_now(s, [Commands.retrain(0, [f.men[0], f.dry], "trooper")])
+	t.check(D2._last_event(s).contains("still aboard a landing craft"), "told why (%s)" % D2._last_event(s))
+	t.check(_place(s, f.craft, f.men) == before and s.army.is_live(f.dry) and c.mil.sol.has(f.dry), "nobody changed: all or nothing")
+	D2._apply_now(s, [Commands.retrain(0, [f.dry], "trooper")])
+	t.check(not c.mil.sol.has(f.dry) and c.mil.sol.size() == 2, "the man ashore alone is retrained (%s)" % D2._last_event(s))
+	t.check(_place(s, f.craft, f.men)[0] == before[0], "the craft keeps its men")
+
 func test_rider_other_commands_leave_him(t) -> void:
 	var f := _scene(t)
 	if f.is_empty():
