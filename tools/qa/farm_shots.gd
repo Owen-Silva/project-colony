@@ -60,6 +60,7 @@ func _run() -> void:
 		s.prev_x = s.hero_x
 		s.prev_y = s.hero_y
 		main.deselect()
+		main.hud_hidden = true
 		await qa.wait(1.5)
 		var off: Array = []
 		for n in root.find_children("*", "CanvasLayer", true, false):   # the map alone
@@ -69,6 +70,7 @@ func _run() -> void:
 		await qa.shot("map_L%d_%d" % [lv, size.x])
 		for n in off:
 			n.visible = true
+		main.hud_hidden = false
 		main.select_building(int(b.id))
 		await qa.wait(0.8)
 		print("FS window L%d: %s" % [lv, " | ".join(ColonyHud.building_lines(s, b))])
