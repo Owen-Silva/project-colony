@@ -95,6 +95,7 @@ func step() -> bool:
 		if not f in _shown:
 			_jump = f                 # a form opens in the place of the list above its button: show it from its top
 			_jump_n = JUMP_FRAMES
+			_end_n = 0
 	_shown = now
 	return n > 0
 
@@ -119,7 +120,9 @@ func follow(c: Control, fresh: bool) -> void:
 	_end_n = JUMP_FRAMES
 	_jump_n = 0
 
-## Another page: from its top.
+## Another page: from its top. A jump the last page was still in the middle of is off.
 func top() -> void:
+	_jump_n = 0
+	_end_n = 0
 	if on:
 		scroll.scroll_vertical = 0
