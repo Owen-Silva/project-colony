@@ -348,6 +348,53 @@ func scene_test_pt_chart_numbers_lie_beside_the_line(t) -> void:
 			pair[0].free()
 	GameTheme.ui_scale = was
 
+## 1024x768: the Exchange has one column, and it takes the whole page; header and rows still line up. Every other window
+## has the widths it always had, also after this one.
+func scene_test_pt_exchange_uses_the_width_at_1024(t) -> void:
+	var was := GameTheme.ui_scale
+	var fresh := {}
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(393, 852)]:
+		var one: Array = _econ(t, vp, "exchange")
+		fresh[vp] = _exchange_widths(one[1])
+		one[0].free()
+	for vp: Vector2i in [Vector2i(1024, 768), Vector2i(568, 320)]:
+		var pair: Array = _econ(t, vp, "exchange")
+		var e = pair[1]
+		var pg = e.pages["exchange"]
+		var end: float = pg.global_position.x + e.phone_page_w()
+		var k := float(GameTheme.ui_scale)
+		t.check(e.phone and not e._tight and pg.rows.size() > 3, "%s: one column, %d companies" % [vp, pg.rows.size()])
+		for c: Control in [pg.idx_chart, pg.list, pg.d_chart]:
+			var gap := end - c.get_global_rect().end.x
+			t.check(gap >= -0.5 and gap <= 12.0 * k, "%s: %s ends %d px from the page's edge" % [vp, c.name, gap])
+		var bad := []
+		var head: Array = pg.heads[pg.list].get_children().slice(1)
+		for fid in pg.rows:
+			for i in head.size():
+				var a: Rect2 = head[i].get_global_rect()
+				var b: Rect2 = pg.rows[fid].cells[i].get_global_rect()
+				if absf(a.position.x - b.position.x) > 0.5 or absf(a.size.x - b.size.x) > 0.5 or b.end.x > end:
+					bad.append([fid, i, a, b])
+		_none(t, bad, "%s: header and rows line up" % vp)
+		t.check(pg.idx_chart._tex.get_image().get_width() == pg.idx_chart.art_size.x, "%s: the index is drawn at its width" % vp)
+		for to: Vector2i in fresh:
+			pair[0].size = to
+			GameTheme.ui_scale = GameTheme.scale_for(Vector2(to))
+			GameTheme.rescale_tree(e.root)
+			e._relayout()
+			_lay_econ(e)
+			var now := _exchange_widths(e)
+			t.check(now == fresh[to], "from %s to %s: the widths of a fresh window: %s, wanted %s" % [vp, to, now, fresh[to]])
+		pair[0].free()
+	GameTheme.ui_scale = was
+
+static func _exchange_widths(e) -> Array:
+	var pg = e.pages["exchange"]
+	var out: Array = [pg.idx_chart.art_size, pg.d_chart.art_size, pg.idx_chart.custom_minimum_size.x]
+	for cell in pg.rows.values()[0].cells:
+		out.append(cell.custom_minimum_size.x)
+	return out
+
 # --- The economy window's tabs and words --------------------------------------------------------------------------
 
 ## The last line of tabs holds more than one tab, and no word of any page is broken.

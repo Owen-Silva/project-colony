@@ -671,6 +671,9 @@ func _relayout() -> void:
 	elif phone and _tight != was:
 		_set_phone(false)         # the thumb sizes go with the narrow window
 		_set_phone(true)
+	if not phone or _tight:
+		for id in pages:
+			pages[id].widen(0)
 	if phone:
 		GameTheme.set_min(panel, Vector2(art.x - 2.0 * PHONE_MARGIN, maxf(art.y - bar - TOP_ART - 2.0 * PHONE_MARGIN, 120.0)))
 		fit_phone()
@@ -804,6 +807,8 @@ func fit_phone() -> void:
 			if c.has_method("phone_tables"):
 				for table: Dictionary in c.phone_tables():
 					EconPhone.cards(table, w)
+		elif c.has_method("widen"):
+			c.widen(int(w / GameTheme.ui_scale))
 		for i in 4:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:

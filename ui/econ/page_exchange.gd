@@ -16,6 +16,8 @@ extends "res://ui/econ/econ_page.gd"
 
 const Art = preload("res://game/art/econ_art.gd")
 
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+
 const LIST_W := 316
 const DETAIL_W := 288
 const INNER_W := DETAIL_W - 14         # card content width (ResourceBar margins 7 + 7)
@@ -101,6 +103,7 @@ var jobs_step
 var jobs_btn: Button
 var dir_btns := {}              # kind -> Button (none / expand / full_output)
 var no_ctrl: Label
+var _w := LIST_W                # art px of the market column (more where it stands alone: widen)
 
 func build() -> void:
 	closed_box = EUI.vbox(self, 4)
@@ -176,6 +179,26 @@ func phone_tables() -> Array:
 
 func short_lists() -> Array:
 	return [[list, LIST_W, LIST_H - (TABS_H if tab_row.visible else 0)], [abroad_list, LIST_W, LIST_H - TABS_H], [money_list, LIST_W, LIST_H - TABS_H]]
+
+## One column (1024x768): the index, the tables and the price chart take the whole width, the table columns in proportion.
+func widen(w: int) -> void:
+	w = maxi(w, LIST_W)
+	if w == _w:
+		return
+	_w = w
+	idx_chart.art_size.x = w
+	d_chart.art_size.x = INNER_W if w == LIST_W else w - DETAIL_W + INNER_W
+	for ch in [idx_chart, d_chart]:
+		if ch._tex != null:
+			ch._redraw()
+	for table in [[list, rows, COLS], [abroad_list, abroad_rows, ABROAD_COLS], [money_list, money_rows, MONEY_COLS]]:
+		_col_widths(EconPhone.parts(heads[table[0]]).get_children().slice(1), table[2])      # the first child is the pad
+		for r in (table[1] as Dictionary).values():
+			_col_widths(r.cells, table[2])
+
+func _col_widths(cells: Array, cols: Array) -> void:
+	for i in cols.size():
+		GameTheme.set_min(cells[i], Vector2(int(cols[i][1]) * _w / LIST_W, 0))
 
 ## The lists first; then the company card closes up its rows, and one that is still too tall gives up chart height.
 func fit_short() -> void:
@@ -541,6 +564,8 @@ func _make_row(fid: int, into: VBoxContainer = null, cols: Array = COLS) -> Dict
 	var cells: Array = []
 	for c in cols:
 		cells.append(EUI.cell(h, "", int(c[1]), bool(c[2])))
+	if _w != LIST_W:
+		_col_widths(cells, cols)
 	if fid >= 0:
 		b.pressed.connect(_select.bind(fid))
 	return {"btn": b, "cells": cells}
