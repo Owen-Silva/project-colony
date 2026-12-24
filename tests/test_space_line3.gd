@@ -15,6 +15,7 @@ const RT = preload("res://tests/test_space_routes.gd")
 const RestTest = preload("res://tests/test_space_rest.gd")
 const TripsTest = preload("res://tests/test_space_trips.gd")
 const F = preload("res://tests/test_space_flights.gd")
+const LS = preload("res://net/lockstep.gd")
 
 const R = Defs.Res
 
@@ -239,6 +240,12 @@ func test_line3_a_new_town_starts_its_own_books(t) -> void:
 		u.step()
 		t.check(not _made(w, s, how), "%s: a town that lives keeps them" % how)
 		_gone(s)
+		# The ids of the next town go on from the old one's: with no town to carry that number, the planet does.
+		var h := [s.state_hash(), LS.slice_hash(s, "w:clock")]
+		s.world.next_id += 1
+		t.check(s.state_hash() != h[0] and LS.slice_hash(s, "w:clock") != h[1], "%s: the next id is in both hashes" % how)
+		s.world.next_id -= 1
+		t.check([s.state_hash(), LS.slice_hash(s, "w:clock")] == h, "%s: and nothing else changed" % how)
 		u.step()
 		var two := RestTest._reload(u)
 		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "%s: saved without a town (%s)" % [how, two[0]])
