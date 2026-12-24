@@ -134,6 +134,24 @@ func test_orbit_art_mark(t) -> void:
 			var free := _reach(im, c, d)
 			t.check(free >= 2 and half - 2 - free >= (2 if d.y == 0 else 1), "step %d: a tick points in from %s (%d px free of %d)" % [i, d, free, half - 2])
 
+## The capsule that brings soldiers down is no egg: a flat heat shield wider than its shoulders, a window, a door.
+func test_orbit_art_capsule(t) -> void:
+	var im: Image = OA.image("pod")
+	var wide := []
+	for y in im.get_height():
+		wide.append(range(im.get_width()).filter(func(x): return _solid(im, x, y)).size())
+	var h := wide.size()
+	t.check(wide[h - 2] == wide[h - 3] and wide[h - 2] - wide[h - 5] >= 2 and wide[h - 1] >= 9, "flat at the bottom, with a rim (%s)" % [wide])
+	t.check(wide[0] <= wide[h - 2] / 2, "narrow at the top (%s)" % [wide])
+	var glass := 0
+	var door := 0
+	for y in h:
+		for x in im.get_width():
+			glass += 1 if im.get_pixel(x, y) in [Color(OA.P.GLASS[2]), Color(OA.P.GLASS[4]), Color(OA.P.GLASS[5])] else 0
+			door += 1 if im.get_pixel(x, y) in [Color(OA.P.METAL[1]), Color(OA.P.METAL[2]), Color(OA.P.METAL[3])] else 0
+	t.check(glass >= 3, "a window of %d px" % glass)
+	t.check(door >= 6, "a door of %d px" % door)
+
 ## The clear pixels that hang together with `from`.
 static func _flood(im: Image, from: Vector2i) -> Dictionary:
 	var got := {}

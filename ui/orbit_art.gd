@@ -315,28 +315,33 @@ const MAPS := {
 		"...........",
 	],
 	"pod": [
-		"...###...",
-		"..#dcb#..",
-		".#ddcba#.",
-		".#kkkjj#.",
-		"#ddHLcba#",
-		"#dcLLcba#",
-		"#oooorrq#",
-		"#3322211#",
-		".#22115#.",
-		"..#####..",
+		"....#####....",
+		"....#poq#....",
+		"...#kkjjj#...",
+		"...#ddcbb#...",
+		"..#ddcccba#..",
+		"..#dccc##a#..",
+		".#dzyc#32#a#.",
+		".#dyxc#32#a#.",
+		".#dccc#k1#a#.",
+		".#oooo#31#q#.",
+		"#jkkkkkkkkjj#",
+		"#5jjjjjjj555#",
+		".###########.",
 	],
 	"pod.heat": [
-		"A.........A",
-		"A.........A",
-		"BA.......AB",
-		"BA.......AB",
-		"CB.......BC",
-		"CB.......BC",
-		"BCB.....BCB",
-		"ABCCDDDCCBA",
-		".ABBCCCBBA.",
-		"...AABAA...",
+		"A.............A",
+		"A.............A",
+		"A.............A",
+		"BA...........AB",
+		"BA...........AB",
+		"CB...........BC",
+		"CB...........BC",
+		"CC...........CC",
+		"DC...........CD",
+		"BDDDDDDDDDDDDDB",
+		".ABCCCCCCCCCBA.",
+		"...AABBBBBAA...",
 	],
 	"pod.chute0": [
 		"...#####...",
@@ -423,14 +428,14 @@ static func pod(ci: CanvasItem, at: Vector2, p: float) -> void:
 	var a := at.round()
 	if p < CHUTE_AT:
 		if p > 0.12:   # the air makes it hot
-			_put(ci, "pod.heat", a - Vector2(5, 3))
+			_put(ci, "pod.heat", a - Vector2(7, 2))
 	else:
 		a.x += roundf(sin((p - CHUTE_AT) * 24.0))
 		if p < CHUTE_AT + 0.08:
-			_put(ci, "pod.chute0", a - Vector2(5, 11))
+			_put(ci, "pod.chute0", a - Vector2(5, 12))
 		else:
-			_put(ci, "pod.chute1", a - Vector2(6, 15))
-	_put(ci, "pod", a - Vector2(4, 5))
+			_put(ci, "pod.chute1", a - Vector2(6, 16))
+	_put(ci, "pod", a - Vector2(6, 6))
 
 static func mark(ci: CanvasItem, at: Vector2, p: float) -> void:
 	_put(ci, "ring.%d" % clampi(int(p * RINGS), 0, RINGS - 1), at.round() - _mid("ring.0"))
