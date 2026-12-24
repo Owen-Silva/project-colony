@@ -741,6 +741,9 @@ func fit_phone() -> void:
 			phone_fits += 1
 			if EconPhone.fit(c, w) == 0:
 				break
+		if _tight:                     # a chart as wide as its least width is never resized: its corner numbers keep the
+			for l in c.find_children("AxisLo", "Label", true, false):     # height of the font they had before the page stood
+				l.get_parent()._place_labels()
 	WholeRows.note(page_col)
 
 func _unhandled_key_input(e: InputEvent) -> void:

@@ -272,6 +272,33 @@ func scene_test_gp_every_economy_tab_fits_a_phone(t) -> void:
 	wide[0].free()
 	GameTheme.ui_scale = was
 
+## The low number of a chart stands at the chart's bottom, the high one at its top, each in a box as high as its text.
+func scene_test_gp_chart_numbers_stand_in_their_corners(t) -> void:
+	var was := GameTheme.ui_scale
+	var eu = EU.new()
+	for vp: Vector2i in PHONES:
+		var pair: Array = eu._phone_screen(t, Vector2(vp), "big")
+		var e = pair[1]
+		e.open(null)
+		var seen := 0
+		for id in e.pages:
+			if not e.tab_shown(id):
+				continue
+			e.show_page(id)
+			_lay_econ(e)
+			for l: Label in e.panel.find_children("Axis*", "Label", true, false):
+				if not l.is_visible_in_tree() or l.text == "":
+					continue
+				seen += 1
+				var r := l.get_global_rect()
+				var ch: Rect2 = l.get_parent().get_global_rect()
+				var gap := ch.end.y - r.end.y if l.name == "AxisLo" else r.position.y - ch.position.y
+				t.check(absf(r.size.y - l.get_combined_minimum_size().y) < 0.5 and gap >= 0.0 and gap <= 2.5,
+					"%s %s %s '%s': box %s in chart %s" % [vp, id, l.name, l.text, r, ch])
+		t.check(seen >= 4, "%s: %d chart numbers looked at" % [vp, seen])
+		pair[0].free()
+	GameTheme.ui_scale = was
+
 ## The same in a real town, every post filled and none.
 func scene_test_gp_economy_in_a_real_town_fits_a_phone(t) -> void:
 	var was := GameTheme.ui_scale
