@@ -315,7 +315,9 @@ static func _down(u, r: Dictionary) -> Array:
 		return _stuck("nothing can land there")
 	var g := _goods(u, s, pid, here, rt.out if home else rt.back, int(rt.days) > 0, home and rt.back.is_empty())
 	if g[0] != "":                       # books make nothing new: only a look at the real town can end this
-		return _stuck(g[0] if u.population(pid, here) >= 0 else "no town there") + ([true] if s == null else [])
+		if u.population(pid, here) < 0:
+			return _stuck("no town there")
+		return _stuck(g[0]) + ([true] if s == null else [])
 	if _flights().cap_error(u, pid, there if home else here, false) != "":
 		return _stuck("too many planets are busy")
 	if s == null:
@@ -387,7 +389,7 @@ static func step(u, r: Dictionary) -> void:
 	var st := state(u, r)
 	_note(u, r, st)
 	if s == null:
-		if st[1] == GO or st.size() > 3 or not r.load.is_empty():
+		if st[1] == GO or st.size() > 3 or not (r.load.is_empty() or u.population(pid, here) < 0):   # no town: no storage to call it for
 			_call(u, r, here)
 		return
 	if st[1] != GO:

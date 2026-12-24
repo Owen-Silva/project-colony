@@ -168,6 +168,10 @@ func test_line3_a_route_whose_ship_stands_there(t) -> void:
 	r.load = {"goods": [[R.LOGS, 40]]}
 	RT._look(u, id, 3)
 	t.check(RT._line(u, id) == "Waiting: no town there" and r.load.goods == [[R.LOGS, 40]], "with goods: %s, %s" % [RT._line(u, id), r.load])
+	# Its goods wait for a storage: a planet asleep without a town of his has none, so the ship calls nobody there.
+	Rest.put_to_sleep(u, to)
+	RT._look(u, id, 3)
+	t.check(u.asleep(to) and int(u.naps[to].wake) < 0 and RT._line(u, id) == "Waiting: no town there", "asleep: %s, wake %s" % [RT._line(u, id), u.naps[to].wake])
 
 # --- 2: two routes and one pad ---------------------------------------------------------------------------------------
 
