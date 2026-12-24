@@ -35,6 +35,7 @@ CUTS = {
 	"short": ("scene_test_space_pack_says_short", "ui/load_screen.gd", "_short = short_line(plan)", '_short = ""'),
 	"phone": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "	if _fit_phone(vp):", "	if false:"),
 	"wide": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "_side.size_flags_horizontal = _grid.size_flags_horizontal", "pass"),
+	"twolines": ("scene_test_space_load_on_a_phone", "ui/load_screen.gd", "		_two_lines(true)", "		pass"),
 	"padlost": ("test_flights_a_lost_pad_leaves_the_way_home", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', "if false:", "test_space_flights"),
 	"guide": ("test_helper_guide_tells_who_stays_behind", "tools/helper_guide_text.gd", "without your hero, the game asks first", "without your hero", "test_helper_guide"),
 	"stale": COL + ("_stale[c] = true", "pass", "test_landing_colours"),

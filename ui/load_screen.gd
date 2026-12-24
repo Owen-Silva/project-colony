@@ -41,6 +41,7 @@ const NO_SOLDIERS := "You have no soldiers here. Train some at a Barracks."
 const SOLDIERS_H := 56               # art px: the squads' own list scrolls when it is longer, so the goods keep their room
 const RIGHT_W := 238
 const PANEL_W := 502                 # art px: the desktop page, both columns side by side
+const GOOD_COLS := 8                 # icon, name, in town, -10, -1, number, +1, +10
 const LOW_H := 360                   # art px: a window lower than this (a phone on its side) scrolls the page too
 const PAGE_BAR := Inventory.SCROLLBAR_W + 1
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
@@ -88,6 +89,7 @@ var _cols: BoxContainer              # who goes | soldiers and goods; in `page` 
 var _grid: GridContainer
 var _side: HBoxContainer             # the grid and the room for the scroll bar
 var _bar_room: Control
+var _two := false                    # each good on two lines: a phone too narrow for the table
 var page: ScrollContainer            # the phone's one scroll: title, note and "Load the ship" stay in sight
 var _page_pad: MarginContainer
 var _phone := Vector3.ZERO           # the phone layout in use: (width in art px or 0, low window, ui_scale); ZERO = desktop
@@ -258,7 +260,7 @@ func _right(v: VBoxContainer) -> void:
 	v.add_child(scroll)
 	var grid := GridContainer.new()
 	_grid = grid
-	grid.columns = 8
+	grid.columns = GOOD_COLS
 	GT.set_sep(grid, 3)
 	var side := HBoxContainer.new()      # the scroll bar stands beside the last buttons, not on them
 	_side = side
@@ -672,6 +674,8 @@ func refresh(uni, sim) -> void:
 		any = any or see
 		for cell in w.cells:
 			_show(cell, see)
+		if _two:
+			_show(w.two, see)
 		if not see:
 			continue
 		_text(w.have, "%d in town" % (have - n))
@@ -778,6 +782,9 @@ func _fit_phone(vp: Vector2) -> bool:
 	if now == Vector3.ZERO:
 		return false
 	var free := (w if w > 0.0 else floorf(vp.x / k) - 2.0 * FIT_MARGIN) * k - panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	var box := scroll.get_parent().get_parent() as PanelContainer
+	if w > 0.0 and not _two and _grid.get_combined_minimum_size().x > free - PAGE_BAR * k - box.get_theme_stylebox(&"panel").get_minimum_size().x:
+		_two_lines(true)
 	EconPhone.settle(_cols, free - PAGE_BAR * k)
 	EconPhone.settle(note, free)
 	EconPhone.settle(load_btn, free)
@@ -790,6 +797,37 @@ func _fit_phone(vp: Vector2) -> bool:
 		page.custom_minimum_size = Vector2(0, h)
 	return true
 
+## Each good on two lines (icon, name, "in town" | the buttons and the number, over the whole width), or back in the table.
+func _two_lines(on: bool) -> void:
+	if on == _two:
+		return
+	_two = on
+	_grid.columns = 1 if on else GOOD_COLS
+	GT.set_sep(_grid, 8 if on else 3)
+	for w: Dictionary in rows:
+		var lines: Array = [_grid, _grid]
+		if on:
+			var two := VBoxContainer.new()
+			two.name = "Two_" + String(w.n.name).trim_prefix("Goes_")
+			two.visible = w.n.visible
+			GT.set_sep(two, 2)
+			lines = [HBoxContainer.new(), HBoxContainer.new()]
+			for h: HBoxContainer in lines:
+				GT.set_sep(h, 3)
+				two.add_child(h)
+			_grid.add_child(two)
+			w["two"] = two
+		for i in w.cells.size():
+			var c: Control = w.cells[i]
+			c.get_parent().remove_child(c)
+			lines[0 if i < 3 else 1].add_child(c)
+			if i == 1 or i > 2:              # "in town" is set in _lay_out
+				c.size_flags_horizontal = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+		if not on:
+			_grid.remove_child(w.two)
+			w.two.queue_free()
+			w.erase("two")
+
 func _lay_out(now: Vector3) -> void:
 	var was_phone := _phone != Vector3.ZERO
 	var phone := now != Vector3.ZERO
@@ -798,6 +836,7 @@ func _lay_out(now: Vector3) -> void:
 	_fit_key = ""
 	for c: Control in [_cols, note, load_btn]:
 		EconPhone.restore(c)
+	_two_lines(false)
 	if phone != was_phone:
 		_cols.get_parent().remove_child(_cols)
 		if phone:

@@ -289,13 +289,33 @@ func _on_phone(t, ls, vp: Vector2i) -> void:
 				if PixelFont.text_width(word) * float(GameTheme.ui_scale) * float(l.get_meta(&"gt_fs", 1)) > r.size.x + 0.5:
 					bad.append("%s: '%s' is wider than its line" % [l.name, word])
 	t.check(bad.is_empty(), "%s: %d faults of %d parts: %s" % [vp, bad.size(), all.size(), bad.slice(0, 8)])
+	# A good is one line of the table. At 320 there is no room for that: what it is on the first line, the four buttons with
+	# the number between them on the second.
+	var two := vp.x == 320
 	var torn := []
-	for w: Dictionary in ls.rows:             # a good stays one line of the table
-		if w.n.is_visible_in_tree():
-			for b: Control in w.btns + [w.have, w.cells[1]]:
-				if absf(b.get_global_rect().get_center().y - w.n.get_global_rect().get_center().y) > 1.5:
-					torn.append("%s" % b.name)
-	t.check(torn.is_empty(), "%s: each good stands on one line: %s" % [vp, torn.slice(0, 6)])
+	var right: float = ls.scroll.get_global_rect().end.x
+	for w: Dictionary in ls.rows:
+		if not w.n.is_visible_in_tree():
+			continue
+		var num: Rect2 = w.n.get_global_rect()
+		var nm: Rect2 = w.cells[1].get_global_rect()
+		for c: Control in [w.cells[0], w.have]:
+			if absf(c.get_global_rect().get_center().y - nm.get_center().y) > 1.5:
+				torn.append("%s is not beside the name" % c.name)
+		var off: bool = nm.end.y > num.position.y + 0.5 if two else absf(nm.get_center().y - num.get_center().y) > 1.5
+		if off:
+			torn.append("%s %s, its number %s" % [w.cells[1].name, nm, num])
+		var x := -INF
+		for c: Control in [w.btns[0], w.btns[1], w.n, w.btns[2], w.btns[3]]:
+			var r := c.get_global_rect()
+			if absf(r.get_center().y - num.get_center().y) > 1.5 or r.position.x < x:
+				torn.append("%s %s is out of line" % [c.name, r])
+			x = r.end.x
+		if vp.x < 500 and absf(x - right) > GameTheme.px(2):
+			torn.append("%s ends at %s of %s" % [w.btns[3].name, x, right])
+		if two and absf(w.btns[0].get_global_rect().position.x - w.cells[0].get_global_rect().position.x) > GameTheme.px(2):
+			torn.append("%s does not start the line" % w.btns[0].name)
+	t.check(torn.is_empty(), "%s: each good stands on %s: %s" % [vp, "two lines" if two else "one line", torn.slice(0, 6)])
 	var broken: Array = ls.rows.filter(func(w): return w.have.is_visible_in_tree() and w.have.get_line_count() != 1)
 	t.check(broken.is_empty(), "%s: 'in town' stays on one line: %s" % [vp, broken.slice(0, 4).map(func(w): return "%s %s" % [w.have.text, w.have.size])])
 
