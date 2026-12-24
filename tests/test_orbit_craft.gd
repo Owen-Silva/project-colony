@@ -1,0 +1,302 @@
+extends RefCounted
+## Lane orbit-2: the craft. A transport, a space fighter and a platform are built on a launch pad, go up into orbit, come
+## down again and are mended on a pad.
+
+const Defs = preload("res://sim/defs.gd")
+const Tech = preload("res://sim/tech.gd")
+const Commands = preload("res://sim/commands.gd")
+const Ships = preload("res://sim/space/ship.gd")
+const Flights = preload("res://sim/space/flights.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const PadPanel = preload("res://ui/pad_panel.gd")
+const F = preload("res://tests/test_space_flights.gd")
+const R = preload("res://tests/test_space_rest.gd")
+const Rig = preload("res://tests/test_space_pad.gd")
+const HERO := {"hero": true}
+
+## Another player's ships stand in the way of everything.
+class Shut extends "res://sim/space/orbit.gd":
+	static func blocked(_u, _r: Dictionary) -> bool:
+		return true
+
+# --- Helpers ---------------------------------------------------------------------------------------------------------
+
+## A game with a full ship of this kind on player 0's pad: [u, pad id, the other planet].
+static func _game(kind := 0) -> Array:
+	var g := F._game()
+	_full(g[0], kind)
+	return g
+
+static func _full(u, kind: int) -> void:
+	F._rocket(u)
+	if kind != 0:
+		Rig._pad(u.home).rk["k"] = kind
+
+static func _go(u, pad: int, to: int, body := 0) -> String:
+	var cmd := Commands.orbit_up(0, pad, to)
+	if body != 0:
+		cmd["body"] = body
+	return Flights.up(u, 0, cmd)
+
+static func _over(u, kind: int, to: int, pid := 0) -> Dictionary:
+	var r: Dictionary = u.fleet.ship(u.fleet.add(pid, kind, u.HOME, u.tick))
+	r.to = to
+	r["pad"] = 0
+	r.ph = Ships.Ph.ORBIT
+	return r
+
+static func _home_spot(u) -> Vector2i:
+	return u.good_spots(u.HOME, 0)[0]
+
+# --- On the pad ------------------------------------------------------------------------------------------------------
+
+func test_craft_each_kind_is_built(t) -> void:
+	for kind in 3:
+		var s = Rig._town(4, true)
+		var c = s.colony
+		var b := Rig._pad(s)
+		t.check(Pad.KINDS[kind].size() == Pad.STEPS.size(), "%s: as many steps as a transport" % Pad.NAMES[kind])
+		var need := Pad.to_go(b, kind)
+		for e in need:
+			c.stock[int(e[0])] = int(e[1])
+		t.check(Pad.command(c, int(b.id), true, kind) == "", "%s is ordered" % Pad.NAMES[kind])
+		t.check(b.rk == ({"s": 0, "n": 0} if kind == 0 else {"s": 0, "n": 0, "k": kind}), "its row: %s" % [b.rk])
+		t.check(Pad.to_go(b) == need, "what is still to do is what a new one takes")
+		var n := Rig._run(s, 80000, func(): return Pad.state(b) == Pad.READY)
+		t.check(n > 0 and Pad.kind_of(b) == kind, "%s is ready after %d ticks" % [Pad.NAMES[kind], n])
+		for e in need:
+			t.check(Rig._held(s, int(e[0])) == 0, "%s: all %s went in" % [Pad.NAMES[kind], Defs.RES_IDS[int(e[0])]])
+
+func test_craft_odd_kinds_are_refused(t) -> void:
+	var s = Rig._town(0, true)
+	var b := Rig._pad(s)
+	for k in [-1, 3, 1.5, "1", null, [], {}, Vector2i.ONE]:
+		t.check(Pad.command(s.colony, int(b.id), true, k) == Flights.E_BAD and not b.has("rk"), "kind %s" % [k])
+	t.check(Pad.command(s.colony, int(b.id), true, 2.0) == "" and Pad.kind_of(b) == 2, "2.0 off the wire is 2")
+	t.check(typeof(b.rk.k) == TYPE_INT, "and saved whole")
+
+func test_craft_what_each_carries(t) -> void:
+	var g := _game(Ships.Kind.FIGHTER)
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 1)}))
+	t.check(u.fleet.rows.is_empty() and Rig._said(u.home, Flights.E_FIGHTER), "a fighter takes no colonist")
+	F._do(u, Commands.space_load(0, g[1], HERO))
+	t.check(u.fleet.rows.size() == 1 and int(u.fleet.rows[0].kind) == Ships.Kind.FIGHTER, "it takes its pilot")
+	F._do(u, Commands.space_load(0, g[1], {"goods": [[Defs.Res.BREAD, 5]]}))
+	t.check(not u.fleet.rows[0].load.has("goods"), "and no goods after him")
+	g = _game(Ships.Kind.PLATFORM)
+	u = g[0]
+	F._do(u, Commands.space_load(0, g[1], HERO))
+	t.check(u.fleet.rows.is_empty() and Rig._said(u.home, Flights.E_NO_CARGO), "a platform takes nobody")
+
+# --- Up --------------------------------------------------------------------------------------------------------------
+
+func test_craft_up_over_its_own_planet(t) -> void:
+	for kind in 3:
+		var g := _game(kind)
+		var u = g[0]
+		t.check(_go(u, g[1], u.HOME) == "", "%s goes up" % Pad.NAMES[kind])
+		var r: Dictionary = u.fleet.ship(1)
+		t.check(int(r.kind) == kind and int(r.ph) == Ships.Ph.WAY and int(r.t1) - u.tick == 300, "10 seconds: %s" % [r])
+		t.check(not Rig._pad(u.home).has("rk"), "the pad is empty")
+		R._steps(u, 299)
+		t.check(int(r.ph) == Ships.Ph.WAY, "still on its way")
+		R._steps(u, 3)
+		t.check(int(r.ph) == Ships.Ph.ORBIT and not r.has("stay") and int(r.to) == u.HOME and r.at == [], "in orbit: %s" % [r])
+		var back := R._reload(u)
+		t.check(back[0] == "" and F._hash(back[1]) == F._hash(u), "a save keeps it '%s'" % back[0])
+
+func test_craft_up_over_another_planet(t) -> void:
+	var g := _game()
+	var u = g[0]
+	t.check(_go(u, g[1], 9999) == Flights.E_TOO_FAR, "no such planet")
+	t.check(_go(u, g[1], g[2]) == "", "an empty transport may go: nobody lands")
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.t1) - u.tick == Ships.trip_ticks(u.gal(), 0, g[2]), "the usual trip")
+	F._arrive(u, 1)
+	t.check(int(r.ph) == Ships.Ph.ORBIT and int(r.to) == g[2] and not u.bodies.has(g[2]), "in orbit, and no planet opened for it")
+	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_UP, "it is there already")
+	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, u.HOME)) == "" and int(r.from) == g[2] and r.has("stay"), "and back over home")
+	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_NO_UP, "not while it flies")
+	F._do(u, Commands.space_land(0, 1, 5, 5))
+	t.check(Rig._said(u.home, Flights.E_RISING) and r.at == [], "nor down before it is up")
+
+func test_craft_up_error_only_looks(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var was := F._hash(u)
+	t.check(Flights.up_error(u, 0, Commands.orbit_up(0, g[1], 0)) == "" and F._hash(u) == was and u.fleet.rows.is_empty(), "nothing changed")
+	for cmd: Dictionary in [{}, {"to": 0}, {"to": "0", "pad": g[1]}, {"to": -1, "pad": g[1]}, {"to": 0, "ship": "1"},
+			{"to": 0, "ship": 7}, {"to": 0, "pad": 0}, {"to": 0, "pad": -7}, {"to": 0, "pad": 99999}, {"to": 0, "pad": g[1], "body": 77}]:
+		cmd["type"] = "orbit_go"
+		t.check(Flights.up(u, 0, cmd) != "" and F._hash(u) == was, "refused: %s" % [cmd])
+	t.check(Flights.up_error(u, 1, Commands.orbit_up(0, g[1], 0)) != "", "not another player's pad")
+	Rig._to(u.home, Pad.FUEL_STEP, 3)
+	t.check(_go(u, g[1], 0) != "" and u.fleet.rows.is_empty(), "not with a half full tank")
+
+func test_craft_a_platform_stays(t) -> void:
+	var g := _game(Ships.Kind.PLATFORM)
+	var u = g[0]
+	t.check(_go(u, g[1], g[2]) == Flights.E_PLATFORM, "only over its own planet")
+	t.check(Flights.launch_error(u, 0, 0, g[1], g[2]) == Flights.E_PLATFORM, "no trip either")
+	t.check(_go(u, g[1], 0) == "", "up")
+	F._arrive(u, 1)
+	t.check(Flights.up(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_PLATFORM, "never to another planet")
+	t.check(Flights.launch_error(u, 0, 0, -1, g[2]) == Flights.E_PLATFORM, "nor on a trip")
+	var at := _home_spot(u)
+	t.check(Flights._land(u, 0, 1, at.x, at.y) == Flights.E_PLATFORM, "nor down")
+	t.check(int(u.fleet.ship(1).ph) == Ships.Ph.ORBIT, "it is still there")
+	_full(u, Ships.Kind.PLATFORM)
+	t.check(_go(u, g[1], 0) == Flights.E_MOST_PLATFORMS, "one platform a planet")
+	_full(u, 0)
+	t.check(_go(u, g[1], 0) == "", "it takes no ship's place")
+
+func test_craft_eight_ships_with_those_on_their_way(t) -> void:
+	var g := _game()
+	var u = g[0]
+	for i in 7:
+		_over(u, i % 2, u.HOME)
+	_over(u, 0, u.HOME, 1)
+	_over(u, 0, g[2])
+	t.check(_go(u, g[1], 0) == "", "the eighth goes: another player's and another planet's don't count")
+	_full(u, Ships.Kind.FIGHTER)
+	t.check(int(u.fleet.rows.back().ph) == Ships.Ph.WAY and _go(u, g[1], 0) == Flights.E_MOST_SHIPS % 8, "the ninth waits, the eighth is still on its way")
+	_full(u, Ships.Kind.PLATFORM)
+	t.check(_go(u, g[1], 0) == "", "a platform is no ship")
+	_full(u, Ships.Kind.PLATFORM)
+	t.check(_go(u, g[1], 0) == Flights.E_MOST_PLATFORMS, "but there is one on its way already")
+
+func test_craft_the_way_is_shut(t) -> void:
+	var g := _game()
+	var u = g[0]
+	_go(u, g[1], 0)
+	var open = u.orbit
+	u.orbit = Shut.new()
+	F._arrive(u, 1)
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay"), "it waits outside")
+	u.orbit = open
+	Flights.fly(u)
+	t.check(int(r.ph) == Ships.Ph.ORBIT, "and goes in when the way is free")
+	u.orbit = Shut.new()
+	var at := _home_spot(u)
+	t.check(Flights._land(u, 0, 1, at.x, at.y) == "", "down again")
+	Flights.fly(u)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.at == [at.x, at.y], "a landing waits too")
+
+# --- Down ------------------------------------------------------------------------------------------------------------
+
+func test_craft_down_with_a_load(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var was := F._count(u)
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2), "goods": [[Defs.Res.BREAD, 60]]}))
+	t.check(_go(u, g[1], g[2]) == "", "loaded and up")
+	F._arrive(u, 1)
+	var r: Dictionary = u.fleet.ship(1)
+	t.check(int(r.ph) == Ships.Ph.ORBIT and r.load.has("hero"), "all stay aboard up there")
+	r["hp"] = 100
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	F._arrive(u, 1)
+	t.check(int(r.ph) == Ships.Ph.LOADING and int(r.from) == g[2] and u.population(0, g[2]) == 2, "a new town of two: %s" % [r])
+	t.check(u.where(0) == g[2], "his hero is there")
+	t.check(int(r.hp) == 100, "in the open the damage stays")
+	t.check(F.Census.diff(was, F._count(u)).is_empty(), "nothing lost, nothing made")
+	t.check(_go(u, -1, g[2], g[2]) == "" and int(r.t1) - u.tick == 300 and int(r.hp) == 100, "up again from the open, still damaged")
+
+func test_craft_a_pad_mends_it(t) -> void:
+	for kind in 2:
+		var g := _game(kind)
+		var u = g[0]
+		_go(u, g[1], 0)
+		F._arrive(u, 1)
+		var r: Dictionary = u.fleet.ship(1)
+		r["hp"] = 5
+		r["sh"] = 2
+		F._do(u, Commands.space_land(0, 1, -1, -1))
+		t.check(int(r.ph) == Ships.Ph.ORBIT, "it needs a place to land")
+		var mid := Flights.Manifest.middle(Rig._pad(u.home))
+		t.check(Flights._land(u, 0, 1, mid.x, mid.y) == "", "an empty ship comes down on the pad")
+		Flights.fly(u)
+		var b := Rig._pad(u.home)
+		t.check(b.has("rk") and Pad.kind_of(b) == kind and Pad.state(b) == Pad.FILLING, "%s stands there, its tank empty" % Pad.NAMES[kind])
+		t.check(not r.has("hp") and not r.has("sh"), "whole again: %s" % [r])
+		t.check(u.fleet.rows.is_empty(), "and is the pad's own")
+
+func test_craft_an_empty_one_in_the_open_at_home(t) -> void:
+	var g := _game(Ships.Kind.FIGHTER)
+	var u = g[0]
+	_go(u, g[1], 0)
+	F._arrive(u, 1)
+	var steel := int(u.home.colony.stock[Defs.Res.STEEL])
+	var at := _home_spot(u)
+	F._do(u, Commands.space_land(0, 1, at.x, at.y))
+	Flights.fly(u)
+	var want := 0
+	for e in Pad.parts(Ships.Kind.FIGHTER):
+		if int(e[0]) == Defs.Res.STEEL:
+			want = int(e[1])
+	t.check(want > 0 and int(u.home.colony.stock[Defs.Res.STEEL]) - steel == want, "taken apart: a fighter's goods come back, not a transport's")
+
+func test_craft_a_trip_out_of_orbit(t) -> void:
+	var g := _game()
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], {"hero": true, "people": F._people(u, 2)}))
+	_go(u, g[1], 0)
+	F._arrive(u, 1)
+	var r: Dictionary = u.fleet.ship(1)
+	u.orbit.falls = [{"ship": 1, "body": 0, "x": 5, "y": 5, "t": u.tick + 100}]
+	var at := _home_spot(u)
+	t.check(Flights.launch_error(u, 0, 0, -1, g[2]) == Flights.E_FALLING, "no trip while its soldiers fall")
+	t.check(Flights._land(u, 0, 1, at.x, at.y) == Flights.E_FALLING, "no landing")
+	t.check(Flights.up_error(u, 0, Commands.orbit_go(0, 1, g[2])) == Flights.E_FALLING, "and no other orbit")
+	u.orbit.falls = []
+	F._do(u, Commands.space_launch(0, -1, g[2]))
+	t.check(int(r.ph) == Ships.Ph.WAY and not r.has("stay") and int(r.to) == g[2], "then it flies to land: %s" % [r])
+
+func test_craft_a_lost_ship_frees_its_hero(t) -> void:
+	var g := _game(Ships.Kind.FIGHTER)
+	var u = g[0]
+	F._do(u, Commands.space_load(0, g[1], HERO))
+	_go(u, g[1], g[2])
+	F._arrive(u, 1)
+	t.check(int(u.fleet.ship(1).ph) == Ships.Ph.ORBIT and F._here(u, 0) == [], "the pilot is up there")
+	t.check(Flights.lose(u, 1) == "" and u.fleet.rows.is_empty(), "the ship is gone")
+	u._sync_afar()
+	t.check(u.where(0) == u.HOME and F._here(u, 0) == [0], "he is home and well")
+
+# --- The sky launcher's row, and the panel ------------------------------------------------------------------------------
+
+func test_craft_sky_launcher_row(t) -> void:
+	var s = Rig._town(0, true)
+	var tc = s.colony.tech
+	t.check(tc.kind_unlocked("sky_launcher"), "Rocketry opens it")
+	tc.done.erase("rocketry")
+	t.check(not tc.kind_unlocked("sky_launcher"), "nothing else does")
+	t.check(Defs.is_army_piece("sky_launcher") and String(Defs.BUILDINGS_ARMY.sky_launcher.tech) == "rocketry", "a piece for the wall tool")
+
+func scene_test_craft_panel(t) -> void:
+	var s = Rig._town(4, true)
+	var b := Rig._pad(s)
+	var p = PadPanel.new()
+	t.root.add_child(p)
+	var sent: Array = []
+	p.command.connect(func(cmd: Dictionary): sent.append(cmd))
+	p.show_building(s, int(b.id))
+	t.check(p.kind_row.visible and p.kind_row.get_child_count() == 3 and p.build_btn.text == "Build a rocket", "three to choose from")
+	for k in 3:
+		var btn: Button = p.kind_row.get_child(k)
+		btn.pressed.emit()
+		t.check(btn.button_pressed and p.kind_for.visible and p.kind_for.text == PadPanel.KINDS[k][2], "what it is for: %s" % p.kind_for.text)
+		for e in Pad.to_go(b, k):
+			t.check(p.needs.text.contains(PadPanel.C.amount(int(e[1]), int(e[0]))), "%s in '%s'" % [e, p.needs.text])
+		p.build_btn.pressed.emit()
+		t.check(sent.size() == k + 1 and int(sent[k].get("kind", 0)) == k and sent[k].has("kind") == (k > 0), "the order: %s" % [sent[k]])
+	t.check(Pad.command(s.colony, int(b.id), true, sent[2].kind) == "", "the platform is ordered")
+	p.show_building(s, int(b.id))
+	t.check(not p.kind_row.visible and not p.kind_for.visible and p.info.text == "Platform: 0% built. Now: frame.", p.info.text)
+	b.rk.s = Pad.STEPS.size()
+	p.show_building(s, int(b.id))
+	t.check(p.info.text == "Ready to go up.", p.info.text)
+	p.queue_free()

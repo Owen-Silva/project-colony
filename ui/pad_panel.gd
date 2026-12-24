@@ -12,6 +12,9 @@ const Commands = preload("res://sim/commands.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const WHY_RED := Color(0.62, 0.12, 0.08)      # levels_panel.gd's dark red
 const WRAP := 150                              # like the level section: the panel never widens for a long line
+const KINDS := [["Transport", "Build a rocket", "Carries people, goods, soldiers and vehicles to other planets."],
+	["Fighter", "Build a fighter", "Fights ships in orbit and can shoot at the ground. Carries only its pilot."],
+	["Platform", "Build a platform", "The strongest guns. It goes up over this planet and stays there for good."]]   # by Ships.Kind
 const STOP_TIP := "Goods already built into the rocket are lost. Unused goods go back to storage."
 
 var info: Label
@@ -19,6 +22,9 @@ var bar: ProgressBar
 var needs: Label
 var why: Label
 var build_btn: Button
+var kind := 0                    # what Build builds (Ships.Kind)
+var kind_row: HFlowContainer     # one button a kind, and a line on what the chosen one is for: only on an empty pad
+var kind_for: Label
 var stop_btn: Button
 var sure: Label
 var yes_btn: Button
@@ -68,6 +74,18 @@ func _init() -> void:
 	yes_btn.pressed.connect(func(): _send(false))
 	no_btn = _button(h, "Keep building", "StopNo")
 	no_btn.pressed.connect(_ask.bind(false))
+	kind_for = _label("KindFor")
+	kind_row = HFlowContainer.new()
+	kind_row.name = "KindButtons"
+	add_child(kind_row)
+	var one := ButtonGroup.new()
+	for i in KINDS.size():
+		var k := _button(kind_row, KINDS[i][0], "Kind" + KINDS[i][0])
+		k.toggle_mode = true
+		k.button_group = one
+		k.pressed.connect(_pick.bind(i))
+	move_child(kind_row, h.get_index())      # above Build: first what, then the button
+	move_child(kind_for, h.get_index())
 	flight = HBoxContainer.new()
 	flight.name = "FlightButtons"
 	GT.set_sep(flight, 3)
@@ -107,8 +125,23 @@ func _button(parent: Node, text: String, nm: String) -> Button:
 
 func _send(on: bool) -> void:
 	if _sim != null and building_id >= 0:
-		command.emit(Commands.space_rocket(_sim.tick, building_id, on))
+		var cmd := Commands.space_rocket(_sim.tick, building_id, on)
+		if on and kind != 0:
+			cmd["kind"] = kind
+		command.emit(cmd)
 	_ask(false)
+
+func _pick(k: int) -> void:
+	kind = k
+	if _sim != null:
+		show_building(_sim, building_id)
+
+func _show_kinds(on: bool) -> void:
+	_show(kind_row, on)
+	_text(kind_for, KINDS[kind][2] if on else "")
+	if on:
+		build_btn.text = KINDS[kind][1]      # Button writes only a new text
+		(kind_row.get_child(kind) as Button).set_pressed_no_signal(true)
 
 func _ask(on: bool) -> void:
 	asking = on
@@ -119,6 +152,7 @@ func show_building(sim, id: int) -> void:
 	_sim = sim
 	if id != building_id:
 		asking = false
+		kind = 0
 	building_id = id
 	var c = C.colony(sim) if sim != null else null
 	var b = c.building(id) if c != null else null
@@ -128,7 +162,7 @@ func show_building(sim, id: int) -> void:
 	var st := Pad.state(b)
 	asking = asking and st == Pad.BUILDING
 	_text(info, info_line(b))
-	_text(needs, needs_line(b))
+	_text(needs, needs_line(b, kind))
 	_text(why, Pad.why_in(c, b))
 	_show(bar, st == Pad.BUILDING or st == Pad.FILLING)
 	var pct := Pad.fuel_pct(b) if st == Pad.FILLING else Pad.built_pct(b)
@@ -136,6 +170,7 @@ func show_building(sim, id: int) -> void:
 		bar.value = pct
 	_show(sure, asking)
 	_show(build_btn, st == Pad.EMPTY)
+	_show_kinds(st == Pad.EMPTY)
 	var shut := Pad.order_error(c, b) != ""
 	if build_btn.disabled != shut:
 		build_btn.disabled = shut
@@ -152,6 +187,7 @@ func show_ship(sim, pad: int) -> void:
 	asking = false
 	for n in [info, bar, needs, why, sure, build_btn, stop_btn, yes_btn, no_btn]:
 		_show(n, false)
+	_show_kinds(false)
 	_show_flight(sim, pad, flight_view.is_valid())
 	_show(self, true)
 
@@ -170,19 +206,22 @@ static func info_line(b: Dictionary) -> String:
 		Pad.EMPTY:
 			return "No rocket on the pad."
 		Pad.BUILDING:
-			return "Rocket: %d%% built. Now: %s." % [Pad.built_pct(b), String(Pad.STEPS[int(b.rk.s)].name).to_lower()]
+			return "%s: %d%% built. Now: %s." % [Pad.NAMES[Pad.kind_of(b)], Pad.built_pct(b),
+				String(Pad.steps_of(b)[int(b.rk.s)].name).to_lower()]
 		Pad.FILLING:
-			return "Rocket built. Fuel: %d%%." % Pad.fuel_pct(b)
-	return "Ready to load."
+			return "%s built. Fuel: %d%%." % [Pad.NAMES[Pad.kind_of(b)], Pad.fuel_pct(b)]
+	return "Ready to load." if Pad.kind_of(b) != 2 else "Ready to go up."
 
-## Everything a new rocket takes, or what this one still takes ("" = nothing).
-static func needs_line(b: Dictionary) -> String:
+## Everything a new ship of `new_kind` takes, or what this one still takes ("" = nothing).
+static func needs_line(b: Dictionary, new_kind := 0) -> String:
 	var parts: Array = []
-	for e in Pad.to_go(b):
+	for e in Pad.to_go(b, new_kind):
 		parts.append(C.amount(int(e[1]), int(e[0])))
 	if parts.is_empty():
 		return ""
-	return ("A rocket takes %s." if Pad.state(b) == Pad.EMPTY else "Still needed: %s.") % ", ".join(parts)
+	if Pad.state(b) == Pad.EMPTY:
+		return "A %s takes %s." % [Pad.NAMES[new_kind].to_lower(), ", ".join(parts)]
+	return "Still needed: %s." % ", ".join(parts)
 
 func _text(l: Label, t: String) -> void:
 	if l.text != t:
