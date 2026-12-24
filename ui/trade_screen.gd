@@ -162,7 +162,9 @@ func _init() -> void:
 	root.name = "TradeRoot"
 	var scaler = GameTheme.apply(root)
 	scaler.connect("rescaled", _restyle)
-	scaler.connect("rescaled", func(_s): _fit())
+	scaler.connect("rescaled", func(_s):
+		_narrow.y = -1.0             # every least size was just set back to its own: a phone's come on again
+		_fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(root)

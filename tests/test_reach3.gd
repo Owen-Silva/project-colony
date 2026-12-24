@@ -719,6 +719,45 @@ static func _sizes(scr) -> Array:
 			out.append(Rect2i(b.get_global_rect()))
 	return out
 
+## The phone page's buttons a thumb can hit, and Sell / Buy over theirs.
+func _thumb_checks(t, scr, vp: Vector2i) -> void:
+	var least := 24.0 * GameTheme.ui_scale
+	var small := []
+	for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
+		if b.is_visible_in_tree() and (b.size.x < least or b.size.y < least):
+			small.append("%s %s" % [b.get("text"), b.size])
+	t.check(small.is_empty(), "%s: too small for a thumb: %d, %s" % [vp, small.size(), small.slice(0, 4)])
+	for word: String in ["Sell", "Buy"]:
+		var b: Button = scr.levers[0][word.to_lower()]
+		for l: Label in scr.panel.find_children("*", "Label", true, false):
+			if l.text == word and l.is_visible_in_tree():
+				var off := l.get_global_rect().get_center().x - b.get_global_rect().get_center().x
+				t.check(absf(off) <= 2.0, "%s: '%s' stands %d px off its buttons" % [vp, word, off])
+
+## Lane reach-fix: the game started on a phone: the page is narrow before its first scaling, which sets every least size.
+func scene_test_phone_from_the_start(t) -> void:
+	var nits = load("res://tests/test_nits_3.gd").new()
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 640)]:
+		GameTheme.ui_scale = 1
+		var m = nits._main_at(t, vp)
+		var s = m.sim
+		var met := 0
+		for id in s.civs.civ_ids():
+			if met < 3 and s.civs.life.civ[id].alive:
+				s.trade.meet(s, id, "explored")
+				met += 1
+		t.check(met == 3, "%s: %d civs met" % [vp, met])
+		var scr = m.trade_screen
+		scr.open(s)
+		for i in 10:
+			scr.refresh(s)
+			nits._lay(scr.root)
+		_thumb_checks(t, scr, vp)
+		t.check(_lines_seen(scr) >= 6, "%s: %d lines of the civs in sight" % [vp, _lines_seen(scr)])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## Lane reach-fix, item 9: the Trade page on a phone held upright shows at least 6 lines of the civs, every button is big
 ## enough for a thumb, and nothing reaches out of the page. The wide page is the same before and after it was a phone.
 func scene_test_phone_shows_the_civs(t) -> void:
@@ -752,23 +791,12 @@ func scene_test_phone_shows_the_civs(t) -> void:
 		t.check(seen >= 6, "%s: %d lines of the civs in sight (list %d high)" % [vp, seen, scr.civ_scroll.size.y])
 		print("reach3 phone %s: %d lines of the civs, list %d px, goods %d px, deals %d px" % [vp, seen,
 			scr.civ_scroll.size.y, scr.lever_scroll.size.y, scr.deals_scroll.size.y])
-		var least := 24.0 * GameTheme.ui_scale
-		var small := []
-		for b: BaseButton in scr.panel.find_children("*", "BaseButton", true, false):
-			if b.is_visible_in_tree() and (b.size.x < least or b.size.y < least):
-				small.append("%s %s" % [b.get("text"), b.size])
-		t.check(small.is_empty(), "%s: too small for a thumb: %d, %s" % [vp, small.size(), small.slice(0, 4)])
+		_thumb_checks(t, scr, vp)
 		var page := Rect2(0, 0, vp.x, vp.y - GameMenuBar.reserve_px(Vector2(vp)))
 		t.check(page.grow(1.0).encloses(scr.panel.get_global_rect()), "%s: the page %s stands in %s (%s)" % [vp,
 			scr.panel.get_global_rect(), page, nits._why(scr.panel, 0)])
 		var past: Array = nits._past(scr.panel, page, [])
 		t.check(past.is_empty(), "%s: reaches out: %s" % [vp, past.slice(0, 4)])
-		for word: String in ["Sell", "Buy"]:
-			var b: Button = scr.levers[0][word.to_lower()]
-			for l: Label in scr.panel.find_children("*", "Label", true, false):
-				if l.text == word and l.is_visible_in_tree():
-					var off := l.get_global_rect().get_center().x - b.get_global_rect().get_center().x
-					t.check(absf(off) <= 2.0, "%s: '%s' stands %d px off its buttons" % [vp, word, off])
 	for vp: Vector2i in wide:
 		lay.call(vp)
 		t.check(_sizes(scr) == wide[vp], "%s: the wide page is as it was before the phone" % vp)
