@@ -163,6 +163,7 @@ var _send_u := 0                  # client: the next bundle whose send-through I
 var _mine := {}                   # turn -> my non-empty commands sent for it (prediction reads them; view only)
 var _sent_at := {}                # host: input turn -> msec the bundle that first asked for it left (round trips)
 var _rt := {}                     # host: slot -> recent round-trip samples (ms)
+var _late_at := {}                # host: slot -> the newest turn it answered after that turn ran
 var _rt_need := {}                # host: slot -> turns its round trips need (cached when a sample lands)
 var _low := 0                     # host: turns in a row the need stayed below the delay
 var _dl_said := INPUT_DELAY       # host: the delay the clients last heard (a change goes out as "dl")
@@ -322,6 +323,7 @@ func _rt_sample(slot: int, u: int) -> void:
 func _rt_forget(slot: int) -> void:
 	_rt.erase(slot)
 	_rt_need.erase(slot)
+	_late_at.erase(slot)
 
 ## Tests and tools: the delay for the next bundle (>= 1); with adaptive + pace the pick takes over again after it.
 func host_set_delay(d: int) -> void:
@@ -355,7 +357,13 @@ func host_input(slot: int, u: int, cmds: Array, bytes := 0) -> void:
 			input_refused.emit(slot, "for turn %d while the host is at %d" % [u, turn])
 			return
 		cmds = _allowed(slot, cmds, bytes)
-		_rt_sample(slot, u)
+		var again: bool = _inputs.get(u, {}).has(slot) if u >= turn else u <= int(_late_at.get(slot, -1))
+		if not again:
+			_rt_sample(slot, u)                  # the first answer to a turn is the round trip
+			if u < turn:
+				_late_at[slot] = u
+		elif cmds.is_empty():
+			return                               # lane kept-fix: nothing new in it, so it costs nothing more
 	if u < turn:
 		# Late (the host ran u without it; the turn rule should make this impossible): history is never re-ordered and
 		# nothing is dropped: its commands go in the next bundle built, so every machine runs them at the same turn.
