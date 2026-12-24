@@ -222,7 +222,7 @@ const SH_Y := 2
 const SH_KIND := 3      # shooter's kind (splash radius, class, pen, suppression, struct)
 const SH_FAC := 4       # shooter's faction
 const SH_SEQ := 5       # push order (ties of SH_LAND resolve in it)
-const SH_U := 6         # shooter row (xp credit only while that row is still the same kind and faction)
+const SH_U := 6         # shooter row (xp credit only while that row is still the same kind and faction); SH_ABOVE: -2 - the player it is meant for, -1 = nobody
 const SH_HIT := 7       # hit chance (bp) at firing
 const SH_DM := 8        # damage (milli-hp) at firing, quality included
 const SH_MULT := 9      # situational multiplier (per mille) at firing
@@ -307,10 +307,11 @@ func shell_push(u: int, px: int, py: int, land: int, hit: int, dm: int, mult: in
 ## vehicles of his enemies within 2 tiles, half beyond 1; one hit still takes HIT_CAP_PCT of a soldier's health at
 ## most. Never a wall, gun or turret (houses take no shells at all). War, first-days shield and the era rule are asked
 ## per target when it LANDS, and so is who is in the game: a shell of a player who left, or on one, does nothing.
-func shell_from_above(fac: int, px: int, py: int, land: int, dm: int) -> void:
+## `foe` = the player it is meant for: of all players only he is hurt (raiders and animals as ever). -1 = no such limit.
+func shell_from_above(fac: int, px: int, py: int, land: int, dm: int, foe: int = -1) -> void:
 	if live == 0:
 		return               # nobody to hit, and an army with no rows never steps its shells
-	_shell_row(K_ABOVE, fac, -1, px, py, land, AD.HIT_MAX, dm, 1000, SH_ABOVE)
+	_shell_row(K_ABOVE, fac, -2 - foe if foe >= 0 else -1, px, py, land, AD.HIT_MAX, dm, 1000, SH_ABOVE)
 
 ## False only for a player the Sim says is out of the game (sim.gd online: here or on another planet or ship).
 func _in_game(pid: int) -> bool:
@@ -396,6 +397,7 @@ func _impact(i: int) -> void:
 	var above := (shells[b + SH_FL] & SH_ABOVE) != 0
 	if above and AD.faction_pid(fa) >= 0 and not _in_game(AD.faction_pid(fa)):
 		return               # its player left while it flew
+	var only := -2 - su if above and su < -1 else -1     # the one player it is meant for
 	var by := -1
 	if su >= 0 and su < n and state[su] != AD.St.FREE and state[su] != AD.St.DOWNED and kind[su] == k and faction[su] == fa:
 		by = su
@@ -419,7 +421,7 @@ func _impact(i: int) -> void:
 		g += 1
 		var on := (hm & 1) != 0
 		hm >>= 1
-		if not on:
+		if not on or (only >= 0 and AD.is_player(g) and AD.faction_pid(g) != only):
 			continue
 		var fb := g << SP_FBITS
 		for oy in range(-rr, rr + 1):

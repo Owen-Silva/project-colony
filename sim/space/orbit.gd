@@ -233,7 +233,7 @@ static func _marks_due(u) -> void:
 		var s = u.bodies.get(int(m.body))
 		if s != null and s.army != null and may_hurt(u, int(m.body), by, foe):
 			s.army.shell_from_above(AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
-				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000)
+				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000, foe)
 
 ## Does player `by` attack `foe` over planet `id`, the first warning over? A pause doesn't end it.
 func strikes(id: int, by: int, foe: int) -> bool:

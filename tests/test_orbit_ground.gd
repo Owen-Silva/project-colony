@@ -110,25 +110,26 @@ static func _fall(d, pid: int, x: int, y: int, now: int) -> int:
 	return int(d.call("fall_guns", pid, x, y, now)) if d.has_method("fall_guns") else -1
 
 ## A shell of player pid's ship on tile (tx, ty), due on tick `land`; a.now is set to it and the shell lands.
-static func _boom(a, pid: int, tx: int, ty: int, land: int, go: bool = true, dm: int = 45 * AD.MILLI) -> void:
+static func _boom(a, pid: int, tx: int, ty: int, land: int, go: bool = true, dm: int = 45 * AD.MILLI, foe: int = -1) -> void:
 	if a.has_method("shell_from_above"):
 		a.call("shell_from_above", AD.player_faction(pid), posmod(tx, Defs.WORLD_W) * AD.SUB + AD.SUB / 2,
-			ty * AD.SUB + AD.SUB / 2, land, dm)
+			ty * AD.SUB + AD.SUB / 2, land, dm, foe)
 	if go:
 		a.now = land
 		a.shells_step()
 
-## Players 0 and 1 at war on top of the usual enemies, with their eras; both in the game.
-static func _war(a, e0: int = 2, e1: int = 2) -> FakeSim:
+## Players 0 and 1 at war on top of the usual enemies, with their eras; both in the game. `third`: 0 fights player 2 too.
+static func _war(a, e0: int = 2, e1: int = 2, third: bool = false) -> FakeSim:
 	var n: int = AD.FACTION_MAX
 	var f1: int = AD.player_faction(1)
+	var f2: int = AD.player_faction(2) if third else f1
 	var hos := PackedByteArray()
 	hos.resize(n * n)
 	var hosm := PackedInt32Array()
 	hosm.resize(n)
 	for i in n:
 		for j in n:
-			if i != j and (AD.hostile(i, j) or (i == PF and j == f1) or (i == f1 and j == PF)):
+			if i != j and (AD.hostile(i, j) or (i == PF and (j == f1 or j == f2)) or ((i == f1 or i == f2) and j == PF)):
 				hos[i * n + j] = 1
 				hosm[i] |= 1 << j
 	a.set_hostility(hos, hosm)
@@ -136,6 +137,7 @@ static func _war(a, e0: int = 2, e1: int = 2) -> FakeSim:
 	s.players = [FakePlayer.new(), FakePlayer.new(), FakePlayer.new()]
 	s.players[0].colony.tech.e = e0
 	s.players[1].colony.tech.e = e1
+	s.players[2].colony.tech.e = e1
 	a.sim = s
 	return s
 
@@ -332,6 +334,32 @@ func test_orbit_ground_shell_hits_soldiers(t) -> void:
 	var lost: int = int(h[0]) - _hp(a, foe)
 	var hp1: int = AD.MILLI << AD.FRAC_BITS
 	t.check(lost == 30 * hp1, "a shell of 45 takes the most one hit may take of a rifleman, 30 hp (%d)" % (lost / hp1))
+
+## At war with two players, he attacks one of them from orbit: his shells hurt that one and the raiders, never the
+## other, whose soldiers take up no place among those it hits either; also when it was saved in the air.
+func test_orbit_ground_shell_hurts_who_it_was_meant_for(t) -> void:
+	for saved in [false, true]:
+		var a = _arena()
+		_war(a, 2, 2, true)
+		var others := []
+		for i in AD.SPLASH_MAX:
+			others.append(_put(a, "rifleman", AD.player_faction(2), BX, BY))
+		var foe := _put(a, "rifleman", AD.player_faction(1), BX, BY)
+		var thug := _put(a, "bandit_thug", BF, BX, BY)
+		var h := [_hp(a, foe), _hp(a, thug), _hp(a, others[0])]
+		_boom(a, 0, BX, BY, 30, false, 45 * AD.MILLI, 1)
+		if saved:
+			var b = _arena()
+			_war(b, 2, 2, true)
+			b.from_dict(_json(a.to_dict()))
+			t.check(b.canonical() == a.canonical(), "it comes back from a save with the one it was meant for")
+			a = b
+		a.now = 30
+		a.shells_step()
+		t.check(_hp(a, foe) < int(h[0]) and _hp(a, thug) < int(h[1]), "the player it was meant for and the bandit are hurt (saved: %s)" % saved)
+		t.check(others.all(func(v): return _hp(a, v) == int(h[2])), "the other player he is at war with is not (saved: %s)" % saved)
+		_boom(a, 0, BX, BY, 31)
+		t.check(_hp(a, others[0]) < int(h[2]), "a shell meant for nobody hurts them all, as before")
 
 func test_orbit_ground_shell_kills(t) -> void:
 	var a = _arena()

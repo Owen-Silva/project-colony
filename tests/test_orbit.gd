@@ -43,6 +43,7 @@ class Guns extends RefCounted:
 ## Stands in for the army of a planet: one soldier of player 1, who can see. It notes the shots from orbit.
 class Ground extends RefCounted:
 	var shells := []
+	var meant := []           # whom each of them may hurt
 	var ally_mask := PackedInt32Array()
 	var n := 1
 	var faction := [AD.player_faction(1)]
@@ -53,8 +54,9 @@ class Ground extends RefCounted:
 		return true
 	func set_hostility(_hos, _hosm) -> void:
 		pass
-	func shell_from_above(fac: int, px: int, py: int, _land: int, _dm: int) -> void:
+	func shell_from_above(fac: int, px: int, py: int, _land: int, _dm: int, foe: int = -1) -> void:
 		shells.append([fac, px / Defs.SUB, py / Defs.SUB])
+		meant.append(foe)
 
 ## The ground is a stand-in: an order goes straight to the fights, no planet's queue runs.
 static func _direct(u, by: int, c: Dictionary) -> String:
@@ -614,6 +616,7 @@ func test_orbit_a_shot_belongs_to_its_fight(t) -> void:
 		_ticks(u, Orbit.MARK + 1)
 		t.check(u.orbit.marks.is_empty() and u.orbit.rows.any(func(o): return int(o.foe) == 2 and int(o.end) > 0), "it is gone, his other fight runs")
 		t.check(ground.shells == ([] if ends else [[AD.player_faction(1), 41, 20]]), "his fight is %s: %s" % ["over" if ends else "on", ground.shells])
+		t.check(ground.meant == ([] if ends else [0]), "it may hurt the one he shot at, no other he is at war with: %s" % [ground.meant])
 
 # --- Pulled out ----------------------------------------------------------------------------------------------------------
 
