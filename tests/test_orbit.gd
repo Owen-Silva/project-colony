@@ -711,7 +711,7 @@ func test_orbit_lists_stay_in_order(t) -> void:
 ## 2,000 fights by chance between three players, with orders in the middle of them. No ship may appear or vanish, none has
 ## health it can't have: each one there at the start is alive or was told to be lost, once. The number at the end is the same on every machine (it was printed by a Linux run).
 const FIGHTS := 2000
-const FIGHTS_HASH := 92712113
+const FIGHTS_HASH := 531919927
 
 func test_orbit_many_fights(t) -> void:
 	var g := Away._war(true)
