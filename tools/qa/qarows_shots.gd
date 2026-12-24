@@ -65,6 +65,7 @@ func _hud() -> void:
 	if hc._tick_row.is_visible_in_tree():       # out of stone: the red 0 on the bar says it too
 		var had := int(c.stock[R.STONE])
 		c.stock[R.STONE] = 0
+		await create_timer(hc.TICK_POLL_MS / 1000.0).timeout     # the bar re-reads the stock only this often, settle() alone is shorter
 		await settle()
 		ok("red_zero_tip", String(hc._tick_row.tooltip_text).contains("The mason has turned 140 stone"), hc._tick_row.tooltip_text)
 		await hover(hc._tick_row)
