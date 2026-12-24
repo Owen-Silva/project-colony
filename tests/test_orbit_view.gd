@@ -411,24 +411,27 @@ func scene_test_orbit_view_flight_on_a_phone(t) -> void:
 func scene_test_orbit_view_flight_card_beside_the_goals(t) -> void:
 	_with(t, "orbit_card/", func(t_, g):
 		var f = g.m.space_ui.flight
-		var cards = g.m.hud.get_parent().get_node_or_null(^"GoalCards")
-		t_.check(cards != null, "setup: the goal cards are there")
-		if cards == null:
-			return
+		var cards = g.m.get_node_or_null(^"GoalCards")
+		if cards == null:                                 # game/alerts.gd attaches them on its first poll, not yet here
+			cards = load("res://ui/goal_cards.gd").attach(g.m)
+		cards.auto_refresh = false
+		t_.check(g.m.hud.get_parent().get_node_or_null(^"GoalCards") == cards, "setup: the hud finds the goal cards")
 		var k := float(OrbitView.GT.ui_scale)
-		var win: Vector2 = f._hud.root.size
+		var win := Vector2(1024, 768)
+		f._hud.root.set_anchors_preset(Control.PRESET_TOP_LEFT)        # free size: the headless window is 64x64
+		f._hud.root.size = win
 		f.card_line.text = "The Blue Whale is above Brash Drikhor III."
 		cards.placed = Rect2()
 		f._place()
 		var mid: Rect2 = Rect2(f.card.position, f.card.size)
 		t_.check(absf(mid.get_center().x - win.x * 0.5) <= 1.0, "no goal cards: in the middle, %s of %s" % [mid, win])
-		cards.placed = Rect2(0, 0, mid.position.x + 12.0 * k, win.y)
+		cards.placed = Rect2(0, mid.position.y, mid.position.x + 12.0 * k, mid.size.y)
 		t_.check(cards.placed.end.x + mid.size.x + 8.0 * k <= win.x, "setup: room beside them, %s of %s" % [mid, win])
 		f._place()
 		var now := Rect2(f.card.position, f.card.size)
 		t_.check(not now.intersects(cards.placed) and now.end.x <= win.x, "beside the goal cards: %s, they are %s" % [now, cards.placed])
 		t_.check(now.position.y == mid.position.y, "as high as before")
-		cards.placed = Rect2(0, 0, mid.position.x - 2.0 * k, win.y)
+		cards.placed = Rect2(0, mid.position.y, mid.position.x - 2.0 * k, mid.size.y)
 		f._place()
 		t_.check(f.card.position == mid.position, "goal cards that don't touch it: in the middle"))
 
