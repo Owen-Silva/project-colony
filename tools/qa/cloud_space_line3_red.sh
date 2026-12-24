@@ -19,6 +19,7 @@ CUTS = {
 	"words_short": ("a_route_whose_ship_stands_there", RT, "\t\tif u.population(pid, here) < 0:", "\t\tif false:"),
 	"calls": ("a_route_whose_ship_stands_there", RT, "not (r.load.is_empty() or u.population(pid, here) < 0):", "not r.load.is_empty():"),
 	"stands": ("a_pad_another_ship_stands_on", RT, "if int(rt.b) > 0 and int(o.ph) == Ships.Ph.LOADING and", "if false and"),
+	"mirror": ("switched_on_where_another_route_goes", RT, "if stands > 0 and", "if false and"),
 	"diary": ("a_new_town_starts_its_own_books", RS, "if w.diary.drop(int(p.pid)):", "if false:"),
 	"last": ("a_new_town_starts_its_own_books", RS, "if not Books._town_of(w.last, int(p.pid)).is_empty():", "if false:"),
 	"ids": ("a_new_town_starts_its_own_books", "sim/sim.gd", 'maxi(1, int(d.get("ids", 1)))', "1"),

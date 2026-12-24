@@ -178,7 +178,9 @@ func test_line3_a_route_whose_ship_stands_there(t) -> void:
 
 # --- 2: two routes and one pad ---------------------------------------------------------------------------------------
 
-func test_line3_a_pad_another_ship_stands_on(t) -> void:
+## Two home pads with a rocket, two pads there. The ship "Moose" is on a route to any free place and waits for stone on one
+## of the pads there. -> [universe, home pads, planet, its row, the free pad there]
+static func _waits(t) -> Array:
 	var g := RT._two()
 	var u = g[0]
 	var to: int = g[2]
@@ -190,7 +192,7 @@ func test_line3_a_pad_another_ship_stands_on(t) -> void:
 	var far: Array = Pad.of(u.bodies[to], 0)
 	t.check(pads.size() == 2 and far.size() == 2, "pads: %s, %s" % [pads, far])
 	if pads.size() != 2 or far.size() != 2:
-		return
+		return []
 	for p: int in far:
 		u.bodies[to].player(0).colony.building(p).erase("rk")
 	RT._stock(u, 0)[R.IRON] = 0
@@ -202,9 +204,16 @@ func test_line3_a_pad_another_ship_stands_on(t) -> void:
 	RT._look(u, one.id)
 	RT._land(u, one.id)
 	t.check(int(one.from) == to and far.has(int(one.pad)), "it chose any place and waits on a pad: %s" % [one])
-	if not far.has(int(one.pad)):
+	return [u, pads, to, one, far[1 - far.find(int(one.pad))]] if far.has(int(one.pad)) else []
+
+func test_line3_a_pad_another_ship_stands_on(t) -> void:
+	var g := _waits(t)
+	if g.is_empty():
 		return
-	var free: int = far[1 - far.find(int(one.pad))]
+	var u = g[0]
+	var pads: Array = g[1]
+	var one: Dictionary = g[3]
+	var free: int = g[4]
 	var iron := [[R.IRON, 400, 0]]
 	F._do(u, Commands.space_route(0, 0, pads[1], RT._rt(pads[1], iron, [], 0, 1, int(one.pad))))
 	t.check(u.fleet.rows.size() == 1 and RT._said(u, Routes.E_AWAY_TAKEN % "Moose") == 1, "refused: %d ships, %s" % [u.fleet.rows.size(), u.home.events.slice(-1)])
@@ -214,6 +223,51 @@ func test_line3_a_pad_another_ship_stands_on(t) -> void:
 	t.check(Routes._pads_error(u, 0, {}, pads[1], RT._rt(pads[1], iron, [], 0, 1, int(one.pad))) == "", "a stopped route counts for nothing, as before")
 	one.route.on = 1
 	t.check(Routes._pads_error(u, 0, one, 0, RT._rt(pads[0], iron, [], 0, 1, int(one.pad))) == "", "nor does the ship itself")
+
+## The other way round: its route is off, another route chooses the pad it stands on, then it is switched on again.
+func test_line3_switched_on_where_another_route_goes(t) -> void:
+	var g := _waits(t)
+	if g.is_empty():
+		return
+	var u = g[0]
+	var pads: Array = g[1]
+	var one: Dictionary = g[3]
+	var stands := int(one.pad)
+	var on_ := RT._rt(pads[0], [[R.LOGS, 40, 0]], [[R.STONE, 9, 0]])
+	var off := on_.duplicate(true)
+	off.on = 0
+	F._do(u, Commands.space_route(0, one.id, 0, off))
+	F._do(u, Commands.space_route(0, one.id, 0, on_))
+	t.check(int(one.route.on) == 1, "no other route: off and on again: %s" % [u.home.events.slice(-1)])
+	F._do(u, Commands.space_route(0, one.id, 0, off))
+	F._do(u, Commands.space_route(0, 0, pads[1], RT._rt(pads[1], [[R.IRON, 400, 0]], [], 0, 1, stands)))
+	t.check(u.fleet.rows.size() == 2, "a route to the pad it stands on: %s" % [u.home.events.slice(-1)])
+	if u.fleet.rows.size() != 2:
+		return
+	var two: Dictionary = u.fleet.rows[1]
+	two["name"] = "Goose"
+	F._do(u, Commands.space_route(0, one.id, 0, on_))
+	t.check(int(one.route.on) == 0 and RT._said(u, Routes.E_AWAY_TAKEN % "Goose") == 1, "refused: on %s, %s" % [one.route.on, u.home.events.slice(-1)])
+	# Its own route names the free pad: it stands on the other one all the same.
+	var named := on_.duplicate(true)
+	named.b = g[4]
+	F._do(u, Commands.space_route(0, one.id, 0, named))
+	t.check(int(one.route.on) == 0 and RT._said(u, Routes.E_AWAY_TAKEN % "Goose") == 2, "names another pad, refused: on %s, %s" % [one.route.on, u.home.events.slice(-1)])
+	two.route.on = 0
+	t.check(Routes._pads_error(u, 0, one, 0, named) == "", "names another pad, the other one is stopped: fine")
+	two.route.on = 1
+	two.route.b = g[4]
+	t.check(Routes._pads_error(u, 0, one, 0, on_) == "", "the other one goes to the free pad: fine")
+	two.route.b = stands
+	two.route.on = 0
+	t.check(Routes._pads_error(u, 0, one, 0, on_) == "", "the other one is stopped: fine")
+	# At home its pad has a number too, of another planet: the same number there means nothing.
+	two.route.on = 1
+	two.route.b = pads[0]
+	var home := one.duplicate(true)
+	home.from = 0
+	home.pad = pads[0]
+	t.check(Routes._pads_error(u, 0, home, 0, on_) == "", "it stands at home: fine")
 
 # --- 3: a new town starts its own books ------------------------------------------------------------------------------
 
