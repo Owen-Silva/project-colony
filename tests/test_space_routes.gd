@@ -529,6 +529,24 @@ func test_routes_no_free_place(t) -> void:
 	_look(u, id, Defs.DAY_TICKS / Routes.STEP + 2)
 	t.check(_said(u, "Ship %d has been waiting for a day: no free place to land. Stop the route to pick one." % id) == 1, "and once a day in the news")
 
+## By hand it lands only when its route is off, like every other order.
+func test_routes_no_landing_by_hand(t) -> void:
+	var g := _two()
+	var u = g[0]
+	_stock(u, 0)[R.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, g[1], _rt(g[1], [[R.LOGS, 40, 0]])))
+	var id: int = u.fleet.rows[0].id
+	_look(u, id)
+	var r: Dictionary = u.fleet.ship(id)
+	var at := Manifest.near_town(u.bodies[g[2]], 0, r.load)
+	var was := F._hash(u)
+	for q: Vector2i in [at, Vector2i(-1, -1)]:
+		F._do(u, Commands.space_land(0, id, q.x, q.y))
+	t.check(F._hash(u) == was and r.at.is_empty() and _said(u, Routes.E_BUSY) == 2, "refused twice, nothing changed: %s, %s" % [r, u.home.events.slice(-2)])
+	F._do(u, Commands.space_route(0, id, 0, _rt(g[1], [[R.LOGS, 40, 0]], [], 0, 0)))
+	F._do(u, Commands.space_land(0, id, at.x, at.y))
+	t.check(r.at == [at.x, at.y], "stopped: he picks the place: %s" % [r])
+
 func test_routes_the_town_is_lost(t) -> void:
 	var g := _two()
 	var u = g[0]

@@ -389,6 +389,8 @@ static func _land(u, pid: int, id: int, x: int, y: int) -> String:
 	var r: Dictionary = u.fleet.ship(id)
 	if int(r.ph) != Ships.Ph.WAY:
 		return Ships.E_NOT_LEFT
+	if Routes.on(r):
+		return Routes.E_BUSY
 	if x != -1 or y != -1:
 		why = place_error(u, pid, int(r.to), r.load, x, y)
 		if why != "":
