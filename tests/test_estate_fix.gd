@@ -230,3 +230,23 @@ func test_an_inherited_sites_goods_do_not_pay_the_debt(t) -> void:
 	t.check(cit.held(heir, LOGS) == need, "what both sites need stays (%d held of %d)" % [cit.held(heir, LOGS), need])
 	t.check(cit.hh.debt[heir] < 100000, "the rest pays the debt (%d)" % cit.hh.debt[heir])
 	_ledger(t, cit, "after the load")
+
+# === 5: a bounty's load ==========================================================================================
+
+func test_a_bounty_load_is_the_heirs(t) -> void:
+	for with_heir in [true, false]:
+		var s = sf._world()
+		var c = s.colony
+		var two: PackedInt32Array = sf._families(s, 2)
+		var gone: int = two[0]
+		var heir: int = two[1] if with_heir else 0
+		var a = c.agents[0]
+		var b = c.agents[1]
+		a["co"] = -(3 * DC.BOUNTY_CO + gone)
+		a.task = {"k": "gather", "co": -(4 * DC.BOUNTY_CO + gone)}
+		b["co"] = -(3 * DC.BOUNTY_CO + two[1])
+		b.task = {"k": "gather", "co": -(3 * DC.BOUNTY_CO + two[1])}
+		c.cit_host.cit_heir(gone, heir)
+		t.check(int(a.co) == -(3 * DC.BOUNTY_CO + heir), "heir %d: the load in hand is its (%d)" % [heir, int(a.co)])
+		t.check(int(a.task.co) == -(4 * DC.BOUNTY_CO + heir), "heir %d: and so is the load to come (%d)" % [heir, int(a.task.co)])
+		t.check(int(b.co) == -(3 * DC.BOUNTY_CO + two[1]) and int(b.task.co) == int(b.co), "heir %d: another family's stays as it is" % heir)

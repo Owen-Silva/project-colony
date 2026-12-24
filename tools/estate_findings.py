@@ -18,6 +18,8 @@ OLD = [
     ("4a", "an heir takes the plan over", C, "\t\t_plan_over(hid, heir)\n", "\t\tpass\n", T, "test_an_heir_goes_on_with_the_building_plan"),
     ("4b", "a home that is no better is built to sell", U, "(j >= 0 and p_spec[j] == 1) or not better", "j >= 0 and p_spec[j] == 1", T, "test_an_heir_with_a_home_goes_on_with_a_home"),
     ("4c", "an inherited site's goods", C, "\tfor bid in sites:\n", "\tfor bid in PackedInt32Array([hh.plan_site[hid]]):\n", T, "test_an_inherited_sites_goods_do_not_pay_the_debt"),
+    ("5a", "a bounty's load in hand", P, "\t\t\ta[\"co\"] = _bounty_heir(co, hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
+    ("5b", "a bounty's load to come", P, "\t\t\ta.task[\"co\"] = _bounty_heir(int(a.task.co), hid, heir)\n", "\t\t\tpass\n", T, "test_a_bounty_load_is_the_heirs"),
 ]
 
 
