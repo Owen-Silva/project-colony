@@ -59,6 +59,7 @@ const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: co
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
 const MID_CLEAR := 80  # art px: a scrolling middle part at least this tall keeps the panel above the hotbar, else it may cover it
+const LOW_SCREEN := 360         # art px: a window lower than the HUD is laid out for (a phone on its side)
 const MID_MIN := 24    # art px: the scrolling middle part is never shorter
 const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
@@ -1456,6 +1457,10 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 		var above := floorf(bottom.position.y - gap - top - rest)
 		if above >= minf(full, GameTheme.px(INFO_MIN)):
 			room = minf(room, above)
+		elif root.size.y < GameTheme.px(LOW_SCREEN) and floorf(bottom.position.y - gap - top - pinned) >= GameTheme.px(MID_CLEAR):
+			# small-screens: on a low window (568x320) a farm's card fits the screen's height, so it lay over the hotbar
+			# and the menu bar. The whole middle part scrolls above them, as it does for a card taller than the screen.
+			return _scroll_mid(top + pinned, x, sz, bottom, on)
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (minf(full, GameTheme.px(INFO_MIN)) if _info.visible else 0.0):

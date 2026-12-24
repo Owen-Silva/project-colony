@@ -302,3 +302,30 @@ func scene_test_waypoint_names_are_whole(t) -> void:
 					"%s: a short name keeps its one line: %s" % [vp, row])
 		sv.queue_free()
 	GameTheme.ui_scale = keep
+
+## A level 3 farm's card fits a 568x320 window's height, so it lay over the hotbar and the menu bar. Its middle scrolls now;
+## at 1280x720 nothing scrolls.
+func scene_test_farm_card_keeps_off_the_bars(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var ul = UL.new()
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(1280, 720)]:
+		var m = ul._main_at(t, vp)
+		m.hud_survival.close_help()
+		var c = m.sim.colony
+		var at: Vector2i = F2.new()._spot(m.sim, "farm", c.home)
+		var b: Dictionary = c._new_building("farm", at.x, at.y)
+		c._add_building(b)
+		c.debug_complete(int(b.id))
+		t.check(c._econ_level(b, 2) and c._econ_level(b, 3), "the farm grows to level 3")
+		m.selected_id = int(b.id)
+		m.hud_colony.show_building(m.sim, int(b.id))
+		ul._settle(m, [], true)
+		var h = m.hud_colony
+		var card: Rect2 = h.panel.get_global_rect()
+		t.check(h.panel.is_visible_in_tree() and Rect2(Vector2.ZERO, vp).encloses(card), "%s: the card %s is on the screen" % [vp, card])
+		t.check(not card.intersects(h._hotbar_rect()) and not card.intersects(h.menu_bar_rect()),
+			"%s: the card %s is clear of the hotbar %s and the menu bar %s" % [vp, card, h._hotbar_rect(), h.menu_bar_rect()])
+		var scrolls: bool = h._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+		t.check(scrolls == (vp.y < 360), "%s: the middle part scrolls: %s" % [vp, scrolls])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
