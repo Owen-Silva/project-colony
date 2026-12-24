@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const Levels = preload("res://sim/levels.gd")
 const PayT = preload("res://tests/test_econ_pay.gd")
+const CrewSimT = preload("res://tests/test_crew_sim.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 
 const PAY := 3
@@ -57,18 +58,17 @@ func test_crew_refill_no_pay(t) -> void:
 	t.check(cit.crew_ids().is_empty(), "no pay: nobody is hired (crew %d)" % cit.crew_ids().size())
 
 ## Fire staff (cit_staff 0) at every public building: the crew grows at the next sunrise and nobody goes back to work
-## there. Then the player gives the places back and people do go, so it was his 0 that kept them away.
+## there. Then his 0 is taken away and people do go, so it was his 0 that kept them away.
 func test_crew_refill_keeps_fired_building_empty(t) -> void:
 	var s = PayT._town_signed()
 	var cit = s.colony.cit
 	_places(cit, cit.crew_ids().size() + 1, PAY)
 	_food(s, 5000)
 	_sunrise(s)
-	for i in 600:
-		if _at_work(s) > 0:
-			break
-		s.step()
-	t.check(_at_work(s) > 0, "crew at work at public buildings (%d)" % _at_work(s))
+	var farm: int = CrewSimT._staffed(s)      # a public farm: work that is there (the rest of this town's stores are full)
+	t.check(farm > 0 and int(s.colony.building(farm).workers) > 0, "the staffing pass sends crew to the public farm")
+	if farm <= 0:
+		return
 	var ids := _staffed(s)
 	for id in ids:
 		CitT._send_why(s, {"type": "cit_staff", "id": id, "n": 0})
@@ -83,13 +83,13 @@ func test_crew_refill_keeps_fired_building_empty(t) -> void:
 		s.step()
 		most = maxi(most, _at_work(s))
 	t.check(most == 0, "nobody goes back while the player's count is 0 (%d at most)" % most)
-	for id in ids:
-		CitT._send_why(s, {"type": "cit_staff", "id": id, "n": 99})
+	s.colony.cit_host.held.clear()  # not cit_staff: that sends people itself, and the staffing pass is what is tested
 	for i in 600:
 		if _at_work(s) > 0:
 			break
 		s.step()
-	t.check(_at_work(s) > 0, "the places given back: people go (%d)" % _at_work(s))
+	t.check(_at_work(s) > 0, "without his 0 the staffing pass sends people (%d; farm: '%s')" % [_at_work(s),
+		s.colony.cit_host.pub_staff_why(farm)])
 
 ## The finished public buildings that take staff.
 static func _staffed(s) -> Array:
