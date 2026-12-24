@@ -129,6 +129,8 @@ static func needs(u, r: Dictionary, id: int) -> bool:
 	var left: int = int(r.t1) - u.tick
 	if left > (Routes.LEAD if Routes.on(r) else SOON):
 		return false
+	if left <= -SOON and Routes.on(r) and u.population(pid, id) < 0:
+		return false                     # no town there to land by, and nobody picks a place for a ship on its route
 	return u.online(pid) or (left > -SOON and (not (r.at as Array).is_empty() or u.population(pid, id) >= 0))
 
 static func called(u, id: int) -> bool:
