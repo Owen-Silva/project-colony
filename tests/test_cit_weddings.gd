@@ -275,12 +275,14 @@ func test_wed_cost_with_1000_people(t) -> void:
 	var hs: PackedInt32Array = cit.hh.ids().duplicate()
 	var made := 0
 	var next := 0
-	for off: Vector2i in c._rings(60):
+	var spots: Array = []                         # rings round the Town Hall (colony._rings stops at 20)
+	for r in range(3, 75, 3):
+		for k in range(-r, r + 1, 3):
+			spots.append_array([Vector2i(k, -r), Vector2i(k, r), Vector2i(-r, k), Vector2i(r, k)])
+	for off: Vector2i in spots:
 		if made >= 200:
 			break
 		var q := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
-		if q.x % 3 != 0 or q.y % 3 != 0:
-			continue
 		var kind: String = "shelter" if made % 3 != 0 else "house"
 		var id: int = c.place(kind, q.x, q.y)
 		if id == 0:
