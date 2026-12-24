@@ -189,6 +189,10 @@
 #   (4210000067). Moved between 986feb97a and 5e460aafb, by nothing after it. The old files replayed there with the same
 #   hashes on Linux and Windows (20261224-092849-daa797, 20261224-092911-6a1477). Command streams identical, only hashes
 #   moved; recorder_match diff=0, script errors 0; survival and pvp on/off replayed ok unchanged.
+#   Re-recorded 12-24 on lane/space-join 3552d82c7 (v0.3.1 with space, run 20261224-100838-52a968), cit_town only: 12 of
+#   60 rows, the end hash 3122715026 and every command are the same. bd45ef9f1 puts the town's open public jobs and the
+#   bushes it leaves alone in the hash, only while there are any; without those two entries all 60 rows were equal
+#   (20261224-081114-716bfa). recorder_match diff=0, script errors 0; the others replayed ok unchanged.
 # Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
