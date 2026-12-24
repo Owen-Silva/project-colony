@@ -1205,7 +1205,7 @@ func _apply(cmd: Dictionary) -> void:
 		if who < 0 or who >= players.size():
 			return
 	_enter_player(players[who])
-	if colony != null or ty in NO_COLONY_OK:   # SPACE: a player with no colony here only walks, looks and fights
+	if colony != null or ty in NO_COLONY_OK or (ty in SOLDIER_CMDS and _has_men(who)):   # SPACE: a player with no colony here only walks, looks and fights
 		_run(ty, cmd)
 	_leave_player()
 
@@ -1215,6 +1215,17 @@ const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear",
 	"unlock_all", "charter", "gift", "law"]   # these work on the acting player's colony
 const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
 	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names"]
+const SOLDIER_CMDS := ["army_order", "army_focus", "squad_set"]   # ... and these while soldiers of his stand here (orbit-3)
+
+## Has player `pid` a living squad on this planet?
+func _has_men(pid: int) -> bool:
+	if army == null or army.live == 0:
+		return false
+	var f := Player.faction_of(pid)
+	for sq in army.squads.n:
+		if army.squads.faction[sq] == f and army.squads.is_live(sq):
+			return true
+	return false
 
 ## navy-n5: one-squad ("sq") ship commands from a player keep only that player's own squad (as squad_set).
 const NAVY_SQ := ["ship_order", "unload_at", "return_to_base", "air_order", "ship_board"]
