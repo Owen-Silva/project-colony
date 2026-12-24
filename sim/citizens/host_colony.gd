@@ -2255,7 +2255,7 @@ func cit_building(bid: int) -> Dictionary:
 	if b == null:
 		return {}
 	var d: Dictionary = Levels.row(b)   # LV-B2: beds / workers at its level (a levelled building is always done)
-	var cost: Array = d.cost
+	var cost: Array = Levels.cost_of(b)   # its own price (a bridge's span, an outpost paid in logs)
 	var need_res: Array = []
 	need_res.resize(Defs.RES_COUNT)
 	need_res.fill(0)
