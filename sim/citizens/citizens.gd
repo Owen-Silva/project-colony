@@ -57,6 +57,7 @@ var _evq := PackedInt32Array()         # households waiting for an event review 
 ## crew trim + jobs.credit, then housing, the work pass, the project pick, its work pass, the owner review + gov),
 ## each phase on a fresh snapshot (no choices scratch is held between ticks), never on the host's staff tick.
 ## A whole review measured 0.4-1.7 ms in one tick; a phase is about a fifth of that. Jobs off: one-shot _review.
+const CREW_REFILL_DAYS := 2            # _crew_refill: days of the crew's pay the public food must hold
 const RV_STAFF := 150                  # host_colony.STAFF_TICKS: the host's _staff_step runs at tick % 150 == 149
 var _rv_hid := -1                      # the household under a phased review (-1: none)
 var _rv_ph := 0                        # its next phase (1..5)
@@ -274,6 +275,8 @@ func _step_chartered(tick: int) -> void:
 	gov.pay_crew(self, int(host.cit_day()))
 	if jobs_on and int(gov.pay_day) != day0:
 		_charter_crew_day()   # lane v021-crewwage: the sunrise after that day's pay (fired members were paid one last day)
+	elif int(gov.pay_day) != day0:
+		_crew_refill()        # lane space-crew: wage jobs off, the crew is paid in meals
 	if int(gov.pay_day) != day0:
 		host.hungry_hands()   # lane econ-food: people out of work gather food while the store is low
 		var fams: Array = Weddings.day(self)   # lane births: no family reviews any more: the town's weddings, once a day
@@ -1057,6 +1060,22 @@ func _charter_crew_day() -> void:
 	else:
 		_crew_hire(-over)
 	host.crew_posts_sync()
+
+## Lane space-crew: a chartered town with wage jobs off, once a day after the crew's pay: idle grown-ups take the open
+## places. Families no longer review, so before this only a cit_crew command hired, and nobody took the place of a member
+## who died (100 days: a crew of 50 went to 7, the launch pad stood at 0 of 6, 58 people idle). Never more crew than the
+## public food can pay for CREW_REFILL_DAYS days; no pay, nobody.
+func _crew_refill() -> void:
+	var need: int = crew_places() - _crew.size()
+	var pay: int = int(gov.crew_pay)
+	if need <= 0 or pay <= 0:
+		return
+	var pf := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		pf += int(pub[r])
+	need = mini(need, pf / (pay * CREW_REFILL_DAYS) - _crew.size())
+	if need > 0:
+		_crew_hire(need)
 
 ## Lane fs-fix-econ #2: (2) of the sunrise above: the state hires `need` idle grown-ups onto the works crew (a qualified
 ## hand for a post that needs one first, then the lowest ids). Also run when Owen adds a place after the charter
