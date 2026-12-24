@@ -169,7 +169,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var sig := "%d|%s|%s|" % [building_id, _pub, _jobs]
 	for r in people:
 		sig += "%d:%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew), int(r.get("off", false))]
-	if sig == _sig:
+	if sig == _sig or (_sig.begins_with("%d|" % building_id) and EUI.held(_box)):   # (another building never waits)
 		_show_tails(sim, String(b.kind))
 		return
 	_sig = sig

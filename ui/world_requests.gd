@@ -6,6 +6,7 @@ extends CanvasLayer
 ## second and calls grant / deny. Nothing here touches the sim.
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const POLL := 0.25          # seconds between looks at the session
@@ -80,12 +81,14 @@ func refresh() -> void:
 	var ids := ""
 	for a in asks:
 		ids += String(a.id) + ","
-	if note.visible and Time.get_ticks_msec() >= _note_until:
-		note.visible = false
+	var over := note.visible and Time.get_ticks_msec() >= _note_until
+	if over:
 		ids += "!"   # (the card shrinks or hides)
-	if ids == _shown:
+	if ids == _shown or EUI.held(list):
 		return
 	_shown = ids
+	if over:
+		note.visible = false
 	for c in list.get_children():
 		list.remove_child(c)
 		c.queue_free()
