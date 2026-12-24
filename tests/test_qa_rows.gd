@@ -617,6 +617,57 @@ func scene_test_desk_thread_jumps_to_its_newest_on_a_phone(t) -> void:
 		_gone(vp, keep)
 	GameTheme.ui_scale = keep
 
+## Lane kept-fix: a page that is still on its way to its newest entry lets go when another page or a form opens.
+func scene_test_desk_phone_page_lets_go_of_its_jump(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for size: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		var r := _thread_at(t, size, 14)
+		if r.is_empty():
+			return
+		var s = r[0]
+		var c = r[1]
+		var page: ScrollContainer = c.desk.phone.scroll
+		_mail(s, 14)
+		_frames(c, 1)
+		c.desk.show_tab("letters")
+		_frames(c)
+		t.check(page.get_v_scroll_bar().max_value > page.size.y + 50.0, "%s: the Letters tab is longer than the page (%d in %d)" % [size, page.get_v_scroll_bar().max_value, page.size.y])
+		t.check(page.scroll_vertical == 0, "%s: the Letters tab opens at its top: %d" % [size, page.scroll_vertical])
+		c.desk.show_tab("players")
+		_frames(c)
+		_mail(s, 15)
+		_frames(c, 1)
+		c.desk.offer_btn.pressed.emit()
+		_frames(c)
+		var f: Rect2 = c.desk.form.box.get_global_rect()
+		t.check(c.desk.form.is_open() and (absf(f.position.y - page.global_position.y) <= 1.0 or f.end.y <= page.get_global_rect().end.y + 1.0),
+			"%s: a form opened over a new letter shows its top (%s in %s)" % [size, f, page.get_global_rect()])
+		c.ui.detach()
+		_gone(r[2], keep)
+	GameTheme.ui_scale = keep
+
+## A desk in a window of `size` at player 1's thread with n letters: [sim, client, window], [] = no world.
+static func _thread_at(t, size: Vector2i, n: int) -> Array:
+	TDS.Contract.unbind_net()
+	TDS.Contract.me_override = -1
+	var s = TD._stocked(t, 751)
+	if s == null:
+		return []
+	for i in n:
+		_mail(s, i)
+	var vp := SubViewport.new()
+	vp.size = size
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	t.root.add_child(vp)
+	GameTheme.ui_scale = GameTheme.scale_for(size)
+	var at := At.new()
+	at.root = vp
+	var c = TDS._client(at, s, 0)
+	_scaled(vp)
+	c.ui.open_deals(1)
+	_frames(c)
+	return [s, c, vp]
+
 ## Letter number i from player 1 to player 0, delivered.
 static func _mail(s, i: int) -> void:
 	TD._do(s, 1, TD.Commands.letter(s.tick, 0, "Letter number %d. %s" % [i, "The road past the mill is open again. ".repeat(5)], "", 0, TD.TL._route_for(s, 1, 0)))
