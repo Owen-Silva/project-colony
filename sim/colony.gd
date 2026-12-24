@@ -4553,6 +4553,60 @@ func econ_pantry() -> Object:
 func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
+## space-plants: what the town's own electronics plant, alloy foundry and launch pad need from the market, per resource;
+## empty when none stands or is being built (every other world). Glass and concrete only companies make, and steel and
+## parts may run out, so without this nobody ever asked for them. It is: what the open public sites still wait for, the
+## rest of the rocket being built, and PLANT_CRAFTS bundles of goods for each plant that has not made enough for one pad
+## and one rocket yet (a plant the player sent everyone away from asks for nothing). Of what the plants make the town
+## keeps that much too, or the state office sold it away before a rocket could use it. The state office buys up to this.
+const PLANT_CRAFTS := 30
+
+func econ_works_want() -> PackedInt64Array:
+	var out := PackedInt64Array()
+	var made := {}                                   # good a town plant here makes -> how much to keep
+	var works := false
+	for b in buildings:
+		if int(b.get("own", 0)) != 0 or b.has("eo"):
+			continue
+		if Defs.is_town_plant(b.kind):
+			works = true
+			made[int(def(b.kind).craft.out)] = 0
+		elif b.kind == Pad.KIND:
+			works = true
+	if not works:
+		return out
+	out.resize(Defs.RES_COUNT)
+	for k: String in [Pad.KIND] + Defs.TOWN_PLANTS:
+		var kc: Array = def(k).cost
+		for r in made:
+			made[r] = int(made[r]) + int(kc[r])
+	for e in Pad.parts():
+		if made.has(int(e[0])):
+			made[int(e[0])] = int(made[int(e[0])]) + int(e[1])
+	for b in buildings:
+		if int(b.get("own", 0)) != 0 or b.has("eo") or _skip_unreachable(b):
+			continue
+		if not b.done:
+			var cost: Array = Defs.cost_of(b)
+			for r in mini(cost.size(), Defs.RES_COUNT):
+				out[r] += maxi(0, int(cost[r]) - int(b.delivered[r]))
+		elif b.kind == Pad.KIND and Pad.busy(b):
+			for e in Pad.to_go(b):
+				out[int(e[0])] += maxi(0, int(e[1]) - int(b.inp[int(e[0])]))
+		elif Defs.is_town_plant(b.kind):
+			var cr: Dictionary = def(b.kind).craft
+			if econ_stock(int(cr.out)) >= int(made[int(cr.out)]) or _sent_home(b):
+				continue
+			for row in cr["ins"]:
+				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
+	for r in made:
+		out[r] = maxi(out[r], int(made[r]))
+	return out
+
+## The player set this public building to no workers.
+func _sent_home(b: Dictionary) -> bool:
+	return int(b.workers) <= 0 and (cit_host == null or int(cit_host.held.get(int(b.id), 1)) == 0)
+
 # --- v0.2.4 LV-C: building levels after the charter (ECON_CONTRACT 3.2 level hooks) --------------------------------
 # An econ building carries "eo" (the econ owner account; "own" stays the citizens household), "eup" while its firm's
 # expansion is under way (the econ's own scaffolding: never "up", which colonists would haul for and `_upg` would
