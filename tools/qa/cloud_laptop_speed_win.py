@@ -1,6 +1,6 @@
 """Cloud proof of tools/qa/laptop_speed.py on a Windows runner (lane speed-kit): every safety rule, then the whole plan.
 
-    python tools/qa/cloud_laptop_speed_win.py <ProjectColony.exe>
+    python tools/qa/cloud_laptop_speed_win.py <ProjectColony.exe> [quick]      (quick = without the whole 15-minute plan)
 
 Start it through tools/qa/cloud_laptop_speed_win.sh. Never on a laptop somebody uses: it writes marker files into the
 Project Colony user folder of the account it runs in. Last line: LAPTOP KIT CLOUD OK|BAD checks=N failed=M
@@ -8,9 +8,12 @@ Project Colony user folder of the account it runs in. Last line: LAPTOP KIT CLOU
 import os
 import re
 import shutil
+import signal
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -83,6 +86,28 @@ def pretend(name):
 	return subprocess.Popen([path, "-n", "600", "127.0.0.1"], stdout=subprocess.DEVNULL)
 
 
+class Listener:
+	"""Stands on the dead local address and writes down who asks: the proof that the update check goes there."""
+	def __init__(self):
+		self.asked = []
+		self.sock = socket.create_server(("127.0.0.1", 9))
+		threading.Thread(target=self.serve, daemon=True).start()
+
+	def serve(self):
+		while True:
+			try:
+				c, _a = self.sock.accept()
+			except OSError:
+				return
+			try:
+				c.settimeout(5)
+				self.asked.append(c.recv(4096).decode("latin-1"))
+				c.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+			except OSError:
+				pass
+			c.close()
+
+
 def main():
 	if os.environ.get("GITHUB_ACTIONS") != "true":
 		print("this is for the cloud runner only")
@@ -99,6 +124,11 @@ def main():
 		with open(os.path.join(real, n), "w") as f:
 			f.write("do not touch\n")
 	before = kit.file_list([real])
+	c = socket.create_connection(("github.com", 443), 20)
+	seen = kit.remote_addresses(os.getpid())
+	check("the address watch does see an outside connection", c.getpeername()[0] in seen, "%d seen" % len(seen))
+	c.close()
+	files = sum(len(kit.file_list([r])) for r in kit.real_roots())
 
 	for name, fake, words in (("battery", "battery", "Plug it in"), ("lowram", "lowram", "memory is free"), ("locked", "locked", "locked")):
 		out, code, t = whole("refuse-" + name, exe, ["--rehearse"], fake)
@@ -115,11 +145,13 @@ def main():
 	out, code, t = whole("refuse-stop", exe, ["--rehearse"])
 	check("refuses with an old STOP file", code == 2 and "STOP" in t)
 
+	ear = Listener()
 	out, code, t = whole("rehearse", exe, ["--rehearse"])
+	ear.sock.close()
 	check("rehearsal: 3 runs", code == 0 and re.search(r"LAPTOP SPEED OK runs=3 script_errors=0", t) is not None)
 	m = re.search(r"its user folder: (.+)", t)
 	check("the game used the kit's own folder", bool(m) and os.path.normcase(os.path.abspath(m.group(1).strip())).startswith(os.path.normcase(out)), m.group(1).strip() if m else "")
-	check("the real folder is reported unchanged", "3 files, names, sizes and times unchanged" in t)
+	check("the real folder is reported unchanged", "%d files, names, sizes and times unchanged" % files in t and files >= 3)
 	check("no address outside the machine", "talked to: none seen" in t)
 	check("keep-awake given back", "keep-awake given back: yes" in t)
 	logs = ""
@@ -129,7 +161,9 @@ def main():
 				logs += open(os.path.join(d, n), encoding="utf-8", errors="replace").read()
 	for line in sorted(set(re.findall(r"^UPDATER:.*$", logs, re.M))):
 		print("game log: " + line)
-	check("the update check never reached the internet", "up to date" not in logs and "new version" not in logs and "check failed" in logs)
+	asked = [x for x in ear.asked if "ProjectColony-Updater" in x]
+	check("the update check of every measured run goes to the dead local address", len(asked) >= 3, "%d asked there" % len(asked))
+	check("no run got an update answer", "up to date" not in logs and "new version" not in logs)
 
 	# The low-memory rule off, and the STOP file: started by --force-ram, awake while it runs, gone within 5 s.
 	out, p = begin("stopfile", exe, ["--rehearse", "--force-ram"], "lowram")
@@ -170,17 +204,36 @@ def main():
 	other.kill()
 	other.wait()
 
+	# Ctrl+Break is the Ctrl+C that can be sent to one program only.
+	out = os.path.join(OUT, "ctrlc")
+	os.makedirs(out)
+	with open(os.path.join(out, "screen.txt"), "wb") as f:
+		p = subprocess.Popen([sys.executable, KIT, "--exe", exe, "--out", out, "--rehearse"], stdout=f, stderr=subprocess.STDOUT,
+			creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+	wait_text(out, "game version", 90)
+	time.sleep(4)
+	p.send_signal(signal.CTRL_BREAK_EVENT)
+	try:
+		p.wait(30)
+	except subprocess.TimeoutExpired:
+		p.kill()
+	t = text_of(out)
+	print(t)
+	check("Ctrl+C ends the game and gives keep-awake back", "stopped early: Ctrl+C" in t and "given back: yes" in t and not games()
+		and "python" not in requests().lower())
+
 	out, code, t = whole("lockedmid", exe, ["--rehearse"], "locked_mid")
 	check("a screen locked in the middle gives no number", code == 1 and t.count("SPOILED") == 3 and "DECISION day: no answer" in t)
 
-	out, code, t = whole("full", exe, [], limit=1100)
-	runs = re.findall(r"^run \d+ \w+ \w+ round \d: middle", t, re.M)
-	good = {(m.group(1), m.group(2), m.group(3)) for m in re.finditer(r"^run \d+ (\w+) (\w+) round (\d): middle", t, re.M)}
-	need = {(s, c, n) for s in kit.REQUIRED for c in ("off", "both") for n in "12"}
-	check("whole plan: a line for each of the 20 runs that decide", need <= good, "%d lines, missing %s" % (len(runs), sorted(need - good)))
-	mm = re.search(r"LAPTOP SPEED OK .*minutes=([\d.]+)", t)
-	check("whole plan: OK and inside 15 minutes", bool(mm) and float(mm.group(1)) <= 15.5, mm.group(0) if mm else "")
-	check("whole plan: result.txt holds the table", "against off" in open(os.path.join(out, "result.txt"), encoding="utf-8").read())
+	if "quick" not in sys.argv[2:]:
+		out, code, t = whole("full", exe, [], limit=1100)
+		runs = re.findall(r"^run \d+ \w+ \w+ round \d: middle", t, re.M)
+		good = {(m.group(1), m.group(2), m.group(3)) for m in re.finditer(r"^run \d+ (\w+) (\w+) round (\d): middle", t, re.M)}
+		need = {(s, c, n) for s in kit.REQUIRED for c in ("off", "both") for n in "12"}
+		check("whole plan: a line for each of the 20 runs that decide", need <= good, "%d lines, missing %s" % (len(runs), sorted(need - good)))
+		mm = re.search(r"LAPTOP SPEED OK .*minutes=([\d.]+)", t)
+		check("whole plan: OK and inside 15 minutes", bool(mm) and float(mm.group(1)) <= 15.5, mm.group(0) if mm else "")
+		check("whole plan: result.txt holds the table", "against off" in open(os.path.join(out, "result.txt"), encoding="utf-8").read())
 	check("the real folder is untouched after everything", kit.file_list([real]) == before)
 	for x in FAILED:
 		print("failed: " + x)

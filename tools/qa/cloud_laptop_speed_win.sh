@@ -15,4 +15,4 @@ else
 	echo "GAME: v0.3.2 is not out yet, exported here from $(git rev-parse --short HEAD)"
 fi
 sha256sum kitexe/ProjectColony.exe
-python -u tools/qa/cloud_laptop_speed_win.py kitexe/ProjectColony.exe
+python -u tools/qa/cloud_laptop_speed_win.py kitexe/ProjectColony.exe "$@"
