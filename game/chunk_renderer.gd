@@ -53,6 +53,7 @@ var cover = null               # lane bio-flash: game/landing_cover.gd while a l
 const HOLD_USEC := 8000        # build budget per frame while the cover waits for the screen (at least; see update_view)
 const HOLD_USEC_MAX := 33000    # ... and at most, however long the last frame was
 const HOLD_MS := 4000          # ... and it waits no longer than this
+var _whole := false             # the next update_view makes every square on the screen (at_once)
 var _hold_t0 := 0              # ticks msec since when the cover waits for the screen to be complete (0: it does not)
 var _view_t := 0               # ticks usec of the last update_view
 var _slot_cache := {}          # chunk key -> its one biome's material row, or -1 when mixed (biomes never change)
@@ -288,13 +289,21 @@ func cover_landing() -> void:
 		_cover_up()
 		_cover_hold()
 
+## A turn to a planet whose looks are here already (main.show_body, after setup): no cover hides its ground coming in, so
+## the next update_view makes every square on the screen at once, and the trees get the bigger budget they have under a
+## cover, those on the screen first. Land that is not generated yet (a planet just woken) takes longer: the cover then.
+func at_once() -> void:
+	_whole = _bake == null and cover == null
+	_far_drop()                                    # no far tile of the old planet stands in for the new one
+
 ## Under the cover the map's colours are measured too: a little while ground and trees come in, then with the whole
 ## budget. Without them the minimap is orange for some seconds after the picture came up, on a slow machine.
 func _hold_step(cx: float, cy: float, half: Vector2, hold: int) -> void:
 	if Time.get_ticks_msec() - _hold_t0 < HOLD_MS:
 		var done := _screen_ready(cx, cy, half)
-		MapView.refresh_palette(hold if done else HOLD_USEC)
-		if not done or MapView.palette_waits():
+		if cover != null:                          # (at_once: none, the map measures its colours at its own pace)
+			MapView.refresh_palette(hold if done else HOLD_USEC)
+		if not done or (cover != null and MapView.palette_waits()):
 			return
 	_cover_down()
 
@@ -434,6 +443,14 @@ func _on_screen(k: Vector2i, cx: float, cy: float, half: Vector2) -> bool:
 	var y0 := k.y * CHUNK_PX
 	return x0 < cx + half.x and x0 + CHUNK_PX > cx - half.x and y0 < cy + half.y and y0 + CHUNK_PX > cy - half.y
 
+## The World has the land of every square on the screen, so that all of them can be made in one frame.
+func _land_there(cx: float, cy: float, half: Vector2) -> bool:
+	for y in range(maxi(floori((cy - half.y) / CHUNK_PX), 0), mini(floori((cy + half.y) / CHUNK_PX), Defs.WORLD_HEIGHT_CHUNKS - 1) + 1):
+		for x in range(floori((cx - half.x) / CHUNK_PX), floori((cx + half.x) / CHUNK_PX) + 1):
+			if _next_ungenerated(Vector2i(x, y)).y != -999999:
+				return false
+	return true
+
 ## One background generation at a time: collect a finished one, then start the nearest chunk (view +
 ## PREFETCH ring, plus the 1-chunk apron the builds read) that the World doesn't have yet.
 func _pump_async(cx: float, cy: float, half: Vector2) -> void:
@@ -545,10 +562,20 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			_terrain_fog_step()
 	_check_ground()
 	var half := view * 0.5
+	var whole := _whole and _bake == null
+	_whole = false
+	if whole:
+		_hold_t0 = maxi(Time.get_ticks_msec(), 1)
+		if not _land_there(center_x, center_y, half):
+			whole = false
+			_cover_up()
+			_cover_hold()
 	# Under the waiting cover: 8 ms a frame, and half of a slow machine's longer frame, so the wait stays short there too.
 	# The ground and the objects share it (each half of the last frame would make every frame longer than the one before).
 	var now := Time.get_ticks_usec()
 	var hold := clampi((now - _view_t) / 2, HOLD_USEC, HOLD_USEC_MAX) if _hold_t0 > 0 else 0
+	if whole:
+		hold = HOLD_USEC                           # the frame of the turn itself: the ground, and only a start on the trees
 	_view_t = now
 	if async_gen:
 		_pump_async(center_x, center_y, half)
@@ -580,7 +607,13 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 				return not sa
 			return Vector2(a.x + 0.5 - ccx, a.y + 0.5 - ccy).length_squared() < Vector2(b.x + 0.5 - ccx, b.y + 0.5 - ccy).length_squared())
 		var start := Time.get_ticks_usec()
+		var over := false
 		for k in missing:
+			if over:
+				if not whole:
+					break
+				if not _on_screen(k, center_x, center_y, half):
+					continue
 			# Generate the chunk and its 8 neighbours (its apron) one per step, so a new chunk never
 			# pays for several generations in one frame; build it once they all exist.
 			var gen := _next_ungenerated(k)
@@ -595,8 +628,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			else:
 				_build(k)
 			spent = Time.get_ticks_usec() - start
-			if spent >= maxi(budget_usec, hold):
-				break
+			over = spent >= maxi(budget_usec, hold)
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y), maxi(hold - spent, HOLD_USEC / 4) if hold > 0 else 0)
 	if _hold_t0 > 0:

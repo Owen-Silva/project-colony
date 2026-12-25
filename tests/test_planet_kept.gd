@@ -9,7 +9,8 @@ const Params = preload("res://sim/space/planet_params.gd")
 const Art = preload("res://game/art/art.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
-const Ambient = preload("res://game/ambient.gd")
+const Ambient = preload("res://game/art/ambient.gd")
+const ObjectLayer = preload("res://game/object_layer.gd")
 const A := [1, 4, 11]                    # landscapes of three planets
 const B := [0, 7, 9]
 const C := [2, 20]
@@ -144,6 +145,67 @@ func scene_test_second_visit_stands_at_once(t) -> void:
 			t.check(not r.bake_pending() and r.cover == null, "visit %d: the own ground at once, no cover" % (i + 2))
 			t.check(r.planet.biomes == w.biome_set() and r._base.get_shader_parameter("layer_of") == mats[w], "visit %d: the planet's own table" % (i + 2))
 	t.check(Bake.bakes == b0, "nothing is painted again (%d)" % (Bake.bakes - b0))
+	r.queue_free()
+	Bake.reset()
+	Ambient.view_biome = 0
+
+const CPX := float(Defs.CHUNK_SIZE * Defs.TILE_PX)
+const VIEW := Vector2(1920, 1080)
+
+## Squares on the screen without their ground, counted here and not by the renderer.
+func _holes(r, at: Vector2, view: Vector2) -> int:
+	var n := 0
+	for y in range(maxi(floori((at.y - view.y * 0.5) / CPX), 0), mini(floori((at.y + view.y * 0.5) / CPX), Defs.WORLD_HEIGHT_CHUNKS - 1) + 1):
+		for x in range(floori((at.x - view.x * 0.5) / CPX), floori((at.x + view.x * 0.5) / CPX) + 1):
+			n += int(not r._live.has(Vector2i(x, y)))
+	return n
+
+func _make_land(w, at: Vector2, view: Vector2) -> void:
+	for y in range(floori((at.y - view.y * 0.5) / CPX) - 2, floori((at.y + view.y * 0.5) / CPX) + 3):
+		for x in range(floori((at.x - view.x * 0.5) / CPX) - 2, floori((at.x + view.x * 0.5) / CPX) + 3):
+			if y >= 0 and y < Defs.WORLD_HEIGHT_CHUNKS:
+				w.get_chunk(x, y)
+
+## The turn itself (main.show_body): no cover any more, so the first picture has all of its ground, however small the budget;
+## the trees follow with the bigger budget; land that is not made yet comes in under the cover.
+func scene_test_first_picture_has_all_its_ground(t) -> void:
+	Bake.reset()
+	var w1 = World.new(424242, 2, _ids(A))
+	var w2 = World.new(77, 2, _ids(B))
+	var at := Vector2(150.5 * CPX, (Defs.WORLD_HEIGHT_CHUNKS / 2 + 0.5) * CPX)
+	var r = ChunkRenderer.new()
+	r.async_gen = false
+	r.budget_usec = 0
+	t.root.add_child(r)
+	r.objects = ObjectLayer.new()
+	t.root.add_child(r.objects)
+	for w in [w1, w2]:
+		r.setup(w)
+		r.drain_bake()
+	r.set_origin(at.x, at.y)
+	_make_land(w1, at, VIEW * 2.0)
+	for view: Vector2 in [VIEW, VIEW * 2.0]:       # the usual zoom, and further away
+		r.clear()
+		r.setup(w1)
+		r.at_once()
+		t.check(r.cover == null, "%s: no cover" % view)
+		r.update_view(at.x, at.y, view)
+		t.check(_holes(r, at, view) == 0, "%s: no hole in the first picture (%d)" % [view, _holes(r, at, view)])
+		t.check(r.cover == null and r._hold_t0 > 0, "%s: the trees have the bigger budget" % view)
+		var n := 0
+		while r._hold_t0 > 0 and n < 2000:
+			r.update_view(at.x, at.y, view)
+			n += 1
+		t.check(r._hold_t0 == 0 and r._screen_ready(at.x, at.y, view * 0.5), "%s: it ends when the screen stands (%d)" % [view, n])
+		r.update_view(at.x, at.y, view)
+		t.check(r._hold_t0 == 0, "%s: and does not begin again" % view)
+	r.clear()
+	r.setup(w2)                                    # none of its land is made
+	r.at_once()
+	r.update_view(at.x, at.y, VIEW)
+	t.check(r.cover != null and r.cover.covering(), "land not made yet: the cover hides it")
+	r.clear()
+	r.objects.queue_free()
 	r.queue_free()
 	Bake.reset()
 	Ambient.view_biome = 0

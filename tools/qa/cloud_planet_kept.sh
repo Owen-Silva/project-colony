@@ -16,4 +16,15 @@ grep -aqE "SCRIPT ERROR|Parse Error" red.log && { echo "red for the wrong reason
 for w in "are there at once" "painted once" "the one before is kept" "counts as painted" "no cover"; do
 	grep -aq "$w" red.log || { echo "no red: $w"; bad=1; }
 done
+git checkout -q -- game/art/biome_bake.gd
+echo "== red: the first picture has only the squares its budget allows"
+sed -i 's/^\t_whole = _bake == null and cover == null/\t_whole = false/' game/chunk_renderer.gd
+git diff --quiet -- game/chunk_renderer.gd && { echo "nothing taken out"; bad=1; }
+COLONY_TEST_ONLY=test_planet_kept timeout 900 "$G" --headless --path . -s tests/run_tests.gd > red2.log 2>&1
+grep -aE "^FAIL|^  \\[|[0-9]+ passed|SCRIPT ERROR|Parse Error" red2.log | cut -c1-300 | head -40
+grep -aqE "SCRIPT ERROR|Parse Error" red2.log && { echo "red for the wrong reason"; bad=1; }
+for w in "no hole in the first picture" "the trees have the bigger budget" "the cover hides it"; do
+	grep -aq "$w" red2.log || { echo "no red: $w"; bad=1; }
+done
+git checkout -q -- game/chunk_renderer.gd
 echo "KEPT GATE $([ $bad = 0 ] && echo OK || echo BAD)"
