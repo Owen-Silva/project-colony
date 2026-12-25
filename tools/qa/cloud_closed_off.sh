@@ -35,7 +35,7 @@ if want shots; then
 			-s tools/qa/closed_off_shots.gd --no-title --seed=1 -- "--size=$s" "--out=shots/$s"
 		grep -aE "^CO " "shots/$s/run.log" | cut -c1-400
 		grep -am 5 -A3 -E "SCRIPT ERROR|Parse Error|Error calling method" "shots/$s/run.log" && bad=1
-		[ "$(grep -ac "^CO SEEN true" "shots/$s/run.log")" = 3 ] || bad=1
+		[ "$(grep -ac "^CO SEEN true" "shots/$s/run.log")" = 4 ] || bad=1
 	done
 	echo "CLOSED OFF SHOTS $([ $bad = 0 ] && echo OK || echo BAD)"
 fi

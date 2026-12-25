@@ -1,6 +1,6 @@
 extends SceneTree
-## Lane closed-off: the card of a storage with buildings all round it, and the shortage line of a woodcutter shut in, at one
-## window size. "CO SEEN true|false", "CO DONE <WxH> shots=N". Run: cloud_closed_off.sh shots
+## Lane closed-off: the cards of a storage, a woodcutter and an electronics plant (which has a reason of its own too) with buildings
+## all round them, and the shortage line of the woodcutter, at one window size. "CO SEEN true|false", "CO DONE <WxH> shots=N". Run: cloud_closed_off.sh shots
 const Defs = preload("res://sim/defs.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const TC = preload("res://tests/test_closed_off.gd")
@@ -50,8 +50,10 @@ func _run() -> void:
 	var q: Vector2i = TC._bed(s)
 	var st: Dictionary = TC._put(Say.new(), c, "storage", q)
 	var w: Dictionary = TC._put(Say.new(), c, "woodcutter", q + Vector2i(2, 5))
+	var k: Dictionary = TC._put(Say.new(), c, "electronics_plant", q + Vector2i(-6, -7))
 	_fence(c, st)
 	_fence(c, w)
+	_fence(c, k)
 	for i in 300:
 		s.step()
 	s.paused = true
@@ -61,15 +63,15 @@ func _run() -> void:
 	await qa.point(Vector2(4, size.y - 4))
 	await qa.wait(8.0)
 	main.hud.clear_news()
-	for e in [[st, "1_storage"], [w, "2_woodcutter"]]:
+	for e in [[st, "1_storage"], [w, "2_woodcutter"], [k, "4_reason"]]:
 		main.select_building(int(e[0].id))
 		await qa.wait(0.6)
 		var hc = main.hud_colony
-		var l: Label = hc.panel.find_child("UnreachableLine", true, false)
+		var l: Label = hc.panel.find_child("WhyLine", true, false)
 		var box: Rect2 = l.get_global_rect()
-		var whole: bool = l.is_visible_in_tree() and l.text == TC.LINE and l.get_visible_line_count() == l.get_line_count() \
+		var whole: bool = l.is_visible_in_tree() and l.text.begins_with(TC.LINE) and (e[0] != k or l.text != TC.LINE) and l.get_visible_line_count() == l.get_line_count() \
 				and hc.panel.get_global_rect().grow(1).encloses(box) and root.get_visible_rect().encloses(box)
-		print("CO SEEN %s card rows=%d %s panel %s" % [whole, l.get_line_count(), box, hc.panel.get_global_rect()])
+		print("CO SEEN %s card rows=%d %s panel %s '%s'" % [whole, l.get_line_count(), box, hc.panel.get_global_rect(), l.text.replace("\n", " / ")])
 		await qa.shot(e[1])
 		main.deselect()
 	w["dry"] = 2                                     # as the town marks it when its crew finds no tree (tests/test_closed_off.gd)

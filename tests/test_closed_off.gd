@@ -272,7 +272,7 @@ func scene_test_card_follows_within_a_second(t) -> void:
 	var b := _put(t, c, "storage", _bed(s))
 	var gap := _one_gap(t, c, b)
 	m.hud_colony.show_building(s, int(b.id))
-	var al = m.hud_colony.panel.find_child("UnreachableLine", true, false)
+	var al = m.hud_colony.panel.find_child("WhyLine", true, false)
 	t.check(al != null and not al.visible, "open: no red line")
 	var pole := {}
 	for want in [true, false]:
@@ -293,4 +293,42 @@ func scene_test_card_follows_within_a_second(t) -> void:
 	m.hud_colony.show_building(s, int(c.buildings[0].id))
 	m.hud_colony.show_building(s, int(b.id))
 	t.check(al.visible and al.text == LINE, "opened anew: said at once")
+	m.queue_free()
+
+static func _told(s, b: Dictionary) -> String:
+	return Snap.new().build_ctx({"sim": s, "me": 0, "selected_id": int(b.id)})
+
+## The line stands with the other reasons the building stands still, first and once. A quarry shut in does not ask for
+## a second quarry: its crew cannot get to the rock because nobody gets out.
+func scene_test_card_says_it_with_the_other_reasons(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	var c = s.colony
+	c.tech.unlock_all()
+	var q := _bed(s)
+	for y in range(q.y - 4, q.y + 5):
+		for x in range(q.x + 6, q.x + 9):
+			if c.world.tile(x, y) == T.FOREST:
+				s.world.set_tile(x, y, T.ROCK)
+	var why = m.hud_colony.panel.find_child("WhyLine", true, false)
+	var red = m.hud_colony.panel.find_child("UnreachableLine", true, false)
+	var b := _put(t, c, "quarry", q + Vector2i(2, 5))
+	b["dry"] = 2                                     # as the town marks it when its crew finds no way to the rock
+	b.workers = 0
+	b.target = 5                                     # and the town has stone enough: the card would else say "paused"
+	TW._set_town(c, Defs.Res.STONE, 90)
+	m.hud_colony.show_building(s, int(b.id))
+	t.check(why.text == CH.ROCK_FAR, "a way in: its own reason: '%s'" % why.text)
+	t.check(_told(s, b).contains(CH.ROCK_FAR), "the helper has it too")
+	_put(t, c, "power_pole", _one_gap(t, c, b))
+	t.check(CH.building_parts(s, b)[0] == [CH.ROCK_FAR], "shut in, its own reason alone: %s" % [CH.building_parts(s, b)[0]])
+	m.deselect()
+	m.hud_colony.show_building(s, int(b.id))
+	t.check(why.visible and why.text == LINE, "shut in: '%s'" % why.text)
+	t.check(not red.visible, "said once: '%s'" % red.text)
+	var told := _told(s, b)
+	t.check(told.contains(ONE_LINE) and not told.contains(CH.ROCK_FAR), "the helper says the same")
+	b["fire"] = 1
+	m.hud_colony.show_building(s, int(b.id))
+	t.check(why.text.begins_with(LINE + "\n") and why.text.count("Nobody") == 1, "with a fire: '%s'" % why.text)
 	m.queue_free()

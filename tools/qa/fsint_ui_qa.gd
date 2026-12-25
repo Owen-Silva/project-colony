@@ -513,9 +513,9 @@ func t_unreach() -> void:
 	main.select_building(id)
 	await settle()
 	var hc = main.hud_colony
-	var line: Label = hc.find_child("UnreachableLine", true, false)
+	var line: Label = hc.find_child("WhyLine", true, false)
 	var want: String = ColonyHud.alert_line(s, b)
-	check(c.building_status(b) == "unreachable" and line != null and line.is_visible_in_tree() and line.text == want
+	check(c.building_status(b) == "unreachable" and line != null and line.is_visible_in_tree() and line.text.begins_with(want)
 		and want == ColonyHud.SHUT_LINE, st, "red line = nobody can get in + the next step", "status '%s' line '%s'" % [c.building_status(b),
 		line.text if line != null else "(none)"])
 	await shot("unreachable_site")

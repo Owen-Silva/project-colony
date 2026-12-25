@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12), small-10 (B13) and closed-off (K1-K15) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12), small-10 (B13) and closed-off (K1-K18) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -68,7 +68,7 @@ OLD = [
     ("C20", "one town a tick", C, "\t\telif _my_turn():", "\t\telif _my_turn() or true:", "test_coal_way", "test_two_towns_look_for_stone_and_coal_in_turns"),
     ("C16", "a mine's last coal goes to the shared line", "sim/industry.gd", "\t\t\t\t\t\tc.deposit_ended(r)", "\t\t\t\t\t\tc._event(\"A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.\")", "test_coal_way", "test_a_mine_digs_the_last_coal_of_its_deposit"),
     ("C17", "the generator says no coal in the store", "ui/colony_hud.gd", "if int(b.get(\"own\", 0)) != 0 or not d.has(\"craft\"):", "if true:", "test_coal_way", "test_words_of_a_generator_without_coal"),
-    ("C24", "why it stands still comes first", "ui/colony_hud.gd", "lines.insert(int(fire > 0), dry)", "lines.append(dry)", "test_coal_way", "test_words_of_a_generator_without_coal"),
+    ("C24", "why it stands still comes first", "ui/colony_hud.gd", "\t\twhy.append(dry)\n", "\t\tlines.append(dry)\n", "test_coal_way", "test_words_of_a_generator_without_coal"),
     ("C25", "the card names the research", C, "\tvar w := \"\" if _way_note(r).is_empty() else _way_line(r)", "\tvar w := \"\" if _way_note(r).is_empty() else way_out(r)", "test_coal_way", "test_words_of_a_generator_without_coal"),
     ("C21", "the used-up mine says the town's way", "ui/colony_hud.gd", "\tvar way: String = c.way_card(good) if c.WAYS.has(good) else \"\"", "\tvar way := \"\"", "test_coal_way", "test_words_of_a_used_up_mine"),
     ("C23", "a mine at home is no outpost's mine", C, "\t\t\t\t\telif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:", "\t\t\t\t\telse:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
@@ -127,6 +127,9 @@ OLD = [
     ("K1", "closed-off: a closed yard", Q, "\t\tif way != SHUT:\n\t\t\treturn way\n", "\t\tif true:\n\t\t\treturn OPEN\n", "test_closed_off", "test_a_yard"),
     ("K14", "closed-off: a pole on the one dry tile, water beyond", Q, "\t\tif way != SHUT:\n", "\t\tif true:\n", "test_closed_off", "test_water_keeps_its_words"),
     ("K15", "closed-off: the town's mark goes, the line goes", H, " or mark != _way_mark or", " or", "test_integ4", "scene_test_panel_shows_the_red_line"),
+    ("K16", "closed-off: said with the other reasons", H, "\tif al == SHUT_LINE:\n", "\tif false:\n", "test_closed_off", "scene_test_card_says_it_with_the_other_reasons"),
+    ("K17", "closed-off: no second quarry", H, "\t\tif l != ROCK_FAR:\n", "\t\tif true:\n", "test_closed_off", "scene_test_card_says_it_with_the_other_reasons"),
+    ("K18", "closed-off: nor from the helper", "ui/helper/world_snapshot.gd", "\t\t\t\tif l != ColonyHud.ROCK_FAR or ShutIn.status(c, sb) != \"shut in\":", "\t\t\t\tif true:", "test_closed_off", "scene_test_card_says_it_with_the_other_reasons"),
     ("K2", "closed-off: buildings on every side", Q, "\treturn NOT_KNOWN if _walk(c, ground, true, FAR) == SHUT else SHUT\n", "\treturn NOT_KNOWN\n", "test_closed_off", "test_storage_in_use"),
     ("K3", "closed-off: the town's old mark is no red line", Q, "\tif way != OPEN or st", "\tif true or st", "test_closed_off", "test_storage_in_use"),
     ("K4", "closed-off: water keeps its words", Q, "\treturn NOT_KNOWN if _walk(c, ground, true, FAR) == SHUT else SHUT\n", "\treturn SHUT\n", "test_closed_off", "test_water_keeps_its_words"),

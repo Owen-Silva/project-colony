@@ -423,7 +423,8 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 			lines.append(" " + io)
 		if Contract.me(sim) == me:   # ColonyHud reads Contract's colony
 			for l in ColonyHud.building_lines(sim, sb):
-				lines.append(" " + String(l))
+				if l != ColonyHud.ROCK_FAR or ShutIn.status(c, sb) != "shut in":   # (as on its card: ColonyHud.shut_why)
+					lines.append(" " + String(l))
 	# Selected colonists
 	var sel: Array = ctx.get("selected", [])
 	if c != null and not sel.is_empty():

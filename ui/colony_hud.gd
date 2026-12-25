@@ -1673,10 +1673,13 @@ func show_building(sim, id: int) -> void:
 	var staff := company_staff_line(sim, b)
 	if staff != "":
 		_info.text += ("\n" if _info.text != "" else "") + staff
+	var al := alert_line(sim, b, _way_word)
+	if al == SHUT_LINE:
+		why = shut_why(why)
+		al = ""
 	_show_why(why)
 	_show_badge(sim, b, jobs)
 	_show_rent(sim, b, jobs)
-	var al := alert_line(sim, b, _way_word)
 	if _alert.text != al:
 		_alert.text = al
 		_alert.visible = al != ""
@@ -1709,6 +1712,15 @@ func show_building(sim, id: int) -> void:
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## Nobody can get in: that first, then the other reasons it stands still. Not the quarry's "build another one closer":
+## taking one building away is the step here.
+static func shut_why(why: String) -> String:
+	var out := [SHUT_LINE]
+	for l in why.split("\n", false):
+		if l != ROCK_FAR:
+			out.append(l)
+	return "\n".join(out)
 
 ## small-9: why the building stands still, above everything that scrolls ("" hides the line). Red when something is wrong.
 func _show_why(text: String) -> void:
@@ -2260,6 +2272,8 @@ static func status_words(c, b: Dictionary, st: String) -> String:
 	var way: String = c.way_card(good) if c.WAYS.has(good) else ""
 	return st + (" - remove it (refund)" if way == "" else ". " + way)
 
+const ROCK_FAR := "Status: the crew cannot get to its rock. Build a quarry closer to the rock."
+
 ## small-9: one of the town's quarries without rock ("" = it has some), also while the town has stone enough: "paused"
 ## promised that its crew come back. Rock never grows back, so the next step is a new quarry.
 static func no_rock_line(c, b: Dictionary, st: String) -> String:
@@ -2270,7 +2284,7 @@ static func no_rock_line(c, b: Dictionary, st: String) -> String:
 	if not stands and not (dry != 0 and st == "" and int(b.workers) == 0):
 		return ""
 	if dry == 2 or dry == c.DRY_FAR:
-		return "Status: the crew cannot get to its rock. Build a quarry closer to the rock."
+		return ROCK_FAR
 	if dry == 0 and c.gather_tiles("quarry", b.x, b.y) > 0:
 		return ""
 	var way: String = c.way_card(Defs.Res.STONE)
