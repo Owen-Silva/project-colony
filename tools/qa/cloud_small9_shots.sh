@@ -18,7 +18,7 @@ play() { # <size> <script> <out> <last line> [more]
 	grep -qE "SCRIPT ERROR|Parse Error|Error calling" "$log" && { echo "S9 BAD $1 $2: errors"; bad=1; }
 }
 for R in ${SIZES:-1280x720 1920x1080 844x390 393x852 320x568}; do
-	play $R tools/qa/panels1225.gd p "P25 DONE" "--only=${KINDS:-coal_generator,electronics_plant,smelter,glassworks,cement_works,kiln,mines}"
+	play $R tools/qa/panels1225.gd p "P25 DONE" "--only=${KINDS:-coal_generator,electronics_plant,smelter,glassworks,cement_works,kiln,mines,menu:house,menu:sawmill,menu:wind_turbine}"
 	play $R tools/qa/small9_shots.gd a "S9P DONE"
 	W=640; case $R in 393*|320*) W=393 ;; 1280*|1920*) W=960 ;; esac
 	T=2x; case $R in 393*|320*) T=5x ;; 844*) T=3x ;; esac

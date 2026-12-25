@@ -67,6 +67,9 @@ func _run() -> void:
 		var id := _put(k)
 		if id > 0:
 			await _panel(k, id)
+	for k: String in only:                  # "menu:house": just its card in the build menu
+		if k.begins_with("menu:"):
+			await _menu(k.substr(5))
 	if only.is_empty() or only.has("mines"):
 		await _mines()
 	if only.is_empty():

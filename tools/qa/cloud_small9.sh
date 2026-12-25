@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane small-9, cloud only: every script parsed (an error ends the run), then the named tests ($1, commas) three at a time,
 # then, with RED=1, one line of each repair taken out in a copy of the tree: its test must fall there.
-# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=15 of 15".
+# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=16 of 16".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -29,7 +29,7 @@ echo "${1:-}" | tr ',' '\n' | grep . | xargs -r -P 3 -I{} bash -c 'test1 {}' | g
 want=$(echo "${1:-}" | tr ',' '\n' | grep -c .)
 good=$(grep -cE "^== .*[1-9][0-9]* passed, 0 failed.* errors=0 " "$L/all.txt")
 echo "S9 TESTS files=$(grep -cE '^== .* passed' "$L/all.txt") of $want bad=$((want - good))"
-cat "$RUNNER_TEMP"/*.log | grep -aE "^SAY small9 (time|hover)|^SAY small9 windows .* Build:" | cut -c1-420
+cat "$RUNNER_TEMP"/*.log | grep -aE "^SAY small9 (time|hover|middle|long name)|^SAY small9 windows .* Build" | cut -c1-420
 [ "${RED:-0}" = 1 ] || exit 0
 
 # <file>|<sed>|<test file>|<test>: what the line did, taken out
@@ -47,8 +47,9 @@ ui/colony_hud.gd|s/ and _hint.text == HINT_STORE:/ and false:/|test_uifix_hud|sc
 ui/hud.gd|s/return c.get_child_count() == 0 or c is Container and not c is ScrollContainer/return c.get_child_count() == 0/|test_phone_hud|scene_test_small9_free_place_time
 ui/inventory.gd|s/^\tNewsRoom.add(panel, mid, .side.)/\tpass/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 ui/inventory.gd|s/^\t_tip_lock.autowrap_mode = .*/\tpass/|test_small9|scene_test_small9_hover_card_of_every_tile
-ui/inventory.gd|s/^\t\tl.size = Vector2(w, 0)/\t\tpass/|test_small9|scene_test_small9_hover_card_of_every_tile
-ui/inventory.gd|s/^\tif p.x < g: .*/\tif false:/|test_small9|scene_test_small9_hover_card_of_every_tile
+ui/inventory.gd|s/^\t\tl.size = Vector2(w, 0)/\t\tpass/|test_small9|scene_test_small9_hover_card_in_the_middle_and_with_a_long_name
+ui/inventory.gd|s/^\tif p.x < g: .*/\tif false:/|test_small9|scene_test_small9_hover_card_in_the_middle_and_with_a_long_name
+ui/hud.gd|s/^\treturn _in_sight(r)/\treturn r/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 R
 proof() {
 	local n=$1 f s tf x; IFS='|' read -r f s tf x < <(sed -n "${n}p" "$RUNNER_TEMP/red.txt")

@@ -412,3 +412,41 @@ func scene_test_small9_hover_card_of_every_tile(t) -> void:
 		print("SAY small9 hover %s: %d tiles, %d of them locked, the longest line %d letters" % [vp, all.size(), why.size(), why.values().map(func(w): return w.length()).max()])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## The hover card of a tile with no room for it at the left or the right (it goes under or over the tile), and of a building
+## whose name is wider than the card's words (they are laid out at that width: no empty room under them).
+func scene_test_small9_hover_card_in_the_middle_and_with_a_long_name(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var hud = HUD.new()
+	for vp: Vector2i in SIZES:
+		var m = hud._main_at(t, vp)
+		hud._settle(m)
+		var inv = m.inventory
+		inv.open(m.sim)
+		HUD._sort(inv.root)
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		var side := float(GameTheme.px(50))      # less than the card is wide
+		var tile := Control.new()
+		inv.root.add_child(tile)
+		tile.size = Vector2(vp.x - side * 2.0, GameTheme.px(20))
+		for y: float in [GameTheme.px(8), vp.y - GameTheme.px(28)]:
+			tile.global_position = Vector2(side, y)
+			inv._hover("house", tile)
+			for i in 2:
+				HUD._sort(inv.tip)
+			var r: Rect2 = inv.tip.get_global_rect()
+			print("SAY small9 middle %s: tile %s, card %s" % [vp, tile.get_global_rect(), r])
+			t.check(r.size.x > side, "%s: the card %s has no room beside the tile" % [vp, r])
+			t.check(view.encloses(r), "%s: the card %s is wholly on the screen" % [vp, r])
+			t.check(not r.intersects(tile.get_global_rect()), "%s: the card %s is not on its tile %s" % [vp, r, tile.get_global_rect()])
+		inv._tip_name.text = "A building with a very long name indeed, longer than its words"
+		inv._fit_tip()
+		for i in 2:
+			HUD._sort(inv.tip)
+		inv.tip.update_minimum_size()
+		var high: float = inv.tip.get_global_rect().size.y
+		var want: float = inv.tip.get_combined_minimum_size().y
+		print("SAY small9 long name %s: %s, needs %s" % [vp, inv.tip.size, want])
+		t.check(high <= want + 0.5, "%s: the card with a long name is %d high, its words need %d" % [vp, high, want])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
