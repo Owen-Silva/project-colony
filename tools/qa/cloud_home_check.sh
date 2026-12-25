@@ -57,6 +57,11 @@ if [[ " $WHAT " == *" range "* ]]; then
 		i=$((i + 1)); d=/tmp/tree$i; off=${x#*!}; [ "$off" = "$x" ] && off=""; x=${x%%!*}; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
 		git worktree add -q "$d" "${x%%[-+]*}" || { bad=$((bad + 1)); continue; }
 		for f in ${off//!/ }; do      # base!rule = that commit with this rule of citizens.gd switched off
+			if [ "$f" = left ]; then      # base!left = it prints what a payer's sites leave of the goods he bought (lane firm-goods)
+				sed -i 's/^\t\t\tif capex > 0 and py >= DE.ACC_FIRM:$/\t\t\tif x > 0:\n\t\t\t\tprint("HC LEFT h=%d py=%d kind=%s good=%d units=%d mills=%d" % [h, py, ps[0].kind, g, x, x * pr])\n&/' "$d/sim/econ/construction.gd"
+				[ "$(grep -c "HC LEFT" "$d/sim/econ/construction.gd")" = 1 ] || { echo "TREE BAD $x!left"; bad=$((bad + 1)); }
+				x+="_left"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
@@ -99,6 +104,18 @@ for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
 	grep -aE "^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
+	[[ "$f" == *_left* ]] && python3 - "$f" <<'PY'
+import re, sys
+from collections import Counter
+u, m, n = Counter(), Counter(), Counter()
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    if l.startswith("HC LEFT"):
+        d = dict(re.findall(r"(\w+)=(\S+)", l))
+        k = (d["kind"] if int(d["py"]) != 0 else "STATE:" + d["kind"], int(d["good"]))
+        u[k] += int(d["units"]); m[k] += int(d["mills"]); n[k] += 1
+print("HC LEFTSUM %s times=%d units=%d mills=%d by_kind_good=%s" % (sys.argv[1].split("/")[-1], sum(n.values()), sum(u.values()), sum(m.values()),
+    " ".join("%s/%d:%dx,%du,%dm" % (k[0], k[1], n[k], u[k], m[k]) for k in sorted(u))))
+PY
 done
 if [[ " $WHAT " == *" late "* ]]; then
 	python3 - "$OUT" <<'PY' || bad=$((bad + 1))
