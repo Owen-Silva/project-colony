@@ -96,7 +96,7 @@ static func plan_of(sim, hid: int) -> Dictionary:
 
 ## Lane first-hour: what a family's site waits for and what the player can do about it. Before the charter the town store
 ## only sells a family's planned site what it can spare on market day, and lends a workshop what the family cannot pay
-## (Citizens._store_sale); after it every site draws on the store.
+## (Citizens._store_sale); after it every site draws on the store. Goods that lie there but are held back: how much it keeps.
 static func site_wait(sim, bid: int) -> String:
 	var c = cit(sim)
 	if c == null:
@@ -110,6 +110,7 @@ static func site_wait(sim, bid: int) -> String:
 		return "Under construction: the goods are in the town store or on the way" if c.chartered else "Under construction, all goods found"
 	var parts := PackedStringArray()
 	var in_store := true
+	var kept := PackedStringArray()      # goods the store has but may not sell
 	for e in lacks:
 		parts.append("%d %s" % [int(e[1]), Defs.RES_NAMES[int(e[0])]])
 		if int(c.pub[int(e[0])]) < int(e[1]):
@@ -120,10 +121,19 @@ static func site_wait(sim, bid: int) -> String:
 	if not c.hh.is_alive(own):      # nobody is left to buy for it; the open store feeds every site
 		return head + "Its family is gone: with a town charter the town store can finish it."
 	if in_store and int(c.hh.plan_site[own]) == bid:
+		for e in lacks:
+			var keep: int = c.store_keeps(int(e[0]))
+			if int(c.pub[int(e[0])]) <= keep:
+				kept.append("%d %s" % [keep, Defs.RES_NAMES[int(e[0])]])
+		var keeps := "The town store keeps its first %s for the town" % " and ".join(kept)
 		if not DC.is_business(String(c.hh.plan_kind[own])):
+			if not kept.is_empty():
+				return head + keeps + " and sells the rest on market day, for goods: make more, or sign the town charter."
 			return head + "The town store sells what it can spare on market day, for goods: or sign the town charter to open it to families."
 		if owed > 0:
 			return head + "The family still owes the town store %s: no new loan before that is paid, so it must buy these on market day." % DC.worth_words(owed)
+		if not kept.is_empty():
+			return head + keeps + ". On market day it sells the rest and lends what the family cannot pay: make more, or sign the town charter."
 		return head + "On market day the town store sells what it can spare and lends what the family cannot pay; the loads it brings home pay it back."
 	if in_store:
 		return head + "The town store has them: sign the town charter to open it to families."

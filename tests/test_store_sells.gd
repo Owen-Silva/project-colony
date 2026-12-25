@@ -178,6 +178,63 @@ func test_store_sale_is_told(t) -> void:
 	t.check(said.length() <= 140, "short words (%d)" % said.length())
 	t.check(str(cit.to_save().get("log", [])).contains("The town store sold"), "the town's log has it too")
 
+## Lane rel-032: the store has the good the families lack, but holds all of it back. The news and both site cards say how
+## much it keeps, the number is the sale's own floor, and one log more brings the old words back.
+func _held_back(kind: String, more: int) -> Array:
+	var w := _town(0)
+	var host = w[0]
+	var cit = w[1]
+	var h: int = cit.household_ids()[0]
+	var p: Vector2i = host.free_spot("storage", HostStub.CENTER)
+	host.place_public("storage", p.x, p.y)                 # a public site and a grant still owed: the floor is over the base
+	cit.hh.granted[cit.household_ids()[4]] = 0
+	cit.hh.home[cit.household_ids()[4]] = 0
+	var keep: int = DC.store_base(LOGS) + int(Defs.bdef("storage").cost[LOGS]) + int(Defs.bdef("shelter").cost[LOGS])
+	var bid := _site(host, cit, h, kind)
+	_put(host, cit, 0, LOGS, keep + more)
+	return [host, cit, bid, keep, h]
+
+func test_news_says_what_the_store_keeps(t) -> void:
+	var w := _held_back("shelter", 0)
+	var cit = w[1]
+	t.check(cit.store_keeps(LOGS) == w[3], "the words' number is the whole floor (%d, %d)" % [cit.store_keeps(LOGS), w[3]])
+	_market(cit)
+	var said: String = String(w[0].news[-1])
+	print("STORESELLS news kept: %s" % said)
+	t.check(cit.held(w[4], LOGS) == 0, "nothing was sold")
+	t.check(said.begins_with("Families are short of logs") and said.contains("only what it has above %d: make more, or sign the town charter" % w[3]), "it says from where on the store sells: %s" % said)
+	t.check(said.length() <= 140, "short words (%d)" % said.length())
+	_put(w[0], cit, 0, LOGS, 20)       # less than the families lack: the market's own line said nothing of the store
+	_market(cit)
+	said = String(w[0].news[-1])
+	t.check(said.contains("above %d:" % w[3]), "also with few logs in the store: %s" % said)
+	_put(w[0], cit, 0, LOGS, 0)
+	_market(cit)
+	said = String(w[0].news[-1])
+	t.check(not said.contains("town store") and not said.contains("charter"), "an empty store: the market's own line: %s" % said)
+	w = _held_back("shelter", 300)
+	_market(w[1])
+	said = String(w[0].news[-1])
+	t.check(said.contains("A town charter opens the town store") and not said.contains("above"), "with logs to spare the old line stays: %s" % said)
+
+func test_home_card_says_what_the_store_keeps(t) -> void:
+	var w := _held_back("shelter", 0)
+	var said: String = ViewApi.site_wait(_seen(w[1]), w[2])
+	print("STORESELLS home kept: %s" % said)
+	t.check(said.contains("keeps its first %d logs for the town and sells the rest" % w[3]) and said.contains("make more, or sign the town charter") and not said.contains("lend"), "a home: %s" % said)
+	w = _held_back("shelter", 1)
+	said = ViewApi.site_wait(_seen(w[1]), w[2])
+	t.check(said.contains("sells what it can spare") and not said.contains("keeps"), "one log over it, the old words: %s" % said)
+
+func test_workshop_card_says_what_the_store_keeps(t) -> void:
+	var w := _held_back("forager", 0)
+	var said: String = ViewApi.site_wait(_seen(w[1]), w[2])
+	print("STORESELLS workshop kept: %s" % said)
+	t.check(said.contains("keeps its first %d logs for the town." % w[3]) and said.contains("lends what the family cannot pay") and said.contains("make more, or sign the town charter"), "a workshop: %s" % said)
+	w = _held_back("forager", 1)
+	said = ViewApi.site_wait(_seen(w[1]), w[2])
+	t.check(said.contains("sells what it can spare and lends") and not said.contains("keeps"), "one log over it, the old words: %s" % said)
+
 ## The same day twice gives the same state, and a save in the middle of the market day carries on to the same end.
 func test_store_sale_is_the_same_from_a_save(t) -> void:
 	var out: Array = []

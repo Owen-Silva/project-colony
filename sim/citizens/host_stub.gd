@@ -402,6 +402,9 @@ func cit_public_need(r: int) -> int:
 			n += int(b["need_res"][r])
 	return n
 
+func cit_public_need_now(r: int) -> int:
+	return cit_public_need(r)
+
 ## host_colony.gd cit_incoming: the stub delivers at once, nothing is ever on the way.
 func cit_incoming(_bid: int, _r: int) -> int:
 	return 0
