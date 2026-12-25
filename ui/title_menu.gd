@@ -695,6 +695,7 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	b.add_child(mc)
 	var h := BoxContainer.new()
 	h.name = "Body"
+	h.alignment = BoxContainer.ALIGNMENT_CENTER   # (where the dates stand under the name: equal room over and under)
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mc.add_child(h)
 	var gap := func(): h.add_theme_constant_override("separation", 2 * GameTheme.ui_scale)   # (as the theme's HBoxContainer)
@@ -1456,7 +1457,7 @@ func _fit_row_words(b: Button, base: float, small: bool) -> float:
 	nrow.vertical = small and nrow.get_child_count() > 1 and need > room
 	if not small:
 		return base
-	return maxf(base, mc.get_combined_minimum_size().y + 8.0)
+	return maxf(base, mc.get_combined_minimum_size().y + (12.0 if _list_tall else 8.0))
 
 ## The picked world's row stays in view when the rows of a narrow window have found their heights.
 func _show_selected_row() -> void:
