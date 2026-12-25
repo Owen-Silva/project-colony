@@ -2,8 +2,8 @@
 # Lanes home-check and home-keep, cloud only: tools/qa/home_check.gd on this tree ("new") and on the base of lane
 # home-keep ("old"). WHAT = play (the play town on SEEDS maps, three public buildings placed after signing), towns
 # (bricks_town.gd's towns SEEDS), late (the play town on maps 1, 2 and 4 with three more public buildings after homes have
-# grown, base against this tree, 75 days; judge by its table and the LATE line), range (the play town, DAYS days, with
-# ARGS, on every commit in TREES) or several. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already.
+# grown, base against this tree, 75 days; judge by its table and the LATE line), range (the play town, DAYS days, on every
+# commit in TREES, once with each set of ARGS "a;b;c"; a TREES entry base-commit or base+commit takes one out or adds it) or several. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already.
 # Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same), then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "home_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_home_check.sh"
 set -u
@@ -51,11 +51,22 @@ if [[ " $WHAT " == *" play "* ]]; then
 fi
 if [[ " $WHAT " == *" range "* ]]; then
 	i=0
+	IFS=';' read -ra sets <<<"${ARGS:-};"
 	for x in $TREES; do
-		i=$((i + 1)); d=/tmp/tree$i
-		git worktree add -q "$d" "$x" && cp tools/qa/bricks_town.gd tools/qa/home_check.gd "$d/tools/qa/" \
+		i=$((i + 1)); d=/tmp/tree$i; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
+		git worktree add -q "$d" "${x%%[-+]*}" || { bad=$((bad + 1)); continue; }
+		if [ -n "$y" ]; then          # base-commit = without that commit, base+commit = with it
+			if [[ "$x" == *-* ]]; then git -C "$d" revert --no-commit "$y"; else git -C "$d" cherry-pick --no-commit "$y"; fi \
+				|| { echo "TREE BAD $x"; bad=$((bad + 1)); continue; }
+			echo "TREE $x: $(git -C "$d" diff --cached --shortstat -- sim)"
+		fi
+		cp tools/qa/bricks_town.gd tools/qa/home_check.gd "$d/tools/qa/" \
 			&& bash tools/godot_import.sh "$G" "$d" "$OUT/import_$i.log" && parse "$d" || { bad=$((bad + 1)); continue; }
-		slot; one "range${i}_${x:0:9}" "$d" --town=play --days="${DAYS:-40}" ${ARGS:-} &
+		k=0
+		for st in "${sets[@]}"; do
+			slot; one "range${i}_${x}_$k" "$d" --town=play --days="${DAYS:-40}" $st &
+			k=$((k + 1))
+		done
 	done
 fi
 if [[ " $WHAT " == *" towns "* ]]; then
