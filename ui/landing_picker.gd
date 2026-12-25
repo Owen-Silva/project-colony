@@ -227,7 +227,13 @@ func looking() -> bool:
 func _look_on() -> void:
 	if _done:
 		return
-	_search.step()
+	# The colours of the ground need the biomes' drawing scripts. Asked for before they are loaded they stop the game for a
+	# second (the first window after a start without the title screen), so the ground and the places wait for them here.
+	var ready := _world != null or BiomeBake.recipes_step()
+	if _world != null or _search.world == null:
+		_search.step()
+	if _search.world != null and not ready:
+		return
 	_done = _search.done
 	if _world == null and _search.world != null:
 		_world = _search.world

@@ -198,6 +198,8 @@ static var _current: Planet = null
 static var _pending: Planet = null     # the planet worker tasks are baking (begin threaded); finish() installs it
 static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
 static var _recipes = null             # Array of [path, Script]
+static var _left = null                # recipe paths _gather() has not picked up yet, path order; null = not begun
+static var _got: Array = []            # what it has picked up so far
 static var _preloading := {}           # recipe path -> true while preload_recipes() has it on the loader threads
 static var _tints := {}                # biome | pal << 8 -> map_tints() (main thread)
 static var _lava := {}                # the same key -> lava() (planet-shore)
@@ -465,10 +467,15 @@ static func _reap() -> void:
 
 ## Every biome recipe script with the section 8 interface (grounds + build_variant), path order.
 static func recipes() -> Array:
-	if _recipes != null:
-		return _recipes
-	_recipes = []
-	for path: String in recipe_paths():
+	if _recipes == null:
+		_gather(1 << 20)
+	return _recipes
+
+## Picks up the next n recipe scripts, waiting for those still loading.
+static func _gather(n: int) -> void:
+	if _left == null:
+		_left = recipe_paths()
+	for path: String in _left.slice(0, n):
 		var scr = ResourceLoader.load_threaded_get(path) if _preloading.has(path) else load(path)
 		if scr == null and _preloading.has(path):
 			scr = load(path)                      # a failed threaded load: the plain one reports why
@@ -478,9 +485,13 @@ static func recipes() -> Array:
 		for d: Dictionary in scr.get_script_method_list():
 			m[d.name] = true
 		if m.has("build_variant") and m.has("grounds"):
-			_recipes.append([path, scr, m])
-	_preloading.clear()
-	return _recipes
+			_got.append([path, scr, m])
+	_left = _left.slice(n)
+	if _left.is_empty():
+		_recipes = _got
+		_got = []
+		_left = null
+		_preloading.clear()
 
 ## The recipe script paths recipes() loads, path order (exports list .gd.remap / .gdc; load() takes the .gd path).
 static func recipe_paths() -> Array:
@@ -519,6 +530,15 @@ static func recipes_preloaded() -> bool:
 static func recipes_ready() -> bool:
 	preload_recipes()
 	return _recipes != null or recipes_preloaded()
+
+const GATHER := 4                      # recipe scripts recipes_step() picks up in one frame (all at once: 80 ms in the cloud)
+
+## For a window that must not stop the game: starts the loading, then picks up a few scripts a call. True = recipes() costs
+## nothing any more.
+static func recipes_step() -> bool:
+	if _recipes == null and recipes_ready():
+		_gather(GATHER)
+	return _recipes != null
 
 ## The recipe that draws biome b, or null (no recipe yet: row 0's look).
 static func recipe_for(b: int):
