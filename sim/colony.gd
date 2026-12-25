@@ -3640,8 +3640,8 @@ const EDGE_BLOCKS := 4       # blocks a tick looks over for land nobody has seen
 const EDGE_TRIES := 24       # blocks nobody gets to before that look gives up (and says nothing new)
 
 ## Would a site of size s at p be reached? The rule that judges it once it is placed (place_checked): a walk from the
-## supply crate within that search's budget, or across the water a boat from the town's own port. One search, and the walkers
-## get that much less this tick.
+## supply crate within that search's budget, or across the water a boat from the town's own port. One search a tick at most
+## over all goods and towns (_my_turn). Not taken from _paths_left: a line of advice must never change how people walk.
 func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
 	if _cut_off(p.x, p.y, s):
@@ -3651,7 +3651,6 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	for k in _ring_goals(buildings[0]):
 		var start := Defs.key_tile(k)
 		var fw := _far_weight(start, center(b))
-		_paths_left = maxi(0, _paths_left - fw)
 		return Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
 	return true
 
