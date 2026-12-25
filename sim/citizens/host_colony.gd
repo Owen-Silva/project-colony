@@ -854,41 +854,78 @@ func _staff_floor(keep: int) -> int:
 	return mini(keep, maxi(int(crew > 1), crew / 4))
 
 ## Lane way-words: the goods the town waits for, one bit each (1 << good): what the open public sites and level ups still
-## need past the public store, and what a public workshop that should be at work has not even one batch of.
+## need past the public store, and what a public workshop that should be at work has not even one batch of. The store is
+## asked once for each kind, and only a workshop that would add a good is looked at closer (the CPU of a big town).
 func _goods_missing() -> int:
+	var col = c
+	var ct = cit
 	var bits := 0
 	for r in Defs.RES_COUNT:
-		if _site_need(0, r) > cit.held(0, r):
+		if _site_need(0, r) > ct.held(0, r):
 			bits |= 1 << r
-	for b in c.buildings:
-		if not b.done or not _state_staffs(b) or int(held.get(int(b.id), 1)) <= 0:
+	var lacks := {}                   # kind -> the goods of one batch the public store is short of
+	for b in col.buildings:
+		var l: int = lacks.get(b.kind, -1)
+		if l < 0:
+			l = _batch_lacks(ct, b)
+			lacks[b.kind] = l
+		if l & ~bits == 0 or not b.done or not _state_staffs(b) or int(held.get(int(b.id), 1)) <= 0:
 			continue
-		var ins: Array = Automation.inputs(b)
-		if ins.is_empty() or not Automation._can_work(c, b) or pub_stocked(b, 3):
-			continue
-		for i in ins:
-			if cit.held(0, int(i[0])) < int(i[1]):
-				bits |= 1 << int(i[0])
+		if Automation._can_work(col, b) and not pub_stocked(b, 3):
+			bits |= l
 	return bits
 
+## The goods of one batch of b's kind that the public store has too little of, one bit each.
+func _batch_lacks(ct, b) -> int:
+	var l := 0
+	for i in Automation.inputs(b):
+		if ct.held(0, int(i[0])) < int(i[1]):
+			l |= 1 << int(i[0])
+	return l
+
 ## Lane way-words: the crew gets to building b, on foot or by boat to the island its outpost stands on. A mine nobody gets
-## to (its bridge is gone) gets no first hand and keeps no last one.
+## to (its bridge is gone) gets no first hand and keeps no last one. Read from the marks of _look_way, no search here:
+## every building that goes up anywhere makes the ways to all outposts be searched anew (12 ms in one pass before).
 func _gets_there(b) -> bool:
 	if c._skip_unreachable(b):
 		return false
-	return not c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))) \
-			or (c.CrewSail.isle_of_b(c, b) != 0 and not c.CrewSail.home_ports(c).is_empty())
+	if int(b.get("cut", 0)) == 0:
+		return true
+	if String(b.kind) != "outpost":
+		var op: int = c.claim_op(b)
+		if op <= 0 or int(c.building(op).get("cut", 0)) == 0:
+			return false
+	return not c.CrewSail.home_ports(c).is_empty()
+
+## Lane way-words: one building a tick, all of them in turn: a digger or an outpost nobody walks to from the crate is
+## marked "cut" (kept on the building, so saved and hashed with it), one with a way again loses the mark. At most one
+## search a tick, and none while nothing was built on the way.
+func _look_way(tick: int) -> void:
+	var all: Array = c.buildings
+	if all.is_empty():
+		return
+	var b: Dictionary = all[tick % all.size()]
+	if not b.done or not _state_staffs(b) or not (String(b.kind) == "outpost" or _digger_kind(String(b.kind))):
+		return
+	if c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))):
+		b["cut"] = 1
+	elif b.has("cut"):
+		b.erase("cut")
 
 ## Lane way-words: true for a mine, a quarry or a camp (never a food job, those have their own rule) that digs a good in
 ## bits and that the crew gets to.
 func _digs_of(b, bits: int) -> bool:
-	if bits == 0 or FOOD_KINDS.has(String(b.kind)):
-		return false
-	var d := Defs.bdef(b.kind)
-	if not d.has("gather") and not d.get("deposit", false):
+	if bits == 0 or not _digger_kind(String(b.kind)):
 		return false
 	var r: int = Automation.output_res(c, b)
 	return r >= 0 and (bits >> r) & 1 == 1 and _gets_there(b)
+
+## Does this kind of building dig at all: it gathers or stands on a deposit, and is no food job.
+func _digger_kind(kind: String) -> bool:
+	if FOOD_KINDS.has(kind):
+		return false
+	var d := Defs.bdef(kind)
+	return d.has("gather") or bool(d.get("deposit", false))
 
 ## Lane way-words (the long space play: outposts stood, their mines had nobody, and the site that waited for the coal kept
 ## half the crew free for good): the first hand of every finished digger of a missing good, the older building first, each
@@ -901,10 +938,17 @@ func _first_hands(free: int, bits: int, least: int) -> int:
 		for b in col.buildings:
 			if free > least and posts.has(int(b.id)):
 				free -= _first_hand(b)
+	var kinds := {}                   # kind -> does it dig at all (asked once for each kind)
 	for b in col.buildings:
 		if free <= least:
 			break
-		if int(b.workers) > 0 or not _digs_of(b, bits) or _first_hand(b) == 0:
+		if int(b.workers) > 0:
+			continue
+		var digs = kinds.get(b.kind)
+		if digs == null:
+			digs = _digger_kind(String(b.kind))
+			kinds[b.kind] = digs
+		if not digs or not _digs_of(b, bits) or _first_hand(b) == 0:
 			continue
 		free -= 1
 		var op: int = col.claim_op(b)
@@ -930,14 +974,15 @@ func _wants_hand(b) -> bool:
 ## set out (Colony._think_porter: half a load), or somebody digs it there now.
 func _porter_posts(bits: int) -> Dictionary:
 	var out := {}
-	if bits == 0 or c.op_count() == 0:
+	var col = c
+	if bits == 0 or col.op_count() == 0:
 		return out
-	for b in c.buildings:
+	for b in col.buildings:
 		if String(b.kind) == "outpost":
-			if _lies(b, bits) >= maxi(1, c.Hauling.carry_cap(c, {}) / 2) and _gets_there(b):
+			if _lies(b, bits) >= maxi(1, col.Hauling.carry_cap(col, {}) / 2) and _gets_there(b):
 				out[int(b.id)] = true
-		elif int(b.workers) > 0 and c.claim_op(b) > 0 and _digs_of(b, bits):
-			out[int(c.claim_op(b))] = true
+		elif int(b.workers) > 0 and col.claim_op(b) > 0 and _digs_of(b, bits):
+			out[int(col.claim_op(b))] = true
 	return out
 
 ## The biggest pile of a missing good in outpost b's store.
@@ -984,6 +1029,7 @@ func _on_the_way(bid: int) -> bool:
 	return false
 
 func _staff_step(tick: int) -> void:
+	_look_way(tick)
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
 		return
 	if not cit.gov.crew_set and cit.idle_mode & 4:
