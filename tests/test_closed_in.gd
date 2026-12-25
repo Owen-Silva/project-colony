@@ -44,8 +44,9 @@ static func _tile(c, a: Dictionary) -> Vector2i:
 static func _to(p: Vector2i, d: Vector2i) -> Vector2i:
 	return Vector2i(posmod(p.x + d.x, Defs.WORLD_W), p.y + d.y)
 
-## The nth grown-up, no job and nothing in hand, on tile q.
-func _stand(c, q: Vector2i, nth := 0):
+## The nth grown-up, no job and nothing in hand, on tile q. (Typed: its last `return null` made the parser take every
+## caller's colonist for null.)
+func _stand(c, q: Vector2i, nth := 0) -> Variant:
 	for a in c.agents:
 		if a.down or int(a.get("ls", 0)) == Families.CHILD:
 			continue
@@ -165,7 +166,7 @@ func test_closed_in_old_save(t) -> void:
 	var s2 = Sim.new()
 	_keep.append(s2)
 	s2.from_dict(JSON.parse_string(JSON.stringify(f[0].to_dict())))
-	var b = null
+	var b: Variant = null
 	for x in s2.colony.agents:
 		if int(x.id) == id:
 			b = x
@@ -332,7 +333,7 @@ func test_closed_in_not_over_strangers(t) -> void:
 ## A shared world, shut in half by his own town's poles and half by a friend's: only over his own town's.
 func _friend(t) -> Array:
 	var f := _field()
-	var c2 = null
+	var c2: Variant = null
 	if f[0].add_player("Ada", "Ada's folk", 1) != null:
 		c2 = f[0].players[1].colony
 	t.check(c2 != null and c2 != f[1], "a second town in the world")
