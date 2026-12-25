@@ -942,7 +942,7 @@ func _draw_ship(s: Dictionary, marks: Array) -> void:
 			a = _at(it.pos)
 		if it.id == int(s.to):
 			b = _at(it.pos)
-	if s.has("route_to"):
+	if s.has("route_to") and int(s.phase) != 5:      # up in orbit no route goes on: over its planet, like every other
 		_draw_route(s, marks)
 		return
 	if a == Vector2.INF or b == Vector2.INF or int(s.phase) == 0:
@@ -991,7 +991,7 @@ func _draw_route(s: Dictionary, marks: Array) -> void:
 	else:
 		f = clampf(f if int(s.to) == to else 1.0 - f, near, far)
 	var at := _on_route(a, b, bow, f).floor()
-	var tex := Art.rocket()
+	var tex := Art.craft(int(s.get("kind", 0)))
 	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 	if int(s.phase) == 1:
 		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])

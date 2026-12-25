@@ -20,6 +20,7 @@ const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
 const Flights = preload("res://sim/space/flights.gd")
+const Routes = preload("res://sim/space/routes.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -934,7 +935,7 @@ func _no_landing(r: Dictionary) -> String:
 	if s == null or Manifest.pad_at(s, me).x >= 0:      # asleep: the ground tells; my own pad takes every ship
 		return ""
 	var load_: Dictionary = uni.fleet.ship(int(r.id)).get("load", {})
-	var no: String = Manifest.put_error(s, me, Flights.BARE if load_.is_empty() else load_, PROBE, Manifest.SURE | Manifest.ROOM)
+	var no: String = Manifest.put_error(s, me, Routes.BARE if load_.is_empty() else load_, PROBE, Manifest.SURE | Manifest.ROOM)
 	return Flights.for_kind(int(r.kind), no)
 
 ## The pick-up `p`, with how much of what they robbed the ship has no room for.
