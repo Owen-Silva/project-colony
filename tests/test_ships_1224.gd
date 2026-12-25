@@ -268,8 +268,14 @@ func test_b5_same_answers(t) -> void:
 			var on: PackedInt32Array = tiles[r % 4]
 			var k: int = on[(r / 4) % on.size()]
 			var at := Vector2i(k % Defs.WORLD_W + (r / 1024) % 5 - 2, k / Defs.WORLD_W + (r / 8192) % 5 - 2)
-			w.set_tile(at.x, at.y, Defs.Terrain.GRAVEL)
-			land.append(at)
+			var put: Array = [at]
+			if r % 5 < 2:                # land on both sides of the way: too narrow for a ship
+				var d := Vector2i(1, 0) if r % 4 == 1 else Vector2i(0, 1)
+				var mid := Vector2i(k % Defs.WORLD_W, k / Defs.WORLD_W)
+				put = [mid - d, mid + d]
+			for g: Vector2i in put:
+				w.set_tile(g.x, g.y, Defs.Terrain.GRAVEL)
+				land.append(g)
 		for p in ways:
 			var want := Lines.check_route(w, WaterRoute, DT.V_SHIP, p)
 			codes[want] = int(codes.get(want, 0)) + 1
