@@ -8,6 +8,7 @@ const Ships = preload("res://sim/space/ship.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
+const Tech = preload("res://sim/tech.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const AD = preload("res://sim/army/army_defs.gd")
@@ -323,6 +324,9 @@ func test_joined_a_look_changes_no_order(t) -> void:
 		var spot := _open_ground(s, 0)
 		TF._troops(s, 1, spot.x, spot.y, 1)
 		var town = s.player(0 if goes else 1).colony
+		for pid in 2:                               # both start in the first era: a town in the war tests has more
+			for id: String in Tech.ERA_1_NODES + Tech.ERA_2_NODES:
+				s.player(pid).colony.tech.done.erase(id)
 		if goes:
 			s.player(1).colony.tech.done["motor_vehicles"] = 0
 		var v = F._copy(u)
