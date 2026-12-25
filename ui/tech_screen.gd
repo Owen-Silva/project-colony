@@ -4,7 +4,7 @@ extends CanvasLayer
 ##   name, cost ("40 pts" / "12 / 40" / "Done" / "Locked"), the building or effect icon, a thin
 ##   progress bar while banked points exist, a "#n" badge when queued; brass ring = researching.
 ## Wires between cards follow `req` (brass once the prereq is done). Hover a card: its description,
-## prereqs and unlocks show in the strip under the tree (and as the card's tooltip).
+## prereqs and unlocks show in the strip under the tree.
 ## Click: research it now (an available node), or queue it with its missing prereqs (a locked one).
 ## Shift-click: queue it, or take it out of the queue. Buttons: stop research, clear the queue.
 ## Visual only: it never touches the sim; every action is a Command dict (sim/commands.gd) sent
@@ -75,7 +75,6 @@ var hovered := ""
 var _sim = null
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
 var card := CARD                     # v0.2.4 LV-D: this page's card size: wider when a name would not fit (High-rise construction)
-var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
@@ -246,7 +245,6 @@ func _rebuild(nodes: Array) -> void:
 	_compute_layout()
 	_fill_grid()
 	_rescale()
-	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
 
 ## v0.2.4 LV-D: the card size for `nodes`: CARD, wider when a name would be cut ("High-rise construction").
 ## v024-simp (item 11): never wider than CARD_MAX_W; a longer name breaks at a word onto a second line (the card one
@@ -569,12 +567,7 @@ func refresh(sim) -> void:
 	if stage_note.text != sl:
 		stage_note.text = sl
 	stage_note.visible = sl != ""
-	var on := Charter.citizens_world(col)
-	if on != _cit_on or _tips_dirty:     # lane th-text: citizens on/off for this sim changed (or new cards): the card tooltips
-		_cit_on = on
-		_tips_dirty = false
-		for id in cards:
-			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
+	_cit_on = Charter.citizens_world(col)
 	for id in cards:
 		var st := node_state(tech, id)
 		if st == State.AVAILABLE:
@@ -760,7 +753,7 @@ func _make_card(id: String) -> Button:
 	b.toggle_mode = true
 	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	b.focus_mode = Control.FOCUS_NONE
-	b.tooltip_text = n.desc
+	# small-10: no tooltip: the strip under the tree says the same words, and a tooltip lay over them
 	GameTheme.set_min(b, card)
 	b.pressed.connect(func(): click_node(id, Input.is_key_pressed(KEY_SHIFT)))
 	b.mouse_entered.connect(func():
