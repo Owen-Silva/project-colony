@@ -791,6 +791,27 @@ func scene_test_orbit_view_banner_and_card(t) -> void:
 		b._place()
 		t_.check(b.get_global_rect() == before, "and the alarm stays where it was"))
 
+## The PAUSED line and the alarm card are for the town: the travel map takes both away, and shut it gives both back.
+func scene_test_orbit_view_map_clears_the_hud(t) -> void:
+	_with(t, "orbit_map_clear/", func(t_, g):
+		var ui = g.m.space_ui
+		var badge: Label = g.m.hud.status_label
+		g.o.close()
+		ui.space_map.close()
+		g.u.orbit.rows.append(Frame._row(g.to, 1, 0, 5400, 18000))
+		ui.refresh()
+		ui.alarm._place()
+		t_.check(ui.alarm.visible and badge.visible, "setup: both are up, the alarm %s, the PAUSED line %s" % [ui.alarm.visible, badge.visible])
+		ui.open_map()
+		ui.refresh()
+		ui.alarm._place()
+		t_.check(ui.space_map.is_open(), "setup: the map is open")
+		t_.check(not badge.visible, "the PAUSED line lies on the map")
+		t_.check(not ui.alarm.visible, "the alarm card lies on the map")
+		ui.space_map.close()
+		ui.alarm._place()
+		t_.check(ui.alarm.visible and badge.visible, "shut: both are back, the alarm %s, the PAUSED line %s" % [ui.alarm.visible, badge.visible]))
+
 ## With no new keys the landing picker is the one it was.
 func scene_test_orbit_view_picker_as_before(t) -> void:
 	_with(t, "orbit_picker/", func(t_, g):

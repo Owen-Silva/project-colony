@@ -288,6 +288,7 @@ func _map(what: String) -> void:
 				if int(n[0][1]) < 0 and n[1].intersects(Rect2(m._at(o.pos), Vector2.ZERO).grow(m._radius(o))):
 					over.append([n[0][3], o.id])
 		check("%s: no time lies on a world" % what, over.is_empty(), str(over))
+		check("%s: no PAUSED line and no alarm card on it" % what, not main.hud.status_label.is_visible_in_tree() and not ui.alarm.visible)
 		await _pic(what, p)
 	ui.close()
 	await qa.wait(0.4)
@@ -342,6 +343,7 @@ func _maps() -> void:
 	s.paused = true
 	check("the blockade holds", not uni.orbit.rows.is_empty(), str(uni.orbit.rows))
 	check("its line names the blockade", Trips._line(uni, int(r.id)).contains("blockade"), Trips._line(uni, int(r.id)))
+	check("the alarm card is up over the town", ui.alarm.visible)
 	await _map("map_3_blockade")
 	await _crowd()
 
@@ -351,12 +353,14 @@ func _crowd() -> void:
 	var g := MapTest.Galaxy.new(5, 100)
 	var m := MapTest.SpaceMap.new()
 	ui.space_map.get_parent().add_child(m)               # in the game's own layer: over the HUD, under its messages
+	main.hud.status_off("crowd", true)                   # as the game's own map does (game/space_ui.gd): no PAUSED line, no alarm
 	for at: Array in [[1, 100], [4, 900], [5, 100]]:
 		m.open_travel(g, from._all(g), "Zen Orsak", {"target": at[0], "tick": at[1], "ships": from._crowd(at[0])})
 		await qa.wait(0.6)
 		var names: Array = m._system_names().map(func(n): return int(n[0][1]))
 		check("five ships at planet %d: every name is there" % at[0], [-1001, -1002, at[0], 0].all(func(id): return id in names), str(names))
 		await qa.shot("map_4_crowd_%d" % at[0])
+	main.hud.status_off("crowd", false)
 	m.queue_free()
 	await qa.wait(0.2)
 
