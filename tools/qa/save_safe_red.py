@@ -4,6 +4,8 @@ import sys
 
 WS = "game/world_store.gd"
 SAFE = "test_save_safe"
+WL = "game/world_lock.gd"
+MAIN = "game/main.gd"
 REDS = {
     # 1: a cut-off swap falls back to world.prev.json
     "p1": (SAFE, WS, [("	if not FileAccess.file_exists(dir + SAVE_FILE) and _save_tick(dir + TMP_FILE) >",
@@ -15,6 +17,16 @@ REDS = {
                        "	if _move(tmp, path) == OK:\n		return true\n	if not FileAccess.file_exists(path) and FileAccess.file_exists(old):\n"
                        "		DirAccess.copy_absolute(old, path)\n	return false\n\nstatic func _move")]),
     "p5b": (SAFE, WS, [("	if keep_old and FileAccess.file_exists(tmp) and", "	if false and")]),
+    # 3: who does not find itself in the lock plays on all the same; and Play looks at the lock but does not take it
+    "p3": (SAFE, WL, [("		OS.delay_msec(SETTLE_MS)\n	return holder(dir)", "		OS.delay_msec(SETTLE_MS)\n	return {}")]),
+    "p3b": (SAFE, MAIN, [('	var held: Dictionary = WorldLock.take(dir, "game")\n', '	var held: Dictionary = WorldLock.holder(dir)\n')]),
+    # 3, for the race of eight programs only: no guard folder, nothing read back
+    "race": ("lock_race", WL, [("	var g := _guard(dir)\n", '	var g := "none"\n'),
+                               ("		OS.delay_msec(SETTLE_MS)\n	return holder(dir)", "		OS.delay_msec(SETTLE_MS)\n	return {}")]),
+    # 4: a restore that was cut off stays half done
+    "p4": (SAFE, "game/server_backup.gd", [("	if not FileAccess.file_exists(world_dir + JOURNAL):", "	if true:")]),
+    # 6: the land's frames run on the stand-in plains when the landing cover's time is up
+    "p6": ("test_prewarm", "game/prewarm.gd", [("		if _baking():\n			_let_go()", "		if false:\n			_let_go()")]),
 }
 
 test, path, swaps = REDS[sys.argv[1]]

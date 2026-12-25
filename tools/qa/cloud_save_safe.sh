@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane save-safe, cloud only, Linux and Windows: the parse check of all scripts, the tests named in $1 (commas), and with
 # $2 = names from tools/qa/save_safe_red.py (commas) the red proofs: the old line goes back and the test must FAIL.
-# Judge by the last line: "SAVE SAFE OK|BAD os=<os> tests=<n of n> red=<n of n>".
+# Judge by the last line: "SAVE SAFE OK|BAD os=<os> tests=<n of n> red=<n of n> race=<n of n>".
 #   cloudtest --committed --detach [--os windows] --timeout 40 -- "bash tools/qa/cloud_save_safe.sh test_save_safe p1,p2"
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
@@ -37,6 +37,36 @@ for T in ${1//,/ }; do
 	grep -aE "^FAIL|$ERRS|^  \[|^save_safe" "suite_out/$T.log" | cut -c1-300 | head -40
 	if grep -aqE "[1-9][0-9]* passed, 0 failed" "suite_out/$T.log" && ! grep -aqE "$ERRS" "suite_out/$T.log"; then ok=$((ok + 1)); else bad=1; fi
 done
+# Eight copies of the game take the same world in the same instant: one gets it, in every round.
+race() {   # $1 = rounds; prints "<rounds with one winner> of <rounds>"
+	local D=$PWD/suite_out/race i r
+	[ $OSN = windows ] && D=$(pwd -W)/suite_out/race
+	rm -rf suite_out/race; mkdir -p suite_out/race
+	for r in $(seq 0 $(($1 - 1))); do
+		mkdir -p "suite_out/race/r$r"
+		[ $((r % 3)) = 1 ] && echo '{"pid":1073741823,"port":0,"kind":"game","started":1,"exe":"","comm":""}' >"suite_out/race/r$r/colony.lock"
+		[ $((r % 3)) = 2 ] && mkdir "suite_out/race/r$r/colony.lock.taking"
+	done
+	for i in 0 1 2 3 4 5 6 7; do
+		timeout -k 10 400 "$G" --headless --path . -s tools/qa/lock_race.gd -- "$D/" $i 8 "$1" >"suite_out/race_$i.log" 2>&1 &
+	done
+	wait
+	local one=0 w
+	for r in $(seq 0 $(($1 - 1))); do
+		w=$(cat suite_out/race/res${r}_* 2>/dev/null | grep -c WIN)
+		if [ "$w" = 1 ] && [ "$(ls suite_out/race | grep -c "^res${r}_")" = 8 ]; then one=$((one + 1)); else echo "  round $r (kind $((r % 3))): $w winners" >&2; fi
+	done
+	rm -rf suite_out/race
+	echo "$one of $1"
+}
+RACE=none
+if [[ ",$1," == *,test_save_safe,* ]]; then
+	RACE=$(race 24); [ "$RACE" = "24 of 24" ] || bad=1
+	grep -aE "$ERRS" suite_out/race_*.log | head -5
+	echo "== lock race, 8 programs: one winner in $RACE rounds"
+	$PY tools/qa/save_safe_red.py race >/dev/null && echo "   the same without the guard and the read back (to compare): one winner in $(race 24 2>/dev/null) rounds"
+	git checkout -q -- game
+fi
 r=0 red=0
 for R in $(echo "${2:-}" | tr ',' ' '); do
 	r=$((r + 1))
@@ -49,5 +79,5 @@ for R in $(echo "${2:-}" | tr ',' ' '); do
 	echo "$w $R: $(grep -aoE '^FAIL [^ ]*' "suite_out/red_$R.log" | sed 's/.*://' | tr '\n' ' ') errors=$e"
 	grep -aE '^  \[' "suite_out/red_$R.log" | head -2 | cut -c1-260
 done
-echo "SAVE SAFE $([ $bad = 0 ] && echo OK || echo BAD) os=$OSN tests=$ok of $n red=$red of $r"
+echo "SAVE SAFE $([ $bad = 0 ] && echo OK || echo BAD) os=$OSN tests=$ok of $n red=$red of $r race=$RACE"
 [ $bad = 0 ]

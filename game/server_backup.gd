@@ -211,7 +211,7 @@ static func undo_restore(world_dir: String) -> Dictionary:
 				had = {}
 				put = {}
 				break
-	var note := "" if had.is_empty() and put.is_empty() else "a restore was cut off half way: the world is as it was before it"
+	var note := "" if had.is_empty() and put.is_empty() else "A restore was cut off half way: the world is as it was before it"
 	for f in had:
 		var p: String = world_dir + f
 		if FileAccess.file_exists(p) and FileAccess.get_md5(p) == had[f]:
@@ -237,6 +237,8 @@ static func _clear(world_dir: String) -> void:
 		for e in [NEW, BEFORE]:
 			if FileAccess.file_exists(world_dir + f + e):
 				WorldStore._remove(world_dir + f + e)
+	if FileAccess.file_exists(world_dir + JOURNAL + ".tmp"):
+		WorldStore._remove(world_dir + JOURNAL + ".tmp")
 
 static func _copied(src: String, dst: String) -> bool:
 	return WorldStore._copy(src, dst) == OK and FileAccess.get_md5(dst) == FileAccess.get_md5(src)
