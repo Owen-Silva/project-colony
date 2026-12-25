@@ -1887,14 +1887,26 @@ func place_chips(moved: bool) -> void:
 		_place_chip()
 		_place_session_line()                    # (the session chip keeps clear of the badges)
 
+var _chip_asked: Array = []              # the own place, the window and the cards of the last search, and what it found:
+var _chip_found := Vector2.ZERO          # 20 us of 33 on a low window with a card in the way, each frame for the same answer
+
 func _chip_spot(moved: bool) -> Vector2:
 	var k := GameTheme.ui_scale
 	var right := _status_right if moved and _status_right >= 0.0 else _view().x - 4.0 * k
 	var r := chip_row(right, k if _status_below < 0.0 else _status_below)
 	var hits := _chip_hits()
+	var asked: Array = [r, _view(), hits]
+	if asked != _chip_asked:
+		_chip_asked = asked
+		_chip_found = _chip_search(r, hits)
+	return _chip_found
+
+## Reads nothing but what it is given, the window and the side cards (they are in `hits`): _chip_spot remembers the answer.
+func _chip_search(r: Rect2, hits: Array) -> Vector2:
+	var k := GameTheme.ui_scale
 	if _chip_free(r, hits):
 		return Vector2(r.end.x, r.position.y)
-	var rights: Array = [right]
+	var rights: Array = [r.end.x]
 	if _colony_hud != null and _colony_hud.has_method("side_rects"):
 		for s: Rect2 in _colony_hud.side_rects():
 			rights.append(s.position.x - 4.0 * k)      # left of the card or of the minimap
