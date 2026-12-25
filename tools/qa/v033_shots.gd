@@ -137,7 +137,12 @@ func _reserve() -> void:
 		say("reserve: no lever row")
 		return
 	var name_l: Label = row.get_child(0)
-	scr.page_scroll.ensure_control_visible(name_l)
+	var up_n: Node = name_l.get_parent()   # on a wide screen the levers scroll in a column of their own
+	while up_n != null:
+		if up_n is ScrollContainer:
+			up_n.ensure_control_visible(name_l)
+			await qa.wait(0.1)
+		up_n = up_n.get_parent()
 	await qa.wait(0.4)
 	var at: Vector2 = name_l.get_global_rect().get_center()
 	await qa.point(at + Vector2(3, 0))
