@@ -22,6 +22,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")   # lane panel-1222: crew_max, a building's places at its level
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: the same answer as the building's card
 const MeView = preload("res://game/me_view.gd")
 const Contract = preload("res://ui/contract.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
@@ -413,7 +414,7 @@ func on_screen(ctx: Dictionary) -> Dictionary:
 			head += ", under construction %d%%" % int(100.0 * int(sb.progress) / maxi(1, int(d.get("build", 0)) * 100))
 		else:
 			head += ", workers %d/%d" % [int(sb.workers), Levels.crew_max(sb)]
-		var stx := String(c.building_status(sb))
+		var stx := _status(c, sb)
 		if stx != "":
 			head += ", status: " + stx
 		lines.append(head + ".")
@@ -766,6 +767,11 @@ static func _stage(c) -> int:
 		return 2
 	return 1
 
+## Lane closed-off: what the building's card says of the way in, in one line.
+static func _status(c, b) -> String:
+	var st := ShutIn.status(c, b)
+	return ColonyHud.SHUT_LINE.replace(".\n", ". ").trim_suffix(".") if st == "shut in" else st
+
 ## A building's problems in words ("" = fine): colony.building_status (unreachable, storage full, on fire, no power,
 ## nothing in range, ...), plus unfinished / no workers / short of workers. `deep` false skips building_status for
 ## gatherers past SCAN_MAX (their range check is the costly part).
@@ -783,7 +789,7 @@ static func _problems(c, b, deep: bool) -> String:
 		elif int(b.workers) < cap:
 			p.append("workers %d/%d" % [int(b.workers), cap])
 	if deep or not d.has("gather"):
-		var s := String(c.building_status(b))
+		var s := _status(c, b)
 		if s != "" and not (s == "on fire" and int(b.get("fire", 0)) > 0):
 			p.append(s)
 	elif int(b.get("unreach", 0)) != 0:

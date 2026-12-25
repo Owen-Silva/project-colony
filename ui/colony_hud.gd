@@ -55,6 +55,7 @@ const Commands = preload("res://sim/commands.gd")
 const CrewSail = preload("res://sim/crew_sail.gd")           # v0.2.3 crew boats: how crews reach an island claim
 const DTr = preload("res://sim/transport/defs_transport.gd")
 const ColonySim = preload("res://sim/colony.gd")             # lane fix-1222: company_keeps
+const ShutIn = preload("res://sim/shut_in.gd")               # lane closed-off: is there a way in
 ## Stage 3 statuses (colony.building_status) the panel spells out ("on fire" has its own line).
 ## Lane fs-rc (3b): plus a firm building's state in a chartered town (fs-fix-econ #4, HostColony.FIRM_WHY + "firm
 ## resting"; tests/test_fs_rc.gd keeps the two lists in step).
@@ -1595,12 +1596,20 @@ func side_rects() -> Array:
 		out.append(_extra.get_global_rect())
 	return out
 
+## Lane closed-off: the red line's status word, asked when the panel opens and then once a second, not at every refresh.
+const WAY_MS := 900              # refresh() comes every 250 ms: the fourth one asks
+var _way_at := 0
+var _way_word := ""
+
 func show_building(sim, id: int) -> void:
 	var c = Contract.colony(sim)
 	var b = c.building(id)
 	if b == null:
 		panel.visible = false
 		return
+	if auto.building_id != id or not panel.visible or Time.get_ticks_msec() - _way_at >= WAY_MS:
+		_way_at = Time.get_ticks_msec()
+		_way_word = ShutIn.status(c, b)
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
 		charter.show_building(sim, id)
@@ -1643,7 +1652,7 @@ func show_building(sim, id: int) -> void:
 		_info.text += ("\n" if _info.text != "" else "") + staff
 	_show_badge(sim, b, jobs)
 	_show_rent(sim, b, jobs)
-	var al := alert_line(sim, b)
+	var al := alert_line(sim, b, _way_word)
 	if _alert.text != al:
 		_alert.text = al
 		_alert.visible = al != ""
@@ -1837,10 +1846,14 @@ static func _nres(n: int, r: int) -> String:
 const ALERT_RED := Color(1.0, 0.36, 0.3)
 
 ## The building panel's red line: colonists can't reach it (colony.building_status == "unreachable",
-## lane simfix4; before, only a toast said so). "" = nothing wrong there.
-static func alert_line(sim, b: Dictionary) -> String:
+## lane simfix4; before, only a toast said so). "" = nothing wrong there. `st` = ShutIn.status, if the caller has it.
+static func alert_line(sim, b: Dictionary, st := "?") -> String:
 	var c = Contract.colony(sim)
-	if not c.has_method("building_status") or c.building_status(b) != "unreachable":
+	if st == "?":
+		st = ShutIn.status(c, b)
+	if st == "shut in":
+		return SHUT_LINE
+	if st != "unreachable":
 		return ""
 	var head := "Builders can't reach this site"
 	var gather: bool = b.done and Defs.bdef(b.kind).has("gather")
@@ -1854,6 +1867,7 @@ static func alert_line(sim, b: Dictionary) -> String:
 ## Lane fs-final (simp-c finding): the home-side red line's next step. True to the sim: Pathfind walks only passable
 ## terrain past other buildings (World.passable), so moving what blocks the way or bridging water (bridges.gd clears
 ## the flag) gives a way there; a road only speeds walking (Defs.ROAD_SPEED_PCT) and makes no new way.
+const SHUT_LINE := "Nobody can get in: buildings stand all round it.\nTake one of them away to open a way."
 const UNREACH_STEP := "Clear a path or build a bridge to it."
 
 ## v0.2.3 polish2 (item 5) + crew boats (lane v023-crewsail): why and what to do, when no walk joins the crate to a

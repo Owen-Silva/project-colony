@@ -37,6 +37,7 @@ const RaidWords = preload("res://sim/army/raid_words.gd")   # stone-dry: the com
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: a pure read, for the words of an event only
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -4134,7 +4135,9 @@ const ROCK_LOW := 450        # stone still in the rock near home when the town i
 func _dry_line(b: Dictionary, end: String) -> void:
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
 	var nm := Levels.name_of(b).to_lower()
-	if int(b.dry) == 2:
+	if int(b.dry) == 2 and ShutIn.shut_in(self, b):   # closed-off: another one elsewhere is not the answer
+		_event("The %s is shut in by buildings: take one away." % nm)
+	elif int(b.dry) == 2:
 		_event("Colonists can't reach any more %s around the %s%s" % [what, nm, end])
 	else:
 		_event("The %s has run out of %s in range%s" % [nm, what, end])
