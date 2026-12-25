@@ -6,6 +6,7 @@ WS = "game/world_store.gd"
 SAFE = "test_save_safe"
 WL = "game/world_lock.gd"
 MAIN = "game/main.gd"
+SB = "game/server_backup.gd"
 REDS = {
     # 1: a cut-off swap falls back to world.prev.json
     "p1": (SAFE, WS, [("	if not FileAccess.file_exists(dir + SAVE_FILE) and _save_tick(dir + TMP_FILE) >",

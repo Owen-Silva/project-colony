@@ -236,7 +236,7 @@ static func undo_restore(world_dir: String) -> Dictionary:
 		if FileAccess.file_exists(p) and FileAccess.get_md5(p) == had[f]:
 			continue
 		if not FileAccess.file_exists(p + BEFORE) or FileAccess.get_md5(p + BEFORE) != had[f]:   # (a power cut: the backup made of it)
-			var k := root(world_dir) + String(j.get("kept", "")) + "/" + f
+			var k: String = root(world_dir) + String(j.get("kept", "")) + "/" + f
 			var from := k if FileAccess.file_exists(k) and FileAccess.get_md5(k) in [had[f], ""] else p + BEFORE
 			if from != k and (not FileAccess.file_exists(from) or FileAccess.get_md5(from) != ""):
 				note += "; %s could not be put back" % f   # (no copy of it is left: waiting would bring nothing)
