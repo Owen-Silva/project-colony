@@ -22,6 +22,7 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const Screens = preload("res://tests/test_uifix_screens.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const Transport = preload("res://sim/transport/transport.gd")
 
 ## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
 static func _look(m) -> void:
@@ -598,6 +599,12 @@ func _hero_words(t, ls, u, s, to: int) -> void:
 		t.check(ls.hero_lbl.text == c[2] and ls.hero_btn.disabled, "'%s' wanted, it says '%s'" % [c[2], ls.hero_lbl.text])
 	u.set_where(0, here)
 	hero.down = 0
+	var was = s.transport                    # on a ferry of this planet: only looked at, no tick runs with it
+	s.transport = Transport.new()
+	s.transport.vessels[1] = {"hero": 1}
+	ls.refresh(u, s)
+	t.check(ls.hero_lbl.text == "Your hero is riding: get off first." and ls.hero_btn.disabled, "on a ferry it says '%s'" % ls.hero_lbl.text)
+	s.transport = was
 	ls.refresh(u, s)
 	t.check(ls.hero_lbl.text == "Your hero stays here." and not ls.hero_btn.disabled, "and back again: '%s'" % ls.hero_lbl.text)
 

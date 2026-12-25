@@ -17,6 +17,7 @@ const Ship = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Census = preload("res://sim/space/census.gd")
 const Families = preload("res://sim/families.gd")
+const Hooks = preload("res://tests/test_transport_hooks.gd")
 
 const TRIPS := 1000
 const RUN_ON := 3000
@@ -141,6 +142,19 @@ func test_ship_rows(t) -> void:
 		for b in bodies:
 			var n: int = Ship.trip_ticks(gal, a, b)
 			t.check(n >= 3600 and n <= 7200, "trip %d to %d takes %d ticks" % [a, b, n])
+
+## A hero on a ferry can't step onto a rocket as well.
+func test_a_riding_hero_stays_off(t) -> void:
+	var d := Hooks.hero_setup()
+	var s = d[0]
+	s.enqueue(Hooks.Commands.board(s.tick, d[3], d[4]))
+	s.step()
+	t.check(s.hero_riding(0), "setup: he is on the ferry")
+	var load_ := {}
+	var h := _hash(s)
+	var why := Manifest.lift(s, 0, {"hero": true}, load_)
+	t.check(why.begins_with("You are riding"), "refused, with the reason: '%s'" % why)
+	t.check(load_.is_empty() and _hash(s) == h and s.player(0).present and s.hero_riding(0), "and nothing changed")
 
 func test_refusals_and_founding(t) -> void:
 	for citizens in [false, true]:

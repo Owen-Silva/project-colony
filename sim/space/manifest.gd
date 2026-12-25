@@ -43,6 +43,7 @@ const E_NOTHING := "Nothing was picked."
 const E_HERO := "You are not on this planet. Fly there first, or leave your hero off."
 const E_HERO_ABOARD := "You are already aboard."
 const E_DOWN := "You are knocked out: wait until you are back on your feet."
+const E_RIDING := "You are riding right now: get off first, then come aboard."
 const E_NO_TOWN := "You have no town here."
 const E_PERSON := "That colonist is not in town right now."
 const E_PERSON_DOWN := "That colonist is hurt and can't travel yet."
@@ -113,6 +114,8 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 			return E_HERO
 		if int(p.hero.down) > 0:
 			return E_DOWN
+		if sim.hero_riding(pid):               # aboard a ferry or a plane: he would be in two places
+			return E_RIDING
 	if c == null and not (ids.is_empty() and sqs.is_empty() and goods.is_empty()):
 		return E_NO_TOWN
 	var why := _people_error(c, ids, load_)
