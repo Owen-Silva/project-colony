@@ -18,6 +18,7 @@ const Art = preload("res://game/art/art.gd")
 const LevelsAtlas = preload("res://game/art/levels_atlas.gd")
 const LevelsLadder = preload("res://game/art/levels_ladder.gd")
 const Levels = preload("res://sim/levels.gd")
+const Pad = preload("res://sim/space/pad.gd")
 const R = Defs.Res
 
 const PLANTS := {"electronics_plant": "electronics", "alloy_foundry": "space_alloys"}
@@ -348,6 +349,25 @@ func test_space_plants_pad_asks(t) -> void:
 	b.delivered = Defs.zeros()
 	w = c.econ_works_want()
 	t.check(w[R.CONCRETE] == 120 and w[R.STEEL] == 60, "a pad site for its concrete and steel: %s" % [w])
+
+## The plants beside a pad make the goods of the ship on order, not of a rocket nobody wants. None on order: a rocket's.
+func test_space_plants_make_for_the_kind_on_order(t) -> void:
+	var s = PadT._town(0)
+	var c = s.colony
+	var pad := int(PadT._pad(s).id)
+	for k: String in PLANTS:
+		var at := PadT._spot(s, 3, 3)
+		PadT._add(s, k, at.x, at.y)
+	var none: PackedInt64Array = c.econ_works_want()
+	t.check(none[R.ALLOY] >= 40 and none[R.ELECTRONICS] >= 24, "setup: with none on order a rocket's goods: %s" % [none])
+	for row in [[0, 0, 0], [1, 24 - 40, 32 - 24], [2, 70 - 40, 60 - 24]]:
+		PadT._cmd(s, Commands.space_rocket(s.tick, pad, true, 0, row[0]))
+		t.check(Pad.busy(c.building(pad)) and Pad.kind_of(c.building(pad)) == row[0], "setup: kind %d is on order" % row[0])
+		var w: PackedInt64Array = c.econ_works_want()
+		t.check(w[R.ALLOY] - none[R.ALLOY] == row[1] and w[R.ELECTRONICS] - none[R.ELECTRONICS] == row[2],
+			"kind %d: alloy %+d (%+d), electronics %+d (%+d)" % [row[0], w[R.ALLOY] - none[R.ALLOY], row[1], w[R.ELECTRONICS] - none[R.ELECTRONICS], row[2]])
+		PadT._cmd(s, Commands.space_rocket(s.tick, pad, false))
+		t.check(c.econ_works_want() == none, "called off: as before")
 
 ## Computer towns and companies: neither starts one.
 func test_space_plants_only_the_player(t) -> void:

@@ -6383,9 +6383,16 @@ func _space_want(out: PackedInt64Array, made: Dictionary) -> void:
 		var kc: Array = def(k).cost
 		for r in made:
 			made[r] = int(made[r]) + int(kc[r])
-	for e in Pad.parts():
-		if made.has(int(e[0])):
-			made[int(e[0])] = int(made[int(e[0])]) + int(e[1])
+	# The next ship: the kind on order (of several kinds the most of each good). None on order: a plain rocket, for the
+	# kind picked in the panel is known here only once it is ordered.
+	var ship := {}
+	for b in buildings:
+		if b.kind == Pad.KIND and b.done and int(b.get("own", 0)) == 0 and not b.has("eo") and Pad.busy(b):
+			_ship_goods(ship, Pad.kind_of(b))
+	if ship.is_empty():
+		_ship_goods(ship, 0)
+	for r in made:
+		made[r] = int(made[r]) + int(ship.get(r, 0))
 	for b in buildings:
 		if int(b.get("own", 0)) != 0 or b.has("eo") or _skip_unreachable(b):
 			continue
@@ -6402,6 +6409,11 @@ func _space_want(out: PackedInt64Array, made: Dictionary) -> void:
 				out[int(row[0])] += int(row[1]) * PLANT_CRAFTS
 	for r in made:
 		out[r] = maxi(out[r], int(made[r]))
+
+## Into `out` (good -> units): what a ship of `kind` is built of, where that is more than `out` has.
+static func _ship_goods(out: Dictionary, kind: int) -> void:
+	for e in Pad.parts(kind):
+		out[int(e[0])] = maxi(int(out.get(int(e[0]), 0)), int(e[1]))
 
 static func _works_good(r: int) -> bool:
 	return r == Defs.Res.BRICKS or r == Defs.Res.CONCRETE or r == Defs.Res.GLASS
