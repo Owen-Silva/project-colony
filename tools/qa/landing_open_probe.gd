@@ -125,7 +125,7 @@ func _look_at(what: String, to: int) -> void:
 			_say("%s: frame %d %.1f ms: search %s %.1f, ground is there %.1f, may a ship land %.1f, own %.1f (%d pictures, %d lines, known %s), measure %.1f chunks %.1f (longest %.1f) textures %.1f line %.1f" % ([
 				what, n, ms, tm.kind, tm.us / 1000.0, part.found / 1000.0, part.check / 1000.0,
 				ms - (tm.us + part.found + part.check) / 1000.0, pk._tex.size() - had, lines - pk.lines.count(""), pk._known] + own))
-		quiet = quiet + 1 if not pk.looking() and pk._known and pk._stale.is_empty() and not pk.lines.has("") else 0
+		quiet = quiet + 1 if not pk.looking() and pk._known and not pk._chunks_in_view().any(func(c): return pk._stale.has(c) or not pk._tex.has(c)) and not pk.lines.has("") else 0
 	_say("%s: %d frames, %.1f ms in all, longest %.1f, quiet %s" % [what, n, sum, top, quiet >= 30])
 	_rec_off("%s (window driven by hand)" % what)
 	var h := HashingContext.new()
@@ -133,7 +133,7 @@ func _look_at(what: String, to: int) -> void:
 	var cs: Array = pk._chunks_in_view()
 	for c: Vector2i in cs:
 		h.update(pk._chunk(c).get_data())
-	_say("%s: places %s" % [what, pk.spots])
+	_say("%s: known %s, places %s" % [what, pk._known, pk.spots])
 	_say("%s: HASH list %s picture %s (%d)" % [what, str([pk.spots, pk.lines, pk.spot, pk.why]).sha256_text().left(16), h.finish().hex_encode().left(16), cs.size()])
 	pk.found_world.disconnect(found)
 	pk.found_world.connect(paint)

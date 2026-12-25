@@ -13,11 +13,11 @@ grep -aE "PARSE|Parse Error|Compile Error" parse.log | head -40
 grep -q "PARSE GATE OK" parse.log || { echo "LANDO GATE BAD (a script does not load)"; exit 1; }
 bad=0
 for R in ${FLY_RES:-1280x720}; do
-	for C in --cold --title; do
+	for C in ${LANDO_CASES:---cold --title}; do
 	mkdir -p shots/$R$C
 	echo "== $R landing_open_probe $C"
 	timeout 900 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/landing_open_probe.gd \
-		--no-title -- --out=shots/$R$C $C > lando_$R.log 2>&1
+		--no-title ${LANDO_SEED:+--seed=$LANDO_SEED} -- --out=shots/$R$C $C > lando_$R.log 2>&1
 	echo "exit $?"
 	cp lando_$R.log shots/$R$C/
 	grep -aE "LANDO|FLYQA|SCRIPT ERROR|Parse Error" lando_$R.log
