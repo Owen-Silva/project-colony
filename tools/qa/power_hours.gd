@@ -9,6 +9,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const R = Defs.Res
 const DAY := Defs.DAY_TICKS
 const WHY := ["reserve", "makers", "both", "sites", "onway", "stoke", "none", "nocrew", "fire"]
@@ -185,12 +186,30 @@ func _cold(b: Dictionary, n, why: String, have: int, state: int, mk: int, sites:
 		var job := "-"
 		if t is Dictionary and not t.is_empty():
 			job = "%s/%s/%s/%s" % [str(t.get("k", "")), str(t.get("s", "")), str(t.get("r", "")), str(t.get("n", ""))]
-		who.append("%s,wait=%d,has=%d:%d" % [job, int(a.get("wait", 0)), int(a.carry), int(a.amt)])
-	say.call("COLD %s at=%.2f id=%d lv=%d up=%s why=%s fire=%d wear=%d far=%d inp=%d inc=%d carried=%d coal=%d booked=%d state=%d makers=%d sites=%d draw=%d target=%d net=%s workers=%d who=%s" % [
+		var at: Vector2i = c._agent_tile(a)
+		who.append("%s,wait=%d,has=%d:%d,at=%d/%d,to_station=%s,to_store=%s" % [job, int(a.get("wait", 0)), int(a.carry), int(a.amt), at.x, at.y,
+			_way(at, b), _way(at, c._nearest_storage(a))])
+	say.call("COLD %s at=%.2f id=%d lv=%d up=%s why=%s fire=%d wear=%d far=%d inp=%d inc=%d carried=%d coal=%d booked=%d state=%d makers=%d sites=%d draw=%d target=%d net=%s workers=%d spot=%d/%d station_to_crate=%s who=%s" % [
 		tag, float(s.tick) / DAY, int(b.id), Levels.lv(b), str(b.get("up", "-")), why, int(b.get("fire", 0)), int(b.get("wear", 0)),
 		int(c._skip_unreachable(b)), int(b.inp[R.COAL]), int(b.inp_inc[R.COAL]), carried, have, int(c.stock_reserved[R.COAL]), state, mk, sites,
 		draw, int(b.get("target", 0)), "none" if n == null else "%d/%d:%d%%" % [int(n.supply), int(n.demand), int(n.ratio)], int(b.workers),
-		str(who).replace(" ", "").replace("\"", "")])
+		int(b.x), int(b.y), _station_way(b), str(who).replace(" ", "").replace("\"", "")])
+
+
+## "yes" / "no": is there a way on foot from tile `at` to building b? (a cold station: is the worker cut off, or the station?)
+func _way(at: Vector2i, b) -> String:
+	if b == null:
+		return "none"
+	var c = s.colony
+	return "no" if Pathfind.find(c.world, at, c._ring_goals(b), c.center(b)) == null else "yes"
+
+
+## The same from beside the station to the first store (the crate).
+func _station_way(b: Dictionary) -> String:
+	var c = s.colony
+	for k in c._ring_goals(b):
+		return _way(Defs.key_tile(k), c.buildings[0])
+	return "no ground"
 
 
 func _leaks() -> void:
