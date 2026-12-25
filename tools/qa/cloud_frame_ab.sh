@@ -15,6 +15,7 @@ for v in new old; do
 	( cd ../$v && echo "TREE $v $(git rev-parse HEAD) $(grep -m1 config/version= project.godot)"; "$G" --headless --path . --import >"$O/import_$v.log" 2>&1 )
 	grep -m3 -A2 -E "Parse Error|SCRIPT ERROR" "$O/import_$v.log" && { echo "IMPORT BAD $v"; exit 1; }
 	( cd ../$v && "$G" --headless --path . --check-only -s tools/qa/frame_ab.gd 2>&1 | grep -E "Parse Error|SCRIPT ERROR" -A3 ) && { echo "PARSE BAD $v"; exit 1; }
+	echo "PARSE OK $v"
 	find ../$v -type f -print0 | xargs -0 cat >/dev/null      # both on a warm disk
 done
 n=0
