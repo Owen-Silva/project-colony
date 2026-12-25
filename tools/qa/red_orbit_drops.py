@@ -40,6 +40,8 @@ RULES = [
     ("Send up looks for the ship at home", [("ui/orbit_view.gd", 'up["body"] = body ', "pass ", 1)], J, ["joined_send_up_away_from_home"]),
     ("every ship on a pad is called a rocket", [("sim/space/pad.gd", "return String(NAMES[kind_of(b)]).to_lower()", 'return "rocket"', 1)], J, ["joined_pad_words_by_kind"]),
     ("the sky launcher is drawn as a landmine", [("game/army_view.gd", "\telif kd == Walls.SKY_LAUNCHER:\n\t\td = 8\n", "", 1)], "test_navy_hooks", ["hooks_mod_cells_navy"]),
+    ("the check of a shot goes by the army's note of the tick", [(ORBIT, "if _era(s, int(row.foe)) <= _era(s, pid) - Combat.ERA_GAP:", "if not s.army._era_ok(AD.player_faction(pid), int(row.foe), Combat.ERA_GATED):", 1)],
+        J, ["joined_a_look_changes_no_order"]),
     ("a landing order is a way out of the attack", [(FLIGHTS, "\t\tif int(r.ph) == Ships.Ph.ORBIT:\n\t\t\tu.orbit.leaves(u, r)\n", "", 1)],
         "test_orbit", ["orbit_landing_is_no_way_out"]),
     ("the way down and back up wipes who was attacked", [("sim/space/ship.gd", 'if not (hunted and k == "fled"):', "if true:", 1)],

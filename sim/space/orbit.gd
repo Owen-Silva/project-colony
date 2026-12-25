@@ -876,13 +876,19 @@ static func _why_fire(u, pid: int, cmd: Dictionary) -> String:
 	var x := posmod(int(cmd.x), Defs.WORLD_W)
 	if not _seen(s.army, pid, x, int(cmd.y)):
 		return E_TOO_FAR
-	if not s.army._era_ok(AD.player_faction(pid), int(row.foe), Combat.ERA_GATED):
+	if _era(s, int(row.foe)) <= _era(s, pid) - Combat.ERA_GAP:
 		return E_ERA
 	var shot := _shot(u, r, cmd)
 	return E_TWICE if u.orbit.marks.any(func(m): return MARKS.all(func(k): return k == "foe" or int(m[k]) == int(shot[k]))) else ""
 
 static func _shot(u, r: Dictionary, cmd: Dictionary) -> Dictionary:
 	return {"body": int(r.to), "by": int(r.pid), "foe": int(r.foe), "x": posmod(int(cmd.x), Defs.WORLD_W), "y": int(cmd.y), "t": u.tick + MARK}
+
+## His town's age here, read straight from the town. Never by the army's note of this tick (combat.gd _era_pid): the screen asks too, and
+## an order earlier in the same tick may change it. A machine that looked first would then answer the order in another way.
+static func _era(s, pid: int) -> int:
+	var p = s.player(pid)
+	return p.colony.tech.era() if p != null and p.colony != null else 0
 
 ## Is a soldier of his on his feet within SEE tiles?
 static func _seen(A, pid: int, x: int, y: int) -> bool:

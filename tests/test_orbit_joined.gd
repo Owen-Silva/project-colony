@@ -24,6 +24,8 @@ const Craft = preload("res://tests/test_orbit_craft.gd")
 const NC = preload("res://tests/test_no_colony_player.gd")
 const Fights = preload("res://tests/test_orbit_drops.gd")
 const TF = preload("res://tests/test_town_fight.gd")
+const Player = preload("res://sim/player.gd")
+const Landing = preload("res://sim/space/landing.gd")
 
 const FIGHTER := Ships.Kind.FIGHTER
 const TRANSPORT := Ships.Kind.TRANSPORT
@@ -307,6 +309,36 @@ func test_joined_a_shell_lands_without_him(t) -> void:
 	R._steps(two[1], Orbit.MARK + 5)
 	t.check(u.orbit.marks.is_empty() and _health(s, 0) < was, "it hurt them: %d of %d left" % [_health(s, 0), was])
 	t.check(F._hash(two[1]) == F._hash(u) and _health(two[1].bodies[to], 0) == _health(s, 0), "and in the loaded game just as much")
+
+## Only one machine looked at the shot before the order came (its player had the button before him), and an order just before it
+## changed how old a town is. The army notes everybody's age once a tick: a look that filled in the old one there must not
+## change the answer on that machine.
+func test_joined_a_look_changes_no_order(t) -> void:
+	for goes in [true, false]:                      # the enemy grows up in time, or Sam does
+		var g := _over()
+		var u = g[0]
+		var s = g[2]
+		var from: Vector2i = Player.land_point(s.seed, 1, s.world.gen)
+		Manifest._found(s, s.players[1], Landing.find(s.world, from.x, from.y).spot)
+		var spot := _open_ground(s, 0)
+		TF._troops(s, 1, spot.x, spot.y, 1)
+		var town = s.player(0 if goes else 1).colony
+		if goes:
+			s.player(1).colony.tech.done["motor_vehicles"] = 0
+		var v = F._copy(u)
+		var fire := Commands.orbit_fire(0, int(g[3].id), spot.x, spot.y)
+		var saw: String = u.orbit_why(1, fire)
+		t.check(saw == (Orbit.E_ERA if goes else "") and F._hash(v) == F._hash(u), "the one looks: '%s'" % saw)
+		var said := []
+		for w in [u, v]:
+			w.bodies[g[1]].player(0 if goes else 1).colony.tech.done["motor_vehicles"] = 0
+			said.append(w.orbit_why(1, fire))
+			var c := fire.duplicate()
+			c["by"] = 1
+			Orbit.order(w, c)
+		t.check(said == (["", ""] if goes else [Orbit.E_ERA, Orbit.E_ERA]), "%s: both say the same: %s" % [town.tech.era(), said])
+		t.check(u.orbit.marks.size() == int(goes) and u.orbit.marks == v.orbit.marks and F._hash(u) == F._hash(v),
+			"and do the same: %s, %s" % [u.orbit.marks, v.orbit.marks])
 
 ## The war on the ground has two reasons, the attack and the men, and ends with the later one.
 func test_joined_the_war_ends_with_the_later(t) -> void:
