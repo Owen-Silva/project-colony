@@ -128,6 +128,10 @@ func _red_line(t, m, s, pad: int) -> void:
 		c.stock[r] = 0
 	s.paused = true
 	_shared(m)
+	# The game hangs the goals in at the first look for news, on a timer; a town of a test has none yet.
+	var gc = m.get_node_or_null(^"GoalCards")
+	if gc == null:
+		gc = load("res://ui/goal_cards.gd").attach(m)
 	var met := {}                                # what stood where the line comes: else the test proves nothing
 	for vp: Vector2i in SIZES:
 		for open in [true, false]:
@@ -135,10 +139,7 @@ func _red_line(t, m, s, pad: int) -> void:
 			_resize(m, vp)
 			sh._short_from = s.tick
 			_frames(m)
-			var gc = m.get_node_or_null(^"GoalCards")
-			t.check(gc != null and sh.short_good(c) == Defs.Res.FOOD, "%s: setup: goals and an empty store" % vp)
-			if gc == null:
-				return
+			t.check(sh.short_good(c) == Defs.Res.FOOD, "%s: setup: an empty store: food %d, people %d" % [vp, c.food_stored(), c.agents.size()])
 			gc.refresh()
 			_frames(m)
 			t.check(not sh.banner_rect().has_area(), "%s, panel %s: setup: no red line yet" % [vp, open])
