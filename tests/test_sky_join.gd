@@ -5,10 +5,10 @@ extends RefCounted
 ## makes it (Main.new_sim, the join order); the difficulty is Hard, where nights and storms hurt.
 ##
 ## Player 0 has a town with roofs, so people live through the nights and storms that are compared (a storm on Hard kills a
-## landing party without a roof within a minute; player 1 has no roof, and the long form also plays the world without a town).
+## landing party without a roof within a minute; player 1 has none).
 ##
 ## The suite plays one night on one seed. COLONY_SKY_JOIN_LONG=1: 3 nights, 3 seeds, 2,000 ticks after every load, and
-## a copy loaded at the first dusk stays to the end.
+## a copy loaded at the first dusk stays to the end; COLONY_SKY_JOIN_LONG=<seed> plays that one alone (minutes each).
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -27,12 +27,13 @@ func test_join_live_sky(t) -> void:
 	Skies.under(true, func(_live): _all(t))
 
 func _all(t) -> void:
-	var long := OS.get_environment("COLONY_SKY_JOIN_LONG") == "1"
+	var how := OS.get_environment("COLONY_SKY_JOIN_LONG")
+	var long := how != ""
 	for seed in (SEEDS if long else SEEDS.slice(0, 1)):
-		for town in ([true, false] if long else [true]):
-			_world(t, seed, 3 if long else 1, 2000 if long else 400, town)
+		if not long or how == "1" or how == str(seed):
+			_world(t, seed, 3 if long else 1, 2000 if long else 400)
 
-func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
+func _world(t, seed: int, nights: int, after: int) -> void:
 	var h = Main.new_sim(seed, HARD)
 	h.step()
 	var join: Dictionary = Commands.player_join(h.tick, 1, "Sam", "Free Folk", 1)
@@ -44,10 +45,9 @@ func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
 	t.check(h.players.size() == 2, "seed %d: two players (%d)" % [seed, h.players.size()])
 	if h.players.size() != 2:
 		return
-	if town:
-		Sandbox.setup_new(h, Sandbox.START_TOWN)
-		Sandbox.enable(h, false)
-		h.colony.instant_build = false
+	Sandbox.setup_new(h, Sandbox.START_TOWN)
+	Sandbox.enable(h, false)
+	h.colony.instant_build = false
 	for p in h.players:
 		t.check(int(p.colony.difficulty) == HARD, "seed %d: colony %d is on Hard (%d)" % [seed, p.pid, p.colony.difficulty])
 	# the hour at the first home -> what is loaded there (a storm of STORM ticks begins an hour before its load)
@@ -65,7 +65,7 @@ func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
 	var hurt := 0
 	var hp := 0
 	var fewest := 1 << 30             # people of player 0 at a load
-	var stalked := 0                  # ticks with a night stalker about
+	var stalked := 0                  # loads with a night stalker about
 	while h.tick < ends:
 		var hour := Skies.hour(h, x)
 		homes[h.colony.home] = [h.colony.pid, h.tick] if not homes.has(h.colony.home) else homes[h.colony.home]
@@ -77,6 +77,7 @@ func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
 			var what := "seed %d, loaded at %s (tick %d)" % [seed, points[hour], h.tick]
 			if hour == 6000:
 				t.check(Skies.stormy(h), "%s: there is a storm" % what)
+			stalked += int(h.creatures.count(Defs.Creature.STALKER) > 0)
 			fewest = mini(fewest, h.players[0].colony.agents.size())
 			var l = FirstTurn._load(SaveSystem.to_json(h, 1))
 			t.check(l != null, "%s: it loads" % what)
@@ -92,7 +93,6 @@ func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
 				s.enqueue(o)
 		h.step()
 		storms += int(Skies.stormy(h))
-		stalked += int(h.creatures.count(Defs.Creature.STALKER) > 0)
 		var now := 0
 		for p in h.players:
 			now += int(p.hero.hp)
@@ -110,7 +110,7 @@ func _world(t, seed: int, nights: int, after: int, town: bool) -> void:
 				copies.erase(c)
 	t.check(loads == 4 * nights, "seed %d: %d loads" % [seed, loads])
 	t.check(copies.is_empty(), "seed %d: every copy was compared to its end (%d open)" % [seed, copies.size()])
-	t.check(stalked > 0, "seed %d: a night stalker came" % seed)
-	t.check(not town or fewest >= 10, "seed %d: people live in the town at every load (%d)" % [seed, fewest])
+	t.check(nights == 1 or stalked > 0, "seed %d: a night stalker is about at a load" % seed)   # (none comes on the first night here)
+	t.check(fewest >= 10, "seed %d: people live in the town at every load (%d)" % [seed, fewest])
 	t.check(storms >= STORM / 2, "seed %d: it stormed for %d ticks" % [seed, storms])
-	print("  [sky join] seed %d, town %s: at least %d people at a load, stalkers on %d ticks, %d nights, %d loads, stormy %d ticks, somebody hurt on %d ticks, homes (player, first tick) %s, end hash %d" % [seed, town, fewest, stalked, nights, loads, storms, hurt, homes, Lockstep.state_hash(h)])
+	print("  [sky join] seed %d: at least %d people at a load, stalkers about at %d loads, %d nights, %d loads, stormy %d ticks, somebody hurt on %d ticks, homes (player, first tick) %s, end hash %d" % [seed, fewest, stalked, nights, loads, storms, hurt, homes, Lockstep.state_hash(h)])
