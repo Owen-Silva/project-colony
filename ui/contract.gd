@@ -563,9 +563,10 @@ static func _rule_node(rule: String) -> String:
 			return d.id
 	return ""
 
-## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it (Defs.amount).
+## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it (Defs.amount). "engine" is the
+## one good named in the singular that is counted: "8 engines" on the screen (a world's kept lines stay as they are).
 static func amount(n: int, r: int) -> String:
-	return Defs.amount(n, r)
+	return Defs.amount(n, r) + ("s" if r == Defs.Res.ENGINE and n != 1 else "")
 
 ## What a building costs now: `cost`, but an outpost's own answer from the town (Colony.outpost_cost; stone-dry).
 static func price(sim, kind: String, cost):
