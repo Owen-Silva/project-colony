@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# A planet keeps its looks (game/art/biome_bake.gd): the tests named in $1 (commas), then the red proof: test_planet_kept
+# against the file as it was at commit $2. Needs --fetch-depth 0. Judge by "KEPT GATE OK|BAD".
+set -u
+G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+bad=0
+bash tools/qa/cloud_space_tests.sh "$1" | tee tests.txt
+grep -q "TESTS GATE OK" tests.txt || bad=1
+grep -q "PARSE GATE OK" parse.log || { echo "KEPT GATE BAD (a script does not load)"; exit 1; }
+echo "== red: only the planet on the screen keeps its looks"
+git show "$2:game/art/biome_bake.gd" > game/art/biome_bake.gd || bad=1
+COLONY_TEST_ONLY=test_planet_kept timeout 900 "$G" --headless --path . -s tests/run_tests.gd > red.log 2>&1
+grep -aE "^FAIL|^  \\[|[0-9]+ passed|SCRIPT ERROR|Parse Error" red.log | cut -c1-300 | head -40
+grep -aqE "[1-9][0-9]* failed" red.log || { echo "no red"; bad=1; }
+grep -aqE "SCRIPT ERROR|Parse Error" red.log && { echo "red for the wrong reason"; bad=1; }
+for w in "are there at once" "painted once" "the one before is kept" "counts as painted" "no cover"; do
+	grep -aq "$w" red.log || { echo "no red: $w"; bad=1; }
+done
+echo "KEPT GATE $([ $bad = 0 ] && echo OK || echo BAD)"
