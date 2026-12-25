@@ -120,3 +120,89 @@ func test_firmgone_late_pay(t) -> void:
 	e.contracts.day(0)
 	t.check(int(e.ledger.bal(DE.ACC_FIRM + now)) == cash and int(e.ledger.bal(OWNERS)) - own == 1000, "the 1000 go to the old one's owners: %+d for them, %+d for the new company" % [
 		int(e.ledger.bal(OWNERS)) - own, int(e.ledger.bal(DE.ACC_FIRM + now)) - cash])
+
+# --- Goods it had paid for (B) -------------------------------------------------------------------------------------
+
+## A founding site whose 30 planks are bought (slot 2) and which is called off before they are delivered (slot 4):
+## [e, planks, the company, its account, the seller's].
+func _called_off(t, kind: String) -> Array:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var fid := q._firm(e, kind, g, RICH)
+	var acct := DE.ACC_FIRM + fid
+	var pid := q._more(e, fid, kind, g, 30)
+	e.firms.start_project(fid, pid, 1, DE.Cause.POLICY, 0)
+	var sel := q._offer(e, g, 200)
+	var got: int = e.ledger.bal(sel)
+	var c = e.construction
+	e.market.bq = PackedInt64Array()
+	if c._materials(e, c._by_pid[pid], acct, e.h):
+		c._bidders.append(pid * Con.PY_SPAN + acct)
+	e.market.clear_b2b_hour(e.h)
+	t.check(int(e.market.supply(g)) == 170 and int(e.ledger.bal(sel)) > got, "setup: 30 bought and paid for, %d left" % e.market.supply(g))
+	c.cancel(pid, DE.Cause.PLAYER)
+	c._take_fills(e, e.h)
+	t.check(e.firms.status_of(fid) == DE.FS_LIQUIDATING, "setup: %s is called off, its company closes" % kind)
+	t.check(int(e.market.supply(g)) == 200 and int(e.market.offered(acct, g)) == 30, "%s: what it paid for is on sale again, for it: %d of 30, %d of 200 in all" % [
+		kind, e.market.offered(acct, g), e.market.supply(g)])
+	return [e, g, fid, acct, sel]
+
+## Somebody buys everything there is.
+func _buy_all(e, g: int) -> void:
+	var by := DE.ACC_FIRM + q._firm(e, "tavern", g, RICH)
+	e.market.bq = PackedInt64Array()
+	e.market.bid(by, g, int(e.market.supply(g)), DE.CAT_INPUT)
+	e.market.clear_b2b_hour(e.h)
+
+func test_firmgone_goods_sold_before_it_closes(t) -> void:
+	for kind in ["shop", "sawmill"]:             # (planks are the sawmill's own product too)
+		var a := _called_off(t, kind)
+		var e = a[0]
+		_buy_all(e, a[1])
+		var due: int = e.ledger.bal(a[3])
+		var own: int = e.ledger.bal(OWNERS)
+		t.check(due > 0 and int(e.market.supply(a[1])) == 0, "%s: sold, %d for it" % [kind, due])
+		e.firms._finish_liq(e, a[2])
+		t.check(e.firms.status_of(a[2]) == DE.FS_FREE and int(e.ledger.bal(OWNERS)) - own == due, "%s: its owners get it: %d of %d" % [kind, int(e.ledger.bal(OWNERS)) - own, due])
+		t.check(e.ledger.check().is_empty(), "the books balance")
+
+func test_firmgone_goods_sold_after_it_closed(t) -> void:
+	for kind in ["shop", "sawmill"]:
+		var a := _called_off(t, kind)
+		var e = a[0]
+		var g: int = a[1]
+		var added: int = e.market.added_d[g]
+		e.firms._finish_liq(e, a[2])
+		t.check(e.firms.status_of(a[2]) == DE.FS_FREE, "setup: closed")
+		t.check(int(e.market.offered(a[3], g)) == 0 and int(e.market.offered(OWNERS, g)) == 30 and int(e.market.supply(g)) == 200,
+			"%s: its owners sell them on: %d of 30, %d of 200 in all" % [kind, e.market.offered(OWNERS, g), e.market.supply(g)])
+		t.check(int(e.market.added_d[g]) == added, "handed over, not made: %d of %d" % [e.market.added_d[g], added])
+		var now := q._firm(e, "tavern", g, 10)
+		t.check(now == int(a[2]), "setup: the next company has its number")
+		var cash: int = e.ledger.bal(a[3])
+		var own: int = e.ledger.bal(OWNERS)
+		_buy_all(e, g)
+		t.check(int(e.ledger.bal(OWNERS)) > own and int(e.ledger.bal(a[3])) == cash, "%s: sold, %+d for the owners, %+d for the new company" % [
+			kind, int(e.ledger.bal(OWNERS)) - own, int(e.ledger.bal(a[3])) - cash])
+		t.check(e.ledger.check().is_empty(), "the books balance")
+
+## A working company burns down with its inputs bought and not yet fetched; what it had only asked for is not bought.
+func test_firmgone_inputs_and_open_bids(t) -> void:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var fid := q._firm(e, "shop", g, RICH)
+	e.firms.activate(fid, 1)
+	e.firms.cell[fid] = LOT
+	var acct := DE.ACC_FIRM + fid
+	q._offer(e, g, 200)
+	e.market.bq = PackedInt64Array()
+	e.market.bid(acct, g, 12, DE.CAT_INPUT)
+	e.market.clear_b2b_hour(e.h)
+	e.market.bid(acct, g, 50, DE.CAT_INPUT)
+	t.check(int(e.market.supply(g)) == 188, "setup: 12 bought, 50 more asked for")
+	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	t.check(int(e.market.offered(acct, g)) == 12 and int(e.market.supply(g)) == 200, "the 12 are on sale again: %d, %d in all" % [e.market.offered(acct, g), e.market.supply(g)])
+	e.market.clear_b2b_hour(e.h)
+	t.check(int(e.market.supply(g)) == 200 and int(e.market.take_filled(acct, g)) == 0, "the 50 are not bought any more: %d on sale" % e.market.supply(g))

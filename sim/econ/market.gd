@@ -203,6 +203,16 @@ func withdraw(seller_acct: int, g: int, qty: int) -> int:
 	sup_tot[g] -= x
 	return x
 
+## All that `from` still has on offer is `to`'s from now on (a closing account). Nothing comes to the market or leaves it.
+func hand_over(from: int, to: int) -> void:
+	for g in DE.G:
+		var x := offered(from, g)
+		if x <= 0 or from == to:
+			continue
+		withdraw(from, g, x)
+		_consign(to, g, x)
+		added_d[g] -= x
+
 ## Buy up to qty units of g now for buyer_acct in category cat (DE.CAT_*); the buyer pays the seller(s) through the
 ## ledger and never goes below zero (the treasury and the foreign account may). Household buys also pay the retail
 ## margin and sales tax at checkout. Returns units bought.
