@@ -81,7 +81,8 @@ func _badges(t, m, _s, pad: int) -> void:
 ## All that has a place of its own on the screen, by name.
 static func _others(m) -> Dictionary:
 	var out := {"the resource box": m.hud_colony.top_rect(), "the clock card": m.hud_survival.card_rect(), "the menu bar": m.hud_colony.menu_bar_rect(),
-		"the goals": m.hud._goal_cards_rect(), "PAUSED / Zoom": m.hud.status_label.get_global_rect()}
+		"the goals": m.hud._goal_cards_rect(), "PAUSED / Zoom": m.hud.status_label.get_global_rect(),
+		"the red line": m.hud_survival.banner_rect()}
 	if m.minimap is Control and m.minimap.is_visible_in_tree():
 		out["the small map"] = m.minimap.get_global_rect()
 	var i := 0
@@ -93,6 +94,10 @@ static func _others(m) -> Dictionary:
 ## The badges are up, on the screen, off the open card (null = none) and off every other card, and they stay there.
 func _clear(t, m, vp: Vector2i, what: String, card: Control) -> void:
 	var others := _others(m)
+	# Their own place too, not only where a second look puts them: the cards of the right column and the red line go by it.
+	var own: Rect2 = m.hud_colony.chip_rect()
+	for name: String in ["the resource box", "the clock card"]:
+		t.check(own.has_area() and not own.intersects(others[name]), "%s, %s: the badges' own place %s is off %s %s" % [vp, what, own, name, others[name]])
 	t.check(others["the resource box"].has_area() and others["the clock card"].has_area(), "%s, %s: setup: the cards are up: %s" % [vp, what, others])
 	for b: Control in [m.hud.letters_button, m.hud.players_chip]:
 		var at: Rect2 = b.get_global_rect()
@@ -110,6 +115,52 @@ func _clear(t, m, vp: Vector2i, what: String, card: Control) -> void:
 		t.check(b.is_visible_in_tree() and UL._inside(br, vp), "%s, %s: setup: %s is on the screen: %s" % [vp, what, b.name, br])
 		t.check(not br.intersects(r), "%s, %s: %s %s is off the card %s" % [vp, what, b.name, br, r])
 	t.check(card == null or UL._inside(r, vp), "%s, %s: the card %s is on the screen" % [vp, what, r])
+
+## The red line comes up: badges and goals are off it in the same frame, not at the next one or a quarter second later.
+func scene_test_small3_badges_off_the_red_line(t) -> void:
+	Town.new()._with_town(t, "small3_line/", _red_line)
+
+func _red_line(t, m, s, pad: int) -> void:
+	var sh = m.hud_survival
+	var c = s.player(0).colony
+	c.sandbox = false
+	for r in Defs.FOOD_EAT_ORDER:
+		c.stock[r] = 0
+	s.paused = true
+	_shared(m)
+	var met := {}                                # what stood where the line comes: else the test proves nothing
+	for vp: Vector2i in SIZES:
+		for open in [true, false]:
+			m.select_building(pad if open else -1)
+			_resize(m, vp)
+			sh._short_from = s.tick
+			_frames(m)
+			var gc = m.get_node_or_null(^"GoalCards")
+			t.check(gc != null and sh.short_good(c) == Defs.Res.FOOD, "%s: setup: goals and an empty store" % vp)
+			if gc == null:
+				return
+			gc.refresh()
+			_frames(m)
+			t.check(not sh.banner_rect().has_area(), "%s, panel %s: setup: no red line yet" % [vp, open])
+			var was := _by_line(m)
+			sh._short_from = s.tick - sh.SHORT_HOLD_TICKS
+			m._hud_timer = 0.0
+			m._process(0.016)
+			gc._t = 0.0
+			gc._process(0.016)
+			var line: Rect2 = sh.banner_rect()
+			var now := _by_line(m)
+			print("SAY small3 red line %s panel %s: %s, was %s, now %s" % [vp, open, line, was, now])
+			t.check(line.has_area(), "%s, panel %s: the red line is up" % [vp, open])
+			for name: String in now:
+				if was[name].intersects(line):
+					met[name] = true
+				t.check(not now[name].intersects(line), "%s, panel %s: %s %s is off the red line %s in its first frame" % [vp, open, name, now[name], line])
+	t.check(met.has("the goals") and met.has("the players badge"), "setup: they stood where the line comes, somewhere: %s" % [met])
+	_alone(m)
+
+static func _by_line(m) -> Dictionary:
+	return {"the goals": m.hud._goal_cards_rect(), "Letters": m.hud.letters_button.get_global_rect(), "the players badge": m.hud.players_chip.get_global_rect()}
 
 # --- 2: the pressed button's own tooltip over the question ------------------------------------------------------------
 

@@ -48,7 +48,10 @@ func _run() -> void:
 ## The badges that are up; none of them lies on `card` (null = none is open), and Letters and the players badge lie on nothing else.
 func _corner(what: String, card: Control) -> void:
 	var r: Rect2 = QA.rect_of(card) if card != null else Rect2()
-	var others: Array = [main.hud_colony.top_rect(), main.hud_survival.card_rect(), main.hud_colony.menu_bar_rect(), main.hud._goal_cards_rect(),
+	var line: Rect2 = main.hud_survival.banner_rect()
+	print("ORBSCR note %s: red line %s, goals %s" % [what, line, main.hud._goal_cards_rect()])
+	check("%s: the goals are off the red line" % what, not main.hud._goal_cards_rect().intersects(line), "%s %s" % [main.hud._goal_cards_rect(), line])
+	var others: Array = [main.hud_colony.top_rect(), main.hud_survival.card_rect(), main.hud_colony.menu_bar_rect(), main.hud._goal_cards_rect(), line,
 		QA.rect_of(main.hud.status_label)] + main.hud_colony.bottom_rects() + ([QA.rect_of(main.minimap)] if main.minimap.is_visible_in_tree() else [])
 	for b: Control in [main.hud.letters_button, main.hud.players_chip, main.hud.status_label]:
 		var up: bool = b != null and b.is_visible_in_tree()
@@ -59,6 +62,53 @@ func _corner(what: String, card: Control) -> void:
 				var on: Array = others.filter(func(o): return o.has_area() and o.intersects(br))
 				check("%s: %s is off all other cards" % [what, b.name], on.is_empty(), "%s on %s" % [br, on])
 			check("%s: %s is on the screen" % [what, b.name], Rect2(Vector2.ZERO, Vector2(root.size)).encloses(br), str(br))
+
+## The red line goes and comes back the game's own way, and every frame of its first 60 is looked at: neither the badges nor the
+## goals lie over it, not even in the first one. Pictures of frames 1, 10 and 60.
+func _red_line(what: String) -> void:
+	var hs = main.hud_survival
+	var c = main.sim.player(main.me).colony
+	c.sandbox = false
+	for r in load("res://sim/defs.gd").FOOD_EAT_ORDER:
+		c.stock[r] = 0
+	await qa.wait(0.6)                                   # (the HUD has seen the empty store)
+	hs._short_from = main.sim.tick
+	check("%s: the red line is gone" % what, await qa.until(func(): return not hs.banner_rect().has_area(), 3.0))
+	await qa.wait(0.8)
+	_cost(what)
+	hs._short_from = main.sim.tick - hs.SHORT_HOLD_TICKS
+	if not check("%s: the red line is up" % what, await qa.until(func(): return hs.banner_rect().has_area(), 3.0), hs.banner_label.text):
+		return
+	var bad: Array = []
+	var was := ""
+	for i in range(1, 61):                               # here the frame just drawn is the i-th with the line
+		var line: Rect2 = hs.banner_rect()
+		var at := {"Letters": QA.rect_of(main.hud.letters_button), "players": QA.rect_of(main.hud.players_chip), "goals": main.hud._goal_cards_rect()}
+		var on: Array = at.keys().filter(func(n): return at[n].intersects(line))
+		var now := "line %s, %s, over it: %s" % [line, at, on]
+		if now != was:
+			print("ORBSCR note %s frame %d: %s%s" % [what, i, now, "" if on.is_empty() else ", kept off %s" % [main.hud._chip_hits()]])
+			was = now
+		if not on.is_empty():
+			bad.append(i)
+		if i in [1, 10, 60]:
+			root.get_texture().get_image().save_png(qa.out.path_join("line_%s_%02d.png" % [what.replace(" ", "_"), i]))
+		await process_frame
+	check("%s: nothing lies over the red line in its first 60 frames" % what, bad.is_empty(), "frames %s" % [bad])
+	_cost(what + " with the line")
+
+## What main pays for the badges' place each frame, in us (the runner's clock, 400 calls; the best of five rounds and their middle).
+func _cost(what: String) -> void:
+	var took: Array = []
+	for i in 5:
+		var t0 := Time.get_ticks_usec()
+		for j in 400:
+			main.hud.place_chips(false)
+		took.append((Time.get_ticks_usec() - t0) / 400.0)
+	took.sort()
+	var k: float = main.hud._status_below
+	var own: Rect2 = main.hud.chip_row(main.hud._view().x - 4.0 * load("res://ui/game_theme.gd").ui_scale, k)
+	print("ORBSCR note cost %s: best %.1f us, middle %.1f us, own place %s, badges at %s" % [what, took[0], took[2], own, QA.rect_of(main.hud.players_chip)])
 
 func _hint_card(name: String) -> void:
 	main.sim.paused = true
@@ -105,6 +155,7 @@ func _ship() -> void:
 		_corner("the ship", ui.card)
 		if not fast:
 			await qa.shot("corner_2_ship")
+			await _red_line("ship")
 		var b = qa.node("FlightUp")
 		if not check("Go up is there", b != null and not b.disabled, "" if b == null else b.tooltip_text):
 			return
@@ -127,3 +178,4 @@ func _ship() -> void:
 	await qa.click(ui.card.close_btn)
 	await qa.wait(0.4)
 	check("the X closes the card", not ui.card.is_visible_in_tree())
+	await _red_line("no card")

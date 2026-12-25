@@ -37,7 +37,12 @@ func _main(t, tag: String):
 func scene_test_tab_hold_vs_tap(t) -> void:
 	_done()
 	var hud = Hud.new()
-	t.root.add_child(hud)
+	# In a window of a real size: the tests' own is 64 x 64, where the corner's badges fill the width and the notice, which
+	# keeps off them (space-small-3), has no room at all.
+	var sv := SubViewport.new()
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
+	sv.add_child(hud)
 	hud.set_status("1x")
 	var tl = hud.tab_list
 	t.check(not tl.tab_down() and not tl.shown, "single player: Tab not taken, no list")
@@ -95,7 +100,7 @@ func scene_test_tab_hold_vs_tap(t) -> void:
 	hud.bind_session(null)
 	hud.set_status("1x")
 	t.check(not tl.shown and not tl.is_processing_input(), "back to single player mid-hold: off")
-	hud.queue_free()
+	sv.queue_free()
 	_done()
 
 ## Through main: only single player toggles People. In multiplayer Tab leaves it closed or open.
