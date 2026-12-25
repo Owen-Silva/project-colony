@@ -11,6 +11,7 @@ const WB = preload("res://tests/test_army_wire_b.gd")
 const TL = preload("res://tests/test_letters.gd")
 const NS = preload("res://tests/test_net_slices_all.gd")
 const LS = preload("res://tests/test_lockstep.gd")
+const CW = preload("res://tests/test_crew_wage.gd")
 const DAY := Defs.DAY_TICKS
 const NEAR := 60                # ticks: two of the families' seconds
 
@@ -114,6 +115,41 @@ func test_small7_no_school_while_away(t) -> void:
 	t.check(desk.seated == 2, "he is back: ten seconds later both go to school, %d do" % desk.seated)
 	k.sk = null
 	k.host = null
+
+## Lane site-order-3: a child is of school age at the same tick whether its town rests or not: it gets its seat, and the
+## Education minister's count has it among the waiting ones.
+func test_small7_school_age_while_away(t) -> void:
+	var s = CW._town(43, false)
+	var c = s.colony
+	var cit = c.cit
+	var kid = null
+	for a in c.agents:
+		if kid == null and int(a.get("hh", 0)) > 0 and not cit.sk.has_cred(int(a.id), Schools.DC.CRED_SCHOOL):
+			kid = a
+	t.check(kid != null, "setup: somebody of a family without a school certificate")
+	if kid == null:
+		return
+	var id := int(kid.id)
+	cit._tick = s.tick
+	c.tick = s.tick
+	var day: int = s.tick / DAY
+	for rest in [false, true]:
+		var word := "resting" if rest else "at home"
+		if rest:
+			c.families.step(c, true)
+		var ahead := int(c.families.rest_left)
+		t.check((ahead > DAY / 2) == rest, "setup, %s: every birth lies %d ticks ahead" % [word, ahead])
+		kid.ls = Families.CHILD
+		kid.born = s.tick + ahead - Schools.SCHOOL_AGE_DAYS * DAY + 300
+		var desk := Desk.new()
+		var young: int = desk.seat_report(cit)[0]
+		desk._enrol_child(cit, id, day)
+		t.check(desk.seated == 0, "%s, ten seconds too young: no seat" % word)
+		kid.born -= 300
+		var old: int = desk.seat_report(cit)[0]
+		desk._enrol_child(cit, id, day)
+		t.check(desk.seated == 1, "%s, just old enough: it gets a seat" % word)
+		t.check(old == young + 1, "%s, just old enough: counted as waiting (%d, before %d)" % [word, old, young])
 
 ## Saved in the middle of an absence, with somebody who came meanwhile: the same ages after his return.
 func test_small7_age_saved_in_the_middle(t) -> void:

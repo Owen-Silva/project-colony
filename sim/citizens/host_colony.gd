@@ -2598,7 +2598,9 @@ func cit_agent(aid: int) -> Dictionary:
 	return {"id": aid, "hh": int(a.get("hh", 0)), "gov": int(a.get("gov", 0)), "ls": int(a.get("ls", 0)),
 		"b": int(a.b), "sh": int(a.sh), "job": int(a.get("job", 0)), "jt": int(a.get("jt", 0)),
 		"x": int(a.x) / Defs.SUB, "y": int(a.y) / Defs.SUB, "hunger": int(a.get("hun", 0)),
-		"born": int(a.get("born", 0))}   # lane v021-hooks (J3a hook 3): school age (schools._enrol_child)
+		# lane v021-hooks (J3a hook 3): school age (schools._enrol_child). The true tick: "born" itself is ahead by rest_left
+		# while the town's player is away (families.step).
+		"born": int(a.get("born", 0)) - (int(c.families.rest_left) if c.families != null else 0)}
 
 func cit_building_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()
