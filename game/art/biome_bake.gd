@@ -60,6 +60,8 @@ class Planet:
 	var task := -1                     # WorkerThreadPool group task baking the rows (begin threaded); -1: none or waited
 	var jobs: Array = []               # SlotJob per row with a recipe, row order (workers write only their own job)
 	var batch = null                   # the Batch whose bound method the task runs (a Callable holds no reference)
+	var packed := {}                   # the finished atlas and ground layers (Batch.packed), to put them back later
+	var done := false                  # finish() has filled the rows and species
 	var plan_ms := 0.0
 
 	func mat(row: int, t: int) -> int:
@@ -195,6 +197,7 @@ class Batch:
 		return 1.0 - float(l) / maxf(jobs.size(), 1.0)
 
 static var _current: Planet = null
+static var _kept: Planet = null        # the painted planet that was current before, with its finished looks (about 40 MB)
 static var _pending: Planet = null     # the planet worker tasks are baking (begin threaded); finish() installs it
 static var _orphans: Array = []        # superseded pending planets: their tasks are waited for, never installed
 static var _recipes = null             # Array of [path, Script]
@@ -216,7 +219,7 @@ static func planet(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArr
 static func begin_for(world, threaded := true) -> Planet:
 	return begin(world.biome_set(), world.planet_pal(), threaded)
 
-## Start the planet for a biome set. The current or pending planet of the same set comes back as is. Gen 1 needs
+## Start the planet for a biome set. The current, kept or pending planet of the same set comes back as is. Gen 1 needs
 ## no bake. Gen 2 with `threaded`: one WorkerThreadPool task per baked row (low priority, in parallel) draws the
 ## recipes while the main thread keeps running; poll ready(p), then finish(p) puts the extras on the shared set
 ## (a few ms). Without `threaded` the rows bake here, one after the other. A pending planet of another set is
@@ -229,6 +232,8 @@ static func begin(biomes: PackedByteArray, pal: PackedByteArray = PackedByteArra
 		pv.resize(biomes.size())
 	if _current != null and _current.biomes == biomes and _current.pal == pv:
 		return _current
+	if _kept != null and _kept.biomes == biomes and _kept.pal == pv:
+		return _kept
 	if _pending != null and _pending.biomes == biomes and _pending.pal == pv:
 		return _pending
 	for o: Planet in _orphans:                    # dropped a moment ago and still painting: it goes on where it is
@@ -298,7 +303,7 @@ static func plan_for(world) -> Planet:
 ## The planet with the ground of `plan` if its pictures are there, on the screen or only painted ahead; else null.
 ## Installs nothing.
 static func painted(plan: Planet) -> Planet:
-	for p: Planet in [_current, _pending] + _orphans:
+	for p: Planet in [_current, _kept, _pending] + _orphans:
 		if p != null and p.biomes == plan.biomes and p.pal == plan.pal:
 			return p if p == _current or p.task < 0 or WorkerThreadPool.is_group_task_completed(p.task) else null
 	return null
@@ -309,7 +314,7 @@ static func looks(p: Planet, row: int) -> Array:
 	var set = Art.get_set()
 	var job: SlotJob = null
 	for j: SlotJob in p.jobs:
-		if j.row == row:
+		if j.row == row and p != _current:        # the current planet's pictures are in the shared set
 			job = j
 	var pics: Dictionary = set.images
 	var names: Array = set.ground_names
@@ -345,7 +350,7 @@ static func looks(p: Planet, row: int) -> Array:
 ## Install a planet (main thread): waits for its tasks if still running, puts its sprites and ground layers on
 ## the shared ArtSet (set_extras: with a threaded bake the atlas and layer images were already packed and
 ## mipmapped by the last row job, so only the uploads run here), fills its material rows and species, and makes
-## it current().
+## it current(). The planet that was current before keeps its looks: put back, it needs the uploads alone.
 static func finish(p: Planet) -> Planet:
 	if p == _current:
 		return p
@@ -359,9 +364,16 @@ static func finish(p: Planet) -> Planet:
 		if _current != null and not _current.gen1:
 			set.set_extras([])
 		p.species[0] = base_species(set)
-		_current = p
+		_put(p)
 		return p
 	var parts: Array = []
+	if p.done:
+		for j: SlotJob in p.jobs:
+			parts.append(j.part)
+		set.set_extras(parts, true, p.packed)
+		p.ms["extras"] = set.ms.get("extras", 0.0)
+		_put(p)
+		return p
 	var w0 := 0
 	var w1 := 0
 	for j: SlotJob in p.jobs:
@@ -389,10 +401,20 @@ static func finish(p: Planet) -> Planet:
 	p.ms["work"] = (w1 - w0) / 1000.0
 	p.ms["finish"] = (Time.get_ticks_usec() - t0) / 1000.0
 	p.ms["total"] = p.plan_ms + p.ms["work"] + p.ms["finish"]
-	p.jobs = []                                   # the parts now live in the shared set
-	_current = p
+	p.packed = packed
+	p.done = true
+	_put(p)
 	bakes += 1
 	return p
+
+## p is the planet on the screen now. The painted one before it is kept, the one kept until now is let go: two sets, no
+## more (a planet with nothing painted takes no place).
+static func _put(p: Planet) -> void:
+	if _kept == p:
+		_kept = null
+	if _current != null and not _current.gen1:
+		_kept = _current
+	_current = p
 
 static func current() -> Planet:
 	return _current
@@ -410,10 +432,11 @@ static func wait_tasks() -> void:
 		_wait(o)
 	_orphans.clear()
 
-## Forget the cached planet and remove any planet extras (tests).
+## Forget the cached planets and remove any planet extras (tests).
 static func reset() -> void:
 	wait_tasks()
 	_pending = null
+	_kept = null
 	if _current != null and not _current.gen1:
 		Art.get_set().set_extras([])
 	_current = null

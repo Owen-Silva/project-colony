@@ -45,9 +45,12 @@ static func is_away(gen) -> bool:
 
 ## The first landing on an away planet, from the start point (sx, sy): {spot, water (steps, -1 none), wood, harsh (0-9
 ## mean round it), mildest (the lowest harsh a candidate had), looked}. spot (-1, -1) = nothing passed the musts.
-static func find(world, sx: int, sy: int) -> Dictionary:
+## `stop` (Books.Stop, on a worker): looked at once per row and per candidate; on = nobody reads the answer, it just ends.
+static func find(world, sx: int, sy: int, stop = null) -> Dictionary:
 	var g = world.gen
 	var best := {"spot": Vector2i(-1, -1), "water": -1, "wood": 0, "harsh": 9, "mildest": 9, "looked": 0}
+	if stop != null and stop.on:
+		return best
 	var starts: Array = [Vector2i(sx, sy)]
 	starts.append_array(g.coast_starts(sx, sy, 6, BIG, 1280, 3))
 	var big: int = mini(BIG, g.land_size(g.land_biggest()))
@@ -59,7 +62,9 @@ static func find(world, sx: int, sy: int) -> Dictionary:
 		var span := 2 * rings + 1
 		var keys := PackedInt64Array()
 		for i in starts.size():
-			best.looked += _candidates(g, starts[i], i, step, rings, big, keys)
+			best.looked += _candidates(g, starts[i], i, step, rings, big, keys, stop)
+			if stop != null and stop.on:
+				return best
 		keys.sort()
 		if not keys.is_empty():
 			best.mildest = mini(best.mildest, keys[0] >> 40)
@@ -77,7 +82,7 @@ static func find(world, sx: int, sy: int) -> Dictionary:
 				if early[harsh] > NO_HINT_MAX:
 					late.append(key)
 					continue
-			if best.looked >= LOOK_CAP:
+			if best.looked >= LOOK_CAP or (stop != null and stop.on):
 				return best
 			var at: Vector2i = starts[(key >> 24) & 7]
 			var cell := key & 0xffffff
@@ -108,7 +113,7 @@ static func find(world, sx: int, sy: int) -> Dictionary:
 ## Append start `i`'s candidates to `keys`: every `step` tiles in `rings` square rings round `at`, on dry ground whose
 ## 13 x 13 lies on one big landmass. Sorted keys go: mildest first, water in the coarse grid first, then nearest.
 ## Key bits: harshness 40+, no water seen 39, ring 32-38, start 24-26, grid cell 0-23. Returns the tiles sampled.
-static func _candidates(g, at: Vector2i, i: int, step: int, rings: int, big: int, keys: PackedInt64Array) -> int:
+static func _candidates(g, at: Vector2i, i: int, step: int, rings: int, big: int, keys: PackedInt64Array, stop = null) -> int:
 	var m := maxi(1, WALK / step)            # the land judged round a candidate: WALK tiles each way
 	var mw := maxi(1, m / 2)
 	var half := rings + m
@@ -123,6 +128,8 @@ static func _candidates(g, at: Vector2i, i: int, step: int, rings: int, big: int
 	var dry := PackedByteArray()
 	dry.resize(side * side)
 	for j in side:
+		if stop != null and stop.on:
+			return 0
 		var y := at.y + (j - half) * step
 		var rh := 0
 		var rl := 0
@@ -144,6 +151,8 @@ static func _candidates(g, at: Vector2i, i: int, step: int, rings: int, big: int
 			wet[k] = wet[k - w] + rw
 	var span := 2 * rings + 1
 	for j in span:
+		if stop != null and stop.on:
+			return 0
 		var y := at.y + (j - rings) * step
 		if y < EDGE or y >= Defs.WORLD_H - EDGE:
 			continue

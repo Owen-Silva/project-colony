@@ -19,6 +19,14 @@ func _init(uni, p_to: int, pid: int) -> void:
 	_pid = pid
 	_reader = uni.look_ahead(to)
 
+## Another world, or back at the title (game/space_ui.gd reset(): nothing else drops a search whose worker is busy): the worker
+## ends at its next look at the flag instead of searching on for nobody. The reader cannot see this by itself: its running
+## work holds it.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _reader != null:
+		_reader.stop.on = true
+		_reader.take()                   # nobody reads what it gives
+
 ## The worker is still busy: nothing has been found, and nothing here can be out of date.
 func waits() -> bool:
 	return _reader != null

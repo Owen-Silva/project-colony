@@ -635,13 +635,20 @@ func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := 
 ## reach), spot, civs}. It may run on
 ## a worker thread (Rest.tick starts one when a ship leaves): nothing in it reads or writes what the main thread holds,
 ## after warm_ground(). spot.x < 0 = no such place, _new_game looks on by the older rules and places the peoples itself.
-static func planet_ground(world_seed: int, params: Dictionary) -> Dictionary:
+## `stop` (Books.Stop): on = nobody takes the answer any more, it ends early and gives back nothing.
+static func planet_ground(world_seed: int, params: Dictionary, stop = null) -> Dictionary:
 	var w := World.new(world_seed, 2, Climate.roll_start_set_wide(world_seed) if params.is_empty() else PackedByteArray(), params)
-	var p0 := Player.land_point(world_seed, 0, w.gen)
+	if stop != null and stop.on:
+		return {}
+	var p0 := Player.land_point(world_seed, 0, w.gen, stop)
+	if stop != null and stop.on:
+		return {}
 	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
 	if not Landing.is_away(w.gen):
 		return out
-	var f: Dictionary = Landing.find(w, p0.x, p0.y)
+	var f: Dictionary = Landing.find(w, p0.x, p0.y, stop)
+	if stop != null and stop.on:
+		return {}
 	out.water = int(f.water) >= 0
 	out.spot = f.spot
 	if f.spot.x >= 0:

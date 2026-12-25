@@ -373,6 +373,11 @@ static func read(text: String) -> Dictionary:
 	var why: String = SaveSystem.from_json(text, c)
 	return {"why": why, "sim": c.d}
 
+## Set when nobody can take a worker's answer any more: slow work given to Reader.make() may look at it and end early. It
+## then hands back nothing worth reading, and nobody reads it.
+class Stop extends RefCounted:
+	var on := false
+
 ## read() on a worker thread. start() on any turn, land the result on the turn everybody agreed on: take() waits when
 ## the worker is not finished, so a slow machine lands on the same turn as a fast one.
 class Reader extends RefCounted:
@@ -380,6 +385,7 @@ class Reader extends RefCounted:
 	var _text := ""
 	var _job := Callable()
 	var _out := {}
+	var stop := Stop.new()           # on only once this reader is gone (its world was left): never in a running game
 	var spots := {}                  # make(): the landing places whose land is made too (universe.gd ground_ahead)
 
 	func start(text: String) -> void:
@@ -407,6 +413,7 @@ class Reader extends RefCounted:
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_PREDELETE and _task >= 0:
+			stop.on = true
 			WorkerThreadPool.wait_for_task_completion(_task)
 
 static func wake(text: String, books: Dictionary, ticks := -1) -> Dictionary:

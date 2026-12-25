@@ -2160,6 +2160,7 @@ func show_body(id: int) -> void:
 	_att_mark("army")
 	chunks.clear()               # the old planet's squares go first: nothing of them is dressed for the new one
 	chunks.setup(s.world)
+	chunks.at_once()
 	_att_mark("chunks")
 	space_ui.view.turned(from, id)
 	hud_survival.set_planet(planet_name if id == uni.HOME else uni.body_name(id))   # the name over the day, top left
