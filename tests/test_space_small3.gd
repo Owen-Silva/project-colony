@@ -74,6 +74,12 @@ func _badges(t, m, _s, pad: int) -> void:
 		t.check(not card.is_visible_in_tree(), "%s: a click on the ship's X closes its card" % vp)
 	# The same scale, the same words, a narrower window: nothing else tells the badges to move.
 	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		(m.get_viewport() as SubViewport).size = vp
+		m._hud_timer = 99.0                    # the very next frame, not the beat four times a second
+		m._process(0.016)
+		var edge: float = m.hud.players_chip.get_global_rect().end.x
+		t.check(absf(edge - (vp.x - 4.0 * GameTheme.ui_scale)) < 1.0, "%s: the badges come along in the next frame: right edge %s" % [vp, edge])
+		m._hud_timer = 0.0
 		_resize(m, vp)
 		_clear(t, m, vp, "narrower", null)
 	_alone(m)
