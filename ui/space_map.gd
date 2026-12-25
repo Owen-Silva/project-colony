@@ -1058,7 +1058,7 @@ func _name_places(marks: Array, dots: Array[Rect2], worlds: Array[Rect2] = []) -
 			continue
 		var w := float(PixelFont.text_width(m[3]))
 		var first: Vector2 = m[2] - Vector2(w * 0.5, 0)
-		var found := _free([first], w, names, dots)
+		var found := _free([first], w, names, dots + worlds if m[1] < 0 else dots)   # a time keeps off the moons at once
 		if not found.has_area() and m.size() > 4:
 			var reach: Rect2 = m[4].grow_individual(w + 12, 34, w + 12, 34)
 			var close := (dots + worlds).filter(func(d: Rect2) -> bool: return d.intersects(reach))

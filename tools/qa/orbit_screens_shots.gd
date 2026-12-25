@@ -272,6 +272,12 @@ func _map(what: String) -> void:
 				if not way.is_empty() and box.intersects(m._ship_box(s, m._ship_at(s, way))):
 					hit.append([s.name, box])
 		check("%s: no name lies on a ship" % what, not m.label_boxes.is_empty() and hit.is_empty(), "%d names, %s" % [m.label_boxes.size(), hit])
+		var over := []
+		for n in m._system_names():
+			for o in m._items:
+				if int(n[0][1]) < 0 and n[1].intersects(Rect2(m._at(o.pos), Vector2.ZERO).grow(m._radius(o))):
+					over.append([n[0][3], o.id])
+		check("%s: no time lies on a world" % what, over.is_empty(), str(over))
 		await _pic(what, p)
 	ui.close()
 	await qa.wait(0.4)

@@ -179,6 +179,7 @@ RULES = [
     ("the map draws a rocket for every kind", [("ui/space_map.gd", "Art.craft(int(s.get(\"kind\", 0)))", "Art.craft(0)", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
     ("the map: a name lies on a ship", [("ui/space_map.gd", "\t\tships.append(box)\n", "", 1)], "test_space_map", ["space_map_names_off_the_ships"]),
     ("the map: a moved name lies on a world", [("ui/space_map.gd", "(dots + worlds).filter(", "dots.filter(", 1)], "test_space_map", ["space_map_names_off_the_ships"]),
+    ("the map: a time lies on a moon", [("ui/space_map.gd", "dots + worlds if m[1] < 0 else dots", "dots", 1)], "test_space_map", ["space_map_names_off_the_ships"]),
     ("the map: a name with no room is left out", [("ui/space_map.gd", "\t\tif not found.has_area() and m.size() > 4:\n", "\t\tif false:\n", 1)], "test_space_map", ["space_map_names_off_the_ships"]),
     ("one icon for every kind", [("ui/space_map_art.gd", "\tvar k := clampi(kind, 0, CRAFT.size() - 1)\n", "\tvar k := 0\n", 1)], "test_orbit_view", ["orbit_view_each_kind_its_icon"]),
     ("the hoses end beside the fighter", [("game/art/space_art.gd", "\"pad.fuel.fighter\": [Vector2i(-8, -44), Vector2i(8, -30)", "\"pad.fuel.fighter\": [Vector2i(-16, -60), Vector2i(30, -40)", 1)], V, ["pad_hoses_end_on_the_ship"]),

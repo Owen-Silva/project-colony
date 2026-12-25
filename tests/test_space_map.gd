@@ -121,7 +121,8 @@ func scene_test_space_map_levels(t) -> void:
 	m.free()
 
 ## On a phone the planets of my sun stand close together: the name of one, or the time left of a ship, lay on a ship over
-## the next. Every name and time is there, none lies on a ship, and one that had to move lies on no world either.
+## the next. Every name and time is there, none lies on a ship, and one that had to move lies on no world either. The time
+## of a ship never does: just after the start it lay over the small moon of my own planet, on the widest map as well.
 func scene_test_space_map_names_off_the_ships(t) -> void:
 	var m := SpaceMap.new()
 	t.root.add_child(m)
@@ -149,9 +150,10 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 						for s in m._ships():
 							if n[1].intersects(m._ship_box(s, m._ship_at(s, m._way(s)))):
 								on_ship.append("%s: '%s' on ship %d" % [what, n[0][3], s.id])
-						if n[1].position.distance_to(n[0][2] - Vector2(n[1].size.x * 0.5, 1)) < 3.0:
+						var first: bool = n[1].position.distance_to(n[0][2] - Vector2(n[1].size.x * 0.5, 1)) < 3.0
+						if first and int(n[0][1]) >= 0:
 							continue
-						moved += 1
+						moved += int(not first)
 						for o in m._items:
 							if n[1].intersects(Rect2(m._at(o.pos), Vector2.ZERO).grow(m._radius(o))):
 								on_world.append("%s: '%s' on world %d" % [what, n[0][3], o.id])
@@ -160,7 +162,7 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 						if id not in there:
 							lost.append("%s: %d" % [what, id])
 	t.check(on_ship.is_empty(), "%d names lie on a ship: %s" % [on_ship.size(), on_ship.slice(0, 4)])
-	t.check(moved > 0 and on_world.is_empty(), "%d of %d moved names lie on a world: %s" % [on_world.size(), moved, on_world.slice(0, 4)])
+	t.check(moved > 0 and on_world.is_empty(), "%d names lie on a world (%d moved): %s" % [on_world.size(), moved, on_world.slice(0, 4)])
 	t.check(lost.is_empty(), "%d names have no place: %s" % [lost.size(), lost.slice(0, 6)])
 	m.free()
 
