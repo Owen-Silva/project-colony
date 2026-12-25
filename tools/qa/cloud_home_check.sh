@@ -62,6 +62,12 @@ if [[ " $WHAT " == *" range "* ]]; then
 				[ "$(grep -c "HC LEFT" "$d/sim/econ/construction.gd")" = 1 ] || { echo "TREE BAD $x!left"; bad=$((bad + 1)); }
 				x+="_left"; continue
 			fi
+			if [[ "$f" == brake[0-9]* ]]; then      # base!brake30 = its founding brake at 30 days (entry.gd FOUND_BRAKE_D)
+				sed -i "s/^const FOUND_BRAKE_D := [0-9]*/const FOUND_BRAKE_D := ${f#brake}/" "$d/sim/econ/entry.gd"
+				grep -q "^const FOUND_BRAKE_D := ${f#brake} " "$d/sim/econ/entry.gd" || { echo "TREE BAD $x!$f"; bad=$((bad + 1)); }
+				echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim)"
+				x+="_$f"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
