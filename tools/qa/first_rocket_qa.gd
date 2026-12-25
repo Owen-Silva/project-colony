@@ -114,12 +114,27 @@ func _pick(nm: String) -> bool:
 
 ## Walk the camera (and, outside Build mode, the hero) until tile t can be clicked.
 func _pan_to(t: Vector2i) -> bool:
+	var was := Vector2.INF
+	var stuck := 0
 	for i in 60:
 		var sp: Vector2 = main.tile_to_screen(t)
 		var mid := Vector2(root.size) * 0.5
 		if qa.world_point(t, 90.0) != null:
 			return true
 		var d := sp - mid
+		if sp.distance_to(was) < 2.0:          # a house is in the way: to one side and past it, further each time
+			stuck += 1
+			var down := absf(d.y) > absf(d.x)
+			var sides: Array = [KEY_D, KEY_A] if down else [KEY_S, KEY_W]
+			note("the way to %s is blocked at %s, step aside %d" % [t, main.my_hero_tile(), stuck])
+			await qa.hold_key(sides[stuck % 2], 0.3 * stuck)
+			if down:
+				await qa.hold_key(KEY_S if d.y > 0.0 else KEY_W, 0.6)
+			else:
+				await qa.hold_key(KEY_D if d.x > 0.0 else KEY_A, 0.6)
+			await qa.frames(2)
+			continue
+		was = sp
 		if absf(d.x) > 60.0:
 			await qa.hold_key(KEY_D if d.x > 0.0 else KEY_A, 0.12)
 		if absf(d.y) > 60.0:
