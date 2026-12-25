@@ -110,7 +110,8 @@ const KEEP_HASHES := 64
 const KEEP_RECS := 4              # windows of slice records kept (the desync report reads one)
 const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN turns; the next desync drops them instead
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
-const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
+const SLICE_IDS := 32             # buildings / agents per slice (ids lo..lo+31). small-8: 64 full rows of a big town's
+                                  # buildings took 1.2 ms of one turn on a cloud machine; a round over all slices is longer now
 # Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
 # never depends on who made one first. Lane net-slices: every part of Sim.state_array() has a slice here, in a player's
 # "p" slice or in his colony's keys; a new part needs one too (tests/test_net_slices_all.gd names the one forgotten).
