@@ -542,7 +542,7 @@ func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
 	var scrolls := ib.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 	print("  unpowered shop %s: panel %s, hotbar / pack box %s, details %d of %d px, scroll %s" % [vp, pr, bottom, int(ib.size.y), int(full), scrolls])
 	t.check(hc.panel.visible and hc._alert.visible, "%s: unpowered shop: panel %s, red line %s" % [vp, hc.panel.visible, hc._alert.visible])
-	t.check(hc._info.text.contains("No power"), "%s: the loose shop has power: %s" % [vp, hc._info.text])
+	t.check(hc._why.text.contains("No power"), "%s: the loose shop has power: %s" % [vp, hc._why.text])
 	t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(pr), "%s: unpowered shop panel %s off screen" % [vp, pr])
 	t.check(not pr.intersects(hc._res_bar.get_global_rect()), "%s: unpowered shop panel %s over the resource bar" % [vp, pr])
 	t.check(not pr.intersects(bottom), "%s: unpowered shop panel %s over the hotbar / pack box %s" % [vp, pr, bottom])

@@ -308,7 +308,7 @@ func test_words_of_a_generator_without_coal(t) -> void:
 	t.check(Industry.status(c, g) == "no fuel", "'%s'" % Industry.status(c, g))
 	var card := func() -> Array: return CH.building_lines(w.s, g)
 	var lines: Array = card.call()
-	t.check(String(lines[0]).begins_with("Fuel ") and lines.back() == "Status: no fuel", "coal in the store: as before: %s" % [lines])
+	t.check(lines[0] == "Status: no fuel" and lines.any(func(l): return String(l).begins_with("Fuel ")), "coal in the store: why it stands still comes first: %s" % [lines])
 	TW._set_town(c, R.COAL, 0)
 	lines = card.call()
 	t.check(lines[0] == "No coal in the store." and not "\n".join(lines).contains("Status:"), "why it stands still comes first, once: %s" % [lines])

@@ -62,6 +62,10 @@ const MID_CLEAR := 80  # art px: a scrolling middle part at least this tall keep
 const LOW_SCREEN := 360         # art px: a window lower than the HUD is laid out for (a phone on its side)
 const MID_MIN := 24    # art px: the scrolling middle part is never shorter
 const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
+const INFO_LINE := 11  # art px: one line of them, when the reason line stands above
+## small-9: reason lines that are no fault (it rests on purpose, or runs slower): plain ink, not red.
+const CALM := ["Status: paused", "Status: leaves", "Status: worn", "Status: the town saves", "Status: firm at work",
+	"Status: firm setting up", "Status: firm resting", "Power "]
 const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "deposit used up", "no deposit",
 	"no research set", "worn", "firm setting up", "firm at work: sells at market", "firm resting: no buyers",
 	"firm resting: short of money", "firm closing down", "firm resting",
@@ -152,6 +156,7 @@ var panel: PanelContainer
 var tip: Label
 var _tip_box: PanelContainer
 var _title: Label
+var _why: Label                      # small-9: why the open building stands still (building_parts)
 var _info: Label
 var _mid_box: ScrollContainer    # details, crew, automation, levels: scrolls when even short details leave the panel past the screen
 var _mid: VBoxContainer
@@ -1311,6 +1316,10 @@ func _build_panel() -> void:
 	_alert_fix.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_alert_fix.visible = false
 	_alert_fix.pressed.connect(func(): place_pressed.emit("dock"))
+	_why = _label(v, 13)                         # small-9: outside the scrolling parts, so it always shows whole
+	_why.name = "WhyLine"
+	_why.visible = false
+	_wrap(_why)
 	_mid_box = ScrollContainer.new()             # panel-1222: everything between the title and the action buttons
 	_mid_box.name = "MidBox"
 	_mid_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1455,7 +1464,7 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 	var gap := GameTheme.px(2)
 	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:   # panel_spot's own test
 		var above := floorf(bottom.position.y - gap - top - rest)
-		if above >= minf(full, GameTheme.px(INFO_MIN)):
+		if above >= _info_least(full):
 			room = minf(room, above)
 		elif root.size.y < GameTheme.px(LOW_SCREEN) and floorf(bottom.position.y - gap - top - pinned) >= GameTheme.px(MID_CLEAR):
 			# small-screens: on a low window (568x320) a farm's card fits the screen's height, so it lay over the hotbar
@@ -1463,7 +1472,7 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			return _scroll_mid(top + pinned, x, sz, bottom, on)
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
-	if room < (minf(full, GameTheme.px(INFO_MIN)) if _info.visible else 0.0):
+	if room < (_info_least(full) if _info.visible else 0.0):
 		return _scroll_mid(top + pinned, x, sz, bottom, on)
 	var mid_on := _mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 	if mid_on:
@@ -1494,13 +1503,20 @@ func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: boo
 	_mid_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	return true
 
+## The least height of the details: INFO_MIN less what the reason line above them (_why) takes, one line at least.
+func _info_least(full: float) -> float:
+	var least := GameTheme.px(INFO_MIN)
+	if _why.visible:
+		least = maxf(least - _why.get_combined_minimum_size().y - GameTheme.px(2), GameTheme.px(INFO_LINE))
+	return minf(full, least)
+
 func _scroll_info(full: float, room: float, on: bool) -> bool:
 	if full <= room or not _info.visible:
 		if on:
 			_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 			_info_box.custom_minimum_size.y = 0.0
 		return on
-	var h := maxf(room, minf(full, GameTheme.px(INFO_MIN)))
+	var h := maxf(room, _info_least(full))
 	if on and is_equal_approx(_info_box.custom_minimum_size.y, h):
 		return false
 	_info_box.custom_minimum_size.y = h
@@ -1622,11 +1638,14 @@ func show_building(sim, id: int) -> void:
 	# v0.2.1 L20: a family's arms workshop is private: no recipe, staffing or automation the government can't set,
 	# just who it sells to and its open deals with the armoury.
 	var arms_shop: bool = b.done and ArmsMarketPanel.is_private_shop(b)
+	var why := ""
 	if arms_shop:
 		_info.text = "\n".join(ArmsMarketPanel.shop_lines(c, b))
 		auto.visible = false
 	else:
-		_info.text = "\n".join(building_lines(sim, b))
+		var parts := building_parts(sim, b)
+		why = "\n".join(parts[0])
+		_info.text = "\n".join(parts[1])
 	# Lane pub-priv: leads with who owns it. A private thing (a family arms shop too) says "Private - run by Family N"
 	# in both modes; the public line shows in citizens worlds only (v0.2.1 arms2: the one place, no second copy).
 	# Lane v021-J4: wage jobs on = the Public / Private badge under the title says it instead (no second copy), and
@@ -1641,6 +1660,7 @@ func show_building(sim, id: int) -> void:
 	var staff := company_staff_line(sim, b)
 	if staff != "":
 		_info.text += ("\n" if _info.text != "" else "") + staff
+	_show_why(why)
 	_show_badge(sim, b, jobs)
 	_show_rent(sim, b, jobs)
 	var al := alert_line(sim, b)
@@ -1653,7 +1673,7 @@ func show_building(sim, id: int) -> void:
 	# The automation target row drops its output's name (kept in its tooltip) when a line above already names
 	# it: that name made the panel too wide to sit right of the resource bar. refresh() shows it again each time.
 	if auto.out_name.visible and auto.out_name.text != "":
-		auto.out_name.visible = not _info.text.to_lower().contains(auto.out_name.text.to_lower())
+		auto.out_name.visible = not (_why.text + "\n" + _info.text).to_lower().contains(auto.out_name.text.to_lower())
 	var cap := Levels.crew_max(b)        # lane panel-1222: the level's crew, as the sim counts it
 	var cit_on := UiApi.on(sim)          # lane bldg-crew: citizens on = who works here, Add crew and Move instead
 	var held: bool = b.has("held")       # war-l5: civ soldiers have it: no workers, no removing
@@ -1676,6 +1696,17 @@ func show_building(sim, id: int) -> void:
 	if b.done and Charter.locked_in(c, b):
 		_hint.text = "The town charter was signed here: the Town Hall stays."   # lane charter2: the sim refuses removal too
 	_place_panel()
+
+## small-9: why the building stands still, above everything that scrolls ("" hides the line). Red when something is wrong.
+func _show_why(text: String) -> void:
+	if _why.text == text:
+		return
+	_why.text = text
+	_why.visible = text != ""
+	if Array(text.split("\n")).all(func(l): return CALM.any(func(c): return String(l).begins_with(c))):
+		_why.remove_theme_color_override("font_color")
+	else:
+		_why.add_theme_color_override("font_color", ALERT_RED)
 
 ## v0.2.2: a finished bridge with a kind above it shows "Upgrade to <kind> (<price>)", greyed with the reason
 ## (Bridges.upgrade_error) when the sim would refuse; hidden on sites and at the top kind.
@@ -1980,6 +2011,11 @@ static func public_wait(b: Dictionary) -> bool:
 	return int(b.get("own", 0)) == 0 and not b.has("eo")
 
 static func building_lines(sim, b: Dictionary) -> Array:
+	var p := building_parts(sim, b)
+	return p[0] + p[1]
+
+## small-9: [why it stands still, everything else]. The panel keeps the first part above its scrolling details.
+static func building_parts(sim, b: Dictionary) -> Array:
 	var c = Contract.colony(sim)
 	var d: Dictionary = Defs.bdef(b.kind)
 	var lines: Array = []
@@ -1999,7 +2035,8 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		var cs0 := crew_sail_line(c, b)   # v0.2.3 crew boats: an island site's builders sail
 		if cs0 != "":
 			lines.append(cs0)
-		return lines
+		return [[], lines]
+	var why: Array = []
 	d = Levels.row(b)   # panel-1222: what it has at the level it stands at (beds, store, pace), not its first one
 	if b.has("up") and int(b.get("up_by", 0)) == 0 and public_wait(b):   # v0.3.1: also while the levels section is folded
 		lines.append_array(Contract.wait_lines(c, Levels.step_cost(String(b.kind), int(b.up)), b.get("up_dl", []), "Level %d waits" % int(b.up)))
@@ -2010,7 +2047,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append(cs)
 	if Defs.is_bridge(String(b.kind)):
 		lines.append_array(bridge_lines(sim, b))
-		return lines
+		return [[], lines]
 	if d.has("store"):
 		lines.append("Holds %d goods. Colony storage: %s/%s%s" % [int(d.store), EconUi.short(c.stock_total()), EconUi.short(c.capacity()),
 			"  FULL" if c.storage_free() <= 0 else ""])
@@ -2060,7 +2097,7 @@ static func building_lines(sim, b: Dictionary) -> Array:
 		lines.append("%s -> %s (%.0f s per worker)" % [_nres(in_n, i_r), _nres(int(rc.out_n) * bt, o_r),
 			float(rc.ticks) * 100.0 / Levels.speed_of(d) / Defs.TICK_RATE])
 		if int(b.inp[i_r]) + int(b.inp_inc[i_r]) < in_n and int(c.stock[i_r]) < in_n:
-			lines.append("Needs %s in storage." % _rname(i_r))
+			why.append("Needs %s in storage." % _rname(i_r))
 	if d.has("pen"):
 		var herd := int(b.get("herd", 0))
 		var pen := int(d.pen)
@@ -2071,24 +2108,33 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			lines.append("Next lamb in ~%d s" % ceili(float(Defs.BREED_SECONDS - int(b.get("breed", 0))) / (herd / 2)))
 		if herd > 0 and int(b.get("fleece", 0)) < Defs.FLEECE_CAP:
 			lines.append("Next fleece in ~%d s" % ceili(float(Defs.WOOL_GROW_SECONDS - int(b.get("wool_t", 0))) / herd))
-	lines.append_array(s3_lines(sim, b, d))
+	var s3 := s3_parts(sim, b, d)
+	why = s3[0] + why
+	lines.append_array(s3[1])
 	var held: Array = []
 	for r in Defs.RES_COUNT:
 		if b.out[r] > 0:
 			held.append(_nres(int(b.out[r]), r))
 	if not held.is_empty():
 		lines.append("Waiting for haulers: " + ", ".join(held))
-	return lines
+	return [why, lines]
 
 ## Stage 3 state of a finished building in a few compact lines: fire, the craft (mine deposit, research
 ## project, generator fuel, recipe + waiting inputs), power (output + wind, or the consumer's share),
 ## the network, wear and the stage 3 status. Nothing for a plain stage 1-2 building that isn't burning.
 static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
+	var p := s3_parts(sim, b, d)
+	return p[0] + p[1]
+
+## small-9: [why it stands still, everything else]. The reasons: fire, the status, then power and the network.
+static func s3_parts(sim, b: Dictionary, d: Dictionary) -> Array:
 	var c = Contract.colony(sim)
+	var why: Array = []
+	var link: Array = []     # power reasons: after the status
 	var lines: Array = []
 	var fire := int(b.get("fire", 0))
 	if fire > 0:
-		lines.append("ON FIRE for %d s: colonists come to put it out" % fire)
+		why.append("ON FIRE for %d s: colonists come to put it out" % fire)
 	if d.has("craft"):
 		var cr: Dictionary = d.craft
 		var ins: Array = []
@@ -2104,7 +2150,10 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 			"deposit":
 				var ore := int(b.get("ore", -1))
 				var dep := int(b.get("dep", -1))
-				lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)] if ore >= 0 and dep >= 0 					else "No ore or coal under it: " + DEPOSIT_NEXT["no deposit"])
+				if ore >= 0 and dep >= 0:
+					lines.append("Digs %s: %d left in the deposit" % [_rname(ore), c.deposit_left(dep)])
+				else:
+					link.append("No ore or coal under it: " + DEPOSIT_NEXT["no deposit"])
 				lines.append("%d per %.0f s per worker" % [int(cr.out_n) * bt, secs])
 			"research":
 				var cur: String = c.tech.current
@@ -2128,28 +2177,33 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var use := int(d.get("power_use", 0))
 		if use > 0:
 			var r: int = pw.ratio_of(b)
-			lines.append("No power line in reach (uses %d)" % use if net == 0 else 				("Power %d %%  (uses %d)" % [r, use] if r > 0 else "No power  (uses %d)" % use))
+			if net == 0:
+				link.append("No power line in reach (uses %d)" % use)
+			elif r <= 0:
+				link.append("No power  (uses %d)" % use)
+			else:
+				(lines if r >= 100 else link).append("Power %d %%  (uses %d)" % [r, use])
 		if net != 0:
 			var n: Dictionary = pw.network(net)
 			lines.append("Network: %d supply / %d demand" % [int(n.get("supply", 0)), int(n.get("demand", 0))])
 		elif not Power.is_consumer(b):
-			lines.append("Not connected: needs a power pole in reach")
+			link.append("Not connected: needs a power pole in reach")
 	if d.get("wears", false):
 		var w := int(b.get("wear", 0))
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
 	var dry := "Status: " + status_words(c, b, st) if st == "deposit used up" else no_ore_line(c, b, d, st)
 	if dry != "":
-		lines.insert(int(fire > 0), dry)              # why it stands still: read without scrolling
+		why.append(dry)
 		if st == "worn":
-			lines.append("Status: worn")
+			why.append("Status: worn")
 	elif S3_STATUS.has(st) or st.begins_with("waiting for ") or st.begins_with("the town "):
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached" or st.begins_with("the town "):
-			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
+			why.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
 		elif st != "no power" and st != "low power":     # the power line above says it already
-			lines.append("Status: " + status_words(c, b, st))
-	return lines
+			why.append("Status: " + status_words(c, b, st))
+	return [why + link, lines]
 
 ## coal-way, ore-way: a building that stands still because the town has no coal, iron ore or stone for it ("" = it doesn't),
 ## and the next step in the words of the town's own warning, with what must be researched first (Colony.way_card). A
