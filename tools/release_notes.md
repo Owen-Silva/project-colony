@@ -1,9 +1,14 @@
-**New in v0.3.3: towns get stuck less, and companies finish what they build**
+**New in v0.3.3: real sun, live weather, and towns that get stuck less**
 
 **Get v0.3.3**
 - **On v0.2.5 to v0.3.2: press Update in the game.** It downloads and installs v0.3.3 and keeps your saves.
 - **On v0.2.4 or older: download v0.3.3 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
 - **Your saves carry over.** Everyone needs v0.3.3 to play together, and so does the person or server hosting the world: v0.3.2 and v0.3.3 can't join each other's worlds.
+
+**Sun and weather (new worlds)**
+- Daylight moves across the world, so it's evening in one town while it's noon in another.
+- Storms move over the map, and you can see them coming.
+- Worlds you already have stay as they are.
 
 **Your town**
 - Towns no longer get stuck after the charter. Some kept everything in the store and never made electronics again; now a town keeps back only what one building needs.

@@ -53,6 +53,9 @@ var counts := {"sent": 0, "delivered": 0, "lost": 0, "home": 0, "gift_got": 0, "
 var reacted := {}            # record: reactions already scheduled
 
 func _initialize() -> void:
+	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
+	Sim.sun_new_worlds = false
+	Sim.weather_new_worlds = false
 	var args := {}
 	for a: String in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)

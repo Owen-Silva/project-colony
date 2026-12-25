@@ -2,6 +2,7 @@ extends RefCounted
 ## Wave B: the real sun and the real weather joined with their views. The map and the edge haze show the sim's own
 ## answers, looking never changes the sim, and every past time a player reads is local time while the sun is on.
 
+const OldSky = preload("res://tests/old_sky.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sun = preload("res://sim/sun.gd")
@@ -21,7 +22,7 @@ const SEED := 424242
 
 func _wx_world(d: int):
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.difficulty = d
 	s.colony.difficulty = d
 	s._wx_start(false)
@@ -111,7 +112,7 @@ func test_looking_at_the_weather_changes_nothing(t) -> void:
 
 func test_clock_slice_covers_the_weather(t) -> void:
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	var off: int = Lockstep.slice_hash(s, "w:clock")
 	s.wx_cal = 99
 	t.check(Lockstep.slice_hash(s, "w:clock") == off, "weather off: the clock slice does not read weather fields")
@@ -134,7 +135,7 @@ func test_clock_ticks_is_clock_mins_backwards(t) -> void:
 
 func test_past_times_are_local(t) -> void:
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.step()
 	var hx: int = s.colony.home.x
 	t.check(CivMarks.seen_text(s, s.tick) == SurvivalHud.clock_text(s.day, s.day_time), "sun off: a sighting has the shared stamp")

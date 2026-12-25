@@ -50,6 +50,9 @@ var pre_live := {}           # squad id -> true: live before this tick's step (a
 var notes := {}
 
 func _initialize() -> void:
+	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
+	Sim.sun_new_worlds = false
+	Sim.weather_new_worlds = false
 	var args := {}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)

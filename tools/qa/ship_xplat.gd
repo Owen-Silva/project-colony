@@ -12,6 +12,7 @@ extends SceneTree
 ## Prints SHIPX lines, then ONE verdict line: "SHIP XPLAT ok os=<os> peers=3 checked=N diff=0 fixture=<match|none>
 ## end=<hash>" or "SHIP XPLAT FAIL os=<os> <reasons>".
 
+const Sim = preload("res://sim/sim.gd")
 const Sea = preload("res://tools/qa/ship_sea.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
@@ -28,6 +29,9 @@ var why: PackedStringArray = []
 var facts := {}
 
 func _initialize() -> void:
+	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
+	Sim.sun_new_worlds = false
+	Sim.weather_new_worlds = false
 	var args := {}
 	for a: String in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.trim_prefix("--").split("=", true, 1)

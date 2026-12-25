@@ -63,6 +63,9 @@ var obs := {"h": {}, "c": {}}   # per machine: reached, fuel_min, landed, refuse
 var evlog := 0
 
 func _initialize() -> void:
+	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
+	Sim.sun_new_worlds = false
+	Sim.weather_new_worlds = false
 	var args := {}
 	for a: String in OS.get_cmdline_user_args():
 		var kv: PackedStringArray = a.trim_prefix("--").split("=", true, 1)

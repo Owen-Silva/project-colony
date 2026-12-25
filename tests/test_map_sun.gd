@@ -3,6 +3,7 @@ extends RefCounted
 ## without a screen: weather is only read when a pixel of it can be on screen, the straight line stands in for the LUT
 ## only where nobody could see it, and with both off (or on the minimap) the shader is told to do nothing.
 
+const OldSky = preload("res://tests/old_sky.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Weather = preload("res://sim/weather.gd")
@@ -106,7 +107,7 @@ func test_map_sun_off_means_off(t) -> void:
 	var m = MapSun.new()
 	m.setup([a, b])
 	var s = Sim.new()
-	s.new_game(424242)
+	OldSky.start(s, 424242)
 	var h: Vector2i = s.colony.home
 	var sz := Vector2(1280, 720)
 	m.update(s, h.x, h.y, 3.0, sz, 0.03)

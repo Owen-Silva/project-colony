@@ -6,8 +6,8 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 
-## New worlds start with the real weather on. OFF until the friends server is ready (like Defs.SUN_NEW_WORLDS).
-const WEATHER_NEW_WORLDS := false
+## New worlds start with the real weather on (v0.3.3, like Defs.SUN_NEW_WORLDS).
+const WEATHER_NEW_WORLDS := true
 
 # --- kinds (the env byte: kind | level << 3 | wind dir << 5) ---
 const CLEAR := 0

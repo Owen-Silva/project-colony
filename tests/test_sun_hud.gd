@@ -2,6 +2,7 @@ extends RefCounted
 ## Lane sun-l6: the clock, the weather chip, the drought line, the console and the helper read the real sun and the
 ## regional weather from the sim's own helpers; with both flags off every text is the one players had before.
 
+const OldSky = preload("res://tests/old_sky.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sun = preload("res://sim/sun.gd")
@@ -20,7 +21,7 @@ const SEED := 424242
 
 func _world(sun := false, wx := false):
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.sun_on = sun
 	s.weather_on = wx
 	s.step()
@@ -59,7 +60,7 @@ func test_clock_on_is_the_sims_local_time(t) -> void:
 
 func _wx_world(d: int):
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.difficulty = d
 	s.colony.difficulty = d
 	s._wx_start(false)

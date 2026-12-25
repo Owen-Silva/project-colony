@@ -34,6 +34,9 @@ const DAWN_WIN := 300            # ticks after a shelter-call drop that count as
 const BIG_POP := 40              # the dawn redesign's "big colony" (NOTES "Dawn redesign")
 
 func _initialize() -> void:
+	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
+	Sim.sun_new_worlds = false
+	Sim.weather_new_worlds = false
 	var args := {}
 	for a in OS.get_cmdline_user_args():
 		var kv := a.trim_prefix("--").split("=", true, 1)

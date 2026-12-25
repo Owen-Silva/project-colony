@@ -715,9 +715,9 @@ integers only, no floats (a source scan in tests/test_sun.gd enforces it).
   `["sun", sun_on, sun_pending, sun_since]` is appended to `state_array()` and to the lockstep `w:clock` slice
   (net/lockstep.gd `slice_hash`), and the save's sim dict carries `"sun": [sun_on, sun_pending, sun_since]`. A world
   with the sun off hashes and saves exactly as before (fixtures unchanged).
-- **Off (`sun_on == false`, every running world and, for now, every new world):** local time == planet time
-  everywhere: the old clock, tick for tick. Turning it on for new worlds is one named constant, `Defs.SUN_NEW_WORLDS`
-  (sim/defs.gd, false), copied into `static var Sim.sun_new_worlds` (tests and the bench flip that). A new sun world
+- **Off (`sun_on == false`, every world made before v0.3.3 until its host runs `/sun on`):** local time == planet time
+  everywhere: the old clock, tick for tick. New worlds start with it on; that is one named constant, `Defs.SUN_NEW_WORLDS`
+  (sim/defs.gd, true), copied into `static var Sim.sun_new_worlds` (tests and the bench flip that). A new sun world
   starts with `sun_on`, `sun_since` = 0 and the HOME's local clock at `START_DAY_TIME`
   (`day_time = posmod(START_DAY_TIME - offset(home.x), DAY_TICKS)`).
 - **`/sun on`:** the host's console, through the WORLD `cheat` command (`Commands.cheat(tick, "sun", ["on"])`;

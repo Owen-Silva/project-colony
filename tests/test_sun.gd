@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane sun-l1: the real sun (sim/sun.gd), behind sun_on (default off). Covers: the longitude offset and the wrap seam,
+## Lane sun-l1: the real sun (sim/sun.gd), behind sun_on (on in new worlds since v0.3.3). Covers: the longitude offset and the wrap seam,
 ## local time, a new sun world's first night at the same minute as a shared-clock world, flag off bit-identical (no
 ## sun state in the hash or the save), save round trip with the sun on (v8, refused without "sun"), an old save
 ## loading with the sun off, "/sun on" (one-way, at the planet day boundary, the host's local clock continuous), the
@@ -7,6 +7,7 @@ extends RefCounted
 ## player sleep waking at the home's local dawn, no floats in sun.gd, the army's night arc matching is_night_at
 ## column by column, and derived caches (colony fields, army arc) the same whether refreshed warm or from cold.
 
+const OldSky = preload("res://tests/old_sky.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sun = preload("res://sim/sun.gd")
@@ -25,7 +26,7 @@ const FIXTURE := "res://tests/fixtures/charter_pre_save_3fd5885.json"
 ## Two players, the second landed about dx tiles east of the host (wrapping). null (with a failed check) if no land.
 func _world2(t, dx: int):
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.difficulty = Defs.Difficulty.PEACEFUL
 	var h: Vector2i = s.players[0].colony.home
 	var p = s.add_player("Sam", "Free Folk", 1, s.find_landing(posmod(h.x + dx, Defs.WORLD_W), h.y))
@@ -101,7 +102,7 @@ func test_sun_local_time(t) -> void:
 	t.check(Sun.local_day(5, Defs.DAY_TICKS - 1, Defs.WORLD_W / 2) == 6 and Sun.local_day(5, 10, 0) == 5, "local_day")
 	# The sim's readers: sun off = the shared clock everywhere, sun on = by longitude.
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.day_time = Defs.NIGHT_START + 5
 	var hx: int = s.colony.home.x
 	t.check(s.local_time_at(hx + 4000) == s.day_time and s.is_night_at(hx + 4000) == s.is_night(), "sun off: local != shared")
@@ -164,7 +165,7 @@ func test_sun_flag_off_bit_identity(t) -> void:
 ## sun-off world's slice is the pre-sun array exactly and a pending or live sun is caught slice by slice.
 func test_sun_lockstep_clock_slice(t) -> void:
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	for i in 20:
 		s.step()
 	var off: int = Lockstep.slice_hash(s, "w:clock")
@@ -196,7 +197,7 @@ func test_sun_console_command(t) -> void:
 	t.check(c.cmd == null and String(c.reply) == Console.HOST_ONLY, "client /sun on refused (got %s)" % c.reply)
 	t.check(String(Console.parse("/help", 7, 1).reply).contains("/sun on"), "/help lists /sun on")
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.enqueue(Console.parse("/sun on", s.tick, 1).cmd)
 	for i in 3:
 		s.step()
@@ -233,7 +234,7 @@ func test_sun_save_round_trip_sun_on(t) -> void:
 	d["sim"].erase("sun")
 	t.check(SaveSystem.from_json(JSON.stringify(d), Sim.new()) != "", "a v8 save with no sun key loaded")
 	var p = Sim.new()
-	p.new_game(SEED)
+	OldSky.start(p, SEED)
 	p.sun_pending = true
 	var pt: String = SaveSystem.to_json(p, 1)
 	var q = Sim.new()
@@ -264,7 +265,7 @@ func test_sun_old_save_loads_sun_off(t) -> void:
 ## "/sun on": armed now, on at the planet day boundary, the host's local clock and day run on without a jump, one-way.
 func test_sun_on_rebase_at_day_boundary(t) -> void:
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.difficulty = Defs.Difficulty.PEACEFUL
 	var hx: int = s.players[0].colony.home.x
 	s.day_time = Defs.DAY_TICKS - 40
@@ -383,7 +384,7 @@ func test_sun_two_colonies_6000_apart(t) -> void:
 ## Single player: sleep (game/sleep.gd wakes on not is_night()) wakes at the HOME's local dawn, not the planet's.
 func test_sun_sp_sleep_wakes_at_home_dawn(t) -> void:
 	var s = Sim.new()
-	s.new_game(SEED)
+	OldSky.start(s, SEED)
 	s.difficulty = Defs.Difficulty.PEACEFUL
 	_sun_on_now(s)
 	var hx: int = s.colony.home.x

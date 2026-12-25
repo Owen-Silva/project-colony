@@ -5,6 +5,7 @@ extends RefCounted
 ## (no "wx" in the hash or the save, the old storm cheat), each difficulty row of the effects table, eta, the cheats
 ## ("/weather on" at the next epoch; forced systems), the army's env lookup, save v9 round trip + refusals.
 
+const OldSky = preload("res://tests/old_sky.gd")
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Weather = preload("res://sim/weather.gd")
@@ -22,10 +23,13 @@ const WX2_DIGEST := 2100641036
 
 # --- setup ---------------------------------------------------------------------------------------------------------
 
+## A fresh world with the shared clock and the old storms (tests/old_sky.gd).
+func _off_world(gen: int = 0):
+	return OldSky.start(Sim.new(), SEED, gen)
+
 ## A fresh world with live weather on from the start (as WEATHER_NEW_WORLDS would), at difficulty d.
 func _wx_world(d: int, gen: int = 0):
-	var s = Sim.new()
-	s.new_game(SEED, -1, -1, gen)
+	var s = _off_world(gen)
 	s.difficulty = d
 	s.colony.difficulty = d
 	s.storm_next = s.tick + 1000000
@@ -170,10 +174,8 @@ func test_weather_xplat_digest(t) -> void:
 ## Off: nothing in the hash or the save, the colony fields neutral, the army reads no weather, and the old storm cheat
 ## works as before ("rain" = "storm"; other kinds give the usage line).
 func test_weather_flag_off_identity(t) -> void:
-	var s = Sim.new()
-	s.new_game(SEED)
-	t.check(not Sim.weather_new_worlds and not WD.WEATHER_NEW_WORLDS, "new worlds start with live weather (must stay off)")
-	t.check(not s.weather_on and not s.wx_pending and s.wxs == null and Weather.table(s).is_empty(), "a new world has live weather")
+	var s = _off_world()
+	t.check(not s.weather_on and not s.wx_pending and s.wxs == null and Weather.table(s).is_empty(), "a world with weather off has live weather")
 	var b = Sim.new()
 	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), b) == "", "weather off: the save does not load")
 	var bad := 0
@@ -359,8 +361,7 @@ func test_weather_eta(t) -> void:
 ## "/weather on" arms the switch (hashed); live weather starts at the next epoch boundary; one way; then the kinds force
 ## a system over the hero ("/weather clear" holds a clear sky over it); bad args change nothing.
 func test_weather_cheat_on_at_epoch(t) -> void:
-	var s = Sim.new()
-	s.new_game(SEED)
+	var s = _off_world()
 	s.difficulty = Defs.Difficulty.HARD
 	s.colony.difficulty = Defs.Difficulty.HARD
 	s.storm_next = s.tick + 1000000
@@ -407,8 +408,9 @@ func test_weather_cheat_on_at_epoch(t) -> void:
 	t.check(s.wx_force.size() <= Weather.F_N * 1, "forced systems not pruned (%d ints)" % s.wx_force.size())
 	t.check(h0 != 0, "hash")
 
-## New worlds with the constant flipped (the bench's sed): on from tick 0, the old storm parked.
+## New worlds start with the real sun and live weather (v0.3.3): on from tick 0, the old storm parked.
 func test_weather_new_worlds_flag(t) -> void:
+	t.check(Defs.SUN_NEW_WORLDS and WD.WEATHER_NEW_WORLDS, "new worlds must start with the sun and live weather")
 	var was: bool = Sim.weather_new_worlds
 	Sim.weather_new_worlds = true
 	var s = Sim.new()
@@ -490,8 +492,7 @@ func test_weather_save_round_trip_and_refusal(t) -> void:
 	t.check(not _pre_weather_reads(9, true) and _pre_weather_reads(8, true) and _pre_weather_reads(7, false),
 		"a pre-weather build would read a v9 save")
 	t.check(SaveSystem.WEATHER_SAVE_VERSION > SaveSystem.SUN_SAVE_VERSION and SaveSystem.SUN_SAVE_VERSION > SaveSystem.SAVE_VERSION, "versions")
-	var p = Sim.new()
-	p.new_game(SEED)
+	var p = _off_world()
 	p.wx_pending = true
 	var pt: String = SaveSystem.to_json(p, 1)
 	var q = Sim.new()
@@ -707,7 +708,7 @@ func test_weather_walking_after_load(t) -> void:
 			# The forced snow ends at the next refresh, just as the save is loaded.
 			Weather.force(s, Weather.SNOW, s.colony.home.x, s.colony.home.y, WD.REFRESH, 3)
 		else:
-			s.new_game(SEED)
+			s = _off_world()
 			s.sun_on = true
 			s.day_time = posmod(Defs.NIGHT_START - Sim.Sun.offset(s.colony.home.x), Defs.DAY_TICKS)
 			s.debug_storm(300)
