@@ -70,6 +70,11 @@ func _run() -> void:
 	for k: String in only:                  # "menu:house": just its card in the build menu
 		if k.begins_with("menu:"):
 			await _menu(k.substr(5))
+		elif k.begins_with("red:"):         # "red:mine": its card with every red line: water all round it, worn, on fire
+			var bad := _put(k.substr(4))
+			if bad > 0:
+				_all_red(s.colony.building(bad))
+				await _panel("red_" + k.substr(4), bad)
 	if only.is_empty() or only.has("mines"):
 		await _mines()
 	if only.is_empty():
@@ -97,6 +102,16 @@ func _put(kind: String, as_kind := "") -> int:
 		return 0
 	c.debug_complete(id)
 	return id
+
+func _all_red(b: Dictionary) -> void:
+	var c = s.colony
+	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+		for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+			if not Rect2i(int(b.x), int(b.y), int(b.w), int(b.h)).has_point(Vector2i(x, y)):
+				c.world.set_tile(x, y, Defs.Terrain.WATER)
+	b["wear"] = 90
+	b["fire"] = 12
+	b["unreach"] = c.tick + 100000
 
 func _panel(name: String, id: int) -> void:
 	main.select_building(id)
@@ -131,6 +146,12 @@ func _panel(name: String, id: int) -> void:
 	var alert: Label = h._alert
 	say("%s: cut %s | reason %s | red %s | panel %s" % [name, cut, why, alert.text if alert.is_visible_in_tree() else "none", h.panel.get_global_rect()])
 	await qa.shot("%s_%s" % [tag, name])
+	for b: ScrollContainer in [h._mid_box, h._info_box]:      # what scrolls, at its end
+		if b.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and b.get_v_scroll_bar().max_value > b.size.y:
+			b.scroll_vertical = int(b.get_v_scroll_bar().max_value)
+			await qa.frames(4)
+			await qa.shot("%s_%s_end" % [tag, name])
+			break
 	main.deselect()
 	await qa.frames(4)
 

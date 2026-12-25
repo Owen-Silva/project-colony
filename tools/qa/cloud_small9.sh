@@ -64,7 +64,7 @@ ui/inventory.gd|s/^\tNewsRoom.add(panel, mid, .side.)/\tpass/|test_phone_hud|sce
 ui/inventory.gd|s/^\t_tip_lock.autowrap_mode = .*/\tpass/|test_small9|scene_test_small9_hover_card_of_every_tile
 ui/news_room.gd|s/^\tvar past := .*/\tvar past := 0.0/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 ui/inventory.gd|s/^\tif p.x < g: .*/\tif false:/|test_small9|scene_test_small9_hover_card_in_the_middle_and_with_a_long_name
-ui/hud.gd|s/^\treturn _in_sight(r)/\treturn r/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
+ui/hud.gd|s/^\treturn _in_sight(r)/\treturn r/|test_phone_hud|scene_test_small9_a_page_wider_than_the_phone
 R
 proof() {
 	local n=$1 f s tf x; IFS='|' read -r f s tf x < <(sed -n "${n}p" "$RUNNER_TEMP/red.txt")
