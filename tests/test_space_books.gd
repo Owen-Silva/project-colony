@@ -9,6 +9,7 @@ const Families = preload("res://sim/families.gd")
 const Levels = preload("res://sim/levels.gd")
 const Charter = preload("res://tests/test_citizens_charter.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const PadTest = preload("res://tests/test_space_pad.gd")
 
 const SEED := 4242
 
@@ -255,12 +256,19 @@ static func _make_room(c) -> void:
 		if extra > 0:
 			c.stock_take(r, extra)
 
+## Warehouses until so much more fits in.
+static func _more_store(s, room: int) -> void:
+	for i in 12:
+		if int(s.colony.storage_free()) < room:
+			PadTest._add(s, "warehouse", s.colony.home.x + 4 * i, s.colony.home.y - 45)
+
 ## A town with a mine on each of these deposits, so much left in each. -> {"s", "ore", "ids"} ({} = no such land here).
 static func _mines(left: Array) -> Dictionary:
 	var s = Charter._town(SEED)
 	_run(s, 300)
 	var c = s.colony
 	_make_room(c)
+	_more_store(s, 400)
 	var by := {}
 	for d in s.world.deposits_in_rect(c.home.x - 800, c.home.y - 200, 1600, 400):
 		if int(d.kind) != Defs.Deposit.SALTPETER:
@@ -363,14 +371,19 @@ func test_no_food_out_of_nothing(t) -> void:
 	_run(s, 300)
 	_make_room(c)
 	for b in c.buildings.duplicate():
-		if b.kind in ["farm", "forager", "ranch"]:
+		if b.kind in ["farm", "forager", "ranch", "mill", "bakery"]:
 			c._remove_building(b)
+	for r in [Defs.Res.WHEAT, Defs.Res.FLOUR]:
+		c.stock_take(r, int(c.stock[r]))
 	for x in range(c.home.x - 160, c.home.x + 161):
 		for y in range(maxi(0, c.home.y - 100), mini(Defs.WORLD_H, c.home.y + 101)):
 			if s.world.tile(posmod(x, Defs.WORLD_W), y) in [Defs.Terrain.BUSH, Defs.Terrain.BUSH_PICKED]:
 				s.world.set_tile(posmod(x, Defs.WORLD_W), y, Defs.Terrain.GRASS)
 	_run(s, 300)
-	var n: int = 3000 - int(c.stock[F])
+	var last: int = 5 * Books.MEALS_A_DAY * int(c.population()) + 100    # food for the five days, and hardly more
+	c.stock_take(F, maxi(0, int(c.stock[F]) - last))
+	_more_store(s, 1000)
+	var n: int = last - int(c.stock[F])
 	if n > 0:
 		c.stock[F] += n
 		c.cit.deposit(0, F, n)
@@ -378,7 +391,7 @@ func test_no_food_out_of_nothing(t) -> void:
 	if n > 0:
 		c.stock[L] += n
 		c.cit.deposit(0, L, n)
-	t.check(c.room_for(L) == 0, "the store is full of goods (test setup)")
+	t.check(c.storage_free() == 0, "the store is just full (test setup): %d" % int(c.storage_free()))
 	var bed: Dictionary = Books.sleep(s)
 	var town: Dictionary = bed.books.towns[0]
 	town.still = 0
@@ -391,6 +404,7 @@ func test_no_food_out_of_nothing(t) -> void:
 	var found := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		found += int(c.produced[r]) - int(made[r])
+		print("NOFOOD awake %s: %d" % [Defs.RES_NAMES[r], int(c.produced[r]) - int(made[r])])
 	var w = Books.wake(String(bed.text), bed.books, 5 * Defs.DAY_TICKS).sim
 	var eaten: int = 5 * Books.MEALS_A_DAY * (int(town.pop0) / Books.K)
 	var came: int = int(w.colony.food_stored()) - maxi(0, had - eaten)

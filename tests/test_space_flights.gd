@@ -25,6 +25,17 @@ static func _game() -> Array:
 	u.home.colony.stock[Defs.Res.BREAD] = 300
 	return [u, _rocket(u), u.target()]
 
+## The same with families, who have landed: only the public share of the goods may go along.
+static func _family_game() -> Array:
+	var was: bool = PadTest.Sim.citizens_new_worlds
+	PadTest.Sim.citizens_new_worlds = true
+	var g := _game()
+	PadTest.Sim.citizens_new_worlds = was
+	for i in 2:
+		g[0].step()
+	g[0].home.colony.cit.deposit(0, Defs.Res.BREAD, 300)      # _game's bread, which nobody had written down yet
+	return g
+
 static func _rocket(u) -> int:
 	var b := PadTest._pad(u.home)
 	b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
@@ -72,10 +83,11 @@ static func _arrive(u, id: int) -> void:
 ## A new town has wage jobs if its founder's town at home has them, and its people keep the skills they learned.
 func test_flights_a_new_town_keeps_jobs_and_skills(t) -> void:
 	for on in [true, false]:
-		var g := _game()
+		var g := _family_game()
 		var u = g[0]
 		var to: int = g[2]
 		var c = u.home.player(0).colony
+		t.check(c.cit != null and c.agents.size() > 2, "setup: families at home")
 		if on:
 			c.cit_host.jobs_switch_on(true)
 		t.check(c.cit.jobs_on == on, "setup: jobs at home")
