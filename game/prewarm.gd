@@ -57,7 +57,7 @@ extends Node
 ## lists them; unset = all). COLONY_PREWARM_LOG=1 prints what the swatch put and its build ms (the probe sets it).
 ## Lane space-left (part f): the see-through fade of tall art (tall_fade.gdshader) is on no screen at load; its first use
 ## was the first landing (llvmpipe: ~100 ms in that picture) or, at home, the first walk behind a tall building. Those
-## are drawn at >= 1x, so this one piece takes the nearest filter although stage 1's world is mipmapped.
+## are drawn at >= 1x, so this one piece takes the nearest filter although the FAR_ZOOM stage's world is mipmapped.
 ## Part g: dusk can be the first time the night pass reads an L8 mask instead of the default white texture.
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
