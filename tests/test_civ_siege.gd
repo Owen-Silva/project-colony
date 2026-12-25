@@ -11,6 +11,8 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Raids = preload("res://sim/army/raids.gd")
 const Outp = preload("res://sim/outposts.gd")
 const Relations = preload("res://sim/army/relations.gd")
+const Pad = preload("res://sim/space/pad.gd")
+const Hazards = preload("res://sim/hazards.gd")
 const Hud = preload("res://ui/colony_hud.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -373,6 +375,27 @@ func test_siege_breaks_buildings(t) -> void:
 	t.check(TW._news(s, "destroyed your apartment block.") == CivSiege.SIEGE_FALLS, "by its name at its own level")
 	t.check(TW._state(s, cid) == St.LEAVE and s.civ_war.rows[cid].loot.is_empty(), "no goods with them")
 	t.check(not s.civ_war.siege.failed.has(cid * 8), "a siege that worked is no failure")
+
+## A launch pad they break takes the ship on it along: the news says so, by the ship's kind. A pad burns never.
+func test_siege_names_the_ship_on_a_pad(t) -> void:
+	var w := _at_it(t)
+	var s = w[0]
+	if s == null:
+		return
+	s.difficulty = Defs.Difficulty.HARD
+	var col = s.colony
+	var row: Dictionary = s.civ_war.rows[w[1]]
+	for rk in [{"s": 5, "n": 0}, {"s": 5, "n": 0, "k": 1}, {"s": 1, "n": 0, "k": 2}, {"s": 5, "n": 0, "own": 1}, {}]:
+		var b: Dictionary = col._new_building(Pad.KIND, col.home.x + 8, col.home.y + 8)
+		col._add_building(b)
+		b.done = true
+		if not rk.is_empty():
+			b["rk"] = rk
+		t.check(not Hazards.can_burn(b), "a pad never burns")
+		var want: String = "destroyed your launch pad%s." % ("" if rk.is_empty() or rk.has("own") else " with the %s on it" % Pad.NAMES[int(rk.get("k", 0))].to_lower())
+		var had: int = TW._news(s, want)
+		s.civ_war.siege._break(s, s.civ_war, row, CivSiege._mid(b), 1000000)
+		t.check(col.building(int(b.id)) == null and TW._news(s, want) == had + 1, "%s: '%s' in %s" % [rk, want, s.events.slice(-3)])
 
 func test_siege_guarded(t) -> void:
 	var w := TW._world(t)

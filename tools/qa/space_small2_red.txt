@@ -1,0 +1,5 @@
+sim/colony.gd 099580159 test_space_plants test_space_plants_make_for_the_kind_on_order
+sim/space/flights.gd 099580159 test_space_flights test_flights_a_lost_rocket_says_what_is_left
+sim/civs/civ_siege.gd 099580159 test_civ_siege test_siege_names_the_ship_on_a_pad
+ui/players_panel.gd 099580159 test_one_peace scene_test_one_peace_protected_at_home_only
+game/space_ui.gd 5b8e42896 test_space_orders_ui scene_test_space_badge_waits_for_the_dark

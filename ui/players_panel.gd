@@ -1013,7 +1013,9 @@ static func pact_view(s, me: int, pid: int, banned := false) -> Dictionary:
 	var apart: bool = not r.live(me) or not r.live(pid)      # one of us has towns on other planets only: no shield at home counts
 	var safe: bool = not apart and (r.protected(me, s.tick) or r.protected(pid, s.tick))
 	var war: bool = s.tick >= r.armed_at if apart else r.pair_war(me, pid, s.tick)
+	var afar: bool = r.foes_afar(me, pid)                    # they fight on another planet, or, seen from one, at home
 	if here != s and ((here.relations.live(me) and here.relations.live(pid)) or here.relations.came_pair(me, pid)):      # both are on this planet: its shields count, not home's
+		afar = afar or (war and not safe and not apart)
 		safe = here.relations.protected(me, here.tick) or here.relations.protected(pid, here.tick)
 		war = here.relations.pair_war(me, pid, here.tick)
 	var k: int = r.pact_of(me, pid)
@@ -1031,6 +1033,9 @@ static func pact_view(s, me: int, pid: int, banned := false) -> Dictionary:
 	elif not war or safe:
 		text = "Protected"
 		tone = 0
+		if afar:                          # the shield is this planet's: they fight on another one, and the offer below ends that
+			text = "At war on another planet"
+			tone = -1
 	var theirs: int = Rel.PACT_NONE if banned else r.offer_of(pid, me)
 	var mine: int = Rel.PACT_NONE if banned else r.offer_of(me, pid)
 	var btn: Array = []
@@ -1044,7 +1049,7 @@ static func pact_view(s, me: int, pid: int, banned := false) -> Dictionary:
 		# Peace is offered where there is a fight to end (at war, or a pact running out), never to somebody who cannot
 		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222). But a fight of theirs on
 		# another planet can be ended from any screen, protected on this one or not.
-		if left > 0 or (k == Rel.PACT_NONE and ((war and not safe) or r.foes_afar(me, pid))):
+		if left > 0 or (k == Rel.PACT_NONE and ((war and not safe) or afar)):
 			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
 		if k != Rel.PACT_ALLY or left > 0:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])

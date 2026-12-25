@@ -489,6 +489,47 @@ func test_flights_a_lost_pad_leaves_the_way_home(t) -> void:
 			t.check(_here(m, 0) == [0] and m.where(0) == 0, "home again: %s" % [_here(m, 0)])
 		t.check(_hash(w) == _hash(u), "alike after a load")
 
+## The rocket at home falls with its pad while it is loaded: who was aboard stands there, the goods are in storage or wait
+## where it stood, and one line says which. Nothing is lost in silence.
+func test_flights_a_lost_rocket_says_what_is_left(t) -> void:
+	for full in [false, true]:
+		for people in [false, true]:
+			var g := _game()
+			var u = g[0]
+			var c = u.home.player(0).colony
+			var load_ := {"goods": [[Defs.Res.BREAD, 40]]}
+			if people:
+				load_["hero"] = true
+				load_["people"] = _people(u, 2)
+			_do(u, Commands.space_load(0, g[1], load_))
+			var id: int = u.fleet.next_id - 1
+			var n := "full %s, people %s" % [full, people]
+			t.check(not u.ship(id).is_empty() and int(u.fleet.ship(id).pad) == g[1], "%s: setup: loaded on the pad" % n)
+			if full:
+				c.stock[Defs.Res.STONE] += c.storage_free() - 7
+			c._release_all_for(g[1])
+			c._remove_building(c.building(g[1]))
+			var was := _count(u)               # without what the pad itself was built of: that goes with it
+			u.home.events.clear()
+			Flights.fly(u)
+			var want := "The rocket is gone."
+			if people:
+				want += " Everyone aboard got out."
+			if full:
+				want += " Storage has no room for 33 goods. They wait where it stood: make room, then unload them."
+			elif not people:
+				want += " The goods aboard went to storage."
+			t.check(u.home.events == [want], "%s: '%s', not %s" % [n, want, u.home.events])
+			t.check(u.where(0) == 0 and _here(u, 0) == [0] and Census.diff(was, _count(u)).is_empty(), "%s: nobody and nothing is lost: %s" % [n, Census.diff(was, _count(u))])
+			t.check(u.ship(id).get("goods", []) == ([[Defs.Res.BREAD, 33]] if full else []), "%s: aboard: %s" % [n, u.ship(id)])
+			if full:
+				var bread: int = c.stock[Defs.Res.BREAD]
+				c.stock[Defs.Res.STONE] = 0
+				_do(u, Commands.space_unload(0, -id))
+				t.check(u.fleet.rows.is_empty() and c.stock[Defs.Res.BREAD] == bread + 33, "%s: unloaded when there is room: %s" % [n, u.fleet.rows])
+			Flights.fly(u)
+			t.check(u.home.events.count(want) == 1, "%s: told once" % n)
+
 # --- A full store ----------------------------------------------------------------------------------------------------
 
 ## Goods the town has no room for stay in the ship, and come out when there is room.
