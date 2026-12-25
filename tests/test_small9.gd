@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane small-9: the small faults the play test of v0.3.3 found. One block per fault; the red proofs are in
-## tools/qa/small9_red.txt.
+## tools/qa/cloud_small9.sh.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -287,7 +287,7 @@ func test_small9_process_list(t) -> void:
 	b[4] = 0xE9
 	t.check(WorldLock._in_list(b, 4711, "Pr\u00f6ject.exe"), "a name it can't compare: the number counts")
 
-## The real question, on Windows only (tools/qa/cloud_small9_win.sh).
+## The real question, on Windows only (tools/qa/cloud_save_safe.sh).
 func test_small9_windows_answers(t) -> void:
 	if OS.get_name() != "Windows":
 		return
