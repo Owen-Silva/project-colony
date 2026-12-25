@@ -31,7 +31,7 @@ func _run() -> void:
 		else:
 			s.weather_on = false
 			s.storm_t = 0
-			s.storm_next = 1000000
+			s.storm_next = s.tick + Defs.STORM_WARN * 4
 		main.open_diplomacy()
 		var name := "%dx%d_%s" % [root.size.x, root.size.y, "weather" if real else "clock"]
 		await _shot(out.path_join("desk_%s_calm.png" % name))
@@ -40,7 +40,7 @@ func _run() -> void:
 			Weather.force(s, Weather.RAIN, t.x, t.y, 1500, 3)
 			Weather.refresh(s)
 		else:
-			s.storm_next = 300
+			s.storm_next = s.tick + Defs.STORM_WARN / 2
 		await _shot(out.path_join("desk_%s_storm.png" % name))
 		print("DESK SHOT %s warning=%d weather_on=%s" % [name, s.storm_warning(), s.weather_on])
 		main.civ_desk.close()
