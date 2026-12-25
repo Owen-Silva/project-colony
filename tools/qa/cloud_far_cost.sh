@@ -10,4 +10,5 @@ for n in ${BT_SIZES:-500}; do
 	echo "size $n"
 	BT_POP=$n BT_WALLS=${BT_WALLS:-1500} "$G" --headless --path . -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT |SCRIPT ERROR" | tee -a $L
 done
+BT_POP=200 BT_CHARTER=1 "$G" --headless --path . -s tools/bigtown_bench.gd 2>&1 | grep -E "^BT (charter|slices|family)|SCRIPT ERROR" | tee -a $L
 echo "script errors: $(grep -c 'SCRIPT ERROR' $L)"

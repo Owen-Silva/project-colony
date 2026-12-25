@@ -16,6 +16,7 @@ extends SceneTree
 ##   BT skip  wall_s= floor_s= slow_turns=     (the night at 3x; lockstep model: turn k may start at k/30 s or when
 ##                                              turn k-1 ended, whichever is later; floor = turns/30 s, no lag)
 ##   BT slices n= avg_us= max_us= max= pulse_us=  (lockstep per-turn record cost: slice_hash per slice, pulse)
+##   BT charter hall= why= chartered=         (BT_CHARTER=1: the first town has signed, its colony key `econ` is there)
 ##   BT walls n=                                (BT_WALLS=<pieces>: that many wall pieces around the towns; 0 = none)
 ##   BT family <slices of one kind> n= first_us= us= slice=   (the dearest slice: its first hash, and its best of 9)
 ##   BT spike us= tick= m30= m150= day_time= [phases | branches]  (the SPIKE_K slowest day ticks)
@@ -25,6 +26,8 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Charter = preload("res://sim/charter.gd")
 
 const TURN_STEPS := 3            # sim ticks per lockstep turn at the top speed (3x); lane sun-l2: was the vote's 30
 const TURN_US := 1000000.0 / 30.0
@@ -56,6 +59,8 @@ func _init() -> void:
 		var want: int = pop / np + (1 if pid < pop % np else 0)
 		bld += _build_town(s.players[pid].colony, want)
 	_walls(s, _env_int("BT_WALLS", 0))
+	if _env_int("BT_CHARTER", 0) == 1:
+		_charter(s)
 	var have := 0
 	for p in s.players:
 		have += int(p.colony.population())
@@ -182,6 +187,16 @@ func _slices(s) -> void:
 		L.pulse(s)
 	var pulse_us := (Time.get_ticks_usec() - t1) / 100.0
 	print("BT slices n=%d avg_us=%.0f max_us=%d max=%s pulse_us=%.1f big: %s" % [names.size(), tot / float(maxi(1, names.size())), worst_us, worst, pulse_us, " ".join(big)])
+
+## The first town gets its hall and signs the charter, so that the slices have an `econ` to hash.
+func _charter(s) -> void:
+	var c = s.colony
+	c.tech.unlock("civics")
+	var at: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
+	var hid: int = c.place_checked(Charter.KIND, at.x, at.y)
+	if hid != 0:
+		c.debug_complete(hid)
+	print("BT charter hall=%d why='%s' chartered=%s" % [hid, Sandbox.charter(s), Charter.chartered(c)])
 
 ## `want` wall pieces, the same number around each town: rings from 12 tiles out, where a piece may stand.
 func _walls(s, want: int) -> void:
