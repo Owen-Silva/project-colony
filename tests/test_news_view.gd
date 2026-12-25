@@ -44,6 +44,13 @@ func _quiet(m, scr) -> void:
 		m.hud.drop_toast(news)
 	_mouse(m, Vector2.ZERO)
 	_calm(m, scr)
+	for i in 3:                            # the game's own news may come up as the page opens: it goes too
+		if not m.hud.toast_box.visible:
+			break
+		print("SAY news-view the game's own news on %s: %s" % [scr.name, m.hud._toast])
+		m.hud.clear_news()
+		m.hud.drop_toast(m.hud._toast)
+		_calm(m, scr)
 
 func _mouse(m, at: Vector2, btn := MOUSE_BUTTON_NONE, down := false) -> void:
 	var e: InputEventMouse
