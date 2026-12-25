@@ -5,9 +5,9 @@ extends RefCounted
 ## Twice at the big sizes: with the minimap up, as after N (the least room a card can have), and with it hidden, which is
 ## how the game opens a card.
 ## COLONY_CARD_BAR=all: small windows too, and one line per card, to compare two trees. 568x320 is a low window, where the cards may lie over the bar: never judged.
-## KNOWN: cards that lay over the bar in v0.3.3 too. Each has all five red lines at once (no way in, worn, on fire): title,
-## red lines and buttons alone are taller than the room over the bar, so nothing is left that could scroll. Any other
-## kind or state over the bar is red.
+## At the big sizes no card at all may lie over the bar (v0.3.3: 147 in the town). KNOWN_320: on a small phone the town
+## hall with all its red lines at once (no way in, worn, on fire) does, as in v0.3.3: title, red lines and buttons alone
+## are taller than the room over the bar, so nothing is left that could scroll.
 ## The ground is a fixed one: a new game's is random, and "no way in" and "status" say other things on other ground.
 
 const Defs = preload("res://sim/defs.gd")
@@ -20,12 +20,10 @@ const CW = preload("res://tests/test_crew_wage.gd")
 
 const SIZES := [Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1920, 1080)]
 const LOW := Vector2i(568, 320)
-const KNOWN := ["saltpeter_works", "airport", "coal_generator", "dock", "harbour", "house", "mine", "oil_pump", "shelter",
-	"stone_house", "storage", "warehouse"]
 const KNOWN_320 := ["town_hall"]
 # of 230 cards, how many may scroll their middle part (cards where only the details scroll are printed, not judged)
-const SCROLL_MAX := {"new": 125, "town": 183}         # minimap up. v0.3.3 had 85 in the town, but laid 147 cards over the bar
-const SCROLL_HIDDEN := {"new": 0, "town": 3}          # minimap hidden
+const SCROLL_MAX := {"new": 17, "town": 55}         # minimap up. v0.3.3 had 85 in the town, but laid 147 cards over the bar
+const SCROLL_HIDDEN := {"new": 0, "town": 0}          # minimap hidden
 const SMALL := [Vector2i(844, 390), Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320)]
 const CASES := ["nobody", "at work", "at its target", "no power, worn, fire", "no way in, worn, fire"]
 
@@ -84,7 +82,7 @@ func _walk(t, town: bool) -> void:
 					titles[kind] = true
 				if r.need > wide.get(kind, [0.0])[0]:
 					wide[kind] = [r.need, r.row]
-				var known: bool = case == CASES[4] and (kind in KNOWN or vp.x == 320 and kind in KNOWN_320)
+				var known: bool = case == CASES[4] and vp.x == 320 and kind in KNOWN_320
 				if r.over:
 					lay += 1
 				if r.over and not known:
@@ -100,7 +98,7 @@ func _walk(t, town: bool) -> void:
 		if vp in SIZES:
 			var most: int = (SCROLL_MAX if map else SCROLL_HIDDEN)["town" if town else "new"]
 			t.check(n > 200, "%s: only %d cards seen" % [name, n])
-			t.check(over.is_empty() and (map or lay == 0), "%s: %d of %d cards over the hotbar / pack box %s: %s" % [name, over.size() if map else lay, n, m.hud_colony._hotbar_rect(), over.slice(0, 8)])
+			t.check(over.is_empty(), "%s: %d of %d cards over the hotbar / pack box %s: %s" % [name, over.size(), n, m.hud_colony._hotbar_rect(), over.slice(0, 8)])
 			t.check(scroll <= most, "%s: %d of %d cards must be scrolled, at most %d" % [name, scroll, n, most])
 			t.check(bad.is_empty(), "%s: %d of %d cards not whole: %s" % [name, bad.size(), n, bad.slice(0, 6)])
 		elif vp in SMALL and vp != LOW:

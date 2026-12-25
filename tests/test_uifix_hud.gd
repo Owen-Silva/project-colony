@@ -284,7 +284,13 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 			for i in 2:
 				hc.show_building(s, int(b.id))
 				_settle(m)
-			t.check(ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "%s: still scrolling with room again" % vp)
+			# the same rule as above: only the details may scroll, and only once the card has all the height
+			var back: Rect2 = hc.panel.get_global_rect()
+			var whole: bool = mid.size.y >= hc._mid.size.y - 0.5
+			print("    a way again: panel %s, middle part %d of %d px, details %d of %d px, scroll mode %d" % [back, int(mid.size.y), int(hc._mid.size.y),
+				int(ib.size.y), int(hc._info.get_combined_minimum_size().y), ib.vertical_scroll_mode])
+			t.check(whole, "%s: the middle part still scrolls with room again: %d of %d px" % [vp, int(mid.size.y), int(hc._mid.size.y)])
+			t.check(ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED or back.end.y >= view.end.y - 8 * k, "%s: details still scroll with room again: card %s" % [vp, back])
 		m.deselect()
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
