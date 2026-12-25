@@ -120,8 +120,9 @@ OLD = [
     ("X17", "way ahead: the way is there before the steps after it", C, "left - (ROCK_READY - 3))", "left + 60)", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
     ("X18", "way ahead: is the mine cut off", C, "if world.way_ahead.warmed != tick and _ahead_turn():", "if false:", "test_way_cheap", "test_a_mines_questions_are_ready"),
     ("X19", "way ahead: nothing more in a tick that made ground ready", C, "\tif world.way_ahead.warmed == tick:\n\t\treturn\n\tif not _ahead_turn():", "\tif not _ahead_turn():", "test_way_cheap", "test_a_mines_questions_are_ready"),
-    ("X20", "way ahead: searches and questions take turns", C, "h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):", "h.ahead_tick == tick:", "test_way_cheap", "test_towns_that_look_for_two_goods"),
-    ("X21", "way ahead: the outpost's place is asked beside the mine's way", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if j.state != WayAhead.YES or", "test_way_cheap", "test_towns_that_look_for_two_goods"),
+    ("X20", "way ahead: searches and questions take turns", C, "h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):", "h.ahead_tick == tick:", "test_way_cheap", "test_questions_and_searches_take_turns"),
+    ("X21", "way ahead: the outpost's place is asked beside the mine's way", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if j.state != WayAhead.YES or", "test_way_cheap", "test_a_mines_questions_are_ready"),
+    ("X22", "way ahead: the way to the outpost's place is worked out too", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if true or j.state == WayAhead.NO or j.ready < 0 or", "test_way_cheap", "test_towns_that_look_for_two_goods"),
 ]
 
 

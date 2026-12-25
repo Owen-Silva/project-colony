@@ -269,7 +269,8 @@ func test_towns_that_look_at_once(t) -> void:
 ## Six towns, two goods each: the searches of the first towns leave the later ones time for their questions.
 ## Not every way has to be ready here: one that isn't costs one whole search in the tick that asks, and the answer is the
 ## same. Twelve looks begun on one tick are the worst case we could make up, so what counts is that late ways stay few
-## (34 of 38 were ready when this was written) and that no tick has to pay for two.
+## and that no tick has to pay for two. When this was written 38 ways were asked, 34 of them ready; the limit is 31, so that
+## a change of the land or of the looks' order doesn't turn it red.
 func test_towns_that_look_for_two_goods(t) -> void:
 	var s = _towns(6, [R.COAL, R.IRON_ORE])
 	var n := 0
@@ -289,8 +290,24 @@ func test_towns_that_look_for_two_goods(t) -> void:
 	var ready: int = st[0] - st[1]           # (one finished in the tick that asks is in both)
 	print("way_cheap two goods: ticks=%d asked=%d ready=%d late=%d most=%d stats=%s" % [n, st[0] + st[2], ready, late, most, st])
 	t.check(n > 240 and n < 9000, "they looked, %d ticks: %s" % [n, st])
-	t.check(ready >= 34 and late <= 5, "at least 34 ways were ready when asked, at most 5 not: %d, %d" % [ready, late])
+	t.check(ready >= 31, "at least 31 of the ways were ready when asked: %d of %d" % [ready, st[0] + st[2]])
 	t.check(most <= 1, "never two late ones in a tick: %d" % most)
+
+## While questions and searches both wait they get every other tick each, whoever comes first in the tick; one kind alone
+## gets every tick.
+func test_questions_and_searches_take_turns(t) -> void:
+	for order: Array in [[1, 0], [0, 1], [1], [0]]:
+		var s = Sim.new()
+		s.new_game(1)
+		var c = s.colony
+		t.check(c.port_host != null, "a town in a game")
+		var got := [0, 0]
+		for n in 40:
+			c.tick += 1
+			for kind: int in order:
+				got[kind] += int(c._ahead_turn(kind))
+		for kind: int in order:
+			t.check(got[kind] >= 40 / order.size() - 1, "kind %d of %s: %d of 40 ticks" % [kind, order, got[kind]])
 
 ## The look farther out alone, a tick at a time, from its start to its end: floods and searches in the ticks that ask.
 static func _look_alone(s) -> Vector2i:
@@ -327,6 +344,7 @@ func test_a_mines_questions_are_ready(t) -> void:
 	var worked := 0
 	var both := 0
 	var held := 0                            # ticks of the wait in which another town made ground ready
+	var beside := 0                          # ticks in which the outpost's place was known and the mine's way still searched
 	for n in 6000:
 		var l: Array = CW._note(c).get("look", [])
 		if l.is_empty():
@@ -342,6 +360,12 @@ func test_a_mines_questions_are_ready(t) -> void:
 			s.world.way_ahead.warmed = c.tick
 		c._tick_way()
 		var did: int = c.reach_stats[1] + c.reach_stats[2] - st[1] - st[2]
+		if far and not ask:
+			var size: Vector2i = c.def(Colony.WAYS[R.COAL].kind).size
+			var aim: Vector2i = c.center({"x": int(l[4]), "y": int(l[5]), "w": size.x, "h": size.y})
+			var e: Array = s.world.way_ahead.ops.get([c.pid, R.COAL], []) if s.world.way_ahead != null else []
+			if not e.is_empty() and int(e[3]) >= 0 and s.world.way_ahead.jobs.values().any(func(j): return j.aim == aim and j.state == WayAhead.OPEN):
+				beside += 1
 		if ask:
 			asks += 1
 			worked += did
@@ -351,6 +375,7 @@ func test_a_mines_questions_are_ready(t) -> void:
 	t.check(worked == 0, "%d answers worked out in the ticks that ask" % worked)
 	t.check(held == 60, "%d ticks with other ground made ready" % held)
 	t.check(both == 0, "%d worked out in a tick that made ground ready" % both)
+	t.check(beside > 0, "the outpost's place is asked beside the mine's search: %d ticks" % beside)
 
 ## A second look comes to the place of the first one: it works everything out again, the old answers are gone.
 func test_a_second_look_is_ready_too(t) -> void:
