@@ -90,7 +90,7 @@ func test_p1_slanting_leg(t) -> void:
 
 ## The bridge comes down on the very tile it is on.
 func test_p1_under_the_bridge(t) -> void:
-	_check_turn(t, "on its tile", [[10, 100], [110, 100]], 70, 70, 14)
+	_check_turn(t, "on its tile", [[10, 100], [110, 100]], 70, 70, 16)
 
 ## As before: the leg it is on is open, a later one is not: it turns at the waypoint.
 func test_p1_block_on_a_later_leg(t) -> void:
