@@ -107,6 +107,8 @@ static func hero_tile(sim, pid: int) -> Vector2i:
 const E_SWIM := "You can't build while swimming."
 
 static func swim_why(sim, pid: int) -> String:
+	if sim.afar.has(pid):       # (SPACE: his hero is on another planet or aboard: the town takes his orders)
+		return ""
 	var h := hero_tile(sim, pid)
 	return E_SWIM if sim.world.tile(h.x, h.y) == Defs.Terrain.WATER else ""
 

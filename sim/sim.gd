@@ -1305,7 +1305,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		if why != "":
 			event(why, _acting)
 		return
-	if ty in SWIM_NO_BUILD and hero_swimming():
+	if ty in SWIM_NO_BUILD and hero_swimming() and not afar.has(_acting):   # (SPACE: his hero left the planet: where he stood is no matter)
 		event("You can't build while swimming.", _acting)   # swim lane: back on land (or a bridge deck) first
 		return
 	match ty:
