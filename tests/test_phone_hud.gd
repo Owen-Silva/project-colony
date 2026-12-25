@@ -401,7 +401,9 @@ func _stock_grows(m, box) -> void:
 	_army_calm(m, box, [m.inventory.root])
 	m.sim.colony.stock.fill(9999)
 	m.inventory.refresh(m.sim)
-	m.inventory.panel.find_child("NewsRoom", true, false)._process(0.3)
+	var strip: Node = m.inventory.panel.find_child("NewsRoom", true, false)
+	if strip != null:                                # none = the caller's check on the page's own strip says so
+		strip._process(0.3)
 
 ## A button, a field, or a tile made of parts that takes the click itself (the Build page's).
 static func _takes_click(c: Control) -> bool:
