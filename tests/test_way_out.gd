@@ -335,8 +335,23 @@ func test_coal_behind_too_long_a_way_is_not_named(t) -> void:
 	s.player(0).explore.reveal_disc(s.world, int(far[0].cx), int(far[0].cy), 60)
 	c._reach_memo.clear()
 	var m: Vector2i = c._way_spot(R.COAL, far[0], c._explore())
+	# No outpost fits in the room, one does outside it: so it is the mine's way alone that is too long.
+	var a := 1 if int(far[0].cy) >= c.home.y else -1
+	for i in 144:
+		var p: Vector2i = c._way_op(m, i)
+		if absi(Defs.wrap_dx(p.x, int(far[0].cx))) <= 13 and a * (p.y - int(far[0].cy)) in range(-14, 8) and c._out_error(p) == "":
+			SD._fill(s, p.x + 1, p.y, p.x + 1, p.y, T.MOUNTAIN)
+	c._reach_memo.clear()
 	t.check(m.x >= 0 and not c._cut_off(m.x, m.y, Z), "a mine could stand there, if one got there: %s" % m)
+	t.check(c._way_spot(R.COAL, far[0], c._explore()) == m, "the same place as before")
 	t.check(not c._site_way(m, Z), "too long for the rule that judges a site")
+	var op := Vector2i(-1, -1)
+	for i in 144:
+		var p: Vector2i = c._way_op(m, i)
+		if op.x < 0 and Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= c.WAY_REACH * c.WAY_REACH \
+				and c._out_error(p) == "" and TO.Outp.site_reach_error(c, "outpost", p.x, p.y, Z) == "":
+			op = p
+	t.check(op.x >= 0 and c._site_way(op, Z), "the nearest place for an outpost is reached: %s" % op)
 	CW._day(t, s)
 	n = CW._note(c)
 	t.check(int(n.get("out", -1)) == 0 and not n.has("ox"), "not named: %s" % [n])
