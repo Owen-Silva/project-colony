@@ -115,7 +115,7 @@ func _list_fires() -> void:
 		var d: Dictionary = Levels.row(b)
 		var rows: Array = d.get("crafts", []) + ([d.craft] if d.has("craft") else [])
 		for rc in rows:
-			if (rc.ins + rc.get("opt", [])).any(func(e): return int(e[0]) == R.COAL):
+			if (rc.get("ins", []) + rc.get("opt", [])).any(func(e): return int(e[0]) == R.COAL):
 				fires.append(b)
 				break
 
