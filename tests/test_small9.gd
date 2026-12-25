@@ -352,7 +352,7 @@ func scene_test_small9_hover_card_of_every_tile(t) -> void:
 			elif step == "all research":
 				tech.levels_switch_on()
 				tech.unlock_all(true)
-				for node: String in ["brickmaking", "cement", "glassmaking"]:
+				for node: String in ["brickmaking", "cement", "glassmaking", "electronics", "space_alloys"]:
 					tech.done[node] = true
 			inv.open(m.sim)
 			for i in 3:

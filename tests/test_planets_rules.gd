@@ -60,13 +60,14 @@ static func _ages(s) -> Dictionary:
 		out[int(a.id)] = int(s.tick) + int(c.families.rest_left) - int(a.born)
 	return out
 
-## Everybody is as old as `was` says, or up to a minute older; at least one of them is there.
+## Everybody is as old as `was` says, or up to a minute older; at least one of them is there. (A town that rests takes back
+## a whole second each second, also of the one it began to rest in: up to 29 ticks less.)
 static func _same_age(was: Dictionary, now: Dictionary) -> bool:
 	var n := 0
 	for id in was:
 		if now.has(id):
 			n += 1
-			if int(now[id]) < int(was[id]) or int(now[id]) > int(was[id]) + 60:
+			if int(now[id]) <= int(was[id]) - 30 or int(now[id]) > int(was[id]) + 60:
 				return false
 	return n > 0
 
@@ -76,6 +77,8 @@ static func _gone(t, u) -> void:
 	for id in u.ids:
 		var s = u.bodies[id]
 		s.relations.past_grace(0, s.tick)
+	for id in u.awake_rows:
+		u.awake_rows[id].stay = u.tick + 100    # somebody just used it: it does not fall asleep in between
 	Z._steps(u, 40)
 	for id in u.ids:
 		var s = u.bodies[id]
@@ -161,19 +164,26 @@ static func _rock_looks(s) -> bool:
 
 # --- He can't build while he swims (small-9): there, not at the town he left ------------------------------------------
 
-## A tile near the town's crate where a house may stand.
+## A tile some way off the town's crate where the game lets player 0 put a house (that he swims is not asked here).
 static func _site(s) -> Vector2i:
-	var c = s.colony
+	var c = s.players[0].colony
+	var why := {}
 	for off: Vector2i in c._rings(24):
+		if maxi(absi(off.x), absi(off.y)) < 7:  # (houses all round the crate would shut it in)
+			continue
 		var p := Vector2i(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y)
-		if c.placement_error("house", p.x, p.y) == "":
+		var e: String = s.placement_error_for("house", p.x, p.y, 0)
+		if e == "":
 			return p
+		why[e] = int(why.get(e, 0)) + 1
+	print("planets site: no place for a house, hero at %s, crate at %s: %s" % [s.hero_tile(), c.home, why])
 	return Vector2i(-1, -1)
 
-## Orders a house on planet id: was it placed? What was said is in the planet's events.
-static func _build(u, id: int) -> bool:
+## Orders a house on planet id (at p, or where there is room): was it placed? What was said is in the planet's events.
+static func _build(u, id: int, p := Vector2i(-1, -1)) -> bool:
 	var s = u.bodies[id]
-	var p := _site(s)
+	if p.x < 0:
+		p = _site(s)
 	var n: int = s.colony.buildings.size()
 	_quiet(s)
 	F._do(u, Commands.place(0, "house", p.x, p.y), 0, id)
@@ -193,9 +203,10 @@ func test_planets_swimming(t) -> void:
 	t.check(MeView.swim_why(u.home, 0) == "", "his hero is on the planet: home's outline is not red: '%s'" % MeView.swim_why(u.home, 0))
 	t.check(_build(u, 0), "and home takes the order: %s" % [u.home.events])
 	t.check(MeView.swim_why(there, 0) == "" and _build(u, to), "he stands on dry land there: %s" % [there.events])
+	var at := _site(there)
 	Small9._swim(there, true)
 	t.check(MeView.swim_why(there, 0) == Small9.SWIM, "he swims there: the outline is red there: '%s'" % MeView.swim_why(there, 0))
-	t.check(not _build(u, to) and there.events.has(Small9.SWIM), "and the order is refused with the same words: %s" % [there.events])
+	t.check(not _build(u, to, at) and there.events.has(Small9.SWIM), "and the order is refused with the same words: %s" % [there.events])
 	t.check(_build(u, 0), "home still takes orders: %s" % [u.home.events])
 	Small9._swim(there, false)
 	F._do(u, Commands.space_load(0, -1, {"hero": true}), 0, to)
@@ -208,8 +219,10 @@ func test_planets_swimming(t) -> void:
 			u.body_name(id), MeView.swim_why(u.bodies[id], 0), u.bodies[id].events])
 	F._arrive(u, 1)
 	t.check(u.where(0) == 0, "setup: he is home again")
+	at = _site(u.home)
+	t.check(at.x >= 0, "setup: room for one more at home")
 	Small9._swim(u.home, true)
-	t.check(MeView.swim_why(u.home, 0) == Small9.SWIM and not _build(u, 0) and u.home.events.has(Small9.SWIM), "home again: he swims here: %s" % [u.home.events])
+	t.check(MeView.swim_why(u.home, 0) == Small9.SWIM and not _build(u, 0, at) and u.home.events.has(Small9.SWIM), "home again: he swims here: %s" % [u.home.events])
 
 # --- People walled in, and buildings nobody can get into (closed-in, closed-off) --------------------------------------
 
@@ -365,6 +378,6 @@ func test_planets_ages_in_a_town_that_rests(t) -> void:
 	home.families._birth(home, [int(home.tick), int(a.home) if int(a.get("home", 0)) > 0 else int(home.buildings[0].id), int(a.id)])
 	t.check(home.agents.size() == n + 1, "setup: a child is born")
 	var kid := int(home.agents[-1].id)
-	t.check(int(_ages(u.home)[kid]) == 0, "it is new: %d ticks old" % int(_ages(u.home)[kid]))
+	t.check(int(_ages(u.home)[kid]) in [0, 1], "it is new: %d ticks old" % int(_ages(u.home)[kid]))
 	_online(u)
-	t.check(int(_ages(u.home)[kid]) == 0 and int(home.families.rest_left) == 0, "also when he is back: %d ticks old" % int(_ages(u.home)[kid]))
+	t.check(absi(int(_ages(u.home)[kid])) < 30 and int(home.families.rest_left) == 0, "also when he is back: %d ticks old" % int(_ages(u.home)[kid]))

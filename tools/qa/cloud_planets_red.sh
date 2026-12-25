@@ -17,7 +17,7 @@ CUTS = {
  "lands_age": ("sim/space/manifest.gd", "a.born = int(sim.tick) + _ahead(c) - int(e.age)", "a.born = int(sim.tick) - int(e.age)"),
  "born_age": ("sim/families.gd", "kid.born = int(c.tick) + rest_left ", "kid.born = int(c.tick) "),
  "wakes_rested": ("sim/space/universe.gd", "\t\t\t\tp.colony.families.wake(p.colony, s._on_the_road(p.colony))", "\t\t\t\tpass"),
- "online_rested": ("sim/sim.gd", "families.wake(home, _on_the_road(home))", "pass"),
+ "online_rested": ("sim/sim.gd", "home.families.wake(home, _on_the_road(home))", "pass"),
  "one_look": ("sim/colony.gd", "\t_out_left -= 1\n", "\t_out_left -= 2\n"),
  "weather_stays": ("game/colony_view.gd", "\tambient.live_weather = sim.weather_on ", "\tpass "),
  "biome_stays": ("game/chunk_renderer.gd", "\telif Ambient.view_biome != 0:\n\t\tAmbient.view_biome = 0\n", ""),
