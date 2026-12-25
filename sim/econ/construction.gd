@@ -387,11 +387,12 @@ func work_hour(h: int) -> void:
 			nb_q.append(q)
 	if mat_turn:
 		var mb: Array = _matb[h % MAT_EVERY_H]
+		var made := {}
 		for p in mb:
 			if not _live(p) or not bool(p.approved):
 				continue
 			var py := _payer(p)
-			if _materials(e, p, py, h):
+			if _materials(e, p, py, h, made):
 				bids.append(int(p.pid) * PY_SPAN + py)
 	_bidders = bids
 	_cb_pid = nb_pid
@@ -596,7 +597,8 @@ func _take_fills(e, h: int) -> void:
 
 ## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
 ## Returns true when a bid went out.
-func _materials(e, p: Dictionary, py: int, h: int) -> bool:
+## `made`: what _made_rate_h answered in this pass already (lane firm-goods: a walk over all producers, once per good).
+func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
@@ -605,7 +607,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 		var miss: int = int(mt[1]) - int(mt[2])
 		if miss <= 0:
 			continue
-		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g) == 0:
+		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g, made) == 0:
 			var extra: int = (miss * m.prices[g] + pc - 1) / pc
 			mt[1] = int(mt[2])
 			p.work_h = int(p.work_h) + extra
@@ -744,12 +746,15 @@ func _makes_for(si: int, g: int) -> bool:
 	return false
 
 ## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
-func _made_rate_h(e, g: int) -> int:
+func _made_rate_h(e, g: int, made: Dictionary) -> int:
+	if made.has(g):
+		return made[g]
 	var fm = e.firms
 	var t := 0
 	for si in fm.s_g.size():
 		if int(fm.s_g[si]) == g:
 			t += fm.sector_rate_h(si)
+	made[g] = t
 	return t
 
 func _finish(e, p: Dictionary, h: int) -> void:

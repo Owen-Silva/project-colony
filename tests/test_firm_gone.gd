@@ -206,3 +206,21 @@ func test_firmgone_inputs_and_open_bids(t) -> void:
 	t.check(int(e.market.offered(acct, g)) == 12 and int(e.market.supply(g)) == 200, "the 12 are on sale again: %d, %d in all" % [e.market.offered(acct, g), e.market.supply(g)])
 	e.market.clear_b2b_hour(e.h)
 	t.check(int(e.market.supply(g)) == 200 and int(e.market.take_filled(acct, g)) == 0, "the 50 are not bought any more: %d on sale" % e.market.supply(g))
+
+# --- One look at the producers per good and pass (D) -----------------------------------------------------------------
+
+func test_firmgone_made_rate_once(t) -> void:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var c = e.construction
+	for a in (e.market.sel[g] as PackedInt64Array).duplicate():
+		e.market.withdraw(a, g, 1 << 40)
+	var made := {}
+	var rate: int = c._made_rate_h(e, g, {})
+	for i in 3:
+		var pid := q._site(e, "shop", g, 30)
+		var p: Dictionary = c._by_pid[pid]
+		c._materials(e, p, c._payer(p), int(p.h0) + Con.MAKE_DO_H, made)
+		t.check((int(p.made) > 0) == (rate == 0), "site %d makes do only if nobody makes it (%d per hour)" % [i, rate])
+	t.check(made == {g: rate}, "one answer for all three: %s" % str(made))
