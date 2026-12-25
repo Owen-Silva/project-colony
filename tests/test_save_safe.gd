@@ -290,6 +290,14 @@ func _lock_reset() -> void:
 	WorldLock.own_pid = 0
 	WorldLock.guard_ms = 5000
 	WorldLock.wrote = Callable()
+	WorldLock.looked = Callable()
+
+## Another process's guard: its file in the guard folder.
+static func _mark(dir: String, pid: int) -> String:
+	DirAccess.make_dir_absolute(dir + WorldLock.GUARD)
+	var p := dir + WorldLock.GUARD + "/%d-1" % pid
+	_put(p, JSON.stringify({"pid": pid, "port": 0, "kind": "game", "started": 1, "exe": ""}))
+	return p
 
 func test_save_safe_3_the_lock_is_read_back(t) -> void:
 	_fresh()
@@ -313,21 +321,73 @@ func test_save_safe_3_a_crash_or_a_read_only_disk_keeps_nobody_out(t) -> void:
 	_put(TMP + WorldLock.GUARD, "")                       # no guard folder can be made
 	DirAccess.make_dir_absolute(WorldLock.path(TMP))      # nor can the lock be written
 	t.check(WorldLock.take(TMP, "game").is_empty(), "a lock that can't be written lets the player in")
+	DirAccess.remove_absolute(TMP + WorldLock.GUARD)
+	WorldLock.guard_ms = 5000
+	t.check(WorldLock.take(TMP, "game").is_empty(), "... with a guard as well")
+	t.check(not DirAccess.dir_exists_absolute(TMP + WorldLock.GUARD), "... and no guard is left")
 	_lock_reset()
 	_done()
 
 func test_save_safe_3_waits_for_the_one_who_is_taking_it(t) -> void:
 	_fresh()
 	var dir := ProjectSettings.globalize_path(TMP)
-	DirAccess.make_dir_absolute(dir + WorldLock.GUARD)
+	var mark := _mark(dir, OS.get_process_id())
 	var th := Thread.new()
 	th.start(func() -> void:
 		OS.delay_msec(200)
 		_other_takes(dir)
-		DirAccess.remove_absolute(dir + WorldLock.GUARD))
+		DirAccess.remove_absolute(mark))
 	WorldLock.own_pid = OTHER
 	t.check(not WorldLock.take(TMP, "game").is_empty(), "the other one was first")
 	th.wait_to_finish()
+	_lock_reset()
+	_done()
+
+## Who stalls so long that another one threw its guard away and took the world must not write over that one's lock.
+func test_save_safe_3_who_lost_the_guard_starts_over(t) -> void:
+	for slow: bool in [false, true]:
+		_fresh()
+		WorldLock.own_pid = OTHER
+		WorldLock.guard_ms = 80 if slow else 5000
+		var calls := [0]
+		WorldLock.looked = func(dir: String) -> void:
+			calls[0] += 1
+			if calls[0] > 1:
+				return
+			if slow:                              # (held too long: the other one is about to throw it away)
+				OS.delay_msec(200)
+			else:
+				for n in WorldLock._marks(dir + WorldLock.GUARD):
+					DirAccess.remove_absolute(dir + WorldLock.GUARD + "/" + n)
+			_other_takes(dir)
+		var h := WorldLock.take(TMP, "game")
+		t.check(calls[0] == 1 and int(h.get("pid", 0)) == OS.get_process_id(), "slow %s: it gives way (%s, %d)" % [slow, h, calls[0]])
+		t.check(int(WorldLock.read(TMP).get("pid", 0)) == OS.get_process_id(), "slow %s: the other one's lock stands" % slow)
+		t.check(not DirAccess.dir_exists_absolute(TMP + WorldLock.GUARD), "slow %s: no guard left" % slow)
+		_lock_reset()
+	_done()
+
+func test_save_safe_3_a_dead_ones_guard_goes_at_once(t) -> void:
+	_fresh()
+	_mark(TMP, DEAD)
+	var t0 := Time.get_ticks_msec()
+	t.check(WorldLock.take(TMP, "game").is_empty() and int(WorldLock.read(TMP).get("pid", 0)) == OS.get_process_id(), "a crash's guard: taken")
+	var ms := Time.get_ticks_msec() - t0
+	t.check(ms < 3500, "without the long wait (%d ms)" % ms)
+	t.check(not DirAccess.dir_exists_absolute(TMP + WorldLock.GUARD), "and it is gone")
+	WorldLock.release(TMP)
+	DirAccess.make_dir_absolute(TMP + WorldLock.GUARD)
+	t.check(WorldLock.take(TMP, "game").is_empty() and int(WorldLock.read(TMP).get("pid", 0)) == OS.get_process_id(), "an empty guard folder: taken")
+	WorldLock.release(TMP)
+	# a live one that never goes on: waited for, then thrown away
+	_mark(TMP, OS.get_process_id())
+	WorldLock.own_pid = OTHER
+	WorldLock.guard_ms = 600
+	t0 = Time.get_ticks_msec()
+	t.check(WorldLock.take(TMP, "game").is_empty() and int(WorldLock.read(TMP).get("pid", 0)) == OTHER, "a stuck one keeps nobody out")
+	ms = Time.get_ticks_msec() - t0
+	t.check(ms >= 600, "but it had its time (%d ms)" % ms)
+	t.check(not DirAccess.dir_exists_absolute(TMP + WorldLock.GUARD), "and no guard is left")
 	_lock_reset()
 	_done()
 

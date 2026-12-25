@@ -45,7 +45,7 @@ race() {   # $1 = rounds; prints "<rounds with one winner> of <rounds>"
 	for r in $(seq 0 $(($1 - 1))); do
 		mkdir -p "suite_out/race/r$r"
 		[ $((r % 3)) = 1 ] && echo '{"pid":1073741823,"port":0,"kind":"game","started":1,"exe":"","comm":""}' >"suite_out/race/r$r/colony.lock"
-		[ $((r % 3)) = 2 ] && mkdir "suite_out/race/r$r/colony.lock.taking"
+		[ $((r % 3)) = 2 ] && mkdir "suite_out/race/r$r/colony.lock.taking" && echo '{"pid":1073741823,"exe":"","comm":""}' >"suite_out/race/r$r/colony.lock.taking/1073741823-1"
 	done
 	for i in 0 1 2 3 4 5 6 7; do
 		timeout -k 10 400 "$G" --headless --path . -s tools/qa/lock_race.gd -- "$D/" $i 8 "$1" >"suite_out/race_$i.log" 2>&1 &

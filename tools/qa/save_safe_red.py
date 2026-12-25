@@ -27,11 +27,14 @@ REDS = {
                        "		DirAccess.copy_absolute(old, path)\n	return false\n\nstatic func _move")]),
     "p5b": (SAFE, WS, [("	if keep_old and FileAccess.file_exists(tmp) and", "	if false and")]),
     # 3: who does not find itself in the lock plays on all the same; and Play looks at the lock but does not take it
-    "p3": (SAFE, WL, [("		OS.delay_msec(SETTLE_MS)\n	return holder(dir)", "		OS.delay_msec(SETTLE_MS)\n	return {}")]),
+    "p3": (SAFE, WL, [("		h = _live(l)\n", "		return {}\n")]),
     "p3b": (SAFE, MAIN, [('	var held: Dictionary = WorldLock.take(dir, "game")\n', '	var held: Dictionary = WorldLock.holder(dir)\n')]),
+    # 3, second reader's point 4: who lost its guard writes all the same; and a dead one's guard is waited for
+    "r4": (SAFE, WL, [("		if mark != \"\":\n			var e", "		if false:\n			var e")]),
+    "r4b": (SAFE, WL, [("				gone = not alive(pid,", "				gone = false and not alive(pid,")]),
     # 3, for the race of eight programs only: no guard folder, nothing read back
-    "race": ("lock_race", WL, [("	var g := _guard(dir)\n", '	var g := "none"\n'),
-                               ("		OS.delay_msec(SETTLE_MS)\n	return holder(dir)", "		OS.delay_msec(SETTLE_MS)\n	return {}")]),
+    "race": ("lock_race", WL, [("= {} if last else _guard(dir, was, text, until)\n", "= {}\n"),
+                               ("		h = _live(l)\n", "		return {}\n")]),
     # 4: a restore that was cut off stays half done
     "p4": (SAFE, "game/server_backup.gd", [("	if not FileAccess.file_exists(world_dir + JOURNAL):", "	if true:")]),
     # 6: the land's frames run on the stand-in plains when the landing cover's time is up
