@@ -111,9 +111,10 @@ const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN tur
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 # Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
-# never depends on who made one first.
+# never depends on who made one first. Lane net-slices: every part of Sim.state_array() has a slice here, in a player's
+# "p" slice or in his colony's keys; a new part needs one too (tests/test_net_slices_all.gd names the one forgotten).
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
-	"w:relations"]
+	"w:relations", "w:war", "w:traffic", "w:rules"]
 
 var sim
 var is_host := false
@@ -1319,7 +1320,12 @@ static func slice_hash(s, nm: String) -> int:
 		"w:creatures":
 			return hash(s.creatures.canonical())
 		"w:army":
-			return hash(s._army_state())
+			var am: Array = s._army_state()
+			if am.is_empty() and s.army != null:   # supplies without a soldier (a gun position alone): Sim._war_state() has them
+				var sp = s.army.get("supply")
+				if sp != null and not sp.is_empty():
+					am = [sp.canonical()]
+			return hash(am)
 		"w:civs":
 			return JSON.stringify(s.civs.to_save(), "", true).hash() if s.civs != null else 0
 		"w:queue":
@@ -1332,6 +1338,21 @@ static func slice_hash(s, nm: String) -> int:
 		"w:relations":                 # pacts, and who fought whom once a fight between players was recorded
 			var rc: PackedInt32Array = s.relations.canonical() if s.relations != null else PackedInt32Array()
 			return hash(rc) if not rc.is_empty() else 0
+		# Lane net-slices: the parts that had no slice, grouped by meaning, one line each.
+		"w:war":                       # raids, a civilization's war with a colony, fights inside its towns
+			var wa: Array = []
+			var ra: PackedInt32Array = s.raids.canonical() if s.raids != null else PackedInt32Array()
+			if not ra.is_empty(): wa.append(["raids", ra])
+			if s.civ_war != null and s.civ_war.has_state(): wa.append(["civ_war", s.civ_war.canonical()])
+			if s.town_fight != null and s.town_fight.has_state(): wa.append(["town_fight", s.town_fight.canonical()])
+			return hash(wa) if not wa.is_empty() else 0
+		"w:traffic":                   # letters on their way, ports and what sails or flies between them
+			var tr: Array = []
+			if s.letters != null and s.letters.has_state(): tr.append(["letters", s.letters.canonical()])
+			if s.transport != null and s.transport.has_state(): tr.append(["transport", s.transport.canonical()])
+			return hash(tr) if not tr.is_empty() else 0
+		"w:rules":                     # who is on his way in, and how far his landing search is
+			return hash(s._joining_state()) if not s.joining.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
@@ -1411,6 +1432,9 @@ func part_name(nm: String) -> String:
 		"w:deals": return "the world (deals between players)"
 		"w:diplo": return "the world (agreements with other civilizations)"
 		"w:relations": return "the world (pacts and fights between players)"
+		"w:war": return "the world (raids and wars)"
+		"w:traffic": return "the world (letters, ships and planes)"
+		"w:rules": return "the world (players on their way in)"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))

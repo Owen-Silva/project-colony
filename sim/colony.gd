@@ -6364,6 +6364,8 @@ func canonical_keys() -> PackedStringArray:
 		k.append("rock")
 	if not ways.is_empty():
 		k.append("ways")
+	if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:   # lane net-slices: as to_dict()
+		k.append("walls")
 	k.sort()
 	return k
 
@@ -6442,6 +6444,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"ways":
 			if not ways.is_empty():
 				v = ways
+		"walls":
+			if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:
+				v = walls.to_dict()
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.
