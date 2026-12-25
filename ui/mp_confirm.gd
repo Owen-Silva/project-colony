@@ -96,9 +96,22 @@ func ask(title: String, body: String, yes_text: String, no_text: String, on_yes:
 	_on_esc = on_esc
 	if is_inside_tree():
 		GameTheme.hide_tooltips(get_tree().root)   # the pressed button's own tip lay over the heading
+		if not get_tree().node_added.is_connected(_on_node_added):
+			get_tree().node_added.connect(_on_node_added)
 	visible = true
 	_fit_buttons(GameTheme.ui_scale)           # the window may be narrower than when this was built
 	yes_btn.grab_focus()
+
+## space-small-3b: a move of the pointer right after the press starts the pressed button's tooltip again, under the open question:
+## the viewport makes it a second later as a new popup. While the question is up such a popup goes as soon as it shows.
+func _on_node_added(n: Node) -> void:
+	var tip := n as PopupPanel
+	if tip != null and tip.theme_type_variation == &"TooltipPanel":
+		tip.visibility_changed.connect(_drop_tip.bind(tip))
+
+func _drop_tip(tip: PopupPanel) -> void:
+	if visible and tip.visible:
+		tip.hide()                              # never freed: the viewport holds it
 
 func is_open() -> bool:
 	return visible
@@ -110,6 +123,8 @@ func _close(cb: Callable) -> void:
 	if not visible:
 		return
 	visible = false
+	if is_inside_tree() and get_tree().node_added.is_connected(_on_node_added):
+		get_tree().node_added.disconnect(_on_node_added)
 	_on_yes = Callable()
 	_on_no = Callable()
 	_on_esc = Callable()
