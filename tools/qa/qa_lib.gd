@@ -75,6 +75,47 @@ func until(cond: Callable, sec: float) -> bool:
 
 # --- Screenshots -------------------------------------------------------------------------------
 
+## lane play-1221: with clip_scan on, every shot also logs each visible Label / Button whose text does not fit its box
+## (one "CLIP" line per new text), so a cut line is found on every screen a run visits, not only the ones looked at.
+var clip_scan := false
+var _clip_seen := {}
+
+func _clip_scan(fname: String) -> void:
+	var todo: Array = [tree.root]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		if n is CanvasLayer and not (n as CanvasLayer).visible:
+			continue
+		if n is Control and not (n as Control).visible:
+			continue
+		todo.append_array(n.get_children())
+		var why := ""
+		var t := ""
+		if n is Label and n.is_visible_in_tree():
+			var l := n as Label
+			t = l.text
+			if l.get_visible_line_count() < l.get_line_count() and l.max_lines_visible < 0:
+				why = "%d of %d lines" % [l.get_visible_line_count(), l.get_line_count()]
+			elif l.autowrap_mode == TextServer.AUTOWRAP_OFF and (l.clip_text or l.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING):
+				why = _too_wide(l, t, l.size.x)
+		elif n is Button and n.is_visible_in_tree():
+			var b := n as Button
+			t = b.text
+			if b.clip_text or b.text_overrun_behavior != TextServer.OVERRUN_NO_TRIMMING:
+				why = _too_wide(b, t, b.size.x)
+		if why == "" or t.strip_edges() == "" or _clip_seen.has(t):
+			continue
+		_clip_seen[t] = true
+		say("CLIP", "%s | %s | %s | tooltip %s | %s" % [fname, why, t.replace("\n", " / ").left(160),
+			"yes" if (n as Control).tooltip_text != "" else "no", str(n.get_path()).right(90)])
+
+func _too_wide(c: Control, t: String, w: float) -> String:
+	var f := c.get_theme_font("font")
+	var need := 0.0
+	for line in t.split("\n"):
+		need = maxf(need, f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, c.get_theme_font_size("font_size")).x)
+	return "needs %d px, has %d" % [int(need), int(w)] if need > w + 1.0 else ""
+
 func shot(name: String) -> String:
 	await RenderingServer.frame_post_draw
 	var img: Image = tree.root.get_texture().get_image()
@@ -83,6 +124,8 @@ func shot(name: String) -> String:
 		img.save_png(out.path_join(fname))
 		shots.append(fname)
 		say("SHOT", "%s %dx%d" % [fname, img.get_width(), img.get_height()])
+		if clip_scan:
+			_clip_scan(fname)
 	else:
 		say("SHOT", "%s FAILED (no image: headless?)" % fname)
 	return fname

@@ -13,6 +13,8 @@ const Defs = preload("res://sim/defs.gd")
 const WorldLock = preload("res://game/world_lock.gd")
 const ServerMain = preload("res://game/server_main.gd")
 const App = preload("res://tests/test_server_app.gd")
+const BioFlash = preload("res://tests/test_bio_flash.gd")
+const Bake = preload("res://game/art/biome_bake.gd")
 
 func _main(t, tag: String):
 	var m = load("res://game/main.gd").new()
@@ -68,15 +70,17 @@ func scene_test_prewarm_shows_both_screens_then_restores(t) -> void:
 	bm.camera_px(m.render_px, 0.5)   # (a long first frame: the held glide must not move the zoom)
 	t.check(is_equal_approx(m.zoom, z0), "the held glide stays put (%s)" % m.zoom)
 	p.step()
-	t.check(p.stage == 1 and is_equal_approx(m.zoom, Prewarm.FAR_ZOOM) and bm.is_active(), "stage 1: Build at %sx (its enter zoom)" % Prewarm.FAR_ZOOM)
-	t.check(m.world_root.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "stage 1: mipmapped")
-	t.check(bm.ui.visible, "stage 1: Build screen still up")
+	t.check(p.stage == 1 and is_equal_approx(m.zoom, Prewarm.MID_ZOOM) and bm.is_active() and not m.chunks.offscreen and not m.chunks.far, "stage 1: Build at %sx, the ground straight on the screen" % Prewarm.MID_ZOOM)
 	p.step()
-	t.check(p.stage == 2 and not bm.is_active() and not p._own_build and is_equal_approx(m.zoom, z0), "stage 2: Build left, the zoom is back (%s)" % m.zoom)
-	t.check(not bm.ui.visible and is_equal_approx(root.modulate.a, 1.0), "stage 2: Build screen hidden (full alpha)")
-	t.check(not bm.steering(), "stage 2: no glide home left running")
-	t.check(m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0) and m.map_view.sim == m.sim, "stage 2: this world's map at full alpha")
-	t.check(not m.world_root.visible, "stage 2: the world hidden under the map, as a real open")
+	t.check(p.stage == 2 and is_equal_approx(m.zoom, Prewarm.FAR_ZOOM) and bm.is_active(), "stage 2: Build at %sx (its enter zoom)" % Prewarm.FAR_ZOOM)
+	t.check(m.world_root.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "stage 2: mipmapped")
+	t.check(bm.ui.visible, "stage 2: Build screen still up")
+	p.step()
+	t.check(p.stage == 3 and not bm.is_active() and not p._own_build and is_equal_approx(m.zoom, z0), "stage 3: Build left, the zoom is back (%s)" % m.zoom)
+	t.check(not bm.ui.visible and is_equal_approx(root.modulate.a, 1.0), "stage 3: Build screen hidden (full alpha)")
+	t.check(not bm.steering(), "stage 3: no glide home left running")
+	t.check(m.map_view.visible and is_equal_approx(m.map_view.modulate.a, 1.0) and m.map_view.sim == m.sim, "stage 3: this world's map at full alpha")
+	t.check(not m.world_root.visible, "stage 3: the world hidden under the map, as a real open")
 	m._process(0.016)
 	t.check(not m.world_root.visible and not m._world_under_map, "main keeps the world hidden under the map")
 	var n := 0
@@ -104,6 +108,7 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 	t.check(is_equal_approx(m.zoom, z0), "the camera stays put while the player's map is up")
 	p.step()
 	p.step()
+	p.step()
 	t.check(m.map_view.visible, "the player's map stays open")
 	p.step()
 	t.check(p.stage == Prewarm.DONE_STAGE and m.map_view.visible, "done: the restore leaves the player's map open")
@@ -112,6 +117,7 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 	var pb = _start(m)
 	if pb != null:
 		t.check(m.build_mode.is_active() and pb._own_build, "the warm-up's Build mode is on")
+		pb.step()
 		pb.step()   # Build at FAR_ZOOM
 		m.build_mode.leave()   # the player's B / Esc: a glide home
 		pb.step()
@@ -126,6 +132,7 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 	var p1 = _start(m)
 	if p1 != null:
 		p1.step()
+		p1.step()
 		p1.step()   # Build left, the map up
 		m.build_mode.enter()
 		var active: bool = m.build_mode.is_active()
@@ -139,6 +146,7 @@ func scene_test_prewarm_player_open_wins(t) -> void:
 	var p2 = _start(m)
 	if p2 != null:
 		var root: Control = m.build_mode.ui.get_child(0)
+		p2.step()
 		p2.step()
 		m.remove_child(p2)
 		p2.free()
@@ -192,7 +200,7 @@ func scene_test_prewarm_swallows_keys_under_cover(t) -> void:
 	t.check(p.label != null and p.cover != null and p.label.get_parent() == p.cover, "the label shows once the cover is LABEL_MS old")
 	if p.label != null:
 		t.check(p.label.text == Prewarm.LABEL_TEXT and p.label.mouse_filter == Control.MOUSE_FILTER_IGNORE, "'%s', clicks go to the still" % p.label.text)
-	while p.stage < 2:
+	while p.stage < 3:
 		p.step()
 	t.check(p._map and m.map_view.visible, "the warm-up's map is up")
 	var slot0: int = m.menus.open_slot()
@@ -217,6 +225,113 @@ func scene_test_prewarm_swallows_keys_under_cover(t) -> void:
 	p.queue_free()
 	Prewarm.done = false
 	m.queue_free()
+
+## Lane small-4: a new planet's land is painted on the workers for some seconds, and until then the view draws stand-in
+## plains. Warming those left the player's first Build press to draw the real land for the first time (1.35 s).
+func scene_test_prewarm_waits_for_the_planets_land(t) -> void:
+	var m = _main(t, "land")
+	Bake.reset()
+	m.start_new_game(77, 0, -1, 2)
+	var z0: float = m.zoom
+	var p = _start(m)
+	t.check(p != null and m.chunks.bake_pending() and m.chunks.planet.gen1, "the land is not in yet, the view has the stand-in plains")
+	if p == null:
+		m.queue_free()
+		return
+	# everything but the land, while the land is being painted
+	t.check(m.build_mode.is_active() and p._own_build and p.get("_land_off") == true and p.get("_world_off") == false, "the Build screen is warmed meanwhile, without the stand-in land")
+	for k in [KEY_B, KEY_V, KEY_M]:
+		_tap(t, k)
+	t.check(m.build_mode.is_active() and not m.command.is_active() and not m.map_view.visible, "the cover takes the keys")
+	p.step()
+	t.check(p.stage == 2 and m.zoom < 1.0 and p.get("_land_off") == true, "... at the far zoom too")
+	p.step()
+	t.check(p.stage == 3 and m.map_view.visible and is_equal_approx(m.zoom, z0), "... then the map")
+	var n := 0
+	while p.stage == 3 and n < 20:
+		p.step()
+		n += 1
+	t.check(p.stage == Prewarm.WAIT and p.get("_land_off") == true and p.get("_world_off") == true and p.cover != null, "then it waits for the land, still covered (%d)" % n)
+	t.check(not m.map_view.visible and not m.build_mode.is_active() and is_equal_approx(m.zoom, z0), "... with nothing left open")
+	var early := 0
+	var late := 0
+	var frames := 0
+	var t0 := Time.get_ticks_msec()
+	while p.stage == Prewarm.WAIT and Time.get_ticks_msec() - t0 < 30000:
+		p._process(0.016)
+		if p.stage != Prewarm.WAIT:
+			break
+		if frames == 0:
+			for k in [KEY_B, KEY_V, KEY_M]:
+				_tap(t, k)
+			t.check(not m.build_mode.is_active() and not m.command.is_active() and not m.map_view.visible, "the wait takes the keys too")
+			p._t0 -= Prewarm.LABEL_MS + 50
+		BioFlash._frame(m)
+		frames += 1
+		early += int(not is_equal_approx(m.zoom, z0))
+		late += int(p.cover == null)
+		OS.delay_msec(5)
+	t.check(p.stage == Prewarm.LAND_HERO, "then the land has its turn (%d frames)" % frames)
+	t.check(not m.chunks.bake_pending() and not m.chunks.planet.gen1, "it is the planet's own land, not the stand-in")
+	t.check(BioFlash._bare(m) == 0, "... with every piece of ground and every tree on the screen")
+	t.check(frames > 0 and early == 0 and late == 0, "the cover stayed up and the camera stayed put while it waited (%d, %d)" % [early, late])
+	t.check(p.get("bar") != null and p.bar.visible and is_equal_approx(p.bar.value, 1.0), "the loading bar is on the cover, and full")
+	t.check(p.get("_land_off") == false and p.get("_world_off") == false, "the land is drawn again")
+	var zooms := [m.zoom]
+	n = 0
+	while p.cover != null and n < 20:
+		p.step()
+		if not is_equal_approx(m.zoom, zooms[-1]):
+			zooms.append(m.zoom)
+		n += 1
+	t.check(zooms.size() == 4 and zooms[0] >= 1.5 and zooms[1] >= 1.0 and zooms[1] < 1.5 and zooms[2] < 1.0 and is_equal_approx(zooms[3], z0), "the land is drawn once in each of its three ways, then the zoom is back %s" % [zooms])
+	var c = m.chunks.cover
+	t.check(c != null and is_instance_valid(c) and c.covering(), "the landing cover takes over without a gap")
+	t.check(not m.map_view.visible and not m.build_mode.is_active() and not m.command.is_active() and m.menus.open_slot() == -1 and m.world_root.visible, "nothing is left open")
+	for i in 60:
+		BioFlash._frame(m, 0.05)
+	t.check(BioFlash._covers(m).is_empty(), "... and fades away")
+	p.queue_free()
+	# the host leaves while a friend's land is still on its way: the title is not kept under the cover
+	Bake.reset()
+	m.start_new_game(424242, 0, -1, 2)
+	var p1 = _start(m)
+	t.check(m.chunks.bake_pending() and p1 != null and p1.cover != null, "a second landing waits")
+	m.quit_to_title()
+	if p1 != null:
+		p1._process(0.016)
+		t.check(p1.cover == null and p1.is_queued_for_deletion() and not Prewarm.done, "back at the title: the cover is gone, and the next world still warms up")
+	Prewarm.done = false
+	m.queue_free()
+	Bake.reset()
+
+## The same wait for a guest: his world comes in through _net_attached, with a landing of its own.
+func scene_test_prewarm_waits_for_a_guest_too(t) -> void:
+	var m = _main(t, "guest")
+	Bake.reset()
+	Prewarm.done = false
+	Prewarm.force = true
+	m._net_attached(BioFlash._two(m), true)
+	Prewarm.force = false
+	var p = m.get_node_or_null("Prewarm")
+	t.check(p != null and m.chunks.bake_pending(), "a guest's first world warms up as well")
+	if p != null:
+		var n := 0
+		while p.stage != Prewarm.WAIT and n < 20:
+			p.step()
+			n += 1
+		p._process(0.016)
+		t.check(p.stage == Prewarm.WAIT and p.cover != null and not m.build_mode.is_active(), "... and waits for the land")
+		BioFlash._until_swap(t, m)
+		BioFlash._until_down(m, m.chunks.cover)
+		p._process(0.016)
+		t.check(p.stage == Prewarm.LAND_HERO and p.get("_land_off") == false and not m.chunks.planet.gen1, "... then his planet's own land")
+		p.finish()
+		t.check(not m.build_mode.is_active() and m.world_root.visible, "nothing left open")
+		p.queue_free()
+	Prewarm.done = false
+	m.queue_free()
+	Bake.reset()
 
 func scene_test_prewarm_ui_sounds(t) -> void:
 	var m = _main(t, "sfx")

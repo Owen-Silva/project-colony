@@ -84,6 +84,7 @@ jobs:
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_win.sh)
+        timeout-minutes: 25   # shorter than the job, so the logs are still uploaded; normal is 3
         run: |
           bash tools/cloud_export_smoke_win.sh 2>&1 | tee smoke.log
           grep -qE '^EXPORT OK [0-9]+ [0-9a-f]{64}$' smoke.log || { echo "::error::no EXPORT OK line"; exit 1; }
@@ -151,6 +152,7 @@ jobs:
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_mac.sh)
+        timeout-minutes: 25   # shorter than the job, so the logs are still uploaded; normal is 3 to 6
         run: |
           sw_vers; uname -m
           bash tools/cloud_export_smoke_mac.sh 2>&1 | tee smoke_mac.log
@@ -231,17 +233,47 @@ jobs:
   assemble:
     needs: [tag, windows, macos]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       TAG: ${{ needs.tag.outputs.tag }}
     steps:
       - name: Download the Windows files
+        id: dl_win
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows-${{ needs.tag.outputs.tag }}
+          path: dist
+
+      - name: Say that the download is tried again
+        if: steps.dl_win.outcome != 'success'
+        run: 'echo "RETRY: The download of the Windows files failed or was not done after 4 minutes. Trying it once more."'
+
+      - name: Download the Windows files, second try
+        if: steps.dl_win.outcome != 'success'
+        timeout-minutes: 4
         uses: actions/download-artifact@v8
         with:
           name: release-windows-${{ needs.tag.outputs.tag }}
           path: dist
 
       - name: Download the macOS files
+        id: dl_mac
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: release-macos-${{ needs.tag.outputs.tag }}
+          path: dist
+
+      - name: Say that the download is tried again
+        if: steps.dl_mac.outcome != 'success'
+        run: 'echo "RETRY: The download of the macOS files failed or was not done after 4 minutes. Trying it once more."'
+
+      - name: Download the macOS files, second try
+        if: steps.dl_mac.outcome != 'success'
+        timeout-minutes: 4
         uses: actions/download-artifact@v8
         with:
           name: release-macos-${{ needs.tag.outputs.tag }}
@@ -289,6 +321,21 @@ jobs:
           persist-credentials: false
 
       - name: Download the release set
+        id: dl_set
+        timeout-minutes: 4
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ needs.tag.outputs.tag }}
+          path: dist
+
+      - name: Say that the download is tried again
+        if: steps.dl_set.outcome != 'success'
+        run: 'echo "RETRY: The download of the release set failed or was not done after 4 minutes. Trying it once more."'
+
+      - name: Download the release set, second try
+        if: steps.dl_set.outcome != 'success'
+        timeout-minutes: 4
         uses: actions/download-artifact@v8
         with:
           name: release-${{ needs.tag.outputs.tag }}
