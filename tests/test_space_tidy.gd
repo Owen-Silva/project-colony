@@ -94,7 +94,8 @@ func scene_test_space_tidy_a_refusal_is_an_answer(t) -> void:
 	t.check(m.sim.answers.is_empty(), "news is no answer")
 	m._update_hud()
 	t.check(m.hud.toast_text() == "news one" and m.hud.news_waiting() == [Flights.E_LEFT], "news waits: '%s', %s" % [m.hud.toast_text(), m.hud.news_waiting()])
-	News._drop(m, keep)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
 
 # --- Soldiers from orbit and the town that falls -------------------------------------------------------------------------
 
