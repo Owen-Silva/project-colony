@@ -537,7 +537,7 @@ static func canonical(u) -> Array:
 	for id: int in nap_ids(u):
 		var n: Dictionary = u.naps[id]
 		out.append([id, n.hash, n.sum, n.since, n.wake, texts(n.held), n.war] + ([n.home] if not n.home.is_empty() else []) \
-				+ ([["new", n["new"]]] if not n["new"].is_empty() else []) \ \
+				+ ([["new", n["new"]]] if not n["new"].is_empty() else []) \
 			+ (["pact", n.pact] if n.has("pact") else []))
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
