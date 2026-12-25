@@ -13,11 +13,12 @@ L, C, S, R = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/army/raids.g
 P = "sim/player.gd"
 WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R, P)}
 T = "test_net_slices_all_"
+G2 = "test_net_slices_saved_"
 MOVES = T + "every_part_moves_its_slice"
 W = "walls.n > 0 or walls.nav_version != 0 or walls.broken != 0"
-def run(name):
+def run(name, only="test_net_slices_all"):
     out = subprocess.run([os.environ["G"], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY="test_net_slices_all")).stdout.decode("utf-8", "replace")
+        timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY=only)).stdout.decode("utf-8", "replace")
     open(os.environ["OUT"] + "/" + name + ".log", "w").write(out)
     return out
 # name, file, text, text instead, test that must fail, words its message must hold
@@ -43,6 +44,12 @@ CASES = [
     ("next_event", R, "launched, called_off, _next_world, _next_event,\n", "launched, called_off, _next_world,\n", T + "found_and_repaired_pinned_camps", "the next event: named"),
     ("search_itself", L, ', s.joining.map(func(j): return Player.spread_contents(j["ls"]))])', "])", T + "the_search_itself", "a remembered answer moves w:rules"),
     ("search_order", P, "\t(d[\"memo\"] as Array).sort()\n", "", T + "the_search_itself", "found in another order"),
+    ("dig", L, "\tif p.hero.dig >= 0:", "\tif false:", T + "found_and_repaired_seat", "a dig: named"),
+    ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
+    ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
+    # The guard over the save: a value saved and in no slice is named.
+    ("saved_posts", L, "\tif not h.posts.is_empty():", "\tif false:", G2 + "every_key", "citizens.host.posts"),
+    ("saved_new_key", S, "\td[\"colony_weather\"] = fields\n", "\td[\"colony_weather\"] = fields\n\td[\"forgotten_key\"] = 1\n", G2 + "the_world_has_every_key", "forgotten_key"),
     ("transport_unseen", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a barge: named"),
 ]
 out = run("whole")
@@ -58,7 +65,7 @@ for name, p, a, b, test, words in CASES:
         assert new.count("\nfunc state_array() -> Array:\n") == 1
         new = new.replace("\nfunc state_array() -> Array:\n", "\nvar forgotten_part := 0\n\nfunc state_array() -> Array:\n")
     open(p, "w", encoding="utf-8", newline="").write(new)
-    out = run(name)
+    out = run(name, "test_net_slices_saved" if test.startswith(G2) else "test_net_slices_all")
     open(p, "w", encoding="utf-8", newline="").write(whole)
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", out))
     said = [x for x in re.findall(r"\[[^\]]*%s\] (.*)" % test, out) if words in x]
