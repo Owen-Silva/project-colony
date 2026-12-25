@@ -658,7 +658,11 @@ func test_craft_a_fighter_starts_no_town(t) -> void:
 		r.t1 = u.tick
 		r.at = [at.x, at.y]
 		Flights.fly(u)
-		t.check(int(r.ph) == Ships.Ph.WAY and Rig._said(u.home, want), "%s: when it gets there" % n)
+		# His town fell while it was on its way. A fighter stays up there and is told. An empty cargo ship lands on free ground (the
+		# space version's rule: test_space_line3 an_empty_ship_and_no_town). Neither starts a town.
+		var lands: bool = kind == Ships.Kind.TRANSPORT
+		t.check(int(r.ph) == (Ships.Ph.LOADING if lands else Ships.Ph.WAY) and Rig._said(u.home, want) != lands, "%s: when it gets there: %s" % [n, r])
+		t.check(u.population(0, to) < 0, "%s: no town there" % n)
 		t.check(kind == Ships.Kind.TRANSPORT or not Rig._said(u.home, Manifest.E_FOUND), "%s: and no word of colonists" % n)
 
 func test_craft_a_trip_out_of_orbit(t) -> void:

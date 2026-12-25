@@ -551,7 +551,9 @@ static func _arrive(u, r: Dictionary) -> void:
 	if full:
 		why = Manifest.put(s, pid, out, at, {}, sure | Manifest.QUIET)
 	elif out.is_empty():                 # empty: a ship on a route, or one that comes down out of orbit. It needs only its ground
-		if pad == 0 and (p == null or p.colony == null) and not r.has("down"):   # no town: put_error would ask for people to found one
+		# No town (any more): put_error would ask for people to found one, but an empty cargo ship only needs its ground. A fighter
+		# and a ship that comes down out of orbit stay up there and are told.
+		if pad == 0 and (p == null or p.colony == null) and int(r.kind) == Ships.Kind.TRANSPORT and not r.has("down"):
 			var rep: Dictionary = Manifest.Landing.report(s, at.x, at.y, p)
 			why = "" if rep.ok else String(rep.why)
 		else:
