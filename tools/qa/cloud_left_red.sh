@@ -6,6 +6,8 @@
 # allows them: the fault is one).
 # TIP=<sha> (a list written for another branch, whose tip was <sha>): only what that branch changed in the file since the
 # commit is taken out, change by change, and what this tree has besides stays. "kept N" = changes that no longer fit alone.
+# If that leaves a script that does not load, the row runs once more with the whole old file there.
+# "commit..later" on a line = only what changed from commit to later is taken out (the file got other things after it).
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -16,15 +18,25 @@ while read -r f b tf x err; do
 	[ -n "$f" ] || continue
 	n=$((n + 1))
 	[ -f "red_whole_$tf.log" ] || run "whole_$tf" "$tf"
+	tip=${TIP:-}; [[ $b == *..* ]] && { tip=${b#*..}; b=${b%%..*}; }
 	for one in ${f//,/ }; do
-		if [ -z "${TIP:-}" ]; then git show "$b:$one" > "$one" || echo "no $one at $b"; continue; fi
-		git diff "$b" "$TIP" -- "$one" > one.diff
+		if [ -z "$tip" ]; then git show "$b:$one" > "$one" || echo "no $one at $b"; continue; fi
+		git diff "$b" "$tip" -- "$one" > one.diff
 		git apply -R --reject one.diff 2>/dev/null || echo "      $one: kept $(grep -c '^@@' "$one.rej" 2>/dev/null) of $(grep -c '^@@' one.diff)"
 		rm -f "$one.rej"
 		git diff --quiet -- "$one" && echo "      $one: nothing taken out"
 	done
 	run "$n" "$tf"
 	git checkout -q -- sim net game ui
+	if [ -n "$tip" ] && grep -q 'Parse Error' "red_$n.log"; then
+		echo "      half a cut does not load: again, with the whole old file wherever a change no longer fits alone"
+		for one in ${f//,/ }; do
+			git diff "$b" "$tip" -- "$one" > one.diff
+			git apply -R "one.diff" 2>/dev/null || { git show "$b:$one" > "$one"; echo "      $one: whole, as at $b"; }
+		done
+		run "$n" "$tf"
+		git checkout -q -- sim net game ui
+	fi
 	e=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "red_$n.log")
 	if grep -qE "^PASS [a-z0-9_.]*:$x( |\$)" "red_whole_$tf.log" && grep -qE "^FAIL [a-z0-9_.]*:$x( |\$)" "red_$n.log" && { [ "$e" = 0 ] || [ "${err:-}" = errors ]; }; then
 		red=$((red + 1)); echo "RED   $f at $b -> $x: $(grep -m1 -F ":$x]" "red_$n.log" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-260)"
