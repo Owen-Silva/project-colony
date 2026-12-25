@@ -89,6 +89,12 @@ func report() -> void:
 			by[k].append(r.p[k])
 	print(_line("ALL", rows.map(func(r): return r.all)))
 	print(_line("ALLCPU", rows.map(func(r): return r.cpu)))
+	# The jumps, by what they were: at least half of the time on a core = work, less = the thread waited for a core.
+	var jump := rows.filter(func(r): return r.all >= JUMP[-1])
+	var work := jump.filter(func(r): return r.cpu >= 0 and r.cpu * 2 >= r.all).size()
+	var wait := jump.filter(func(r): return r.cpu >= 0 and r.cpu * 2 < r.all).size()
+	print("SPRITES jumps over %d us: %d of %d frames, work=%d waited=%d unknown=%d" % [JUMP[-1], jump.size(), n, work, wait,
+			jump.size() - work - wait])
 	var names := by.keys()
 	names.sort_custom(func(a, b): return by[a].max() > by[b].max())
 	for k in names:
