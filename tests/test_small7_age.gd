@@ -9,6 +9,8 @@ const CA = preload("res://sim/colony_army.gd")
 const AA = preload("res://tests/test_age_away.gd")
 const WB = preload("res://tests/test_army_wire_b.gd")
 const TL = preload("res://tests/test_letters.gd")
+const NS = preload("res://tests/test_net_slices_all.gd")
+const LS = preload("res://tests/test_lockstep.gd")
 const DAY := Defs.DAY_TICKS
 const NEAR := 60                # ticks: two of the families' seconds
 
@@ -144,3 +146,84 @@ func test_small7_age_saved_in_the_middle(t) -> void:
 		t.check(AA._off(was, now, AA.GRACE) <= NEAR, "%s: %d ticks off" % ["loaded" if w == copy else "running", AA._off(was, now, AA.GRACE)])
 		t.check(new_off <= NEAR, "who came meanwhile is %d ticks off" % new_off)
 	t.check(s.state_hash() == copy.state_hash(), "the loaded world is the same one")
+
+## Born in the last minute before the rest begins (600 ticks): "born" then lies up to a day AFTER now. Nobody
+## reads an age below 0 from that, a save and a player who joins in the middle get the same world, and after the return he
+## gets every birthday once.
+func test_small7_a_baby_just_before(t) -> void:
+	var r := AA._towns(t)
+	if r.is_empty():
+		return
+	var s = r[0]
+	var c = r[1]
+	AA._leave(s, 1)
+	AA._run(s, AA.GRACE - 600)
+	s._enter_player(s.players[1])
+	c.tick = s.tick
+	var n: int = c.agents.size()
+	c.families._birth(c, [s.tick, int(r[2]), int(c.agents[2].id)])
+	s._leave_player()
+	t.check(c.agents.size() == n + 1 and not s.away(1), "a baby, and he does not count as away yet")
+	if c.agents.size() != n + 1:
+		return
+	var baby: Dictionary = c.agents[n]
+	var id := int(baby.id)
+	var kids := int(c.families.bands(c).children)
+	var desk := Desk.new()
+	var k := Kid.new()
+	k.a = baby
+	var ahead := 0
+	var bad := 0
+	for i in (600 + DAY + 4500) / 300:
+		AA._run(s, 300)
+		k._tick = s.tick
+		desk._enrol_child(k, id, s.tick / DAY)
+		ahead = maxi(ahead, int(baby.born) - s.tick)
+		if Families.age_days(baby, s.tick) != 0 or not Families.is_child(baby) or Families.can_work(baby) \
+				or Families.stage_for(Families.age_days(baby, s.tick)) != Families.CHILD \
+				or int(c.families.bands(c).children) != kids:
+			bad += 1
+	k.sk = null
+	k.host = null
+	t.check(s.away(1) and ahead > DAY / 2, "its birth lay up to %d ticks after now" % ahead)
+	t.check(bad == 0 and desk.seated == 0, "always a child of 0 days: %d times not, at school %d times" % [bad, desk.seated])
+	var copy = WB._roundtrip(t, s, "in the middle")
+
+	# Somebody joins now: the host sends him the world and both go on with real ticks.
+	var L := LS.Loop.new(99, s)
+	L.run(3)
+	L.join()
+	for i in 40:
+		L.run(10)
+		if L.cl.sim != null and s.players.size() == 3 and i >= 5:
+			break
+	NS._level(L)
+	t.check(L.cl.sim != null and s.players.size() == 3, "a third player is in (%d)" % s.players.size())
+	t.check(s.away(1) and c.families.rest_left > 0, "and town 1 still rests (%d)" % c.families.rest_left)
+	if L.cl.sim != null:
+		t.check(L.cl.sim.tick == s.tick and L.cl.sim.state_hash() == s.state_hash(), "the same world on both (ticks %d, %d)" % [s.tick, L.cl.sim.tick])
+		t.check(L.desyncs.is_empty() and L.reloads == 0, "no difference was found: %s" % [L.desyncs])
+		var there = L.cl.sim.players[1].colony.agent(id)
+		t.check(there != null and Families.age_days(there, s.tick) == 0, "0 days old for him too")
+	L.dispose()
+
+	# The loaded world: home again, and every birthday comes once, the last one with the visit that makes him an adult.
+	AA._run(copy, 3000)
+	AA._back(copy, 1)
+	AA._run(copy, 30)
+	baby = copy.players[1].colony.agent(id)
+	var lived: int = copy.tick - int(baby.born)
+	t.check(absi(lived - 600) <= NEAR, "he is back: the baby has lived 600 ticks, got %d" % lived)
+	var was := 0
+	var jumps := 0
+	var grown := -1
+	for i in (Families.ADULT_AGE_DAYS + 2) * DAY / 300:
+		AA._run(copy, 300)
+		var d := Families.age_days(baby, copy.tick)
+		if d != was and d != was + 1:
+			jumps += 1
+		was = d
+		if grown < 0 and not Families.is_child(baby):
+			grown = d
+	t.check(jumps == 0 and was >= Families.ADULT_AGE_DAYS + 1, "every birthday once, %d not, %d days old now" % [jumps, was])
+	t.check(grown == Families.ADULT_AGE_DAYS or grown == Families.ADULT_AGE_DAYS + 1, "an adult at %d days" % grown)
