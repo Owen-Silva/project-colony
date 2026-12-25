@@ -136,8 +136,10 @@ func _fair_town() -> void:
 			print("CL NOTE no place for a %s" % kind)
 	var homes := {}
 	for at in Levels.max_level("shelter"):
-		for g in Levels.step_cost(Levels.place_as("shelter", at)[0], at + 1):
-			homes[int(g[0])] = true
+		var step: Array = Levels.step_cost(Levels.place_as("shelter", at)[0], at + 1)
+		for g in step.size():
+			if int(step[g]) > 0:
+				homes[g] = true
 	for r in Defs.RES_COUNT:
 		if not Defs.FOOD_EAT_ORDER.has(r):
 			c.stock_take(r, mini(int(c.cit.pub[r]), int(c.stock[r]) - (KEEP_HOME if homes.has(r) else KEEP)))
