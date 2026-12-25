@@ -76,7 +76,8 @@ class Watch:
 		if on:
 			_read(s, c)
 			c.cit_host._need_tick = -1      # counted here on the step's own tick: the step counts for itself
-			c.cit_host._mk_tick = -1
+			if "_mk_tick" in c.cit_host:       # lane/births-fix has no such count
+				c.cit_host._mk_tick = -1
 			c.forget_tick()
 
 	func after(s) -> void:
@@ -161,6 +162,7 @@ class Watch:
 						by_state[k] = int(by_state.get(k, 0)) + int(spare + int(state[r]) >= need)
 			price[at] = p
 			lack[at] = miss
+		_sites(e)
 		var offer: Array = h.cit_growth_offer()
 		# --- the homes
 		var n := {}
@@ -237,6 +239,31 @@ class Watch:
 	## The homes whose couple the BIRTHS call "full" (people who sleep there), by whose home it is: "own_full" = the family
 	## alone fills its own home (the growth rule can help), "own_guests" = its own, filled by others who sleep there,
 	## "public" = the town's, "other" = somebody else's.
+	## The company sites the growth rule keeps planks for: how many wait, how long since the last progress, for what kinds.
+	func _sites(e) -> void:
+		var g: int = DE.good_of_res(Defs.Res.PLANKS)
+		var n := {"live": 0, "wait": 0, "permit": 0, "none_yet": 0, "idle8": 0, "need": 0, "got": 0, "need8": 0, "oldest_d": 0}
+		var kinds := {}
+		for p in e.construction.projects:
+			if String(p.state) != "queued" and String(p.state) != "active":
+				continue
+			n.live += 1
+			for m in p.mats:
+				var miss: int = int(m[1]) - int(m[2])
+				if int(m[0]) != g or miss <= 0:
+					continue
+				var idle: int = (int(e.h) - int(p.last_h)) / DE.HOURS_PER_DAY
+				n.wait += 1
+				n.permit += int(not bool(p.approved))
+				n.none_yet += int(int(m[2]) == 0)
+				n.need += miss
+				n.got += int(m[2])
+				n.idle8 += int(idle >= 8)
+				n.need8 += miss if idle >= 8 else 0
+				n.oldest_d = maxi(int(n.oldest_d), idle)
+				kinds[String(p.kind)] = int(kinds.get(String(p.kind), 0)) + miss
+		print("HC SITES %s d=%d planks %s market_supply=%d by_kind=%s" % [tag, days, n, int(e.market.supply(g)), kinds])
+
 	func _births_full(c) -> String:
 		var able := {}
 		for a in c.agents:

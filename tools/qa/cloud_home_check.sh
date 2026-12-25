@@ -8,7 +8,7 @@ set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OLD=${OLD:-ee9a0dc48cd3c3ca66a1eda0cc4a61865a87bc75}
 WALL=${WALL:-5400}
-SEEDS=${SEEDS:-1 2 3 4}
+SEEDS=${SEEDS:-1 2 4 35}
 OUT=$PWD/home_out
 mkdir -p "$OUT"
 parse() {   # tree
