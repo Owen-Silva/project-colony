@@ -256,6 +256,7 @@ func _ready() -> void:
 		_sprites = load("res://game/sprite_probe.gd").new()
 		main.colony_view.probe = _sprites
 		main.colony_view.levels_view.probe = _sprites
+		main.colony_view.levels_view.fade.probe = _sprites
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
 
 ## The sun / weather flags (header). Off = nothing here touches the sim.

@@ -42,6 +42,8 @@ var _f := {}                  # building id -> fade amount 0..1
 var _last := PackedVector4Array()
 var _lids := {}               # "sprite@cut row" -> Vector2i(first, last solid px there): a town of towers cuts without a pixel scan each
 
+var probe = null              # bench only (--bench-sprites): see game/colony_view.gd
+
 func _init() -> void:
 	for i in STEPS:
 		var m := ShaderMaterial.new()
@@ -89,7 +91,11 @@ func update(delta: float, lv: Dictionary, view) -> void:
 		_gather(view, cmd, lv)
 	else:
 		pts.resize(0)
+	if probe != null:
+		probe.mark("fade_people")
 	_push()
+	if probe != null:
+		probe.mark("fade_push")
 	if not cut and cut_count == 0 and _f.is_empty() and pts.is_empty():
 		fading = 0                 # nothing to fade and nothing left over
 		return
@@ -141,6 +147,8 @@ func _gather(view, cmd, lv: Dictionary) -> void:
 	if h != null and h.visible and h.is_inside_tree():
 		out.append(Vector4(h.global_position.x, h.global_position.y, 11.0, 15.0))
 	var vp := get_viewport()
+	if probe != null:
+		probe.mark("fade_hero")
 	if vp != null:
 		var mp := get_global_mouse_position()
 		if vp.get_visible_rect().has_point(vp.get_mouse_position()):
@@ -148,6 +156,8 @@ func _gather(view, cmd, lv: Dictionary) -> void:
 			var t := Vector2(floorf((lp.x + view.origin.x) / TPX), floorf((lp.y + view.origin.y) / TPX))
 			var tl: Vector2 = view.to_global(view._tile_pos(int(t.x), int(t.y)))
 			out.append(Vector4(tl.x + TPX * 0.5, tl.y + TPX * 0.5 + 10.0, 12.0, 12.0))
+	if probe != null:
+		probe.mark("fade_mouse")
 	if view.ghost_kind != "":
 		var d: Dictionary = Defs.bdef(view.ghost_kind)
 		var sz := Vector2(d.get("size", Vector2i(1, 1))) * TPX
