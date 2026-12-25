@@ -4580,6 +4580,7 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 			continue
 		var near := _area_reach(gp, 4, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
 		grounds.append([near, _sums_kept(Vector2i(bi, int(g) & 255), f[0], near, w), int(g) >> 8])
+	var coast := PackedInt32Array()     # sums of the water in the block and a ring round it, for grounds with no way on foot
 	var tries := 0
 	for i in range(at & 255, LOOK_PLACE_B * LOOK_PLACE_B):
 		var x := i % LOOK_PLACE_B
@@ -4588,19 +4589,21 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 		if bx + x >= 2 * r or by + y >= 2 * r \
 				or sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < need:
 			continue
+		var vain := false                   # (first of all: nothing but packed reads)
+		for g in grounds:
+			if g[0][(y + q - 1) * w + x + q - 1] == 1:
+				var gs: PackedInt32Array = g[1]
+				if g[2] == 1 and coast.is_empty():
+					coast = _water_sums(c.x - r + bx - 1, c.y - r + by - 1, LOOK_PLACE_B + 3)
+				vain = vain or gs[a + d * v + d] - gs[a + d * v] - gs[a + d] + gs[a] < need \
+						or g[2] == 2 or (g[2] == 1 and not _by_water(coast, x, y))
+		if vain:
+			continue
 		var p := Vector2i(posmod(c.x - r + bx + x, Defs.WORLD_W), c.y - r + by + y)
 		if not world.passable(p.x, p.y):
 			continue
 		if ex != null and (Defs.tile_dist(p, home) <= Defs.COLONY_RADIUS or not ex.is_explored(p.x, p.y)
 				or Outp.near_own(self, Vector2i(posmod(p.x + 1, Defs.WORLD_W), p.y + 1))):
-			continue
-		var vain := false
-		for g in grounds:
-			if g[0][(y + q - 1) * w + x + q - 1] == 1:
-				var gs: PackedInt32Array = g[1]
-				vain = vain or gs[a + d * v + d] - gs[a + d * v] - gs[a + d] + gs[a] < need \
-						or g[2] == 2 or (g[2] == 1 and not Outp._coastal(world, p.x, p.y, Vector2i(2, 2)))
-		if vain:
 			continue
 		if tries == most:
 			return [(bi << 8) + i, none]
@@ -4611,6 +4614,25 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 		elif placement_error("quarry", p.x, p.y) == "":
 			return [-1, p]
 	return [next, none]
+
+## _sums of the water in the w x w tiles from (x0, y0).
+func _water_sums(x0: int, y0: int, w: int) -> PackedInt32Array:
+	var terr := _tile_rect(x0, y0, w, w)
+	var on := PackedByteArray()
+	on.resize(w * w)
+	var i := terr.find(T.WATER)
+	while i >= 0:
+		on[i] = 1
+		i = terr.find(T.WATER, i + 1)
+	return _sums(on, w)
+
+## Outp._coastal for the 2 x 2 place (x, y) of a block, from _water_sums of the block and a ring round it: water in the
+## 4 x 4 tiles round it, its own 2 x 2 left out.
+static func _by_water(s: PackedInt32Array, x: int, y: int) -> bool:
+	var v := LOOK_PLACE_B + 4
+	var a := y * v + x
+	var b := a + v + 1
+	return s[a + 4 * v + 4] - s[a + 4 * v] - s[a + 4] + s[a] > s[b + 2 * v + 2] - s[b + 2 * v] - s[b + 2] + s[b]
 
 ## _sums of `on` where `near` is 1 (empty = everywhere), kept for the look's next step: only for the very same lists.
 func _sums_kept(key: Vector2i, on: PackedByteArray, near: PackedByteArray, w: int) -> PackedInt32Array:

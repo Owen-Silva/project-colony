@@ -6,6 +6,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const WayAhead = preload("res://sim/way_ahead.gd")
+const Outp = preload("res://sim/outposts.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
 const SD = preload("res://tests/test_stone_dry.gd")
@@ -353,3 +354,27 @@ func test_the_rock_goes_while_it_waits(t) -> void:
 			t.check(false, "another game after %d ticks: %s, without it %s" % [n, s.colony.rock, s2.colony.rock])
 			return
 	t.check(dug and n < 9000 and s.state_hash() == s2.state_hash(), "the same to the end, %d ticks: %s" % [n, s.colony.rock])
+
+## The look's own shore question (Colony._by_water, from sums) says what the rule for a shore says, everywhere.
+func test_the_shore_from_sums(t) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 26
+	var s = Sim.new()
+	s.new_game(1)
+	var bad := 0
+	var yes := 0
+	var no := 0
+	for q: Vector2i in [Vector2i(3008, 2000), Vector2i(0, 5008), Vector2i(Defs.WORLD_W - 16, 5104), Vector2i(9008, 0), Vector2i(9104, Defs.WORLD_H - 16)]:
+		for part in [1, 4, 30]:
+			for y in range(q.y - 1, q.y + 18):
+				for x in range(q.x - 1, q.x + 18):
+					if y >= 0 and y < Defs.WORLD_H:
+						s.world.set_tile(posmod(x, Defs.WORLD_W), y, T.WATER if rng.randi() % 100 < part else T.GRAVEL)
+			var sums: PackedInt32Array = s.colony._water_sums(q.x - 1, q.y - 1, Colony.LOOK_PLACE_B + 3)
+			for i in 256:
+				var p := Vector2i(posmod(q.x + i % 16, Defs.WORLD_W), q.y + i / 16)
+				var want: bool = Outp._coastal(s.world, p.x, p.y, Z)
+				yes += int(want)
+				no += int(not want)
+				bad += int(Colony._by_water(sums, i % 16, i / 16) != want)
+	t.check(bad == 0 and yes >= 500 and no >= 500, "%d places differ (%d at a shore, %d not)" % [bad, yes, no])

@@ -12,9 +12,9 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-const NODES := 100           # nodes one slice opens at most
-const NODES_LATE := 160      # and from LATE ticks before the question is asked
-const LATE := 60
+const NODES := 100           # nodes one slice opens
+const NODES_MOST := 200      # and at most, when the time left is short (_piece)
+const PER_TILE := 50         # nodes a way takes for each tile it is long, about
 const W := 512               # its window (Pathfind's is 320): a place farther out fits too, where that search uses dictionaries
 const HALF := 256
 const KEEP := 1500           # ticks after its due tick a question nobody asked is dropped
@@ -149,7 +149,28 @@ func work(world, tick: int) -> void:
 			return
 		_begin(world, best)
 		return
-	_run(world, NODES if _on.due - tick > LATE else NODES_LATE)
+	_run(world, _piece(tick))
+
+## The nodes of this tick's slice: as many as let every open question be ready when it is asked, the soonest first (the
+## one under way is finished before the others).
+func _piece(tick: int) -> int:
+	var open := PackedInt64Array()
+	for k in jobs:
+		var j: Job = jobs[k]
+		if j.state == OPEN and not is_same(j, _on):
+			open.append((maxi(1, j.due - tick) << 32) + _guess(j))
+	open.sort()
+	var all := _guess(_on)
+	var sum := maxi(all / 4, all - _expanded)
+	var out := maxi(NODES, sum / maxi(1, _on.due - tick))
+	for e in open:
+		sum += e & 0xffffffff
+		out = maxi(out, sum / (e >> 32))
+	return mini(out, NODES_MOST)
+
+## The nodes j's search will open, about.
+static func _guess(j: Job) -> int:
+	return PER_TILE * maxi(absi(Defs.wrap_dx(j.aim.x, j.start.x)), absi(j.aim.y - j.start.y))
 
 func _again(j: Job) -> void:
 	stats[4] += 1
