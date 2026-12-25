@@ -60,22 +60,67 @@ func _size(m, vp: Vector2i) -> void:
 	m.get_parent().size = vp
 	Rig.settle(m)
 
-## Scrolled to as a player finds it: `c` stands whole in the list, and its row is drawn (one the list's edge cuts is not and
-## takes no click: ui/whole_rows.gd). Twice: laying out after the first scroll can move the rows again. After a layout the
-## engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and does not, so it is sent here.
+## Turned to as a player does it, with real wheel events over the list, until all of `c` shows and its row is drawn (one the
+## list's edge cuts is not and takes no click: ui/whole_rows.gd). The HUD puts news on the page four times a second, and the
+## strip it opens there (ui/news_room.gd) makes the list shorter: so a HUD turn goes by first, and `c` must still show after
+## the next one. After a layout the engine sends sort_children, which measures the rows anew; Rig.settle sorts by hand and
+## does not, so it is sent here.
+const HUD_TURN := 17          # frames of 0.016 s: a little more than the HUD's 0.25 s
 func _reach(t, m, list: ScrollContainer, c: Control, what: String) -> void:
-	for i in 2:
-		list.ensure_control_visible(c)
-		Rig.settle(m)
-		(list.get_child(0) as Container).sort_children.emit()
-		WholeRows.flush()
-	var box := list.get_global_rect()
-	t.check(box.grow(1.0).encloses(c.get_global_rect()), "%s: %s stands in the list %s" % [what, c.get_global_rect(), box])
+	Rig.frames(m, HUD_TURN)
+	_laid(m, list)
+	var notches := 0
+	while notches < 60:
+		var box := _shows(list)
+		var r := c.get_global_rect()
+		if box.grow(1.0).encloses(r) and _drawn(c):
+			Rig.frames(m, HUD_TURN)
+			_laid(m, list)
+			if _shows(list).grow(1.0).encloses(c.get_global_rect()) and _drawn(c):
+				break
+			notches += 1
+			continue
+		_wheel(m, box.get_center(), r.position.y < box.position.y)
+		_laid(m, list)
+		notches += 1
+	t.check(_shows(list).grow(1.0).encloses(c.get_global_rect()), "%s: %s shows whole in the list %s after %d turns of the wheel" % [what, c.get_global_rect(), _shows(list), notches])
 	var p: Node = c
 	while p is Control:
 		t.check((p as Control).modulate.a > 0.0, "%s: drawn (%s is not: y %.0f h %.0f, hidden as cut %s; the list scrolls %s, at %d)" % [what, p.name, p.position.y, p.size.y,
 			p.has_meta(WholeRows.META), list.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED, list.scroll_vertical])
 		p = p.get_parent()
+
+func _laid(m, list: ScrollContainer) -> void:
+	Rig.settle(m)
+	(list.get_child(0) as Container).sort_children.emit()
+	WholeRows.flush()
+
+## What shows of the list: cut by every box round it that clips (a page's part gives up its end while news stands there).
+static func _shows(list: ScrollContainer) -> Rect2:
+	var r := list.get_global_rect()
+	var p := list.get_parent()
+	while p is Control:
+		if (p as Control).clip_contents:
+			r = r.intersection((p as Control).get_global_rect())
+		p = p.get_parent()
+	return r
+
+static func _drawn(c: Control) -> bool:
+	var p: Node = c
+	while p is Control:
+		if (p as Control).modulate.a <= 0.0:
+			return false
+		p = p.get_parent()
+	return true
+
+static func _wheel(m, at: Vector2, up: bool) -> void:
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_WHEEL_UP if up else MOUSE_BUTTON_WHEEL_DOWN
+		e.pressed = down
+		e.position = at
+		e.global_position = at
+		m.get_viewport().push_input(e, true)
 
 ## What the last click fell on, for a failed check.
 func _under(m) -> String:
