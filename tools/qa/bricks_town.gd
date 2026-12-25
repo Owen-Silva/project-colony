@@ -263,131 +263,26 @@ class TownPlayer extends S3.S3Player:
 				_late_order()
 		return "days"
 
-	# --- --power=1: does the town's power station go dark while coal lies in the store? Reads only, once an hour ---
+	# --- --power=1: does the town's power station go dark while coal lies in the store? Counted by tools/qa/power_hours.gd ---
 
 	const HOUR := DAY / 24
-	const WHY := ["reserve", "makers", "both", "sites", "onway", "stoke", "none", "nocrew", "fire"]
 	var power_on := false
 	var coal_keep := 0                   # --coalkeep=50: the player sets this coal reserve by the real order once the town is chartered
-	var pw := {"hours": 0, "wired": 0, "short": 0, "dark": 0, "dark_coal": 0, "zero": 0, "coal0": 0, "gen": 0, "crewed": 0, "burning": 0,
-		"rsv_h": 0, "mk_h": 0, "none0": 0}
-	var pw_town := {}                    # cause -> hours in which it is the first one (WHY's order) of the town's dark stations
-	var pw_gen := {}                     # cause -> station hours
-	var pw_after := {}                   # what was so in the dark hours with coal in the store: the least and most coal
-	var pw_first := -1
+	var ph = null
 
-	## An hour is dark when a grid somebody asks power of is short of it and one of the town's own finished coal stations
-	## on it has no fuel. The cause is that station's: what the store holds against what the game keeps from it.
 	func _power_hour() -> void:
-		var c = s.colony
-		var h = c.cit_host
-		if coal_keep > 0 and Charter.chartered(c):
+		if coal_keep > 0 and Charter.chartered(s.colony):
 			s.enqueue(CE.set_reserve(s.tick, "coal", coal_keep))
 			say("KEEP seed=%d %s ordered a coal reserve of %d" % [seed_v, clock4(s.tick), coal_keep])
 			coal_keep = 0
-		var gens: Array = []
-		var firm := 0
-		for b in c.buildings:
-			if b.done and b.kind == "coal_generator":
-				if int(b.get("own", 0)) == 0 and not b.has("eo"):
-					gens.append(b)
-				else:
-					firm += 1
-		pw.hours += 1
-		var have: int = c.cit.held(0, R.COAL)
-		pw.coal0 += int(have <= 0)
-		var rsv := 0
-		if c.econ != null and R.COAL < c.econ.gov.reserve.size():
-			rsv = int(c.econ.gov.reserve[R.COAL])
-		var state: int = h._state_keep(R.COAL)
-		var sites: int = h._site_need(0, R.COAL)
-		var makers := 0
-		var crewed := 0
-		var burning := 0
-		var draw := 0
-		var dark := {}
-		var short := false
-		var zero := false
-		var by := {}
-		for n in c.power.networks:
-			by[int(n.id)] = n
-		for b in gens:
-			var fuel := int(b.get("fuel", 0))
-			crewed += int(int(b.workers) > 0)
-			burning += int(fuel > 0)
-			var mk: int = h._makers_keep(b, R.COAL)
-			makers = maxi(makers, mk)
-			draw = h.avail_for(b, R.COAL)
-			var n = by.get(int(c.power.net_of(int(b.id))))
-			if n == null or int(n.demand) <= 0 or int(n.ratio) >= 100:
-				continue
-			short = true
-			zero = zero or int(n.ratio) == 0
-			if fuel > 0:
-				continue
-			var why := "onway"
-			if int(b.get("fire", 0)) > 0:
-				why = "fire"
-			elif int(b.workers) <= 0:
-				why = "nocrew"
-			elif int(b.inp[R.COAL]) > 0:
-				why = "stoke"
-			elif int(b.inp_inc[R.COAL]) > 0:
-				why = "onway"
-			elif have <= 0:
-				why = "none"
-			elif draw <= 0:
-				var left: int = have - sites
-				if left <= 0:
-					why = "sites"
-				elif left <= state:
-					why = "both" if left <= mk else "reserve"
-				else:
-					why = "makers"
-			dark[why] = int(dark.get(why, 0)) + 1
-		if not gens.is_empty():
-			if pw_first < 0:
-				pw_first = int(s.tick)
-			pw.wired += 1
-			pw.gen += gens.size()
-			pw.crewed += crewed
-			pw.burning += burning
-			pw.short += int(short)
-			pw.zero += int(zero)
-			pw.rsv_h += int(state > 0)
-			pw.mk_h += int(makers > 0)
-		if not dark.is_empty():
-			pw.dark += 1
-			for w: String in dark:
-				pw_gen[w] = int(pw_gen.get(w, 0)) + int(dark[w])
-			for w: String in WHY:
-				if dark.has(w):
-					pw_town[w] = int(pw_town.get(w, 0)) + 1
-					break
-			if have > 0:
-				pw.dark_coal += 1
-				pw_after["least"] = mini(int(pw_after.get("least", have)), have)
-				pw_after["most"] = maxi(int(pw_after.get("most", have)), have)
-			say("H seed=%d day=%.2f gens=%d crewed=%d burning=%d firm=%d coal=%d reserve=%d state=%d makers=%d sites=%d draw=%d zero=%d dark=%s" % [
-				seed_v, float(s.tick) / DAY, gens.size(), crewed, burning, firm, have, rsv, state, makers, sites, draw, int(zero), str(dark).replace(" ", "")])
-		if int(s.tick) % DAY == 0:
-			say("P seed=%d day=%d charter=%d gens=%d crewed=%d burning=%d firm=%d coal=%d dug=%d reserve=%d state=%d makers=%d sites=%d draw=%d dark_h=%d" % [
-				seed_v, int(s.tick) / DAY, int(c.cit.chartered), gens.size(), crewed, burning, firm, have, int(c.produced[R.COAL]), rsv, state, makers,
-				sites, draw, int(pw.dark)])
-		c.forget_tick()                     # the answers asked here are not kept for the next step
+		if ph == null:
+			ph = load("res://tools/qa/power_hours.gd").new()
+			ph.setup(s, "seed=%d" % seed_v, say)
+		ph.hour()
 
 	func power_total() -> void:
-		var c = s.colony
-		var town := 0
-		var all := 0
-		for b in c.buildings:
-			if b.done:
-				all += 1
-				town += int(int(b.get("own", 0)) == 0 and not b.has("eo"))
-		say("POWER seed=%d days=%.1f first=%.1f charter=%.1f %s town=%s stations=%s coal_in_dark=%s bricks=%d concrete=%d glass=%d built=%d/%d people=%d" % [
-			seed_v, float(s.tick) / DAY, float(pw_first) / DAY, float(ms.get("charter", -DAY)) / DAY, str(pw).replace(" ", ""),
-			str(pw_town).replace(" ", ""), str(pw_gen).replace(" ", ""), str(pw_after).replace(" ", ""), int(c.produced[R.BRICKS]),
-			int(c.produced[R.CONCRETE]), int(c.produced[R.GLASS]), town, all, c.population()])
+		if ph != null:
+			ph.total("charter=%.1f" % (float(ms.get("charter", -DAY)) / DAY))
 
 	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
 	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.

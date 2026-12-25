@@ -18,7 +18,7 @@ bash tools/qa/cloud_left_parse.sh "${PARSE:-all}" || { echo "TOWN GATE BAD parse
 case " $(echo $ROWS) " in *" old"*)
 	rm -rf /tmp/townbase
 	git worktree add -q /tmp/townbase "$BASE" || { echo "TOWN GATE BAD no base"; exit 1; }
-	cp tools/qa/bricks_town.gd /tmp/townbase/tools/qa/
+	cp tools/qa/bricks_town.gd tools/qa/power_hours.gd /tmp/townbase/tools/qa/
 	bash tools/godot_import.sh "$G" /tmp/townbase "$OUT/import_old.log" || { echo "TOWN GATE BAD import base"; exit 1; }
 esac
 for row in $ROWS; do s=${row#*:} side=${row%%:*}
