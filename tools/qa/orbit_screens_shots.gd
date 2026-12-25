@@ -1,7 +1,7 @@
 extends SceneTree
 ## Lane orbit-join: the screens the merge touched, for the eye and with a ruler, in the real game. The pad panel (four flight
 ## buttons, Unload all, Cargo route), the travel map (a ship on a route, a ship with its route off in orbit over its planet, a
-## blockaded planet), Players (the desk and the list of the menu; war, and a shield at home with a fight on another planet)
+## blockaded planet, five ships at one planet), Players (the desk and the list of the menu; war, and a shield at home with a fight on another planet)
 ## and every tab of the army screen. A screen that scrolls is pictured page by page.
 ## The ruler, on every picture: no words cut off, nothing outside its panel or the window, no button on another one, every
 ## button reachable by scrolling and, in a window held upright, no smaller than the phone pages' own floor
@@ -17,6 +17,7 @@ const Trips = preload("res://tests/test_space_routes.gd")
 const Frame = preload("res://tests/test_orbit_frame.gd")
 const Away = preload("res://tests/test_orbit_away.gd")
 const SS = preload("res://tests/test_space_ship.gd")
+const MapTest = preload("res://tests/test_space_map.gd")
 const TLU = preload("res://tests/test_letters_ui.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
@@ -333,6 +334,22 @@ func _maps() -> void:
 	check("the blockade holds", not uni.orbit.rows.is_empty(), str(uni.orbit.rows))
 	check("its line names the blockade", Trips._line(uni, int(r.id)).contains("blockade"), Trips._line(uni, int(r.id)))
 	await _map("map_3_blockade")
+	await _crowd()
+
+## The fullest map: every world of a system known and five ships at one planet, just after the start and on their way.
+func _crowd() -> void:
+	var from := MapTest.new()
+	var g := MapTest.Galaxy.new(5, 100)
+	var m := MapTest.SpaceMap.new()
+	root.add_child(m)
+	for at: Array in [[1, 100], [4, 900], [5, 100]]:
+		m.open_travel(g, from._all(g), "Zen Orsak", {"target": at[0], "tick": at[1], "ships": from._crowd(at[0])})
+		await qa.wait(0.6)
+		var names: Array = m._system_names().map(func(n): return int(n[0][1]))
+		check("five ships at planet %d: every name is there" % at[0], [-1001, -1002, at[0], 0].all(func(id): return id in names), str(names))
+		await qa.shot("map_4_crowd_%d" % at[0])
+	m.queue_free()
+	await qa.wait(0.2)
 
 # --- Players ---------------------------------------------------------------------------------------------------------
 

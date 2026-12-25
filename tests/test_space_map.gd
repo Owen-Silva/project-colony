@@ -129,6 +129,10 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 	var on_ship := []
 	var on_world := []
 	var lost := []
+	var on_name := []
+	var others := []
+	var far := [0.0, ""]
+	var slow := 0
 	var moved := 0
 	for seed_n in [777, 1, 5]:
 		var g := Galaxy.new(seed_n, 100)
@@ -141,12 +145,19 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 					continue
 				for tick in [100, 900, 1500, 2300, 2900]:
 					m.selected = it.id
-					m.travel = {"target": it.id, "tick": tick, "ships": [
-						_row(1, 1, 0, it.id).merged({"route_to": it.id, "route": {"on": 1}}), _row(2, 1, it.id, 0),
-						_row(3, 5, 0, it.id), _row(4, 5, 0, it.id), _row(5, 2, 0, it.id)]}
+					m.travel = {"target": it.id, "tick": tick, "ships": _crowd(it.id)}
 					var what := "seed %d, %s, planet %d, tick %d" % [seed_n, area, it.id, tick]
+					var t0 := Time.get_ticks_usec()
 					var names: Array = m._system_names()
+					slow = maxi(slow, Time.get_ticks_usec() - t0)
 					for n in names:
+						for o in names:
+							if int(o[0][1]) < int(n[0][1]) and n[1].intersects(o[1]):
+								on_name.append("%s: '%s' on '%s'" % [what, n[0][3], o[0][3]])
+						var gap: float = (n[1].get_center() - n[0][4].get_center()).abs().max((n[1].size + n[0][4].size) * 0.5) \
+							.distance_to((n[1].size + n[0][4].size) * 0.5)
+						if gap > far[0]:
+							far = [gap, "%s: '%s' (%d)" % [what, n[0][3], n[0][1]]]
 						for s in m._ships():
 							if n[1].intersects(m._ship_box(s, m._ship_at(s, m._way(s)))):
 								on_ship.append("%s: '%s' on ship %d" % [what, n[0][3], s.id])
@@ -161,10 +172,22 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 					for id in [-1001, -1002, it.id, Galaxy.HOME]:
 						if id not in there:
 							lost.append("%s: %d" % [what, id])
+					for o in m._items:
+						if o.parent < 0 and o.id not in there:
+							others.append("%s: %d" % [what, o.id])
 	t.check(on_ship.is_empty(), "%d names lie on a ship: %s" % [on_ship.size(), on_ship.slice(0, 4)])
 	t.check(moved > 0 and on_world.is_empty(), "%d names lie on a world (%d moved): %s" % [on_world.size(), moved, on_world.slice(0, 4)])
 	t.check(lost.is_empty(), "%d names have no place: %s" % [lost.size(), lost.slice(0, 6)])
+	t.check(on_name.is_empty(), "%d names lie on a name: %s" % [on_name.size(), on_name.slice(0, 4)])
+	t.check(others.is_empty(), "%d names of other planets have no place: %s" % [others.size(), others.slice(0, 6)])
+	t.check(far[0] <= 0.0, "the name furthest from its world or ship: %.1f art px, %s" % far)
+	t.check(slow <= 0, "slowest %d us" % slow)
 	m.free()
+
+## Five ships at one planet: one on a route there, one on its way home, two in orbit, one that comes down.
+func _crowd(id: int) -> Array:
+	return [_row(1, 1, 0, id).merged({"route_to": id, "route": {"on": 1}}), _row(2, 1, id, 0),
+		_row(3, 5, 0, id), _row(4, 5, 0, id), _row(5, 2, 0, id)]
 
 func _row(id: int, phase: int, from: int, to: int) -> Dictionary:
 	return {"id": id, "name": "Ship %d" % id, "kind": id % 3, "phase": phase, "from": from, "to": to, "start": 0, "end": 3000}

@@ -60,6 +60,7 @@ const PLANET_R := [4, 6, 8, 11, 15]
 const MOON_R := [2, 3, 3, 3, 3]
 const UNKNOWN_R := 6
 const UNKNOWN_MOON_R := 2
+const FAR := 60                      # art px: the furthest a name goes from its world or ship in a crowd
 const LANES := [-12, 46, -54, 18, 62, -32, 38, -64, 6, 54, -42, 26]   # planet heights, so neighbours keep clear
 
 const SPACE := Color("#1b2038")
@@ -1063,6 +1064,8 @@ func _name_places(marks: Array, dots: Array[Rect2], worlds: Array[Rect2] = []) -
 			var reach: Rect2 = m[4].grow_individual(w + 12, 34, w + 12, 34)
 			var close := (dots + worlds).filter(func(d: Rect2) -> bool: return d.intersects(reach))
 			found = _free(_other_places(m, first, w), w, names, close)
+			if not found.has_area() and m[0] < 3:
+				found = _nearest(m[4], w, names, dots + worlds)
 		if found.has_area():
 			names.append(found)
 			out.append([m, found])
@@ -1082,12 +1085,25 @@ static func _other_places(m: Array, first: Vector2, w: float) -> Array:
 		for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
 			places.append(Vector2(own.end.x + 2, side + dy))
 			places.append(Vector2(own.position.x - w - 2, side + dy))
-		for dy in range(0, 18, 2):         # a crowd all round it: once more, further out and past its corners
-			for step in range(0, int(w * 0.5) + 11, 3):
-				for y: float in [first.y + dy, over - dy]:
-					places.append(Vector2(first.x - step, y))
-					places.append(Vector2(first.x + step, y))
 	return places
+
+## In a crowd on a small map: the free place nearest to the thing itself, looked for in rings round its box, each ring from
+## the middle of its sides outwards.
+func _nearest(own: Rect2, w: float, names: Array[Rect2], dots: Array) -> Rect2:
+	var mid := own.get_center() - Vector2(w, PixelFont.SIZE) * 0.5
+	for d in range(2, FAR, 3):
+		var most := (own.size + Vector2(w, PixelFont.SIZE)) * 0.5 + Vector2(d, d)
+		var ring := []
+		for x in range(0, int(most.x) + 1, 3):
+			for at: Vector2 in [Vector2(x, -most.y), Vector2(-x, -most.y), Vector2(x, most.y), Vector2(-x, most.y)]:
+				ring.append(mid + at)
+		for y in range(0, int(most.y) + 1, 3):
+			for at: Vector2 in [Vector2(most.x, y), Vector2(-most.x, y), Vector2(most.x, -y), Vector2(-most.x, -y)]:
+				ring.append(mid + at)
+		var found := _free(ring, w, names, dots)
+		if found.has_area():
+			return found
+	return Rect2()
 
 ## The first of the places where a text of this width lies free, as its box; no area = none.
 func _free(places: Array, w: float, names: Array[Rect2], dots: Array) -> Rect2:
