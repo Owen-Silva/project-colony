@@ -1,0 +1,162 @@
+extends RefCounted
+## Lane small-10: small screen repairs. Point 1: every page of the title fits a narrow window.
+## Only user://test_tmp/<pid>/small10/ is touched.
+
+const Defs = preload("res://sim/defs.gd")
+const WorldStore = preload("res://game/world_store.gd")
+const UiPrefs = preload("res://ui/ui_prefs.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
+const Rig = preload("res://tests/clicks_rig.gd")
+const SIZES := [Vector2i(320, 568), Vector2i(393, 852), Vector2i(844, 390), Vector2i(1280, 720), Vector2i(1920, 1080)]
+const PAGES := ["worlds", "create", "more", "sandbox", "multiplayer", "claim", "rename", "delete", "options", "sound", "credits"]
+
+var TMP := "user://test_tmp/%d/small10/" % OS.get_process_id()
+
+## [menu, its viewport]
+func _menu(t, vp: Vector2i) -> Array:
+	if DirAccess.dir_exists_absolute(TMP):
+		WorldStore._remove_tree(TMP)
+	DirAccess.make_dir_recursive_absolute(TMP)
+	var sv := SubViewport.new()
+	sv.size = vp
+	sv.gui_disable_input = false
+	t.root.add_child(sv)
+	var m = TitleMenu.new()
+	m.store = WorldStore.new(TMP + "worlds/")
+	for n in ["Held", "A world with quite a long name", "Third", "Fourth"]:
+		m.store.create_world(n, 7, Defs.Difficulty.CHILL, "")
+	var p = UiPrefs.new()
+	p.path = TMP + "prefs.cfg"
+	m.prefs = p
+	sv.add_child(m)
+	m.open()
+	return [m, sv]
+
+## One of PAGES, laid out.
+func _show(m, page: String) -> void:
+	m.show_page("home")
+	match page:
+		"more", "sandbox":
+			m.show_page("create")
+			m.set_world_type("sandbox" if page == "sandbox" else "survival")
+			m.set_more_options(true)
+		"claim":
+			m.show_page("multiplayer")
+			m.toggle_claim()
+		"sound", "credits":
+			m.show_page("options")
+			if page == "sound":
+				m._options.show_sound_page(true)
+			else:
+				m._options.show_credits(true)
+		_:
+			m.show_page(page)
+	_settle(m)
+
+func _settle(m) -> void:
+	for sc in m.find_children("ThemeScaler", "", true, false):
+		sc._check()
+	for i in 4:                    # (what the engine does at idle time: a wrapped line knows its height only after its width)
+		for l in m.find_children("*", "Label", true, false):
+			l.update_minimum_size()
+		for f in ["_fit_ask", "_fit_multiplayer", "_fit_pages"]:
+			if m.has_method(f):
+				m.call(f)
+		Rig._sort(m)
+
+static func _panel(m) -> Control:
+	return m._pages[m.current_page()].get_child(0)
+
+## Bring `c` into view in every list it stands in, inner lists first.
+static func _reach(m, c: Control) -> void:
+	var n: Node = c.get_parent()
+	while n != null and n != m:
+		if n is ScrollContainer:
+			n.ensure_control_visible(c)
+			Rig._sort(n)
+		n = n.get_parent()
+
+static func _under(sv: SubViewport, at: Vector2) -> Control:
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	mv.global_position = at
+	sv.push_input(mv, true)
+	return sv.gui_get_hovered_control()
+
+func scene_test_small10_title_pages_fit(t) -> void:
+	for vp: Vector2i in SIZES:
+		var r := _menu(t, vp)
+		var m = r[0]
+		var win := Rect2(Vector2.ZERO, vp)
+		for page: String in PAGES:
+			_show(m, page)
+			var panel := _panel(m)
+			var pr := panel.get_global_rect()
+			print("SMALL10 %s %s %s" % [vp, page, pr])
+			t.check(panel.is_visible_in_tree() and pr.position.x >= 0.0 and pr.end.x <= vp.x, "%s %s: the page %s is cut at a side" % [vp, page, pr])
+			for l: Label in panel.find_children("*", "Label", true, false):
+				if l.is_visible_in_tree() and l.text != "":
+					var lr := l.get_global_rect()
+					t.check(lr.position.x >= pr.position.x and lr.end.x <= pr.end.x + 0.5, "%s %s: '%s' at %s runs out of the page" % [vp, page, l.text.left(40), lr])
+			var seen := 0
+			for b: BaseButton in panel.find_children("*", "BaseButton", true, false):
+				if not b.is_visible_in_tree():
+					continue
+				seen += 1
+				_reach(m, b)
+				var br := b.get_global_rect()
+				t.check(br.size.y >= 20.0 and br.size.x >= 20.0, "%s %s: %s is only %s" % [vp, page, b.name, br.size])
+				t.check(win.grow(0.5).encloses(br), "%s %s: %s at %s cannot be brought into the window" % [vp, page, b.name, br])
+				var hit := _under(r[1], br.get_center())
+				t.check(hit == b, "%s %s: the mouse on %s at %s finds %s" % [vp, page, b.name, br, hit.name if hit != null else "nothing"])
+			t.check(seen >= 2, "%s %s: %d buttons looked at" % [vp, page, seen])
+		r[1].free()
+
+## The three buttons that could not be pressed, by the mouse.
+func scene_test_small10_title_pages_press(t) -> void:
+	for vp: Vector2i in SIZES:
+		var r := _menu(t, vp)
+		var m = r[0]
+		_show(m, "worlds")
+		_click(r, m._create_btn)
+		t.check(m.current_page() == "create", "%s: Create New World opens its page: %s" % [vp, m.current_page()])
+		_settle(m)
+		_click(r, _panel(m).find_child("Cancel", true, false))
+		t.check(m.current_page() == "worlds", "%s: Cancel goes back: %s" % [vp, m.current_page()])
+		_show(m, "create")
+		var had: int = m.store.list_worlds().size()
+		_click(r, _panel(m).find_child("Create", true, false))
+		t.check(m.store.list_worlds().size() == had + 1, "%s: Create makes a world: %d, had %d" % [vp, m.store.list_worlds().size(), had])
+		r[1].free()
+
+func _click(r: Array, c: Control) -> void:
+	_reach(r[0], c)
+	Rig.click_at(r[1], c.get_global_rect().get_center())
+
+## A window with room keeps the pages as they were built, also after it was narrow.
+func scene_test_small10_wide_as_built(t) -> void:
+	var r := _menu(t, Vector2i(1280, 720))
+	var m = r[0]
+	var first := {}
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(320, 568), Vector2i(1280, 720)]:
+		r[1].size = vp
+		for page: String in ["worlds", "create", "more", "multiplayer"]:
+			_show(m, page)
+			if vp.x < 1280:
+				continue
+			var now := []
+			for c: Control in _panel(m).find_children("*", "Control", true, false):
+				if c.is_visible_in_tree():
+					now.append("%s %s" % [c.get_class(), c.get_global_rect()])
+			if not first.has(page):
+				first[page] = now
+				var pr := _panel(m).get_global_rect()
+				var w: float = {"worlds": 760.0, "create": 620.0, "more": 620.0, "multiplayer": 940.0}[page]
+				t.check(pr.size.x == w and absf(pr.get_center().x - 640.0) <= 1.0 and absf(pr.get_center().y - 360.0) <= 1.0, "%s: %s wide and in the middle: %s" % [page, w, pr])
+			else:
+				var other := []
+				for i in now.size():
+					if i >= first[page].size() or now[i] != first[page][i]:
+						other.append("%s, was %s" % [now[i], first[page][i] if i < first[page].size() else "-"])
+				t.check(other.is_empty() and now.size() == first[page].size(), "%s: wide again, but not as before: %s" % [page, other.slice(0, 3)])
+	r[1].free()
