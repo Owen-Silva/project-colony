@@ -1,0 +1,268 @@
+extends RefCounted
+## Lane way-words: the towns of the long space play that followed the advice on the screen and stood still. A: a finished
+## public quarry or mine whose good a site or a workshop waits for gets its first hand, and keeps it, while the free half
+## of the crew builds; a site nobody can work on keeps nobody free. B: the advice says that an outpost's mine stands empty,
+## names a direction to explore in, and never names a place on land nobody has seen.
+
+const Defs = preload("res://sim/defs.gd")
+const CP = preload("res://tests/test_crew_post.gd")
+const CW = preload("res://tests/test_coal_way.gd")
+const SD = preload("res://tests/test_stone_dry.gd")
+const TW = preload("res://tests/test_words_1222.gd")
+const SH = preload("res://ui/survival_hud.gd")
+const RaidWords = preload("res://sim/army/raid_words.gd")
+const R := Defs.Res
+
+# --- Helpers ---
+
+## A town with n crew, food enough, `mill_n` of them at a woodcutter, a quarry with rock and nobody in it, a mason's site
+## that waits for stone, and no stone in the public store.
+func _crew_town(t, n: int, mill_n: int, site := true) -> Dictionary:
+	var cp = CP.new()
+	var s = cp._world()
+	var c = s.colony
+	c.cit.gov.crew_set = true
+	c.cit.pub[R.FOOD] = int(c.cit.pub[R.FOOD]) + 1000
+	c.cit.gov.food_in = PackedInt32Array([0, 1000, 1000])
+	c.tech.unlock_all()
+	var crew: Array = cp._crew(s, n)
+	t.check(crew.size() == n, "%d crew (%d)" % [n, crew.size()])
+	var mill: int = cp._build(s, "woodcutter")
+	var quarry: int = cp._build(s, "quarry")
+	var mason: int = cp._build(s, "mason", true) if site else 0
+	t.check(mill > 0 and quarry > 0 and (mason > 0 or not site), "woodcutter %d, quarry %d, mason %d" % [mill, quarry, mason])
+	c.set_workers(quarry, 0)
+	c.set_workers(mill, mill_n)
+	c.cit.pub[R.STONE] = 0
+	c.cit.pub[R.LOGS] = 0
+	var h = c.cit_host
+	h._need_tick = -1
+	t.check(int(c.building(mill).workers) == mill_n and int(c.building(quarry).workers) == 0, "%d at the woodcutter, nobody in the quarry" % mill_n)
+	t.check(c.gather_tiles("quarry", int(c.building(quarry).x), int(c.building(quarry).y)) > 0, "the quarry has rock")
+	return {"cp": cp, "s": s, "c": c, "h": h, "crew": crew, "mill": mill, "quarry": quarry, "mason": mason}
+
+func _staff(w: Dictionary) -> void:
+	w.h._need_tick = -1
+	w.h._staff_step(w.h.STAFF_TICKS - 1)
+
+func _at(w: Dictionary, what: String) -> int:
+	return int(w.c.building(int(w[what])).workers)
+
+func _free(w: Dictionary) -> int:
+	var n := 0
+	for aid in w.crew:
+		n += int(int(w.c.agent(aid).b) == 0)
+	return n
+
+# --- A: the first hand of a quarry or mine whose good is missing ---
+
+func test_a_quarry_gets_its_first_hand_while_a_site_waits_for_stone(t) -> void:
+	var w := _crew_town(t, 4, 2)
+	t.check(_free(w) == 2 and w.h.staff_keep() == 2, "two free, two kept for the site: %d, %d" % [_free(w), w.h.staff_keep()])
+	_staff(w)
+	t.check(_at(w, "quarry") == 1, "one hand digs the stone the site waits for: %d" % _at(w, "quarry"))
+	for i in 4:
+		_staff(w)
+	t.check(_at(w, "quarry") == 1 and _free(w) == 2, "one hand only, and half the crew stays free: quarry %d, free %d" % [_at(w, "quarry"), _free(w)])
+	w.c.cit.pub[R.STONE] = 500
+	w.c.cit.pub[R.LOGS] = 500
+	w.c.set_workers(w.quarry, 0)
+	w.c.set_workers(w.mill, 2)
+	_staff(w)
+	t.check(_at(w, "quarry") == 0, "stone enough for the site: the free half is kept as before: %d" % _at(w, "quarry"))
+
+func test_a_the_last_hand_is_not_taken_back_while_stone_is_missing(t) -> void:
+	var w := _crew_town(t, 2, 1)
+	w.c.set_workers(w.quarry, 1)
+	t.check(_free(w) == 0 and _at(w, "quarry") == 1, "everybody at a job")
+	_staff(w)
+	t.check(_at(w, "quarry") == 1 and _at(w, "mill") == 0, "the woodcutter gives one back, not the quarry: %d, %d" % [_at(w, "quarry"), _at(w, "mill")])
+	w.c.cit.pub[R.STONE] = 500
+	w.c.set_workers(w.mill, 1)
+	_staff(w)
+	t.check(_at(w, "quarry") == 0, "stone enough: the newer one gives back as before: %d" % _at(w, "quarry"))
+
+func test_a_a_workshop_without_its_good_counts_too(t) -> void:
+	var w := _crew_town(t, 4, 2, true)
+	w.c.debug_complete(w.mason)                      # the mason itself now needs stone to work
+	var well: int = w.cp._build(w.s, "woodcutter", true)      # an open site that needs no stone
+	t.check(well > 0, "another site")
+	w.c.set_workers(w.mason, 0)
+	w.c.set_workers(w.quarry, 0)
+	w.c.set_workers(w.mill, 2)
+	w.c.cit.pub[R.STONE] = 0
+	w.h._need_tick = -1
+	t.check(w.h._site_need(0, R.STONE) == 0, "no site waits for stone")
+	_staff(w)
+	t.check(_at(w, "quarry") == 1, "the mason waits for it: %d" % _at(w, "quarry"))
+
+func test_a_someone_stays_free_to_build(t) -> void:
+	var w := _crew_town(t, 2, 0)
+	var second: int = w.cp._build(w.s, "quarry")
+	t.check(second > 0, "a second quarry")
+	w.c.set_workers(second, 0)
+	w.c.cit.pub[R.STONE] = 0
+	for i in 4:
+		_staff(w)
+	t.check(_free(w) == 1, "two crew, two empty quarries: one digs, one builds: %d free" % _free(w))
+	w.c.set_workers(w.quarry, 1)
+	w.c.set_workers(second, 1)
+	t.check(_free(w) == 0, "both dig")
+	_staff(w)
+	t.check(_free(w) == 1, "one of them is given back for the site: %d free" % _free(w))
+
+func test_a_a_site_nobody_can_work_on_keeps_nobody_free(t) -> void:
+	for how in ["fire", "unreach"]:
+		var w := _crew_town(t, 4, 0)
+		t.check(w.h.staff_keep() == 2, "an open site keeps half the crew free: %d" % w.h.staff_keep())
+		w.c.building(w.mason)[how] = int(w.s.tick) + 100000
+		w.h._need_tick = -1
+		t.check(w.h.staff_keep() == 0, "%s: nobody is kept for it: %d" % [how, w.h.staff_keep()])
+
+func test_a_what_stays_as_it_was(t) -> void:
+	var w := _crew_town(t, 4, 2)
+	w.h.held[int(w.quarry)] = 0
+	_staff(w)
+	t.check(_at(w, "quarry") == 0, "set to 0 by hand: stays 0")
+	w.h.held.erase(int(w.quarry))
+	for aid in w.crew:                               # everybody where the player put them
+		w.cp._post(w.s, aid, w.mill)
+	var pinned: int = _at(w, "mill")
+	_staff(w)
+	t.check(_at(w, "mill") == pinned and pinned == 2, "a pin stays: %d" % _at(w, "mill"))
+
+func test_a_the_panel_does_not_say_wait_for_a_building(t) -> void:
+	var w := _crew_town(t, 4, 2)
+	t.check(w.h.pub_staff_why(w.quarry) == "", "its first hand comes at once: '%s'" % w.h.pub_staff_why(w.quarry))
+	w.c.cit.pub[R.STONE] = 500
+	w.h._need_tick = -1
+	t.check(w.h.pub_staff_why(w.quarry) == "Free crew finish a building first.", "with stone enough: '%s'" % w.h.pub_staff_why(w.quarry))
+
+# --- B1: an outpost's mine without workers ---
+
+const IDLE_MINE := "your outpost's mine has no workers: "
+
+func test_b1_an_outposts_empty_mine_is_said(t) -> void:
+	var w := CW._town(t, 500)
+	var s = w.s
+	var c = w.c
+	CW._show(s, c.OUT_R)
+	CW._day(t, s)
+	var n := CW._note(c)
+	var far: Array = CW._coal(c, c.OUT_R).filter(func(d): return int(d.cx) == int(n.get("ox", -1)) and int(d.cy) == int(n.get("oy", -1)))
+	t.check(far.size() == 1, "coal seen farther out: %s" % [n])
+	if far.is_empty():
+		return
+	CW._outpost(t, s, far[0])
+	var mine := CW._mine(t, c, far[0])
+	CW._steps(s, 800)
+	CW._end(t, s)
+	t.check(int(mine.workers) == 0, "nobody works there")
+	t.check(c.way_out(R.COAL) == IDLE_MINE + "put some in it", "said: '%s' %s" % [c.way_out(R.COAL), CW._note(c)])
+	t.check(c._way_line(R.COAL) == "Your outpost's mine has no workers: put some in it.", "the line: '%s'" % c._way_line(R.COAL))
+	t.check(c.way_out(R.COAL).length() <= 75, "fits")
+	var s2 = CW._loaded(s)
+	t.check(s2.state_hash() == s.state_hash() and s2.colony.way_out(R.COAL) == c.way_out(R.COAL), "the same after loading")
+	c.set_workers(int(mine.id), 1)
+	t.check(int(mine.workers) == 1 and not c.way_out(R.COAL).begins_with(IDLE_MINE), "gone with a worker: '%s'" % c.way_out(R.COAL))
+	c.set_workers(int(mine.id), 0)
+	CW._leave(c, far[0], 0)
+	t.check(not c.way_out(R.COAL).begins_with(IDLE_MINE), "nor for a mine with nothing left: '%s'" % c.way_out(R.COAL))
+
+func test_b1_why_the_outposts_quarry_is_empty(t) -> void:
+	var d := SD._dry_town(t, 0, true)
+	var s = d.s
+	var c = d.c
+	c.cit.gov.crew_set = true
+	var pair := SD._op_town(t, s, SD._far(t, s, true))
+	SD._steps(s, SD.HOUR + SD.LOOK)
+	var q: Dictionary = pair[1]
+	var idle := "your outpost's quarry has no workers: "
+	c.cit_host.held.erase(int(q.id))
+	c.set_workers(int(q.id), 0)
+	c.cit_host.held.erase(int(q.id))
+	t.check(int(q.workers) == 0 and int(q.get("dry", 0)) == 0, "rock left, nobody there")
+	if c.cit.crew_ids().is_empty():
+		t.check(c.rock_way() == idle + "the town has no crew", "no crew: '%s'" % c.rock_way())
+	c.cit_host.held[int(q.id)] = 0
+	t.check(c.rock_way() == idle + "you set it to 0", "by hand: '%s'" % c.rock_way())
+	c.cit_host.held.erase(int(q.id))
+	var cp = CP.new()
+	var crew: Array = cp._crew(s, 2)
+	t.check(crew.size() == 2, "two crew")
+	var mill: int = cp._build(s, "woodcutter")
+	c.set_workers(mill, 2)
+	t.check(c.rock_way().begins_with(idle + "all crew are busy"), "all at work: '%s'" % c.rock_way())
+	t.check(c.rock_way().length() <= 75, "fits: %d" % c.rock_way().length())
+	c.set_workers(mill, 0)
+	c.set_workers(int(q.id), 1)
+	t.check(int(q.workers) == 1 and not c.rock_way().begins_with(idle), "gone with a worker: '%s'" % c.rock_way())
+
+# --- B2: a direction to explore in ---
+
+func _dir_said(t, s, r: int, n: Dictionary, what: String, kind: String) -> void:
+	var c = s.colony
+	var ex = c._explore()
+	t.check(n.has("ex") and n.has("ey"), "the edge is kept: %s" % [n])
+	var at := Vector2i(int(n.get("ex", 0)), int(n.get("ey", 0)))
+	var dark := false
+	for off: Vector2i in [Vector2i(9, 0), Vector2i(-9, 0), Vector2i(0, 9), Vector2i(0, -9), Vector2i(17, 0), Vector2i(-17, 0), Vector2i(0, 17), Vector2i(0, -17)]:
+		var y: int = at.y + off.y
+		dark = dark or (y >= 0 and y < Defs.WORLD_H and not ex.is_explored(posmod(at.x + off.x, Defs.WORLD_W), y))
+	t.check(dark, "land nobody has seen lies beside %s" % at)
+	var want := "explore %s to find %s, then build an outpost and a %s there" % [RaidWords.way([at.x, at.y], [c.home.x, c.home.y]), what, kind]
+	t.check(c.way_out(r) == want, "'%s', wanted '%s'" % [c.way_out(r), want])
+	t.check(c.way_out(r).length() <= 75, "fits: %d" % c.way_out(r).length())
+	var s2 = CW._loaded(s)
+	t.check(s2.state_hash() == s.state_hash() and s2.colony.way_out(r) == c.way_out(r), "the same after loading: '%s'" % s2.colony.way_out(r))
+
+func test_b2_explore_names_a_direction_for_coal(t) -> void:
+	var w := CW._town(t, 500)
+	CW._day(t, w.s)
+	_dir_said(t, w.s, R.COAL, CW._note(w.c), "coal", "mine")
+
+func test_b2_explore_names_a_direction_for_rock(t) -> void:
+	var d := SD._dry_town(t, 0)
+	SD._steps(d.s, SD.HOUR + SD.LOOK)
+	SD._next_day(d.s)
+	_dir_said(t, d.s, R.STONE, d.c.rock, "rock", "quarry")
+
+# --- B3: no place on land nobody has seen ---
+
+static func _seen(c, dep: Dictionary) -> bool:
+	return dep.tiles.any(func(q): return c._explore().is_explored(q.x, q.y))
+
+func test_b3_coal_nobody_has_seen_is_not_named(t) -> void:
+	var w := CW._town(t, 300, 250)
+	var s = w.s
+	var c = w.c
+	t.check(not _seen(c, w.free), "the second deposit lies on land nobody has seen")
+	CW._day(t, s)
+	t.check(not CW._note(c).has("dep"), "no place is kept: %s" % [CW._note(c)])
+	t.check(c.way_out(R.COAL) == "explore to find coal near home", "'%s'" % c.way_out(R.COAL))
+	t.check(CW._count(s, "Build a mine on the coal") == 0, "nor told: %s" % CW._said(s))
+	var s2 = CW._loaded(s)
+	t.check(s2.state_hash() == s.state_hash() and s2.colony.way_out(R.COAL) == c.way_out(R.COAL), "the same after loading")
+	CW._show(s, Defs.COLONY_RADIUS + 14)
+	t.check(_seen(c, w.free), "now he has seen it")
+	CW._day(t, s)
+	t.check(int(CW._note(c).get("dep", -1)) == int(w.free.id) and c.way_out(R.COAL).begins_with("build a mine on the coal "), "and it is told: '%s'" % c.way_out(R.COAL))
+
+func test_b3_the_card_names_only_coal_he_has_seen(t) -> void:
+	var w := CW._town(t, 0, 5000)                    # the mine is empty, the coal nobody has seen is plenty: no note at all
+	var c = w.c
+	t.check(not _seen(c, w.free), "the second deposit lies on land nobody has seen")
+	t.check(c.way_card(R.COAL) == "Explore to find coal near home.", "'%s'" % c.way_card(R.COAL))
+	CW._show(w.s, Defs.COLONY_RADIUS + 14)
+	t.check(c.way_card(R.COAL) == "Build a mine at the coal near home.", "seen: '%s'" % c.way_card(R.COAL))
+
+# --- B4: no stone while there is rock near home: the screen does say what to do (green before the repairs) ---
+
+func test_b4_no_stone_with_rock_near_home_is_told(t) -> void:
+	var w := _crew_town(t, 3, 1)
+	TW._set_town(w.c, R.STONE, 0)
+	TW._set_town(w.c, R.LOGS, 100)
+	t.check(SH.short_good(w.c) == R.STONE, "stone is the good to speak of: %d" % SH.short_good(w.c))
+	t.check(SH.short_text(w.c, R.STONE) == "No stone. 1 site waits for it. Put workers in the quarry.", "'%s'" % SH.short_text(w.c, R.STONE))
+	w.c.set_workers(w.quarry, 1)
+	t.check(SH.short_text(w.c, R.STONE).contains("Your quarry is too slow"), "'%s'" % SH.short_text(w.c, R.STONE))
