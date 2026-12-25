@@ -572,10 +572,16 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			_cover_hold()
 	# Under the waiting cover: 8 ms a frame, and half of a slow machine's longer frame, so the wait stays short there too.
 	# The ground and the objects share it (each half of the last frame would make every frame longer than the one before).
+	# With no cover (at_once) every frame is seen: 8 ms at most for both, and of that no more than the everyday budget for
+	# squares outside the screen, so the trees on it come first. Half of the frame before was one long frame after a landing.
 	var now := Time.get_ticks_usec()
-	var hold := clampi((now - _view_t) / 2, HOLD_USEC, HOLD_USEC_MAX) if _hold_t0 > 0 else 0
-	if whole:
-		hold = HOLD_USEC                           # the frame of the turn itself: the ground, and only a start on the trees
+	var hold := 0
+	var ground := budget_usec
+	if _hold_t0 > 0:
+		hold = HOLD_USEC
+		if not whole and cover != null and is_instance_valid(cover) and not cover.fading:
+			hold = clampi((now - _view_t) / 2, HOLD_USEC, HOLD_USEC_MAX)
+			ground = maxi(budget_usec, hold)
 	_view_t = now
 	if async_gen:
 		_pump_async(center_x, center_y, half)
@@ -628,7 +634,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 			else:
 				_build(k)
 			spent = Time.get_ticks_usec() - start
-			over = spent >= maxi(budget_usec, hold)
+			over = spent >= ground
 	if objects != null:
 		objects.update_view(Rect2(center_x - half.x - origin_x, center_y - half.y - origin_y, view.x, view.y), maxi(hold - spent, HOLD_USEC / 4) if hold > 0 else 0)
 	if _hold_t0 > 0:
