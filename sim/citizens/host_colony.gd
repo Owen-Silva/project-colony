@@ -1670,14 +1670,14 @@ func avail_up(b: Dictionary, r: int) -> int:
 	var have: int = cit.held(0, r)
 	return have if have <= 0 else have - (_site_need(0, r) - int(_need_up.get(r, 0)))
 
-## Lane fs-econ-3: what the state office keeps of good r in a chartered citizens town (gov.reserve; building
-## materials only, never a meal good: food stays the families' and the crew's), else 0.
+## Lane fs-econ-3: what workshops, research huts and growing homes leave of good r in a chartered citizens town (never a
+## meal good: food stays the families' and the crew's), else 0. Lane reserve-cap: a reserve the player set counts in full,
+## the charter's as at most one building's worth (Government.reserve_kept).
 func _state_keep(r: int) -> int:
 	var e = c.econ
 	if e == null or e.cit_hand.is_empty() or int(Defs.MEAL_VALUE[r]) > 0 or not e.chartered():
 		return 0
-	var rsv: PackedInt64Array = e.gov.reserve
-	return int(rsv[r]) if r >= 0 and r < rsv.size() else 0
+	return int(e.gov.reserve_kept(e, c, r))
 
 ## Lane fs-fix-econ #1 (play-1216b R7; run1b s7: every public build "short: stone 0/20" from g=132 to g=281 while
 ## the market held 133 unsold stone d4-d10; run2b s23 the same with 49): in a chartered citizens town the public works
@@ -1831,7 +1831,7 @@ func _pub_line(b: Dictionary, part: int) -> bool:
 ## day 2 while cut stone rose 20 -> 65-113, and stayed 0 through day 10 although the office's stone tenders were all
 ## delivered: the public mason turned every stone the state bought into cut stone, so a public site needing stone
 ## never got any): after the charter, a public workshop does not draw an input down past what the state office keeps
-## of it (gov.reserve, the building materials the public store held at signing) plus what open public sites still
+## of it (_state_keep) plus what open public sites still
 ## need. Same hysteresis as the output line: part 4 stops at the line, part 3 rehires only above 4/3 of it.
 ## v0.3.1: a kiln, cement works or glassworks whose good a public site or level up waits for draws past what the office
 ## keeps (that stone is kept FOR building); what the open sites need of the input itself still stays.

@@ -5955,6 +5955,10 @@ func econ_pantry() -> Object:
 func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
+## Lane reserve-cap: one building's worth of resource r alone (HostColony._build_floor).
+func econ_build_floor(r: int) -> int:
+	return int(cit_host._build_floor(r)) if cit_host != null else 0
+
 ## What the town needs from the market for its own works, per resource; empty when nothing waits (then every other number
 ## stays what it was). The state office buys up to this. v0.3.1: bricks, concrete and glass for open level ups and for
 ## sites that take them; the goods of a town kiln, cement works or glassworks that is still a site; and for each of those
