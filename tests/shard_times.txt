@@ -533,6 +533,8 @@
 4922 test_war_view.gd
 4029 test_water_route.gd
 1122 test_wave_b.gd
+29446 test_way_cheap.gd
+13677 test_way_out.gd
 27365 test_weather.gd
 2243 test_wire_letters.gd
 536 test_wire_transport.gd
