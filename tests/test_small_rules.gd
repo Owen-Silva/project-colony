@@ -181,16 +181,20 @@ func test_small_rules_restore_cut_off(t) -> void:
 	var newer := _text(dir + "world.json")
 	_put(dir + "mp.json", "{\"code\":\"NEW\",\"banned\":[\"bad\"],\"players\":{}}")
 	# The world's own file can not be written (a folder stands in the way): the restore stops there, the world is as it was.
-	DirAccess.make_dir_absolute(dir + "world.json.new")
+	# (.restore: the copy beside it since lane save-safe. .new: its name before, for the red proof in tools/qa/small_red.txt.)
+	for e in [".restore", ".new"]:
+		DirAccess.make_dir_absolute(dir + "world.json" + e)
 	var errs: int = t._errs.count
 	var r := Backup.restore(dir, String(made.name), now + 60)
-	Fix13.new()._expect_errors(t, errs, 1, "world.json.new")   # (the engine's own line about the folder in the way)
+	Fix13.new()._expect_errors(t, errs, 1, "world.json.")   # (the engine's own line about the folder in the way)
 	t.check(r.error != "", "stopped")
 	t.check(_text(dir + "world.json") == newer, "the world is as it was")
-	DirAccess.remove_absolute(dir + "world.json.new")
+	for e in [".restore", ".new"]:
+		DirAccess.remove_absolute(dir + "world.json" + e)
 	r = Backup.restore(dir, String(made.name), now + 120)
 	t.check(r.error == "" and _text(dir + "world.prev.json") == newer, "the save it replaces is the previous one ('%s')" % r.error)
-	t.check(not FileAccess.file_exists(dir + "world.json.old") and not FileAccess.file_exists(dir + "world.json.new"), "no second big copy stays")
+	for e in [".old", ".new", ".restore", ".before"]:
+		t.check(not FileAccess.file_exists(dir + "world.json" + e), "no second big copy stays (%s)" % e)
 	var d := _obj(dir + "mp.json")
 	t.check(d.get("code") == "NEW" and d.get("banned") == ["bad"] and d.get("players", {}).has("k"), "today's door, the backup's colonies (%s)" % [d])
 	_gone(dir + "world.json")   # (cut between the two renames)

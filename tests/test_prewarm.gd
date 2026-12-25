@@ -15,6 +15,7 @@ const ServerMain = preload("res://game/server_main.gd")
 const App = preload("res://tests/test_server_app.gd")
 const BioFlash = preload("res://tests/test_bio_flash.gd")
 const Bake = preload("res://game/art/biome_bake.gd")
+const LandingCover = preload("res://game/landing_cover.gd")
 
 func _main(t, tag: String):
 	var m = load("res://game/main.gd").new()
@@ -304,6 +305,62 @@ func scene_test_prewarm_waits_for_the_planets_land(t) -> void:
 	Prewarm.done = false
 	m.queue_free()
 	Bake.reset()
+
+## Lane save-safe: the landing cover's time cap ends while the land is still being painted. The land's frames used to run on the
+## stand-in plains then, and the process counted as warm for good. Now they wait for the next world to open.
+func scene_test_prewarm_waits_past_the_covers_time_cap(t) -> void:
+	var cap: int = LandingCover.cap_ms
+	var m = _main(t, "cap")
+	Bake.reset()
+	m.start_new_game(77, 0, -1, 2)
+	var z0: float = m.zoom
+	var p = _to_the_cap(t, m)
+	t.check(m.chunks.bake_pending() and m.chunks.planet.gen1, "the cap came before the land")
+	t.check(p.cover == null and p.is_queued_for_deletion() and is_equal_approx(m.zoom, z0), "the world is shown (stage %d, zoom %s)" % [p.stage, m.zoom])
+	t.check(p.get("_land_off") == false and p.get("_world_off") == false and not m.build_mode.is_active(), "... all of it, with nothing left open")
+	# he plays now: no cover comes back when the land is in, and a key he presses in those frames is his
+	BioFlash._until_swap(t, m)
+	var up := 0
+	for i in 5:
+		if is_instance_valid(p):
+			p._process(0.016)
+			up += int(p.cover != null)
+	t.check(not m.chunks.planet.gen1 and up == 0 and is_equal_approx(m.zoom, z0), "the land comes in under his eyes, without a cover (%d frames with one)" % up)
+	m._held.clear()
+	t.root.push_input(_key(KEY_W, true))
+	t.check(m._held.has(KEY_W), "W pressed then walks")
+	t.root.push_input(_key(KEY_W, false))
+	t.check(Prewarm.done and not Prewarm.ground_done, "Build is warm, the land is not")
+	if is_instance_valid(p):
+		p.queue_free()
+	Bake.reset()
+	m.start_new_game(77, 0, -1, 2)
+	Prewarm.force = true
+	t.check(Prewarm.wanted(), "the next world warms the land")
+	m.prewarm()
+	Prewarm.force = false
+	p = m.get_child(m.get_child_count() - 1)
+	t.check(p.get("stage") == Prewarm.WAIT and not m.build_mode.is_active(), "... and only that")
+	p.finish()
+	p.queue_free()
+	LandingCover.cap_ms = cap
+	Prewarm.done = false
+	m.queue_free()
+	Bake.reset()
+
+## A prewarm that waits for the land when the landing cover reaches its time cap.
+static func _to_the_cap(t, m):
+	var p = _start(m)
+	var n := 0
+	while p.stage != Prewarm.WAIT and n < 20:
+		p.step()
+		n += 1
+	t.check(p.stage == Prewarm.WAIT and m.chunks.cover != null, "it waits for the land")
+	LandingCover.cap_ms = 0
+	m.chunks.cover._process(0.016)
+	LandingCover.cap_ms = LandingCover.CAP_MS
+	p._process(0.016)
+	return p
 
 ## The same wait for a guest: his world comes in through _net_attached, with a landing of its own.
 func scene_test_prewarm_waits_for_a_guest_too(t) -> void:

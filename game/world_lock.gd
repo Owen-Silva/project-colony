@@ -9,14 +9,23 @@ extends RefCounted
 ## live while its port answers, or in its first START_GRACE_S seconds (it is taken before the world loads and listens).
 ## OS.is_process_running only knows this process's own children, so liveness asks the OS (tasklist / /proc / ps);
 ## when that cannot tell, the process counts as alive (the safe side: the lock file can be deleted by hand).
-## Two processes taking a free lock in the same instant can both win: it guards against people, not races.
+## Lane save-safe: two processes that take a free lock in the same instant: one gets it. The write goes under a
+## guard: a file of its own, alone in the folder colony.lock.taking, which then becomes the lock. So one that stalled and lost
+## its guard has nothing left to write with and looks again. A guard left by a crash goes at once (its process is gone), a
+## live one's after guard_ms. The lock is read back: who does not find itself in it gave way. A lock that can't be written (a read-only disk) keeps nobody out.
 
 const WorldStore = preload("res://game/world_store.gd")
 
 const FILE := "colony.lock"
 const START_GRACE_S := 120
+const GUARD := "colony.lock.taking"
+const SETTLE_MS := 300         # after a live one's guard was thrown away, or without a guard: the time another one has to write
+const ASK_MS := 150            # another's guard this old: is its process still there?
 
 static var own_pid := 0        # tests: pretend to be another process (0 = OS.get_process_id())
+static var guard_ms := 5000    # tests: a short wait
+static var looked := Callable() # tests: called with the folder when it is free, before the lock is written
+static var wrote := Callable() # tests: called with the folder once the lock is written, before it is read back
 
 static func me() -> int:
 	return own_pid if own_pid != 0 else OS.get_process_id()
@@ -30,11 +39,13 @@ static func read(dir: String) -> Dictionary:
 
 ## The live lock of another process in this folder ({} = free: none, stale, or this process's own).
 static func holder(dir: String) -> Dictionary:
-	var l := read(dir)
+	return _live(read(dir))
+
+static func _live(l: Dictionary) -> Dictionary:
 	if l.is_empty():
 		return {}
 	var pid := int(l.get("pid", 0))
-	if pid == me() or not alive(pid, String(l.get("exe", ""))):
+	if pid == me() or not alive(pid, String(l.get("exe", "")), String(l.get("comm", ""))):
 		return {}
 	if String(l.get("kind", "")) == "server" and not serving(l):
 		return {}
@@ -42,14 +53,119 @@ static func holder(dir: String) -> Dictionary:
 
 ## Take the folder for this process: {} = taken (written), else the live holder (nothing written).
 static func take(dir: String, kind: String, port: int = 0) -> Dictionary:
-	var h := holder(dir)
-	if not h.is_empty():
-		return h
-	var l := {"pid": me(), "port": port, "kind": kind, "started": int(Time.get_unix_time_from_system()),
-		"exe": OS.get_executable_path().get_file()}
-	if dir != "" and DirAccess.dir_exists_absolute(dir) and not WorldStore._write_atomic(path(dir), JSON.stringify(l, "\t"), false):
-		push_warning("WorldLock: could not write %s" % path(dir))
+	if dir == "" or not DirAccess.dir_exists_absolute(dir):
+		return {}
+	var until := Time.get_ticks_msec() + 2 * guard_ms
+	while true:
+		var last := Time.get_ticks_msec() >= until   # (never for ever: this time without the guard)
+		var was := read(dir)
+		var h := _live(was)               # (asking the system can take a second: before the guard, not under it)
+		if not h.is_empty():
+			return h
+		var text := JSON.stringify({"pid": me(), "port": port, "kind": kind, "started": int(Time.get_unix_time_from_system()),
+			"exe": OS.get_executable_path().get_file(), "comm": _comm(OS.get_process_id())}, "\t")
+		var g: Dictionary = {} if last else _guard(dir, was, text, until)
+		var mark: String = g.get("mark", "")
+		if not last and (g.has("changed") or read(dir) != was):   # (somebody wrote meanwhile)
+			_let_guard(dir, mark)
+			continue
+		if looked.is_valid():
+			looked.call(dir)
+		var ok := false
+		if mark != "":
+			var e := _mark_to_lock(dir, mark, int(g.at))
+			if e == ERR_TIMEOUT:
+				_let_guard(dir, mark)
+				continue
+			ok = e == OK
+		if not ok:
+			ok = WorldStore._write_atomic(path(dir), text, false)
+		_let_guard(dir, mark)
+		if not ok:
+			print("Project Colony: could not write %s: another copy of the game will not see that this world is open" % path(dir))
+			return {}
+		if wrote.is_valid():
+			wrote.call(dir)
+		if g.get("broke", true):
+			OS.delay_msec(SETTLE_MS)
+		var l := read(dir)
+		h = _live(l)
+		if not h.is_empty() or int(l.get("pid", 0)) == me() or last:
+			return h
 	return {}
+
+## The guard: a file of our own, the only one in the guard folder. It holds the lock's text and becomes the lock by a move
+## (_mark_to_lock), so who lost it can not write. {mark, at (ms, before it was made), broke (a live one's was thrown away)};
+## {changed} = the lock is not `was` any more: look again; {} = there is none to be had (a read-only disk, or no end of others).
+static func _guard(dir: String, was: Dictionary, text: String, until: int) -> Dictionary:
+	var g := dir.path_join(GUARD)
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var seen := {}                        # another's mark -> when it was first seen here
+	var asked := {}                       # ... -> true: the system was asked about its process
+	var broke := false
+	var fails := 0
+	while Time.get_ticks_msec() < until and fails < 10:
+		if read(dir) != was:
+			return {"changed": true}
+		DirAccess.make_dir_absolute(g)
+		var others := _marks(g)
+		var now := Time.get_ticks_msec()
+		if others.is_empty():
+			var n := "%d-%x" % [me(), rng.randi()]
+			var mark := g.path_join(n)
+			if _put(mark, text) and _marks(g) == [n]:
+				return {"mark": mark, "at": now, "broke": broke}
+			if FileAccess.file_exists(mark):
+				DirAccess.remove_absolute(mark)
+			fails = fails + 1 if _marks(g).is_empty() else 0
+		for n: String in others:
+			if not seen.has(n):
+				seen[n] = now
+			var age: int = now - int(seen[n])
+			var pid := n.get_slice("-", 0).to_int()
+			var gone := pid == me()
+			if not gone and age >= ASK_MS and not asked.has(n):
+				asked[n] = true
+				var l := WorldStore._json(g.path_join(n))
+				gone = not alive(pid, String(l.get("exe", "")), String(l.get("comm", "")))
+			if gone or age >= guard_ms:
+				broke = broke or not gone
+				DirAccess.remove_absolute(g.path_join(n))
+		OS.delay_msec(rng.randi_range(5, 40))
+	return {}
+
+static func _marks(g: String) -> Array:
+	var d := DirAccess.open(g)
+	return Array(d.get_files()) if d != null else []
+
+static func _put(p: String, text: String) -> bool:
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.close()
+	return FileAccess.get_file_as_string(p) == text
+
+## OK = our mark is the lock now. ERR_TIMEOUT = we held the guard too long, or another one threw our mark away: start over.
+## FAILED = it does not go (a scanner holds a file, a read-only disk).
+static func _mark_to_lock(dir: String, mark: String, at: int) -> Error:
+	for i in 20:
+		# (The time and the mark right before the move: on Windows the engine deletes the lock that is there first.)
+		if Time.get_ticks_msec() - at >= guard_ms * 3 / 4 or not FileAccess.file_exists(mark):
+			return ERR_TIMEOUT
+		if WorldStore._move(mark, path(dir)) == OK:
+			return OK
+		OS.delay_msec(15)
+	return FAILED
+
+## Our mark goes, and the folder with it when nobody else's is in there.
+static func _let_guard(dir: String, mark: String) -> void:
+	if mark != "" and FileAccess.file_exists(mark):
+		DirAccess.remove_absolute(mark)
+	var g := dir.path_join(GUARD)
+	if DirAccess.dir_exists_absolute(g) and _marks(g).is_empty():
+		DirAccess.remove_absolute(g)
 
 ## Let this process's lock go (kind "" = any kind). True = a lock file was removed.
 static func release(dir: String, kind: String = "") -> bool:
@@ -76,8 +192,8 @@ static func port_answers(port: int) -> bool:
 	return err != OK
 
 ## Is process <pid> running (any process, not only our children)? exe: its binary's file name, to catch a reused pid
-## on Windows. Unknown = true.
-static func alive(pid: int, exe: String = "") -> bool:
+## on Windows. comm: its name as Linux keeps it (_comm), for the same there. Unknown = true.
+static func alive(pid: int, exe: String = "", comm: String = "") -> bool:
 	if pid <= 0:
 		return false
 	if pid == OS.get_process_id():
@@ -97,6 +213,12 @@ static func alive(pid: int, exe: String = "") -> bool:
 		return false
 	if os_name == "Linux" or os_name == "Android" or os_name.ends_with("BSD"):
 		if DirAccess.dir_exists_absolute("/proc/self"):
-			return DirAccess.dir_exists_absolute("/proc/%d" % pid)
+			return DirAccess.dir_exists_absolute("/proc/%d" % pid) and (comm == "" or _comm(pid) in ["", comm])
 	var code := OS.execute("ps", ["-p", str(pid)], [])
 	return code != 1          # 0 found, 1 not found, anything else (no ps): unknown
+
+## Linux: the name of a running process ("" = unknown).
+static func _comm(pid: int) -> String:
+	var p := "/proc/%d/comm" % pid
+	var f := FileAccess.open(p, FileAccess.READ) if FileAccess.file_exists(p) else null
+	return f.get_line().strip_edges() if f != null else ""

@@ -84,7 +84,7 @@ func test_save_thread_saves_never_overlap(t) -> void:
 	t.check(_tick(dir + "world.json") == int(s.tick), "it still landed whole")
 	WorldStore._remove_tree(TMP)
 
-## What a killed save can leave on disk, at each point of the write: the last good world loads.
+## What a killed save can leave on disk, at each point of the write: the newest whole world loads.
 func test_save_thread_killed_halfway_loads_the_last_good_world(t) -> void:
 	var st = _fresh()
 	var w := _world(st)
@@ -105,7 +105,7 @@ func test_save_thread_killed_halfway_loads_the_last_good_world(t) -> void:
 	_put(dir + "world.tmp.json", new_text)   # between the two renames
 	_put(dir + "world.prev.json", old)
 	DirAccess.remove_absolute(dir + "world.json")
-	_loads(t, st, id, good, h, "the old one set aside, the new one not in place")
+	_loads(t, st, id, int(s.tick), Lockstep.state_hash(s), "the old one set aside, the new one not in place")
 	_put(dir + "world.json", new_text)       # swapped; the day copy and meta.json not written
 	_put(dir + "world.prev.json", old)
 	_loads(t, st, id, int(s.tick), Lockstep.state_hash(s), "the new one in place")

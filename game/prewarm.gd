@@ -28,6 +28,10 @@ extends Node
 ## its own once it is in and complete (the landing cover's own end, and its own time cap). The stand-in land is never
 ## drawn (compiling it costs seconds and nobody sees it), and all the rest is warmed while the bake is out: doing it
 ## afterwards too makes the loading longer. At the end the landing cover takes over once more for its fade.
+## Lane save-safe: the landing cover's time cap can end while the land is still being painted. Then this node's cover goes too
+## (the player gets the world he waited for) and it does not come back: a cover during play would swallow a key he presses
+## then (W held: the hero stands until it is pressed again). So done is kept twice: a land that got no warm-up has it when
+## the next world opens, without Build's part.
 ## While Build is on under the cover its _input is off (keys and clicks reach nothing hidden); the cover eats clicks.
 ## View only: no sim state, no commands (Build's enter/leave send none; the menu registry reads build_mode.is_active),
 ## so replay and hashes cannot move. The camera zoom is not
@@ -68,7 +72,8 @@ const SWATCH_PX := 6.0         # world px per swatch piece (3 screen px at FAR_Z
 const SWATCH_ALPHA := 0.05     # near-transparent as well as under the cover (0 would be culled: no draw, no compile)
 const SWATCH_PARTS := "toswlb"        # world: t tunic, o objects, s sash, w draws; labels: l draws, b banner
 
-static var done := false          # this process has prewarmed (tests reset it)
+static var done := false          # this process has prewarmed Build and the map (tests reset it)
+static var ground_done := false   # ... and a planet's land
 static var force := false         # tests: prewarm on the headless display too
 
 var main
@@ -91,6 +96,7 @@ var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
 var bar: ProgressBar = null       # ... with the landing bake's progress, as on the landing cover
 var _waited := false              # there was a landing to wait for
+var _land_ok := false             # the land was drawn in its three ways
 var _land_off := false            # the renderer skips the ground (its node stays as it is)
 var _world_off := false           # ... and everything else in the world
 var _swatch: Array = []           # the FAR_ZOOM stage's swatch roots (the world one, the labels one); freed after that frame
@@ -113,7 +119,7 @@ class SwatchDraw extends Node2D:
 
 ## Should a world entry prewarm now? Not twice per process, never on the headless display.
 static func wanted() -> bool:
-	return not done and (force or DisplayServer.get_name() != "headless") and OS.get_environment("COLONY_PREWARM") != "0"
+	return not (done and ground_done) and (force or DisplayServer.get_name() != "headless") and OS.get_environment("COLONY_PREWARM") != "0"
 
 func _init(p_main) -> void:
 	main = p_main
@@ -122,12 +128,18 @@ func _init(p_main) -> void:
 
 ## Main calls it right after add_child: the cover, then stage 0 (without the land while a planet's is not in yet).
 func start() -> void:
+	var build := not done
 	done = true
+	ground_done = true
 	_put_cover()
 	if _landing():
 		_waited = true
-		_draw(false, true)
-	_begin()
+		_draw(false, build)
+	if build:
+		_begin()
+	else:                            # (only the land is left from an earlier world)
+		stage = WAIT if _waited else LAND_HERO
+		_f0 = Engine.get_frames_drawn()
 
 ## A landing's loading cover is up and stays (the bake is out, or the screen's trees are not in yet).
 func _landing() -> bool:
@@ -136,6 +148,17 @@ func _landing() -> bool:
 		return false
 	var c = r.cover
 	return is_instance_valid(c) and not c.is_queued_for_deletion() and not c.fading
+
+## A planet's land is still being painted: the view draws the stand-in.
+func _baking() -> bool:
+	var r = main.get("chunks")
+	return r != null and is_instance_valid(r) and r.has_method("bake_pending") and r.bake_pending()
+
+## The landing cover's time is up and the land is not in: the world is shown as it is, and he plays. (finish() leaves
+## ground_done false: the land's stages run when the next world opens.)
+func _let_go() -> void:
+	finish()
+	queue_free()
 
 ## Skip the ground, or the whole world, in the renderer only: no node changes, so main and the views under it notice
 ## nothing. (The ground is drawn in viewports of its own at the hero and the far zoom: it has its own switch.)
@@ -245,7 +268,8 @@ func _process(_d: float) -> void:
 		_put_label()
 	if _waited:
 		if main.get("playing") == false:
-			done = false                 # back at the title before the land was warm (the host left): the next world warms
+			if stage < WAIT:
+				done = false             # back at the title before all was warm (the host left): the next world warms
 			finish()
 			queue_free()
 			return
@@ -253,7 +277,11 @@ func _process(_d: float) -> void:
 		if _land_off:
 			_draw(false, not _world_off)  # again: a parent shown again (the map closed) shows its children too
 	if stage == WAIT:
-		if not _landing():
+		if _landing():
+			return
+		if _baking():
+			_let_go()
+		else:
 			_draw(true, true)
 			stage = LAND_HERO
 			_f0 = Engine.get_frames_drawn()
@@ -304,6 +332,9 @@ func step() -> void:
 		LAND_MID:
 			_zoom_to(FAR_ZOOM)
 			stage = LAND_FAR
+		LAND_FAR:
+			_land_ok = true
+			_end()
 		_:
 			_end()
 
@@ -480,6 +511,8 @@ func finish() -> void:
 	if _over:
 		return
 	_over = true
+	if _waited and not _land_ok:
+		ground_done = false
 	stage = DONE_STAGE
 	_draw(true, true)
 	_drop_swatch()
@@ -487,6 +520,9 @@ func finish() -> void:
 	_put_zoom_back()
 	_put_build_back()
 	_close_map()
+	_drop_cover()
+
+func _drop_cover() -> void:
 	if cover != null and is_instance_valid(cover):
 		cover.queue_free()
 	cover = null

@@ -3,7 +3,7 @@
 # Ends with 1 (stop there) on an error, on a check that hangs, or when a file gave no answer. Judge by "PARSE CHECK".
 # tools/qa/t730/probe.gd is left out of "all": it loads only in the throwaway tree tools/qa/cloud_tick730.sh makes.
 set -u
-export G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+export G=${G:-$PWD/Godot_v4.7.2-stable_linux.x86_64}
 bash tools/godot_import.sh "$G" . import.log || exit 1
 if [ "$1" = all ]; then L=$(git ls-files '*.gd'); else L=$(git diff --name-only --diff-filter=d "$1" HEAD -- '*.gd') || exit 1; fi
 L=$(grep -vx "tools/qa/t730/probe.gd" <<<"$L")
