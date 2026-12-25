@@ -275,7 +275,7 @@ func scene_test_farzoom_first_frame_has_both_kinds(t) -> void:
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
 		t.check(smooth.call() == (1 if spell < 2 else 0), "far view %d: %d smooth tiles in its first frame" % [spell + 1, smooth.call()])
 		t.check(r._fhold.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "far view %d: the others are not exact" % (spell + 1))
-		await t.process_frame
+		r._first_f = -1                            # (the runner does not wait for frames: as if one had passed)
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
 		t.check(smooth.call() == 0, "far view %d: a smooth tile stays" % (spell + 1))
 		r.set_zoom(2.0)
