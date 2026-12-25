@@ -621,18 +621,6 @@ func card_rect() -> Rect2:
 		return Rect2()
 	return Rect2(_card.global_position, _card.size.max(_card.get_combined_minimum_size()))
 
-## The card's storm and warning lines that screen rect `r` lies over, as one text ("" = none): the open Diplomacy desk
-## says them itself (ui/diplo_screen.gd _storm_line).
-func warnings_under(r: Rect2) -> String:
-	if not card_rect().intersects(r):
-		return ""
-	var out := PackedStringArray()
-	if weather_chip.storm() and weather_chip.is_visible_in_tree() and weather_chip.get_global_rect().intersects(r):
-		out.append(weather_chip.label.text)
-	if weather_label.is_visible_in_tree() and weather_label.get_global_rect().intersects(r):
-		out.append(_weather_raw)
-	return "\n".join(out)
-
 ## v0.1.5: wrap the warning line at the card's text width (CARD_TEXT_W or the widest fixed line) instead of letting it
 ## widen the card, then shrink the card to its content (a Control never shrinks by itself: the card stayed wide
 ## after a long line went away). Wrapped by hand: an autowrap Label asks for one word a line until a container

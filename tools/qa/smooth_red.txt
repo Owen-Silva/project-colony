@@ -1,1 +1,0 @@
-ui/diplo_screen.gd 0dec39e54 test_ui_left scene_test_open_desk_says_a_storm_warning_it_hides

@@ -23,7 +23,6 @@ const DealForm = preload("res://ui/diplo/deal_form.gd")
 const CivView = preload("res://ui/diplo/civ_view.gd")
 const CivWords = preload("res://ui/diplo/civ_words.gd")
 const DeskPhone = preload("res://ui/diplo/desk_phone.gd")
-const SurvivalHud = preload("res://ui/survival_hud.gd")
 
 const PANEL_ART := Vector2(516, 296)
 const TOP_ART := 56.0         # the toasts keep the strip above it
@@ -103,7 +102,6 @@ var _scroll_to := -1
 var _scroll_n := 0
 var _least := 0.0             # Close is at least this many screen px each way
 var news: Control            # the strip news stands in while it is on the desk
-var storm_line: Label        # a storm warning the open desk hides on the clock card
 var _below := false           # letters may have come in under the part of the thread the player is reading
 var _read_at := -1            # where the page stood when they were last looked for
 
@@ -145,11 +143,6 @@ func _init() -> void:
 	news.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	news.visible = false
 	col.add_child(news)
-	storm_line = EUI.label(col, "")
-	storm_line.name = "StormLine"
-	storm_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	storm_line.add_theme_color_override(&"font_color", SurvivalHud.WEATHER_RED)
-	storm_line.visible = false
 
 	var body := EUI.hbox(col, 6)
 	players_box = body
@@ -565,7 +558,6 @@ func _place() -> void:
 		panel.position = at
 		panel.size = sz
 		_veil_letters()
-	_storm_line()
 	var b = _hud_banner()
 	if b != null:
 		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
@@ -586,23 +578,12 @@ func _news_slot() -> void:
 	while gives is VBoxContainer:
 		at = gives
 		gives = _gives(at)
-	if news.get_parent() == at and storm_line.get_parent() == at and storm_line.get_index() == news.get_index() + 1 \
-			and (gives == null or news.get_index() == gives.get_index() + 1):
+	if news.get_parent() == at and (gives == null or news.get_index() == gives.get_index() + 1):
 		return
-	for c: Control in [storm_line, news]:         # each right under `gives`: the news ends up over the warning
-		c.get_parent().remove_child(c)
-		at.add_child(c)
-		at.move_child(c, gives.get_index() + 1 if gives != null else at.get_child_count() - 1 - int(c == news))
-
-## build-smooth: the open desk keeps its place (_held_top), so a storm warning that starts now adds its line to the clock
-## card behind it. The desk says that line itself, in the news' place, where it moves nothing.
-func _storm_line() -> void:
-	var sh = _survival() if _open else null
-	var text: String = sh.warnings_under(Rect2(panel.position, panel.size)) if sh != null and sh.has_method("warnings_under") else ""
-	if storm_line.text != text:
-		storm_line.text = text
-	if storm_line.visible != (text != ""):
-		storm_line.visible = text != ""
+	news.get_parent().remove_child(news)
+	at.add_child(news)
+	if gives != null:
+		at.move_child(news, gives.get_index() + 1)
 
 ## The part of column `at` that takes the height that is left, or null.
 static func _gives(at: Node) -> Control:
@@ -618,16 +599,11 @@ func _veil_letters() -> void:
 
 ## The STORAGE FULL banner's box, or null.
 func _hud_banner() -> Control:
-	var sh = _survival()
-	return sh.get("banner") as Control if sh != null else null
-
-## The survival HUD (the clock card, the banner), or null.
-func _survival() -> Node:
 	var n := get_parent()
 	while n != null and not ("hud_survival" in n):
 		n = n.get_parent()
 	var sh = n.get("hud_survival") if n != null else null
-	return sh if sh != null and is_instance_valid(sh) else null
+	return sh.get("banner") as Control if sh != null and is_instance_valid(sh) else null
 
 ## ui-left 4: under a tall clock card the desk starts below the banner's top, so a strip of red with half a line of text
 ## stuck out over it. While the desk lies on the banner it is not drawn (the resource box says FULL too).
