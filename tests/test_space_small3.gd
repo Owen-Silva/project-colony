@@ -66,6 +66,8 @@ func _badges(t, m, _s, pad: int) -> void:
 	for vp: Vector2i in SIZES:
 		m.space_ui.open_ship(id)
 		_resize(m, vp)
+		Town.Screens._layout(card)              # a frame measures the wrapped place line again at its width; here the card stayed 1002 px tall
+		_frames(m)
 		t.check(card.is_visible_in_tree(), "%s: setup: the ship's card is up" % vp)
 		_clear(t, m, vp, "the ship", card)
 		Clicks.click_at(m.get_viewport(), card.close_btn.get_global_rect().get_center())
