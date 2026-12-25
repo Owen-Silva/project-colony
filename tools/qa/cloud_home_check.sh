@@ -54,8 +54,14 @@ if [[ " $WHAT " == *" range "* ]]; then
 	i=0
 	IFS=';' read -ra sets <<<"${ARGS:-};"
 	for x in $TREES; do
-		i=$((i + 1)); d=/tmp/tree$i; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
+		i=$((i + 1)); d=/tmp/tree$i; off=${x#*!}; [ "$off" = "$x" ] && off=""; x=${x%%!*}; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
 		git worktree add -q "$d" "${x%%[-+]*}" || { bad=$((bad + 1)); continue; }
+		for f in ${off//!/ }; do      # base!rule = that commit with this rule of citizens.gd switched off
+			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
+			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
+			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
+			x+="_no$f"
+		done
 		if [ -n "$y" ]; then          # base-commit = without that commit, base+commit = with it
 			if [[ "$x" == *-* ]]; then git -C "$d" revert --no-commit "$y"; else git -C "$d" cherry-pick --no-commit "$y"; fi \
 				|| { echo "TREE BAD $x"; bad=$((bad + 1)); continue; }
@@ -79,9 +85,9 @@ fi
 if [[ " $WHAT " == *" late "* ]]; then
 	# The early three stay, so each town is the one of run 20261225-015836 until its first late building: homes grew there on
 	# days 53-59 (map 1), 38 (map 2) and 49-58 (map 4).
-	git diff --quiet "${CAND:-298f8ff0c006075ed46f100668f33a1ab2079e56}" HEAD -- . ':!tools' && echo "TREE = CANDIDATE outside tools/" || { echo "TREE DIFFERS FROM THE CANDIDATE"; bad=1; }
-	for x in 1:54,56,58 2:39,41,43 4:50,53,57; do for side in new old; do
-		slot; one "late${x%%:*}_$side" $side --town=play --seed="${x%%:*}" --sites=1 --late="${x#*:}" --days=75 &
+	git diff --quiet "${CAND:-298f8ff0c006075ed46f100668f33a1ab2079e56}" HEAD -- . ':!tools' ':!.github' ':!.cloudtest-job' && echo "TREE = CANDIDATE outside tools/" || { echo "TREE DIFFERS FROM THE CANDIDATE"; bad=1; }
+	for x in ${LATE:-1:54,56,58 2:39,41,43 4:50,53,57}; do for side in new old; do
+		slot; one "late${x%%:*}_$side" $side --town=play --seed="${x%%:*}" --sites=1 --late="${x#*:}" --days="${DAYS:-75}" &
 	done; done
 fi
 wait
