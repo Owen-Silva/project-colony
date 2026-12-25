@@ -145,8 +145,11 @@ func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 			t.check(last > 100, "%s: the list scrolls (%d)" % [vp, last])
 			scroll.scroll_vertical = {"top": 0, "middle": last / 2, "end": last}[at]
 			_sort(scroll)
-			var was := scroll.scroll_vertical
 			var seen := scroll.get_global_rect()
+			if at == "middle":
+				_whole_card(panel, scroll)
+				t.check(scroll.scroll_vertical > 50 and scroll.scroll_vertical < last - 50, "%s: the middle is no end of the list (%d of %d)" % [vp, scroll.scroll_vertical, last])
+			var was := scroll.scroll_vertical
 			var row: Control
 			for child in panel.list.get_children():
 				if child is PanelContainer and child.visible and seen.encloses(child.get_global_rect()):
@@ -179,6 +182,30 @@ func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 		t.check(bar.max_value <= bar.page and panel._clock_shift == 0, "%s: a short list keeps no shift" % vp)
 		m.get_parent().free()
 	GameTheme.ui_scale = keep
+
+## Two tall cards (each with a level strip) can meet in the view so that neither shows whole: the list goes on by the few
+## pixels that bring the one showing most whole into view. Nothing moves when a whole card is in view already.
+static func _whole_card(panel, scroll: ScrollContainer) -> void:
+	var seen := scroll.get_global_rect()
+	var best: Control
+	var most := 0.0
+	for child in panel.list.get_children():
+		if not (child is PanelContainer and child.visible):
+			continue
+		var r: Rect2 = child.get_global_rect()
+		var part := seen.intersection(r).size.y
+		if part > 0.0:
+			print("SAY ui-left dock middle: view %s list at %d, %s %s shows %d px" % [seen, scroll.scroll_vertical, child.name, r, part])
+		if seen.encloses(r):
+			return
+		if part > most:
+			most = part
+			best = child
+	if best == null:
+		return
+	var b := best.get_global_rect()
+	scroll.scroll_vertical += int(floorf(b.position.y - seen.position.y)) if b.position.y < seen.position.y else int(ceilf(b.end.y - seen.end.y))
+	_sort(scroll)
 
 ## Lane click-1222: the pointer rests on a chip while the clock card changes. The dock stays under it, so the click hits
 ## the chip aimed at, and follows the card once the pointer leaves or has rested for build_mode.AIM_S.
