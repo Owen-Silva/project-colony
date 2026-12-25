@@ -86,7 +86,7 @@ def num(d):
 def crews(logs):
     """HC BACK: from the hour a waiting site has work again (goods came) to its first hour with hands. HC PEOPLE: the hiring
     draws from all who are out of work alike, so of n sent home n x hired / out of work find a place that day."""
-    every, tot = [], Counter()
+    every, tot, bares = [], Counter(), []
     for t, log in enumerate(logs):
         st, ends, cohorts, c, ev = {}, {}, [], Counter(), []
         for l in open(log, encoding="utf-8", errors="replace"):
@@ -98,6 +98,11 @@ def crews(logs):
                 s = st.setdefault(d["pid"], {"wait": False, "home": False, "ev": None, "had": False})
                 if d["w"] > 0:
                     s["had"] = True
+                bare = d["cap"] > d["before"] and d["w"] == 0 and s["had"]
+                if bare:
+                    s["bare"] = s.get("bare", 0) + 1
+                elif s.get("bare", 0):
+                    bares.append((s.pop("bare"), t, d["pid"], "back"))
                 if d["cap"] <= d["before"]:
                     s["wait"] = True
                 elif s["wait"]:
@@ -140,12 +145,19 @@ def crews(logs):
                         c["jobless hours x1000"] += int(24000 * x[1])
             else:
                 ends[d["pid"]] = (what, d["h"])
+                if st.get(d["pid"], {}).get("bare", 0):
+                    bares.append((st[d["pid"]].pop("bare"), t, d["pid"], what))
+        bares += [(s["bare"], t, pid, "OPEN") for pid, s in st.items() if s.get("bare", 0)]
         for x in ev:
             x["end"] = ends.get(x["pid"], ("OPEN", 0))[0]
         every += ev
         tot.update(c)
         back(["town=%d" % t], ev, c)
     back(["ALL"], every, tot)
+    # Every spell, not only the first return: work and goods there, nobody at it, on a site that had hands before.
+    long = sorted((b for b in bares if b[0] > 48), reverse=True)
+    print("HC HANDS work there but nobody at it, sites that had hands before: spells=%d hours=%d over 48h=%d: %s" % (
+        len(bares), sum(b[0] for b in bares), len(long), " ".join("town=%d/pid=%d/%dh/%s" % (b[1], b[2], b[0], b[3]) for b in long[:12])))
     for x in sorted(every, key=lambda x: (x["back"] >= 0, -x["back"]))[:12]:
         print("HC BACK1 town=%d pid=%d goods_h=%d went_home=%s all_goods=%s back_after=%dh with=%d/%d half_after=%dh site=%s" % (x["t"], x["pid"], x["h"], x["home"], x["full"], x["back"], x["w"], x["crew"], x["half"], x["end"]))
 
