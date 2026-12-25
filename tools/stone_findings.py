@@ -33,7 +33,8 @@ OLD = [
     ("23", "looked at again when an outpost is begun", C, "int(rock.get(\"ops\", -1)) != op_count()", "not rock.has(\"ops\")", T, "test_begun_outpost_is_looked_past"),
     ("24", "the look farther out is saved", C, "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n", "\trock = d.rock if typeof(d.get(\"rock\")) == TYPE_DICTIONARY else {}\n\trock.erase(\"look\")\n", T, "test_saved_in_the_middle_of_the_look_farther_out"),
     ("25", "an old save gets the answer", C, "\telif _out_due():\n\t\t_out_start()\n", "\telif false:\n\t\t_out_start()\n", T, "test_old_save_without_the_answer"),
-    ("26", "a place nobody gets to is none", C, "if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\" and ", "if ", T, "test_rock_nobody_gets_to_is_not_told"),
+    # the site's own rule comes first and the way there after it: either of them alone keeps such a place out
+    ("26", "a place nobody gets to is none", C, ("if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, s) == \"\" and ", "\t\t\tif _site_way(p, s):\n"), ("if ", "\t\t\tif true:\n"), T, "test_rock_nobody_gets_to_is_not_told"),
     ("27", "a poor place is none", C, "const OUT_STONE := ROCK_LOW / 4 ", "const OUT_STONE := 48 ", T, "test_poor_rock_farther_out_is_not_told"),
     ("28", "a boulder's stone counts", C, "\t\t\t\t\ton[i] = each\n", "\t\t\t\t\ton[i] = 2\n", T, "test_poor_rock_farther_out_is_not_told"),
     ("29", "the nearest blocks first", C, "\t\t\t\t\t_out_ring.append(i)\n", "\t\t\t\t\t_out_ring.append(_out_ring.size())\n", T, "test_nearest_rock_farther_out_is_asked_for_first"),
@@ -125,6 +126,8 @@ def summary(log):
 
 if len(sys.argv) > 2:                    # only the rows of this test file
     OLD = [o for o in OLD if o[5] == sys.argv[2]]
+if os.environ.get("ROWS"):                # only these rows: ROWS="26 W1"
+    OLD = [o for o in OLD if o[0] in os.environ["ROWS"].split()]
 bad = 0
 clean = {}
 for test in sorted({o[5] for o in OLD}):
@@ -140,11 +143,16 @@ for n, what, path, now, old, test, name in OLD:
         bad += 1
         continue
     src = open(path, encoding="utf-8", newline="").read()
-    if src.count(now) != 1:
-        print("FINDING %s MISSED: the line to change is there %d times in %s" % (n, src.count(now), path))
+    pairs = [(now, old)] if isinstance(now, str) else list(zip(now, old))
+    times = [src.count(p[0]) for p in pairs]
+    if times != [1] * len(pairs):
+        print("FINDING %s MISSED: the line to change is there %s times in %s" % (n, times, path))
         bad += 1
         continue
-    open(path, "w", encoding="utf-8", newline="\n").write(src.replace(now, old))
+    changed = src
+    for p in pairs:
+        changed = changed.replace(p[0], p[1])
+    open(path, "w", encoding="utf-8", newline="\n").write(changed)
     try:
         log = run(test)
     finally:
