@@ -31,7 +31,8 @@ const LATER := {"defences": "res://sim/space/drops.gd"}
 
 ## part -> the slice that must show it. Names as in the source: a bare name is a field of Sim, "p." a player's seat, "h." his
 ## hero, "c." his colony. "p1" / "c1:stock": the part is changed on colony 1 (Sim's own hero_x and so on are colony 0's).
-## A part without a case in _change() is a number, a yes/no or a word, and is changed by its type.
+## The full hash holds name, civ, color and joined of colony 0 only (the slices hold them for every colony), so those four are
+## changed on colony 0. A part without a case in _change() is a number, a yes/no or a word, and is changed by its type.
 const PARTS := {
 	"sun_on": "w:clock", "sun_pending": "w:clock", "sun_since": "w:clock",
 	"weather_on": "w:clock", "wx_pending": "w:clock", "wx_since": "w:clock", "wx_cal": "w:clock", "wx_force": "w:clock",
@@ -44,7 +45,7 @@ const PARTS := {
 	"hero_cd": "p0", "hero_swing": "p0", "hero_guard": "p0", "hero_stuck": "p0", "hero_air": "p0",
 	"attack_on": "p0", "attack_id": "p0", "game_over": "p0", "pack": "p0",
 	"explored": "p0", "explore": "p0", "orders": "p0", "families": "p0", "trade": "p0",
-	"p.name": "p1", "p.civ": "p1", "p.color": "p1", "p.joined": "p1", "p.present": "p1", "p.lost_at": "p1",
+	"p.name": "p0", "p.civ": "p0", "p.color": "p0", "p.joined": "p0", "p.present": "p1", "p.lost_at": "p1",
 	"p.defeated": "p1", "p.explore": "p1", "p.orders": "p1", "p.families": "p1", "p.trade": "p1", "p.goals": "p1",
 	"h.x": "p1", "h.y": "p1", "h.prev_x": "p1", "h.prev_y": "p1", "h.move_dx": "p1", "h.move_dy": "p1", "h.gait": "p1",
 	"h.gather": "p1", "h.work": "p1", "h.hp": "p1", "h.down": "p1", "h.calm": "p1", "h.cold": "p1", "h.cd": "p1",
@@ -175,7 +176,7 @@ static func _row(ints: Array, lists: Array) -> Dictionary:
 
 ## Changes one part of the world a little. "" = done, else why not.
 static func _change(s, part: String) -> String:
-	var p = s.players[1]
+	var p = s.players[0 if PARTS[part] == "p0" else 1]
 	match part:
 		"wx_force": s.wx_force.append(1)
 		"rng": s.rng.state += 1
@@ -407,17 +408,18 @@ func test_net_slices_all_found_and_repaired_walls(t) -> void:
 	_heal(t, L, "a wall", "c1:walls", "Guest's colony (walls)", func(s): s.players[1].colony.walls.hp[0] -= 1)
 	L.dispose()
 
-## A third player on his way in (his landing search takes longer than the test).
+## A third player on his way in (his landing search is held, so he stays on the way).
 func test_net_slices_all_found_and_repaired_joining(t) -> void:
 	var L := _loop()
 	_level(L)
 	var was: int = Player.spread_budget
-	Player.spread_budget = 1
+	Player.spread_budget = 0   # the search stands still at its first small piece of work
 	for s in [L.host.sim, L.cl.sim]:
 		s.enqueue_net(Commands.player_join(s.tick, 2, "Third", "Free Folk", 2, true))
 	L.run(5)
-	t.check(L.host.sim.joining.size() == 1, "he is on his way")
-	if L.host.sim.joining.size() == 1:
+	var hs = L.host.sim
+	t.check(hs.joining.size() == 1, "he is on his way (players %d, on the way %d, failed %s)" % [hs.players.size(), hs.joining.size(), hs.join_failed])
+	if hs.joining.size() == 1:
 		_heal(t, L, "a player on his way", "w:rules", WORDS["w:rules"], func(s): s.joining[0]["ls"]["units"] += 1)
 	L.dispose()
 	Player.spread_budget = was
