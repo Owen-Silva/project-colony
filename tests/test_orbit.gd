@@ -500,6 +500,7 @@ func test_orbit_who_shoots_first_loses_the_new_town(t) -> void:
 		Away._open(u.home)
 		Away._open(s)
 		s.relations.cols[2 * Away.Relations.K_N + Away.Relations.K_PROT_UNTIL] = s.tick + 1000000
+		var r := {"load": {}}
 		t.check(_task(u, 1, [g[3]], ATTACK, 2) == Orbit.E_NEW, "%s: Kim's town there is new, nobody may attack Kim" % how)
 		if how == "ships":
 			t.check(_task(u, 2, [g[2]], ATTACK, 1) == "", "%s: Kim may attack" % how)
@@ -510,7 +511,6 @@ func test_orbit_who_shoots_first_loses_the_new_town(t) -> void:
 			Away._attack(u, to, 2, 1)
 			_ticks(u, Orbit.ROUND)
 			var at := NC._land(s, u.home.colony.home, 60)
-			var r := {"load": {}}
 			if how == "a shot":
 				u.orbit.marks.append({"body": to, "by": 2, "foe": 1, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.MARK})
 				_ticks(u, Orbit.MARK - 1)

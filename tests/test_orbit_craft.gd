@@ -21,12 +21,12 @@ const HERO := {"hero": true}
 
 ## Another player's ships stand in the way of everything.
 class Shut extends "res://sim/space/orbit.gd":
-	static func blocked(_u, _r: Dictionary) -> bool:
+	static func blocked(_u, _r: Dictionary, _seen = null) -> bool:
 		return true
 
 ## Only home is blocked, by the rules of the real one: a ship that ran long enough is through.
 class HomeShut extends "res://sim/space/orbit.gd":
-	static func blocked(u, r: Dictionary) -> bool:
+	static func blocked(u, r: Dictionary, _seen = null) -> bool:
 		return int(r.to) == 0 and int(r.ph) == Ships.Ph.WAY and int(r.t1) <= u.tick \
 			and not (r.has("exit") and int(r.exit) <= u.tick)
 
