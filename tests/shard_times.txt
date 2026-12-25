@@ -2,8 +2,8 @@
 # length (tests/run_tests.gd _shard_pick). Only the balance depends on the numbers: a stale one costs a little time, never
 # a test. A file that is not listed counts as an average one, and runs alone if it reads a clock (get_ticks_).
 # "alone" = the file checks a time budget: it runs after the parts, with nothing beside it.
-# Made from the "file ms:" lines of a full suite's suite.log (3 parts at once) of 2026-12-24; five files newer than that
-# run are estimates: test_home_planks.gd, test_news_view.gd, test_small_rules.gd, test_small_screens.gd, test_tick730.gd.
+# Made from the "file ms:" lines of a full suite's suite.log (3 parts at once) of 2026-12-24; the five files newer than
+# that run from the first suite with 4 parts. test_site_queue.gd is an estimate.
 20000 built-in
 13040 test_age_away.gd alone
 5324 test_air.gd
@@ -228,7 +228,7 @@
 677 test_home_from_orbit.gd
 443 test_home_landing_day.gd
 1315 test_home_night_camp.gd
-20000 test_home_planks.gd
+43582 test_home_planks.gd
 280 test_home_storm_ridge.gd
 419 test_home_timelapse.gd
 46 test_home_valley_dawn.gd
@@ -346,7 +346,7 @@
 7987 test_net_waiting.gd alone
 42 test_net_width.gd
 28114 test_news_said.gd
-20000 test_news_view.gd alone
+17790 test_news_view.gd alone
 175 test_night_tiles.gd
 2135 test_nits_1223.gd
 46519 test_nits_3.gd
@@ -438,8 +438,9 @@
 433 test_simfix4b.gd
 665 test_simfollow_family_keeps.gd
 374 test_simp_c.gd
-8000 test_small_rules.gd
-12000 test_small_screens.gd
+20000 test_site_queue.gd
+3748 test_small_rules.gd
+7436 test_small_screens.gd
 2811 test_smallfix.gd
 13 test_smallfix_ui.gd
 1852 test_space_galaxy.gd alone
@@ -466,7 +467,7 @@
 429 test_tech_cards.gd
 17 test_tech_modern.gd
 1889 test_tech_screen_fit.gd
-12000 test_tick730.gd
+2944 test_tick730.gd
 1267 test_toast_screens.gd
 744 test_topbar_ticker.gd
 130 test_tower_district.gd
