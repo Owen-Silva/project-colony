@@ -16,7 +16,7 @@ cut_red() { # name, file, sed script, test file, test
 	if grep -qE "^PASS [a-z0-9_.]*:$5( |\$)" "red_whole_$4.log" && grep -qE "^FAIL [a-z0-9_.]*:$5( |\$)" "red_cut_$1.log" && [ "$e" = 0 ]; then
 		red=$((red + 1)); echo "RED   $1 -> $5: $(grep -m1 -F ":$5]" "red_cut_$1.log" | cut -c1-260)"
 	else
-		echo "GREEN $1 -> $5 errors=$e"
+		echo "GREEN $1 -> $5 errors=$e"; grep -hE "SCRIPT ERROR|Parse Error|Error calling method|^(PASS|FAIL) .*:$5( |\$)" -A 2 "red_whole_$4.log" "red_cut_$1.log" | cut -c1-240 | head -12
 	fi
 }
 run() { XDG_DATA_HOME="$PWD/home_$1" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$2 timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "red_$1.log"; }
