@@ -4006,8 +4006,8 @@ func _way_op(m: Vector2i, i: int) -> Vector2i:
 	var bi := _out_blocks()[i]
 	return Vector2i(posmod(m.x + (bi % nb * 2 + 1 - nb) * 3 - 1, Defs.WORLD_W), m.y + (bi / nb * 2 + 1 - nb) * 3 - 1)
 
-## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit, the
-## town's own land holds it, or nothing can stand there.
+## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit or no
+## such place on it, the town's own land holds it, or nothing can stand there.
 func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 	var none := Vector2i(-1, -1)
 	var at := Vector2i(int(d.cx), int(d.cy))
@@ -4021,7 +4021,7 @@ func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 		for oy in size.y:
 			for ox in size.x:
 				free = free and world.passable(p.x + ox, p.y + oy) and not world.decks.has(Defs.tkey(p.x + ox, p.y + oy))
-		if free and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
+		if free and _way_seen_at(p, size) and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
 			return p
 	return none
 

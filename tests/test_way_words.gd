@@ -386,6 +386,31 @@ func test_b3_coal_nobody_has_seen_is_not_named(t) -> void:
 	CW._day(t, s)
 	t.check(int(CW._note(c).get("dep", -1)) == int(w.free.id) and c.way_out(R.COAL).begins_with("build a mine on the coal "), "and it is told: '%s'" % c.way_out(R.COAL))
 
+## One corner of coal farther out seen, and a mountain there: a mine could stand on the rest of it, which nobody has seen.
+func test_d_a_place_for_a_mine_in_the_dark_is_not_named(t) -> void:
+	var w := CW._town(t, 500)
+	var c = w.c
+	var ex = c._explore()
+	var found := false
+	for d in CW._coal(c, c.OUT_R):
+		if Defs.tile_dist(Vector2i(int(d.cx), int(d.cy)), c.home) <= Defs.COLONY_RADIUS + 20 or _seen(c, d):
+			continue
+		var q: Vector2i = d.tiles[0] / 4 * 4
+		SD._fill(w.s, q.x, q.y, q.x + 3, q.y + 3, Defs.Terrain.MOUNTAIN)
+		ex.reveal_disc(w.s.world, q.x + 1, q.y + 1, 1)
+		var was: Dictionary = ex.masks.duplicate()
+		ex.reveal_disc(w.s.world, int(d.cx), int(d.cy), 12)
+		c._reach_memo.clear()
+		found = c._way_spot(R.COAL, d, ex).x >= 0
+		ex.masks = was
+		if found:
+			t.check(_seen(c, d), "a corner of it is seen")
+			t.check(c._way_spot(R.COAL, d, ex).x < 0, "no place in the dark: %s" % c._way_spot(R.COAL, d, ex))
+			break
+	t.check(found, "there is such coal")
+	CW._day(t, w.s)
+	t.check(int(CW._note(c).get("out", -1)) == 0 and c.way_out(R.COAL) == CW._go(c), "'%s' %s" % [c.way_out(R.COAL), CW._note(c)])
+
 func test_b3_the_card_names_only_coal_he_has_seen(t) -> void:
 	var w := CW._town(t, 0, 5000, 1, Defs.Deposit.COAL, false)                    # the mine is empty, the coal nobody has seen is plenty: no note at all
 	var c = w.c

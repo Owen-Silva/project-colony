@@ -132,6 +132,7 @@ OLD = [
     ("B6", "unseen coal is not told", C, "\t\t\t\t\t\t\tif not seen:\n", "\t\t\t\t\t\t\tif false:\n", "test_way_words", "test_b3_coal_nobody_has_seen_is_not_named"),
     ("B7", "nor on the card", C, "\tif at == 2:\n", "\tif false:\n", "test_way_words", "test_b3_the_card_names_only_coal_he_has_seen"),
     ("B8", "no second quarry while the first has room", S, "\tif works > 0 and posts:\n", "\tif false:\n", "test_way_words", "test_b5_no_second_quarry_while_the_first_has_room"),
+    ("B9", "no mine's place in the dark", C, "if free and _way_seen_at(p, size) and not _enclosed", "if free and not _enclosed", "test_way_words", "test_d_a_place_for_a_mine_in_the_dark_is_not_named"),
 ]
 
 
