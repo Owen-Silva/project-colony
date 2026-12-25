@@ -1599,6 +1599,11 @@ func _place_notice(box: Control = notice_box) -> void:
 			keep.append(Rect2(toast_box.position, toast_box.size))
 		if army_banner_rect().has_area():
 			keep.append(army_banner_rect())
+		if status_label.is_visible_in_tree() and status_label.text != "":   # a phone: the card in the middle reaches the corner
+			keep.append(status_label.get_global_rect())
+		for c in [players_chip, letters_button]:
+			if c is Control and c.is_visible_in_tree():
+				keep.append(c.get_global_rect())
 	var card := _clock_card_rect()
 	if card.has_area():
 		keep.append(card)

@@ -103,3 +103,29 @@ static func _tip(at: Node, kind: StringName) -> PopupPanel:
 	at.add_child(p)
 	p.popup(Rect2i(20, 400, 80, 30))
 	return p
+
+# --- 3: the hint card and the PAUSED line -----------------------------------------------------------------------------
+
+func scene_test_small3_hint_off_paused(t) -> void:
+	Town.new()._with_town(t, "small3_hint/", _hint)
+
+func _hint(t, m, _s, _pad: int) -> void:
+	var box: Control = m.hud.notice_box
+	var line: Label = m.hud.status_label
+	m.sim.paused = true
+	for shared in [false, true]:
+		if shared:
+			_shared(m)
+		for vp: Vector2i in SIZES:
+			_resize(m, vp)
+			Town._shown(m)
+			m.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
+			Town._look(m)
+			var r: Rect2 = box.get_global_rect()
+			print("SAY small3 hint %s shared %s: up %s %s, line %s" % [vp, shared, box.visible, r, line.get_global_rect()])
+			t.check(line.is_visible_in_tree() and line.text.begins_with("PAUSED"), "%s: setup: it says PAUSED: '%s'" % [vp, line.text])
+			t.check(box.visible, "%s, shared %s: the card is up" % [vp, shared])
+			for b: Control in [line] + ([m.hud.letters_button, m.hud.players_chip] if shared else []):
+				t.check(not box.visible or not r.intersects(b.get_global_rect()), "%s: the card %s is off %s %s" % [vp, r, b.name, b.get_global_rect()])
+			t.check(not box.visible or UL._inside(r, vp), "%s: the card %s is on the screen" % [vp, r])
+	_alone(m)
