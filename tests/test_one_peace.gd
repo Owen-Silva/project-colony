@@ -640,6 +640,46 @@ func scene_test_one_peace_from_the_desk_there(t) -> void:
 	t.check(_says(u.home)[4] > 0 and a.text("HeadState").begins_with("Peace ends in "), "broken from there: '%s'" % a.text("HeadState"))
 	Desk._end(cs)
 
+## Hard: Sam's town at home dies while his ship is on its way, and the ship founds one on the other planet. Home still counts
+## him as lost for up to a day; the desk at home says what stands between us and ends the war all the same.
+func scene_test_one_peace_with_who_lost_his_town_at_home(t) -> void:
+	var g := _two(t, false, false)
+	var u = g[0]
+	var sam = u.home.players[1]
+	Apart._hard(u)
+	var dies := func() -> void:
+		for man in sam.colony.agents.duplicate():
+			sam.colony._kill(man, "a test")
+		sam.hero.guard = 0
+		u.home.hurt_hero(1000, "a test", 1)
+		Z._steps(u, 2)
+	Apart._sam_lands(t, u, g[1], dies)
+	Z._steps(u, 2)
+	t.check(sam.defeated and u.population(1, 0) == 0 and u.population(1, g[1]) == 2 and _foes(u.home), "setup: lost at home %s, alive there, at war" % sam.defeated)
+	Desk.Contract.unbind_net()
+	Desk.Contract.me_override = -1
+	Desk.PlayersPanel.removed_pids.clear()
+	Desk.LettersView.stand_in = null
+	var cs: Array = [u]
+	for me in 2:
+		var h := DeskHost.new()
+		h.u = u
+		cs.append(Desk._client(t, u.home, me, ["Player 1", "Sam"], h))
+	var a = cs[1]
+	var b = cs[2]
+	a.ui.open_deals(1)
+	b.ui.open_deals(0)
+	a.tick()
+	b.tick()
+	t.check(a.text("HeadState") == "At war" and a.text("Line", a.desk.rows[1]) == "At war", "at war: '%s', '%s'" % [a.text("HeadState"), a.text("Line", a.desk.rows[1])])
+	Desk._press(t, a, "Pact_offer_%d" % Rel.PACT_PEACE)
+	b.tick()
+	Desk._press(t, b, "Pact_accept_%d" % Rel.PACT_PEACE)
+	a.tick()
+	t.check(sam.defeated and u.home.relations.pact_of(0, 1) == Rel.PACT_PEACE and a.text("HeadState") == "Peace" and a.text("Line", a.desk.rows[1]) == "Peace",
+		"peace: '%s', '%s'" % [a.text("HeadState"), a.text("Line", a.desk.rows[1])])
+	Desk._end(cs)
+
 ## Presses a button as a player can; the order goes out through the session and runs on the next tick.
 static func _press(t, u, ps: Array, me: int, key: String, words: String) -> void:
 	var b = ps[me].buttons.get(key)

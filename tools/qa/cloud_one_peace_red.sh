@@ -19,7 +19,7 @@ prove "the order stays on the planet" sim/space/universe.gd 's/^\(const HOME_ONL
 prove "attacks there go on" sim/space/universe.gd '/^func _stand_down(/a\	return' test_one_peace_at_home_stops_a_siege_there
 prove "attacks go on after a sleep" sim/space/rest.gd '/func _calm(/a\	return' test_one_peace_made_while_it_slept
 prove "old tables are left" sim/space/universe.gd '/^func _one_table(/a\	return' test_one_peace_a_save_with_a_table_on_each_planet
-prove "the desk asks the planet" ui/diplo_screen.gd '/^func _pact_afar(/a\	return false' test_one_peace_from_the_desk_there
+prove "the desk asks the planet" ui/diplo_screen.gd '/^func _pact_afar(/a\	return false' test_one_peace_with_who_lost_his_town_at_home
 prove "a new town has no masks" sim/sim.gd '/^\t_rel_key = 1 if _rel_key > 0/d' test_one_peace_a_town_founded_later
 prove "a peace over in the sleep is forgotten" sim/space/rest.gd 's/_calm(got.sim, .*/_calm(got.sim)/' test_one_peace_made_and_over_while_it_slept
 prove "a sleeping war outlives the peace" sim/space/rest.gd '/^static func pact_made(/a\	return' test_one_peace_ends_the_war_it_sleeps_with

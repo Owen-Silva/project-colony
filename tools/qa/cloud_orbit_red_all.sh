@@ -5,6 +5,7 @@
 #   orbit 1/2  only the first half of it (for a second run beside it)
 #   routes   the cargo routes: groups flights, routes and line2, or only those named in $2
 #   rest     cargo routes cost and screens (needs cloudtest --display), the space line's repairs, the space screens, one peace
+#   peace    one peace alone; before that its tests and those of the desk as they are, green (GREEN= changes the list)
 #   names '<rule>' ...  only these rules of red_orbit_drops.py (a part of the name will do); before that their tests as they are, green
 # Cloud only. Every script is loaded first and the run stops there on an error. Judge by the last line, "ALL RED OK|BAD <what>".
 set -u
@@ -51,7 +52,8 @@ case "$WHAT" in
 			grep -aq "^RED GATE OK" shots/redall/routes_$g.txt || bad=1
 		done
 		;;
-	names)
+	names|peace)
+		[ "$WHAT" = peace ] && GREEN=${GREEN:-test_one_peace test_diplo_screen test_space_apart}
 		for f in ${GREEN:-test_one_peace test_orbit test_orbit_joined}; do
 			l=shots/redall/green_$f.txt
 			COLONY_TEST_ONLY=$f.gd timeout 600 "$G" --headless --path . -s tests/run_tests.gd > "$l" 2>&1
@@ -60,6 +62,12 @@ case "$WHAT" in
 			grep -aqE "[1-9][0-9]* passed, 0 failed" "$l" || bad=1
 			grep -aqE "SCRIPT ERROR|Parse Error|Error calling" "$l" && bad=1
 		done
+		if [ "$WHAT" = peace ]; then
+			bash tools/qa/cloud_one_peace_red.sh | tee shots/redall/peace.txt
+			grep -aq "^REDPROOF OK" shots/redall/peace.txt || bad=1
+			echo "ALL RED $([ $bad = 0 ] && echo OK || echo BAD) peace"
+			exit $bad
+		fi
 		python3 tools/qa/red_orbit_drops.py "$G" "${@:2}" 2>&1 | tee shots/redall/names.txt
 		grep -aq "^RED PROOFS OK" shots/redall/names.txt || bad=1
 		;;

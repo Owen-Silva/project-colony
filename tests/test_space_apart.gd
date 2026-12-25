@@ -37,11 +37,14 @@ static func _crew(u, pid: int, n: int) -> Array:
 			out.append(int(a.id))
 	return out
 
-## A ship of Sam's with two people comes down on planet `to` and founds his town there. -> its id
-static func _sam_lands(t, u, to: int) -> int:
+## A ship of Sam's with two people comes down on planet `to` and founds his town there. `on_way` = what happens while it
+## flies. -> its id
+static func _sam_lands(t, u, to: int, on_way := Callable()) -> int:
 	var id: int = u.fleet.add(1, 0, 0, u.tick)
 	var why := Manifest.lift(u.home, 1, {"people": _crew(u, 1, 2)}, u.fleet.ship(id).load)
 	u.fleet.launch(id, to, u.tick, 7200)
+	if on_way.is_valid():
+		on_way.call()
 	var spots: Array = u.good_spots(to, 1)
 	if spots.is_empty():
 		t.check(false, "setup: no place on planet %d for Sam" % to)
