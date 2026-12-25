@@ -5,6 +5,7 @@ extends RefCounted
 
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
+const Weather = preload("res://sim/weather.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const MC = preload("res://tests/test_map_click.gd")
@@ -333,6 +334,70 @@ func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
 		m.get_parent().queue_free()
 	for what: String in counts:
 		t.check(counts[what] >= 1, "%s changes where a desk opens (%d of 4 sizes)" % [what, counts[what]])
+	GameTheme.ui_scale = keep
+
+## build-smooth: the open desk keeps its place (above), so a storm warning that started under it added its line to the
+## clock card half behind the desk. The desk says what it hides, and neither the desk, a row nor a button moves for it.
+func scene_test_open_desk_says_a_storm_warning_it_hides(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var hid := 0
+	for vp: Vector2i in SIZES + [Vector2i(393, 852), Vector2i(320, 568)]:
+		var m = _main_at(t, vp)
+		m.hud_survival.close_help()
+		_storm_at(m, false)
+		_settle(m, [], true)
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		var was := {}
+		var at := Rect2()
+		for on: bool in [false, true, false]:
+			_storm_at(m, on)
+			for i in 4:
+				_settle(m, [desk.root], true)
+				desk._process(0.016)
+				_scaled(m)
+				_rewrap(desk.root)
+				_sort(desk.root)
+			var dr: Rect2 = desk.panel.get_global_rect()
+			var said: Array = _words(desk.panel).filter(func(w): return String(w[0]).begins_with("Storm coming in"))
+			var line: Rect2 = m.hud_survival.weather_label.get_global_rect()
+			var hidden: bool = on and line.intersects(dr)
+			print("SAY storm on the desk %s, storm %s: desk %s card %s its line %s said %s" % [vp, on, dr, m.hud_survival.card_rect(), line, said])
+			t.check((m.sim.storm_warning() >= 0) == on and m.hud_survival.weather_label.is_visible_in_tree() == on, "%s: the clock card warns: %s" % [vp, on])
+			t.check(said.size() == int(hidden), "%s, storm %s: the card's line is hidden: %s, the desk says %s" % [vp, on, hidden, said])
+			for w: Array in said:
+				t.check(dr.encloses(w[1]) and Rect2(Vector2.ZERO, Vector2(vp)).encloses(w[1]), "%s: %s stands whole on the desk %s" % [vp, w, dr])
+				for o: Array in _words(desk.panel):
+					t.check(o[0] == w[0] or not (o[1] as Rect2).intersects(w[1]), "%s: the warning %s lies on %s" % [vp, w, o])
+			hid += int(hidden)
+			var now := {}
+			for b: Button in desk.panel.find_children("*", "Button", true, false):
+				if b.is_visible_in_tree():
+					now[b] = b.global_position
+			if was.is_empty():
+				was = now
+				at = dr
+			t.check(dr == at and now == was, "%s, storm %s: the desk and its buttons stay (%s, was %s)" % [vp, on, dr, at])
+		# the same with the real weather on, where the card's weather line says it
+		var tile: Vector2i = m.sim.hero_tile() if m.sim.has_method("hero_tile") else Vector2i(m.sim.hero_x / Defs.SUB, m.sim.hero_y / Defs.SUB)
+		m.sim._wx_start(false)
+		Weather.force(m.sim, Weather.RAIN, tile.x, tile.y, 1500, 3)
+		Weather.refresh(m.sim)
+		for i in 4:
+			_settle(m, [desk.root], true)
+			desk._process(0.016)
+			_scaled(m)
+			_rewrap(desk.root)
+			_sort(desk.root)
+		var chip = m.hud_survival.weather_chip
+		var under: bool = chip.get_global_rect().intersects(desk.panel.get_global_rect())
+		var told: Array = _words(desk.panel).filter(func(w): return w[0] == chip.label.text)
+		print("SAY storm on the desk %s, weather on: chip '%s' %s under %s said %s" % [vp, chip.label.text, chip.get_global_rect(), under, told])
+		t.check(chip.storm(), "%s: the weather line warns of the storm ('%s')" % [vp, chip.label.text])
+		t.check(told.size() == int(under) and desk.panel.get_global_rect() == at, "%s: the weather line is hidden: %s, the desk says %s" % [vp, under, told])
+		desk.close()
+		m.get_parent().queue_free()
+	t.check(hid >= 2, "a warning starts behind the open desk at %d of 4 sizes" % hid)
 	GameTheme.ui_scale = keep
 
 ## The same for the multiplayer line, whose strip grows when the line has to go under other controls.
