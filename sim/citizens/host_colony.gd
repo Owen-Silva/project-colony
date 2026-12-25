@@ -841,7 +841,16 @@ func _goods_missing() -> int:
 				bits |= 1 << int(i[0])
 	return bits
 
-## Lane way-words: true for a mine, a quarry or a camp (never a food job, those have their own rule) that digs a good in bits.
+## Lane way-words: the crew gets to building b, on foot or by boat to the island its outpost stands on. A mine nobody gets
+## to (its bridge is gone) gets no first hand and keeps no last one.
+func _gets_there(b) -> bool:
+	if c._skip_unreachable(b):
+		return false
+	return not c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))) \
+			or (c.CrewSail.isle_of_b(c, b) != 0 and not c.CrewSail.home_ports(c).is_empty())
+
+## Lane way-words: true for a mine, a quarry or a camp (never a food job, those have their own rule) that digs a good in
+## bits and that the crew gets to.
 func _digs_of(b, bits: int) -> bool:
 	if bits == 0 or FOOD_KINDS.has(String(b.kind)):
 		return false
@@ -849,7 +858,7 @@ func _digs_of(b, bits: int) -> bool:
 	if not d.has("gather") and not d.get("deposit", false):
 		return false
 	var r: int = Automation.output_res(c, b)
-	return r >= 0 and (bits >> r) & 1 == 1
+	return r >= 0 and (bits >> r) & 1 == 1 and _gets_there(b)
 
 ## Lane way-words (the long space play: outposts stood, their mines had nobody, and the site that waited for the coal kept
 ## half the crew free for good): the first hand of every finished digger of a missing good, the older building first.

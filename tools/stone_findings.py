@@ -118,6 +118,7 @@ OLD = [
     ("A5", "a site nobody can work on keeps nobody free", P, "int(b.get(\"own\", 0)) == 0 and int(b.get(\"fire\", 0)) <= 0 and not c._skip_unreachable(b):\n\t\t\treturn true\n\tfor id in c._upg:", "int(b.get(\"own\", 0)) == 0:\n\t\t\treturn true\n\tfor id in c._upg:", "test_way_words", "test_a_a_site_nobody_can_work_on_keeps_nobody_free"),
     ("A6", "the player's 0 stays 0", P, "\t\tif int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation", "\t\tif not Automation", "test_way_words", "test_a_what_stays_as_it_was"),
     ("A7", "the panel's reason", P, "\t\tif int(b.workers) == 0 and free > _staff_floor(keep) and", "\t\tif false and", "test_way_words", "test_a_the_panel_does_not_say_wait_for_a_building"),
+    ("A8", "a mine nobody gets to has no claim", P, "\treturn r >= 0 and (bits >> r) & 1 == 1 and _gets_there(b)\n", "\treturn r >= 0 and (bits >> r) & 1 == 1\n", "test_way_words", "test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand"),
     ("B1", "an outpost's empty mine is said", C, "\tif not idle.is_empty():\n", "\tif false:\n", "test_way_words", "test_b1_an_outposts_empty_mine_is_said"),
     ("B2", "why it is empty", C, "\t\tif int(cit_host.held.get(int(b.id), 1)) <= 0:\n\t\t\twhy = ", "\t\tif false:\n\t\t\twhy = ", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
     ("B3", "where the unseen land begins is kept", C, "\tif e == 3:\n", "\tif false:\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),

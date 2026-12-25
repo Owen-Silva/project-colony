@@ -121,6 +121,36 @@ func test_a_a_site_nobody_can_work_on_keeps_nobody_free(t) -> void:
 		w.h._need_tick = -1
 		t.check(w.h.staff_keep() == 0, "%s: nobody is kept for it: %d" % [how, w.h.staff_keep()])
 
+## Water all round building bid, three tiles off it: nobody walks there any more (as with its bridge gone).
+func _ring(t, c, bid: int) -> void:
+	var b: Dictionary = c.building(bid)
+	var size := Vector2i(int(b.w), int(b.h))
+	t.check(not c._cut_off(int(b.x), int(b.y), size), "the crew walks there")
+	for y in range(-3, size.y + 3):
+		for x in range(-3, size.x + 3):
+			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
+				c.world.set_tile(posmod(int(b.x) + x, Defs.WORLD_W), int(b.y) + y, Defs.T.WATER)
+	t.check(c._cut_off(int(b.x), int(b.y), size), "and now nobody does")
+
+func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
+	for how in ["water", "unreach"]:
+		var w := _crew_town(t, 4, 2)
+		if how == "water":
+			_ring(t, w.c, w.quarry)
+		else:
+			w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
+		_staff(w)
+		t.check(_at(w, "quarry") == 0 and _at(w, "mill") == 2, "%s: no first hand for it: quarry %d, woodcutter %d" % [how, _at(w, "quarry"), _at(w, "mill")])
+		t.check(w.h.pub_staff_why(w.quarry) != "", "%s: and the panel promises none" % how)
+		w = _crew_town(t, 2, 1)
+		w.c.set_workers(w.quarry, 1)
+		if how == "water":
+			_ring(t, w.c, w.quarry)
+		else:
+			w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
+		_staff(w)
+		t.check(_at(w, "quarry") == 0 and _at(w, "mill") == 1, "%s: it does not keep the last one: quarry %d, woodcutter %d" % [how, _at(w, "quarry"), _at(w, "mill")])
+
 func test_a_what_stays_as_it_was(t) -> void:
 	var w := _crew_town(t, 4, 2)
 	w.h.held[int(w.quarry)] = 0
