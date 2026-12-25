@@ -261,11 +261,14 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		var mid: ScrollContainer = hc._mid_box
 		var rolls: bool = ib.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED or mid.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 		print("    middle part %d of %d px, scrolls %s, hint '%s'" % [int(mid.size.y), int(hc._mid.size.y), rolls, hc._hint.text])
-		t.check(not rolls or not hc._hint.visible or hc._hint.text != hc.HINT_STORE, "%s cut=%s: part of the card scrolls under the long hint" % [vp, cut])
+		t.check(not rolls or not hc._hint.visible or hc._hint.text != str(hc.get("HINT_STORE")), "%s cut=%s: part of the card scrolls under the long hint" % [vp, cut])
 		if ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:
 			t.check(hid <= 0.5, "%s: %d px of details cut with no scroll bar" % [vp, int(hid)])
 		else:
-			t.check(cut and hid > 0.0, "%s cut=%s: details scroll with %d px hidden" % [vp, cut, int(hid)])
+			# v034-join: a card narrow enough to stand beside the bar shows its whole middle part, and its details may
+			# scroll there, but only once the card has taken all the height down to the screen's edge.
+			var no_room: bool = pr.end.y >= view.end.y - 8 * k and mid.size.y >= hc._mid.size.y - 0.5
+			t.check(hid > 0.0 and (cut or no_room), "%s cut=%s: details scroll with %d px hidden, card %s" % [vp, cut, int(hid), pr])
 			t.check(ib.get_v_scroll_bar().max_value >= hc._info.get_combined_minimum_size().y - 0.5, "%s: can't scroll to the last line" % vp)
 		for w: Control in [hc._title, hc._alert, hc._hint]:
 			t.check(not w.visible or pr.encloses(w.get_global_rect()), "%s: %s %s outside the panel %s" % [vp, w.name, w.get_global_rect(), pr])

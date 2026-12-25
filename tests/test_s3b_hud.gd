@@ -540,12 +540,27 @@ func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
 		b["unreach"] = c.tick + 100000                # set again: the colony may clear it on a tick
 		hc.show_building(s, int(b.id))
 		_settle(hc)
+	# v034-join: a narrower card fits unscrolled at all three sizes. So it also gets more lines, one at a time, until its
+	# details scroll; every check below holds at every step.
+	for more in 9:
+		if more > 0:
+			hc._info.text += "\nOne more line."
+			_settle(hc)
+		if _shop_checks(t, hc, vp, more):
+			break
+	var scrolled: bool = hc._info_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+	m.deselect()
+	m._process(0.3)
+	return scrolled
+
+## The checks on the shop's card as it stands now, with `more` lines added. True = its details scroll.
+func _shop_checks(t, hc, vp: Vector2i, more: int) -> bool:
 	var pr: Rect2 = hc.panel.get_global_rect()
 	var bottom: Rect2 = hc._hotbar_rect()
 	var ib: ScrollContainer = hc._info_box
 	var full: float = hc._info.get_combined_minimum_size().y
 	var scrolls := ib.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
-	print("  unpowered shop %s: panel %s, hotbar / pack box %s, details %d of %d px, scroll %s" % [vp, pr, bottom, int(ib.size.y), int(full), scrolls])
+	print("  unpowered shop %s +%d lines: panel %s, hotbar / pack box %s, details %d of %d px, scroll %s" % [vp, more, pr, bottom, int(ib.size.y), int(full), scrolls])
 	t.check(hc.panel.visible and hc._alert.visible, "%s: unpowered shop: panel %s, red line %s" % [vp, hc.panel.visible, hc._alert.visible])
 	t.check(hc._why.text.contains("No power"), "%s: the loose shop has power: %s" % [vp, hc._why.text])
 	t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(pr), "%s: unpowered shop panel %s off screen" % [vp, pr])
@@ -562,6 +577,4 @@ func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
 		t.check(ib.get_v_scroll_bar().max_value >= full - 0.5, "%s: can't scroll to the last line" % vp)
 	else:
 		t.check(ib.size.y >= full - 0.5, "%s: details cut with no scroll bar" % vp)
-	m.deselect()
-	m._process(0.3)
 	return scrolls
