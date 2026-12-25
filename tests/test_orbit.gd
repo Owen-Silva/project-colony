@@ -193,18 +193,22 @@ func test_orbit_lost_ship(t) -> void:
 	Away._attack(u, to, 1, 0)
 	_ticks(u, Orbit.ROUND)
 	t.check(u.fleet.ship(int(b.id)).is_empty() and u.orbit.falls.is_empty(), "lost with the soldiers on their way down, in one tick")
+	var s = u.bodies[to]
+	var had := Drops._squads(s.army, 0).size()
+	var at := NC._land(s, s.player(0).colony.home, 40)
 	var last := Away._laden(Away._ship(u, 0, to, TRANSPORT, 0, 1))
 	last["hp"] = 80
-	u.orbit.falls.append({"ship": int(last.id), "body": to, "x": 40, "y": 20, "t": u.tick + Orbit.ROUND})
+	u.orbit.falls.append({"ship": int(last.id), "body": to, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.ROUND})
 	_ticks(u, Orbit.ROUND)
-	t.check(u.fleet.ship(int(last.id)).is_empty() and Away._down(u, to, 0) == 2, "who is down in the very tick his ship is lost is down: %d" % Away._down(u, to, 0))
+	var now := Drops._squads(s.army, 0).size()
+	t.check(u.fleet.ship(int(last.id)).is_empty() and now == had + 1, "who is down in the very tick his ship is lost is down: %d and %d" % [had, now])
 	t.check(_said(u, "lost a ship over") >= 1, "everybody hears of it")
 	var c := Away._ship(u, 0, to, FIGHTER)
 	c["hp"] = 1
 	theirs[0]["hp"] = 1
-	for s in u.bodies.values():
-		s.events.clear()
-		s.event_to.clear()
+	for w in u.bodies.values():
+		w.events.clear()
+		w.event_to.clear()
 	_ticks(u, Orbit.ROUND)
 	t.check(u.fleet.ship(int(c.id)).is_empty() and Away._up_there(u, 1)[0] == 2 and _hp(u, theirs[0]) == 0, "both shots count when two ships fall at once: %s" % [u.fleet.rows])
 	t.check(u.where(0) != u.where(1), "the two are on different planets, so each planet has the list of one of them")
@@ -506,19 +510,21 @@ func test_orbit_who_shoots_first_loses_the_new_town(t) -> void:
 			Away._attack(u, to, 2, 1)
 			_ticks(u, Orbit.ROUND)
 			var at := NC._land(s, u.home.colony.home, 60)
+			var r := {"load": {}}
 			if how == "a shot":
 				u.orbit.marks.append({"body": to, "by": 2, "foe": 1, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.MARK})
 				_ticks(u, Orbit.MARK - 1)
 			else:
-				var r := Away._laden(Away._ship(u, 2, to, TRANSPORT, ATTACK, 1))
+				r = Away._laden(Away._ship(u, 2, to, TRANSPORT, ATTACK, 1))
 				u.orbit.falls.append({"ship": int(r.id), "body": to, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.FALL})
 				_ticks(u, Orbit.FALL - 1)
+			t.check(r.load.has("squads") == (how == "a landing"), "%s: aboard until then" % how)
 		t.check(s.relations.protected(2, s.tick) and Orbit._new_there(u, to, 2), "%s: until then it is safe" % how)
 		_ticks(u, Orbit.ROUND if how == "ships" else 1)
 		if how == "ships":
 			t.check(_hp(u, g[3]) < 2400 and _hp(u, g[2]) == 2400, "one round: Sam %d, Kim %d" % [_hp(u, g[3]), _hp(u, g[2])])
 		else:
-			t.check(u.orbit.marks.is_empty() and u.orbit.falls.is_empty() and (how == "a shot" or s.drops.rows.size() == 1), "%s: it is down" % how)
+			t.check(u.orbit.marks.is_empty() and u.orbit.falls.is_empty() and not r.load.has("squads"), "%s: it is down" % how)
 		t.check(not s.relations.protected(2, s.tick) and Orbit.may_hurt(u, to, 1, 2), "%s: Kim's town there is safe no more" % how)
 		var v = F._copy(u)
 		t.check(F._hash(v) == F._hash(u) and not v.bodies[to].relations.protected(2, v.bodies[to].tick), "%s: the save knows it" % how)
@@ -542,7 +548,8 @@ func test_orbit_a_blockade_over_a_sleeping_new_town(t) -> void:
 	r.pid = 1
 	_ticks(u, 2 * Orbit.ROUND)
 	t.check(Orbit._new_there(u, to, 0), "who only stands in the way stays safe")
-	t.check(_task(u, 1, [r], RUN) == "", "Sam's ship runs through")
+	# The order to run through wakes the planet. It can fall asleep again on the way, when others need its room more (rest.gd).
+	r["exit"] = u.tick + Orbit.RUN_THROUGH
 	_ticks(u, 2 * Orbit.ROUND)
 	t.check(_hp(u, r) < 5000 and u.asleep(to) and not Orbit._new_there(u, to, 0), "shot at: %d, and my town is safe no more" % _hp(u, r))
 	var v = F._copy(u)
@@ -839,8 +846,8 @@ func test_orbit_down_out_of_the_fire(t) -> void:
 		_flown(u, 1)
 		t.check(int(a.ph) == Ships.Ph.LOADING and int(a.from) == 0 and not a.has("fled") and not a.has("down"), "%s: down when its time is over: %s" % [how, a])
 
-## The same in the real game over a planet that sleeps: it wakes for the ship, and a save in between changes nothing.
-func test_orbit_down_out_of_the_fire_asleep_and_saved(t) -> void:
+## The same in the real game over a planet that slept: the attack woke it, and a save in between changes nothing.
+func test_orbit_down_out_of_the_fire_in_real_steps(t) -> void:
 	var g := Away._war(false)
 	var u = g[0]
 	var to: int = g[1]
@@ -853,7 +860,7 @@ func test_orbit_down_out_of_the_fire_asleep_and_saved(t) -> void:
 	Away._attack(u, to, 0, 1)
 	for i in Orbit.ROUND + 5:
 		u.step()
-	t.check(_hp(u, a) < 2400 and u.asleep(to), "a fight over a planet that sleeps: %d" % _hp(u, a))
+	t.check(_hp(u, a) < 2400 and not u.asleep(to), "the fight wakes it: %d" % _hp(u, a))
 	var at: Vector2i = u.good_spots(to, 0).back()
 	F._do(u, Commands.space_land(0, int(a.id), at.x, at.y), 0)
 	t.check(int(a.ph) == Ships.Ph.WAY and a.has("fled"), "told to come down: %s" % [a])
@@ -1321,7 +1328,12 @@ func test_orbit_picks_up_whom_he_named(t) -> void:
 		var u = g[0]
 		var s = u.bodies[g[1]]
 		var ship := Away._ship(u, 1, g[1], TRANSPORT)
-		var spots := [NC._land(s, u.home.colony.home, 60), NC._land(s, u.home.colony.home, 110)]
+		var spots := [NC._land(s, u.home.colony.home, 60)]
+		for dx in range(80, 400, 20):               # far enough away that no man of the second stands by the first
+			var far := NC._land(s, u.home.colony.home, dx)
+			if spots.size() == 1 and far.x >= 0 and Defs.tile_dist(spots[0], far) > 3 * Drops.LIFT_NEAR:
+				spots.append(far)
+		t.check(spots.size() == 2, "two places to land: %s" % [spots])
 		for at: Vector2i in spots:
 			t.check(Drops.land(s, 1, 0, [Away._squad(1)], at, {"name": "Sam", "civ": "", "color": 1}) == "", "one is down at %s" % at)
 		var lift := Commands.orbit_lift(0, int(ship.id), spots[0].x, spots[0].y)
@@ -1457,6 +1469,30 @@ func test_orbit_who_wins(t) -> void:
 
 ## The dearest round there is: 6 players, 8 ships and a platform each, everybody attacks the next one.
 ## 6 players, 8 ships each over one planet, 6 blockades, and 40 ships that wait to come down: what "who stops me" costs a tick.
+## One pass asks once for each planet and player (blocked, `seen`), but never keeps an answer that a ship of the same pass changed:
+## Sam's ship comes into orbit between two of mine and closes the way for the second one.
+func test_orbit_closed_in_the_middle_of_a_pass(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	_even(u)
+	u.orbit.rows.append(Frame._row(to, 1, 0))
+	var ships := []
+	for pid in [0, 1, 0, 1]:
+		var r := _waits(u, to)
+		r.pid = pid
+		ships.append(r)
+	ships[1].merge({"kind": FIGHTER, "task": BLOCK, "foe": 0, "stay": 1}, true)
+	ships[2]["stay"] = 1
+	ships[3]["stay"] = 1
+	t.check(not Orbit.blocked(u, ships[0]), "the way is free")
+	Orbit.Flights.fly(u)
+	t.check(ships.map(func(r): return int(r.ph) == Ships.Ph.ORBIT) == [false, true, false, true], "Sam's two are up, my second one is stopped: %s" % [ships])
+	var seen := {}
+	for r: Dictionary in ships:
+		t.check(Orbit.blocked(u, r, seen) == Orbit.blocked(u, r), "the same answer: %s" % [r])
+	t.check(seen.size() == 1, "asked once for my two: %s" % [seen])
+
 func test_orbit_bench_waiting(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
@@ -1493,6 +1529,7 @@ func test_orbit_bench_waiting(t) -> void:
 	var rest := (Time.get_ticks_usec() - t0) / 300.0
 	print("orbit bench: 40 ships wait at 6 blockades: who stops them %.1f us, the flights %.1f us, is the planet needed %.1f us a tick" % [asked, all, rest])
 	t.check(n == 300 * 40 and waits.all(func(r): return int(r.ph) == Ships.Ph.WAY), "all of them are held up: %d" % n)
+	t.check(all * 2 < asked and rest * 2 < asked, "a pass looks once for each player, not for each ship: %.1f and %.1f of %.1f us" % [all, rest, asked])
 
 func test_orbit_bench(t) -> void:
 	var g := Away._war(true)

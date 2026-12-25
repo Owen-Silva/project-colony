@@ -129,11 +129,11 @@ static func gather(u) -> void:
 
 ## Does this ship want planet `id` awake? One that waits for an offline player to pick a place does not, nor one in orbit or on its way there,
 ## nor one that other ships keep from landing.
-static func needs(u, r: Dictionary, id: int) -> bool:
+static func needs(u, r: Dictionary, id: int, seen = null) -> bool:
 	var pid := int(r.pid)
 	if int(r.ph) == Ships.Ph.LOADING:
 		return int(r.from) == id and (u.tick - int(r.t0) < SOON or (u.where(pid) == -int(r.id) and u.online(pid)))
-	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id or r.has("stay") or Orbit.blocked(u, r):
+	if int(r.ph) != Ships.Ph.WAY or int(r.to) != id or r.has("stay") or Orbit.blocked(u, r, seen):
 		return false
 	var left: int = int(r.t1) - u.tick
 	if left > (Routes.LEAD if Routes.on(r) else SOON):
@@ -143,8 +143,9 @@ static func needs(u, r: Dictionary, id: int) -> bool:
 	return u.online(pid) or (left > -SOON and (not (r.at as Array).is_empty() or u.population(pid, id) >= 0))
 
 static func called(u, id: int) -> bool:
+	var seen := {}
 	for r: Dictionary in u.fleet.rows:
-		if needs(u, r, id):
+		if needs(u, r, id, seen):
 			return true
 	return false
 

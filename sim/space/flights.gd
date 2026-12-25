@@ -453,6 +453,7 @@ static func _name(u, pid: int, id: int, text) -> String:
 ## After the planets have stepped. Ships that arrive land in id order.
 static func fly(u) -> void:
 	var tick: int = u.tick
+	var seen := {}                       # who is kept from landing where, for this pass alone (orbit.gd blocked)
 	for r: Dictionary in u.fleet.rows.duplicate():
 		# A ship on a route is looked at every Routes.STEP ticks: until then nothing it does or its empty hold can change.
 		# This test runs for every ship on every tick: typed variables, no calls (test_routes_cost).
@@ -476,7 +477,7 @@ static func fly(u) -> void:
 			if r.has("route"):
 				Routes.step(u, r)
 		elif int(r.ph) == Ships.Ph.WAY and u.tick >= int(r.t1) and not (r.has("route") and Routes.holds(u, r)):
-			_arrive(u, r)
+			_arrive(u, r, seen)
 
 ## The rocket under a loaded crew was taken apart, burnt or lost with its pad: they get out. What storage has no room for
 ## stays by the crate until there is some.
@@ -506,9 +507,10 @@ static func _check_pad(u, r: Dictionary) -> void:
 	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
 	_put_back(u, r)
 
-static func _arrive(u, r: Dictionary) -> void:
-	if u.orbit.blocked(u, r):
+static func _arrive(u, r: Dictionary, seen := {}) -> void:
+	if u.orbit.blocked(u, r, seen):
 		return
+	seen.clear()                         # what it does now may change who is kept from landing
 	if r.has("down") and r.has("fled"):  # out of an attack that runs: landing is no way out of the fire
 		if u.orbit.held(u, r) > 0:
 			return

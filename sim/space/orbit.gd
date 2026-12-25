@@ -699,13 +699,22 @@ static func needs(u, id: int) -> bool:
 			return true
 	return false
 
-## Ship row `r` can't come down on the planet it flies to: somebody's ships stand in its way.
-static func blocked(u, r: Dictionary) -> bool:
+## Ship row `r` can't come down on the planet it flies to: somebody's ships stand in its way. Who asks for many ships at once gives
+## a `seen` of his own, which keeps the answer for each planet and player: 40 that wait look through the fleet once, not 40 times.
+static func blocked(u, r: Dictionary, seen = null) -> bool:
 	if u.orbit.rows.is_empty() or int(r.ph) != Ships.Ph.WAY or int(r.t1) > u.tick or (r.has("exit") and int(r.exit) <= u.tick):
 		return false
+	if seen == null:
+		return _closed(u, int(r.to), int(r.pid))
+	var key := _pair(int(r.to), int(r.pid))
+	if not seen.has(key):
+		seen[key] = _closed(u, int(r.to), int(r.pid))
+	return seen[key]
+
+## Do somebody's ships keep player `pid` from landing on planet `id`?
+static func _closed(u, id: int, pid: int) -> bool:
 	for o: Dictionary in u.orbit.rows:
-		if int(o.body) == int(r.to) and int(o.foe) == int(r.pid) and int(o.end) == 0 and _live(o) and _has_ship(u, o) \
-				and may_hurt(u, int(o.body), int(o.by), int(r.pid)):
+		if int(o.body) == id and int(o.foe) == pid and int(o.end) == 0 and _live(o) and _has_ship(u, o) and may_hurt(u, id, int(o.by), pid):
 			return true
 	return false
 
