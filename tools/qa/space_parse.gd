@@ -24,7 +24,7 @@ func _init() -> void:
 static func _under(dir: String) -> Array:
 	var out := []
 	for f in DirAccess.get_files_at(dir):
-		if f.ends_with(".gd"):
+		if f.ends_with(".gd") and dir + f != "res://tools/qa/t730/probe.gd":   # loads only in the tree tools/qa/cloud_tick730.sh makes
 			out.append((dir + f).trim_prefix("res://"))
 	for d in DirAccess.get_directories_at(dir):
 		if not d.begins_with("."):

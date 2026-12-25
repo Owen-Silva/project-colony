@@ -28,7 +28,12 @@ CASES = [
     ("town_fight", L, "if s.town_fight != null and s.town_fight.has_state(): wa", "if false: wa", MOVES, "town_fight: w:war moves"),
     ("letters", L, "if s.letters != null and s.letters.has_state(): tr", "if false: tr", MOVES, "letters: w:traffic moves"),
     ("transport", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", MOVES, "transport: w:traffic moves"),
-    ("joining", L, "return hash(s._joining_state()) if not s.joining.is_empty() else 0", "return 0", MOVES, "joining: w:rules moves"),
+    ("joining", L, "if not s.joining.is_empty(): ru", "if false: ru", MOVES, "joining: w:rules moves"),
+    # space: a taken town, soldiers on their way down from orbit, a world begun without a colony, a planet whose last town is gone
+    ("held_towns", L, "if s.held_towns != null and s.held_towns.has_state(): wa", "if false: wa", MOVES, "held_towns: w:war moves"),
+    ("held_towns_unseen", L, "if s.held_towns != null and s.held_towns.has_state(): wa", "if false: wa", T + "found_and_repaired_war", "town"),
+    ("land_rules", L, "if not s.land_rules.is_empty(): ru", "if false: ru", MOVES, "land_rules: w:rules moves"),
+    ("ids", L, "if s.ids_kept() > 0: ru", "if false: ru", T + "ids_of_an_empty_planet", ""),
     ("supply", L, "if am.is_empty() and s.army != null:", "if false:", MOVES, "supplies without soldiers"),
     ("walls_key", C, "\tif " + W + ":   # lane net-slices: as to_dict()\n\t\tk.append(\"walls\")\n", "", T + "every_colony_key", "canonical_keys() misses"),
     ("walls_part", C, "\t\t\"walls\":\n\t\t\tif " + W + ":\n\t\t\t\tv = walls.to_dict()\n", "", T + "every_colony_key", "canonical_part() misses"),

@@ -4,6 +4,8 @@
 # lines "file[,file] commit test_file test_name". Judge by "LEFT RED PROOFS red=N of N": a pair counts only if the test
 # is green on the whole tree and fails on a check of its own, with no script error (a fifth word "errors" on the line
 # allows them: the fault is one).
+# TIP=<sha> (a list written for another branch, whose tip was <sha>): only what that branch changed in the file since the
+# commit is taken out, change by change, and what this tree has besides stays. "kept N" = changes that no longer fit alone.
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -14,7 +16,13 @@ while read -r f b tf x err; do
 	[ -n "$f" ] || continue
 	n=$((n + 1))
 	[ -f "red_whole_$tf.log" ] || run "whole_$tf" "$tf"
-	for one in ${f//,/ }; do git show "$b:$one" > "$one" || echo "no $one at $b"; done
+	for one in ${f//,/ }; do
+		if [ -z "${TIP:-}" ]; then git show "$b:$one" > "$one" || echo "no $one at $b"; continue; fi
+		git diff "$b" "$TIP" -- "$one" > one.diff
+		git apply -R --reject one.diff 2>/dev/null || echo "      $one: kept $(grep -c '^@@' "$one.rej" 2>/dev/null) of $(grep -c '^@@' one.diff)"
+		rm -f "$one.rej"
+		git diff --quiet -- "$one" && echo "      $one: nothing taken out"
+	done
 	run "$n" "$tf"
 	git checkout -q -- sim net game ui
 	e=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "red_$n.log")
