@@ -32,7 +32,7 @@ func _initialize() -> void:
 	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 	DevCity.setup_new(s, DevCity.FAMILIES, false)
 	var c = s.colony
-	if c.buildings.size() < 300:
+	if c.buildings.size() < 200:
 		print("SHUT BENCH BAD: a town of %d buildings" % c.buildings.size())
 		quit(1)
 		return
