@@ -464,11 +464,12 @@ func _stall_scan(e, h: int, pc: int) -> void:
 	for p in projects:
 		if not _live(p) or int(p.owner) < DE.ACC_FIRM or not bool(p.approved):
 			continue   # a project waiting for its permit is not stalled (approve restarts its clock)
-		var at: int = int(p.last_h) + STALL_D * DE.HOURS_PER_DAY
-		if h >= at:
+		# Looked at when its STALL_D days are over and then once a day, at that same hour: its turn comes from last_h alone,
+		# so a scan that comes early (the lists were rebuilt, a world was loaded, a friend joined) decides nothing.
+		var late: int = h - int(p.last_h) - STALL_D * DE.HOURS_PER_DAY
+		if late >= 0 and late % DE.HOURS_PER_DAY == 0:
 			due.append(p)
-		else:
-			nxt = mini(nxt, at)
+		nxt = mini(nxt, h - late if late < 0 else h + DE.HOURS_PER_DAY - late % DE.HOURS_PER_DAY)
 	_stall_at = nxt
 	# Idle STALL_D days with a payer who cannot buy a builder-hour: given up. One who can waits in the builders' queue
 	# (or for its materials) up to QUEUE_D days, then gives up for the shortage.
@@ -479,8 +480,6 @@ func _stall_scan(e, h: int, pc: int) -> void:
 				cancel(int(p.pid), DE.Cause.CREDIT_TIGHT)
 			elif h >= int(p.last_h) + QUEUE_D * DE.HOURS_PER_DAY:
 				cancel(int(p.pid), DE.Cause.SHORTAGE)
-			else:
-				_stall_at = mini(_stall_at, h + DE.HOURS_PER_DAY)   # look again tomorrow
 
 ## Last hour's builder-hour bids, grouped by payer (pid order within a payer): each payer takes its "constr" fills once
 ## and shares them in pid order up to each project's bid. Builder-hours that arrive are progress (the stall clock

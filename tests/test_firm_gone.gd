@@ -230,6 +230,65 @@ func test_firmgone_open_bids_with_money(t) -> void:
 	t.check(int(e.market.supply(g)) == 100 and int(e.market.take_filled(acct, g)) == 0 and int(e.ledger.bal(acct)) == due, "and it buys none of the 50: %d on sale, %d of %d coins left" % [
 		e.market.supply(g), e.ledger.bal(acct), due])
 
+# --- A site that stands still (E) ----------------------------------------------------------------------------------
+
+## A founding site that has stood still for just STALL_D days, its company still with money: [e, its host, the site].
+func _idle_site(t) -> Array:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var fid := q._firm(e, "shop", g, RICH)
+	var pid := q._more(e, fid, "shop", g, 1000000000)          # (never enough planks to go on)
+	e.firms.start_project(fid, pid, 1, DE.Cause.POLICY, 0)
+	var c = e.construction
+	var p: Dictionary = c._by_pid[pid]
+	c._set_done(p, int(p.work_h) * 1000 * Con.MAT_HEADSTART_BP / DE.BP)   # all the work it can do without them
+	p.last_h = int(e.h) - Con.STALL_D * DE.HOURS_PER_DAY
+	c._dirty = true
+	return [e, q._host, p]
+
+func _broke(e, p: Dictionary) -> void:
+	e.ledger.transfer(int(p.owner), DE.ACC_GOV, int(e.ledger.bal(int(p.owner))), DE.Tag.LIQUIDATION, DE.Cause.POLICY)
+
+## Looked at and put off, then its company is out of money: it has until its next turn, whatever is rebuilt meanwhile.
+func test_firmgone_stall_turn(t) -> void:
+	var a := _idle_site(t)
+	var e = a[0]
+	var p: Dictionary = a[2]
+	var c = e.construction
+	var h0: int = e.h
+	c.work_hour(h0)
+	t.check(c._live(p), "setup: it can pay, so it waits")
+	_broke(e, p)
+	for i in range(1, DE.HOURS_PER_DAY):
+		c._dirty = true
+		c.work_hour(h0 + i)
+		if not c._live(p):
+			t.check(false, "given up %d hours after the look, not 24" % i)
+			return
+	c.work_hour(h0 + DE.HOURS_PER_DAY)
+	t.check(not c._live(p), "given up at its next turn, a day later: %s" % p.state)
+
+## The same in the real hours, on a host and on a friend who joins (a save that is loaded) right after the look.
+func test_firmgone_stall_same_after_load(t) -> void:
+	var a := _idle_site(t)
+	var b := _idle_site(t)
+	for x in [a, b]:
+		x[0].hour(x[1])
+		t.check(x[0].construction._live(x[2]) and int(x[0].ledger.bal(int(x[2].owner))) > 0, "setup: looked at, it waits")
+		_broke(x[0], x[2])
+	var e = a[0]
+	var joined = SQ.L3.new()._reload(b[0])
+	t.check(joined.state_hash() == e.state_hash(), "setup: the same after the load")
+	for i in 30:
+		e.hour(a[1])
+		joined.hour(b[1])
+		if joined.state_hash() != e.state_hash():
+			t.check(false, "%d hours after the load the two are not the same: %s here, %s there" % [i + 1, a[2].state, joined.construction.status(int(a[2].pid)).get("state", "")])
+			return
+	t.check(String(a[2].state) == "cancelled" and int(a[2].end_h) - int(a[2].last_h) == (Con.STALL_D + 1) * DE.HOURS_PER_DAY,
+		"given up a day after the look: %s, %d hours idle" % [a[2].state, int(a[2].end_h) - int(a[2].last_h)])
+
 # --- One look at the producers per good and pass (D) -----------------------------------------------------------------
 
 func test_firmgone_made_rate_once(t) -> void:

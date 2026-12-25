@@ -53,6 +53,7 @@ CASES = [
     ("B_number", F, "\tm.hand_over(acct, owner_pool[fid])", "\tpass", W, w("goods_sold_after_it_closed")),
     ("B_made", "sim/econ/market.gd", "\t\tadded_d[g] -= x\n", "", W, w("goods_sold_after_it_closed")),
     ("C_band", "sim/econ/government.gd", "/ div if _past_band(stock, tgt) else 0", "/ div if stock > tgt else 0", "test_home_planks", ["test_homepl_claim", "test_homepl_band", "test_homepl_home_grows"]),
+    ("E_turn", K, "if late >= 0 and late % DE.HOURS_PER_DAY == 0:", "if late >= 0:", W, w("stall_turn", "stall_same_after_load")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
