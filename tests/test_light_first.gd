@@ -384,14 +384,99 @@ func test_light_first_grid_handed_over(t) -> void:
 			t.check(g.networks == fresh.networks and g.links == fresh.links and g._net == fresh._net and g._g_fl == fresh._g_fl and g._g_nodes == fresh._g_nodes,
 				"%s: %s as built afresh" % [why, "the live grid" if g == p else "the second"])
 		t.check(not p.networks.is_empty() and not is_same(p.networks[0], p._look.networks[0]) and is_same(p._g_by[p.networks[0].id], p.networks[0]), "%s: own rows" % why)
-	p.needed(c)
+	p.short_without(c, w[1])
 	BrickT._add(w[3], "power_pole", Vector2i(int(w[1].x) + 3, int(w[1].y) + 4))
-	p.needed(c)                   # the second grid first, the live one takes it
+	p.short_without(c, w[1])      # the second grid first, the live one takes it
 	p.tick_second(c, {})
 	same.call("asked first")
 	BrickT._add(w[3], "power_pole", Vector2i(int(w[1].x) + 3, int(w[1].y) + 6))
 	p.tick_second(c, {})          # the live one first
-	t.check(p.needed(c).has(int(w[1].id)) and p.short_without(c, w[1]), "the dark station is needed, asked either way")
+	t.check(p.short_without(c, w[1]), "the dark station is needed")
 	same.call("summed first")
 	w[2]["fire"] = 1
-	t.check(p.needed(c).is_empty() and not p.short_without(c, w[1]), "nothing wants power: nobody is")
+	t.check(not p.short_without(c, w[1]), "nothing wants power: it is not")
+
+## The poles are measured only against what stands near them: the same wires in the same order, and the same networks, as
+## all measured against all. Ranges of today and of long wires, and a crowd across the seam of the world.
+func test_light_first_wires_as_all_against_all(t) -> void:
+	const Power = preload("res://sim/power.gd")
+	var s = BrickT._asking()
+	var c = s.colony
+	var keep: Array = c.buildings
+	var roll := 12345
+	for x0 in [0, 700, Defs.WORLD_W - 30]:
+		var list: Array = []
+		for i in 160:
+			roll = (roll * 1103515245 + 12345) % 2147483648
+			var kind: String = ["power_pole", "machine_shop", "coal_generator", "machine_shop", "wind_turbine"][(roll >> 8) % 5]
+			roll = (roll * 1103515245 + 12345) % 2147483648
+			var px: int = x0 + (roll >> 8) % 60
+			roll = (roll * 1103515245 + 12345) % 2147483648
+			var b: Dictionary = c._new_building(kind, posmod(px, Defs.WORLD_W), 40 + (roll >> 8) % 60)
+			b["id"] = 100000 + i
+			b["done"] = true
+			list.append(b)
+		c.buildings = list
+		var p = Power.new()
+		p.refresh(c)
+		var lr: int = Power.link_range(c)
+		var rr: int = Power.reach_range(c)
+		var nodes: Array = p._g_nodes
+		var links: Array = []
+		var head := {}                            # id -> the smallest id it hangs together with
+		for b in nodes:
+			head[int(b.id)] = int(b.id)
+		for i in nodes.size():
+			var a: Dictionary = nodes[i]
+			if not Power.is_pole(a):
+				continue
+			for j in nodes.size():
+				var o: Dictionary = nodes[j]
+				var ok := false
+				if Power.is_pole(o):
+					ok = j > i and Defs.tile_dist(Vector2i(a.x, a.y), Vector2i(o.x, o.y)) <= lr
+				else:
+					ok = Power.dist_to_foot(Vector2i(a.x, a.y), o) <= rr
+				if ok:
+					links.append([mini(a.id, o.id), maxi(a.id, o.id)])
+					var one := mini(head[int(a.id)], head[int(o.id)])
+					var gone := maxi(head[int(a.id)], head[int(o.id)])
+					for id in head:
+						if head[id] == gone:
+							head[id] = one
+		t.check(links.size() > 50 and p.links == links, "x %d: %d wires, the same in the same order (%d)" % [x0, p.links.size(), links.size()])
+		var wrong := 0
+		for i in nodes.size():
+			for j in i:
+				var na: int = p.net_of(int(nodes[i].id))
+				var nb: int = p.net_of(int(nodes[j].id))
+				if (na != 0 and na == nb) != (head[int(nodes[i].id)] == head[int(nodes[j].id)]):
+					wrong += 1
+		t.check(wrong == 0 and p.networks.size() > 1, "x %d: %d networks, %d pairs wrong" % [x0, p.networks.size(), wrong])
+	c.buildings = keep
+
+## short_without stops as soon as it knows: the same answer as the whole sum, for a station with more, just enough and
+## too little beside it.
+func test_light_first_short_as_the_whole_sum(t) -> void:
+	var w := _dark(t)
+	var c = w[0]
+	var p = c.power
+	var seen := {}
+	for fuel in [0, 5]:
+		for fire in [0, 1]:
+			for hands in [0, 2]:
+				w[1]["fuel"] = fuel
+				w[2]["fire"] = fire
+				var had: int = w[2].workers
+				w[2]["workers"] = hands
+				var fresh = p.get_script().new()
+				fresh.refresh(c)
+				for b in c.buildings:
+					if b == null or not b.done or not p.is_generator(b):
+						continue
+					var n: Dictionary = fresh.network(fresh.net_of(int(b.id)))
+					var want: bool = not n.is_empty() and int(n.demand) > int(n.supply) - p.gen_output(c, b, p.wind_pct(c))
+					seen[want] = true
+					t.check(p.short_without(c, b) == want, "fuel %d fire %d hands %d, %s: %s" % [fuel, fire, hands, b.kind, want])
+				w[2]["workers"] = had
+	t.check(seen.size() == 2, "setup: both answers were asked for")

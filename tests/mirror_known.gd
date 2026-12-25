@@ -68,7 +68,7 @@ const KNOWN := [
 		"letters.gd": "couriers",
 		"notables.gd": "recs",
 		"orders.gd": "areas by_agent free",
-		"power.gd": "_cand _cb _g_nodes",
+		"power.gd": "_cand _cb _g_nodes _g_use",
 		"relations.gd": "bdmg",
 		"sim.gd": "explored",
 		"tech.gd": "done",

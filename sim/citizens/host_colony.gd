@@ -125,12 +125,12 @@ var _mk_kind2 := [{}, {}]
 var _mk_kind: Dictionary:
 	get: return _mk_kind2[Look.on]
 	set(v): _mk_kind2[Look.on] = v
-## derived (lane power-coal): the sim tick _grid_ids was summed for; -1 whenever _need is counted anew (never saved)
+## derived (lane power-coal): the sim tick _grid_ids holds the answers of; -1 whenever _need is counted anew (never saved)
 var _grid_tick2 := PackedInt64Array([-1, -1])
 var _grid_tick: int:
 	get: return _grid_tick2[Look.on]
 	set(v): Look.put(_grid_tick2, v)
-## derived: id -> true for the generators their network is short of power without
+## derived: station id -> is its network short of power without it, for those asked about this tick
 var _grid_ids2 := [{}, {}]
 var _grid_ids: Dictionary:
 	get: return _grid_ids2[Look.on]
@@ -1721,14 +1721,17 @@ func _makers_part(b: Dictionary, r: int) -> int:
 	var n := _makers_keep(b, r)
 	return 0 if n > 0 and town_station(b) and _grid_needs(b) else n
 
-## Is generator b's network short of power without it? Summed for all generators at once, at most once a tick, and only
+## Is generator b's network short of power without it? Asked at most once a tick for each, and only
 ## while makers hold coal back. The crew's own question (_light_first) is asked afresh there: it moves people in between.
 func _grid_needs(b: Dictionary) -> bool:
 	var t := int(sim.tick)
 	if _grid_tick != t:
 		_grid_tick = t
-		_grid_ids = c.power.needed(c)
-	return _grid_ids.has(int(b.id))
+		_grid_ids = {}
+	var id := int(b.id)
+	if not _grid_ids.has(id):
+		_grid_ids[id] = c.power.short_without(c, b)
+	return _grid_ids[id]
 
 ## The town's own coal power station (no family's, no company's).
 static func town_station(b: Dictionary) -> bool:
