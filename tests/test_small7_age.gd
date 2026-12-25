@@ -195,17 +195,18 @@ func test_small7_a_baby_just_before(t) -> void:
 	L.join()
 	for i in 40:
 		L.run(10)
-		if L.cl.sim != null and s.players.size() == 3 and i >= 5:
+		if L.cl.sim != null and L.host.sim.players.size() == 3 and i >= 5:
 			break
 	NS._level(L)
-	t.check(L.cl.sim != null and s.players.size() == 3, "a third player is in (%d)" % s.players.size())
-	var left := int(c.families.to_save().get("rest_left", 0))
-	t.check(s.away(1) and left > 0, "and town 1 still rests (%d)" % left)
+	var hs = L.host.sim                            # (the host reloads its own world when somebody joins: `s` is the old one)
+	t.check(L.cl.sim != null and hs.players.size() == 3 and L.cl.turn == L.host.turn, "a third player is in (%d)" % hs.players.size())
+	var left := int(hs.players[1].colony.families.to_save().get("rest_left", 0))
+	t.check(hs.away(1) and left > 0, "and town 1 still rests (%d)" % left)
 	if L.cl.sim != null:
-		t.check(L.cl.sim.tick == s.tick and L.cl.sim.state_hash() == s.state_hash(), "the same world on both (ticks %d, %d)" % [s.tick, L.cl.sim.tick])
+		t.check(L.cl.sim.tick == hs.tick and L.cl.sim.state_hash() == hs.state_hash(), "the same world on both (ticks %d, %d)" % [hs.tick, L.cl.sim.tick])
 		t.check(L.desyncs.is_empty() and L.reloads == 0, "no difference was found: %s" % [L.desyncs])
 		var there = L.cl.sim.players[1].colony.agent(id)
-		t.check(there != null and Families.age_days(there, s.tick) == 0, "0 days old for him too")
+		t.check(there != null and Families.age_days(there, hs.tick) == 0, "0 days old for him too")
 	L.dispose()
 
 	# The loaded world: home again, and every birthday comes once, the last one with the visit that makes him an adult.
