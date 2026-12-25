@@ -230,6 +230,24 @@ func _icons() -> void:
 
 # --- The drop ----------------------------------------------------------------------------------------------------------
 
+## The first tile where the game lets soldiers down to fight player 1: the middle row of the map first, then the rows
+## north and south of it (in some worlds the middle has none). (-1, -1) = none. Says what the others were refused for.
+func _open_ground(there) -> Vector2i:
+	var why := {}
+	var at := Vector2i(-1, -1)
+	for dy in [0, -12, 12, -24, 24, -36, 36, -48, 48, -60, 60]:
+		for dx in range(-40, 41, 4):
+			var p: Vector2i = NC._land(there, Vector2i(Defs.WORLD_W / 2 + dx, Defs.WORLD_H / 2 + dy), 0)
+			var no: String = Orbit.Drops.error(there, 0, p.x, p.y, 1)
+			if no == "":
+				at = p
+				break
+			why[no] = int(why.get(no, 0)) + 1
+		if at.x >= 0:
+			break
+	print("JOINQA note open ground: %s, planet %d of world seed %d (its own %d), refused before it: %s" % [at, to, uni.home.seed, there.seed, why])
+	return at
+
 func _drop() -> void:
 	var s = main.sim
 	var there = uni.open_body(to)
@@ -240,12 +258,9 @@ func _drop() -> void:
 		w._set_difficulty(Defs.Difficulty.CHILL)
 		Away._open(w)
 	s.players[1].present = true
-	var at := Vector2i(-1, -1)
-	for dx in range(-40, 41, 4):
-		var p: Vector2i = NC._land(there, Vector2i(Defs.WORLD_W / 2 + dx, Defs.WORLD_H / 2), 0)
-		if at.x < 0 and Orbit.Drops.error(there, 0, p.x, p.y, 1) == "":
-			at = p
-	check("there is open ground", at.x >= 0, str(at))
+	var at := _open_ground(there)
+	if not check("there is open ground", at.x >= 0, str(at)):
+		return
 	MeView.explore(there, 0).reveal_disc(there.world, at.x, at.y, 30)
 	if there.players.size() == 1:
 		there.add_absent("Kai", "", 1)
