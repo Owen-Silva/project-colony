@@ -3,7 +3,7 @@
 # phone up to a big window.
 # Run through cloudtest with a screen, Godot unpacked next to the project:
 #   cloudtest --committed --detach --name orbit-screens --display --timeout 40 --artifacts "shots/**" --setup "$SGL" -- "bash tools/qa/cloud_orbit_screens_shots.sh"
-# ORB_RES="393x852" for one size. Pictures and logs: shots/<size>/. Last line: "SCREENS GATE OK|BAD".
+# ORB_RES="393x852" for one size. SEED: the same world each time; in a chance one a planet may have no second place for Kai (1282775931). Pictures and logs: shots/<size>/. Last line: "SCREENS GATE OK|BAD".
 set -u
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
 	exec xvfb-run -a -s "-screen 0 1920x1080x24" bash "$0" "$@"
@@ -18,7 +18,7 @@ grep -q "PARSE GATE OK" parse.log || { echo "SCREENS GATE BAD (a script does not
 for R in ${ORB_RES:-393x852 320x568 844x390 1280x720 1920x1080}; do
 	mkdir -p shots/$R
 	echo "== $R"
-	timeout 600 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/orbit_screens_shots.gd --no-title -- --out=shots/$R > screens_$R.log 2>&1
+	timeout 600 $G --path . --resolution $R --rendering-driver opengl3 -s tools/qa/orbit_screens_shots.gd --no-title -- --seed=${SEED:-891094878} --out=shots/$R > screens_$R.log 2>&1
 	echo "exit $?"
 	cp screens_$R.log shots/$R/
 	grep -aE -A 9 "ORBSCR FAIL" screens_$R.log | grep -aE "ORBSCR FAIL|^   " | head -90

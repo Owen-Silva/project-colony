@@ -432,6 +432,7 @@ func _init() -> void:
 	ship_list = VBoxContainer.new()
 	ship_list.name = "ShipList"
 	ship_list.visible = false
+	ship_list.minimum_size_changed.connect(func(): _fit_ships.call_deferred())     # a line that wraps makes it higher after it was filled
 	GameTheme.set_sep(ship_list, 2)
 	side_col.add_child(ship_list)
 
@@ -480,7 +481,7 @@ func _shape(art_w: float) -> void:
 	for b in panel.find_children("*", "Button", true, false):
 		GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
 
-## Many ships would leave the card less room than the planet's picture and name need: then they go into its list, as on a phone.
+## Many ships would leave the card less room than the planet's picture, name and kind need: then they go into its list, as on a phone.
 func _fit_ships(have := side_col.size.y) -> void:
 	if narrow or not ship_list.visible:
 		return
