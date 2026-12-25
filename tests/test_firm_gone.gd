@@ -356,8 +356,9 @@ func test_firmgone_stall_same_after_load(t) -> void:
 		"given up a day after the look: %s, %d hours idle" % [a[2].state, int(a[2].end_h) - int(a[2].last_h)])
 
 ## The state's part of a company is the state's to the end: its goods are shared as its money is.
+## A quarter of 30 is 7.5: halves go up (F.mulbp), for the goods as for the cash in _pay_out.
 func test_firmgone_state_goods(t) -> void:
-	for x in [[DE.BP, 30], [2500, 7], [0, 0]]:
+	for x in [[DE.BP, 30], [2500, 8], [0, 0]]:
 		var a := _called_off(t, "shop")
 		var e = a[0]
 		var g: int = a[1]
