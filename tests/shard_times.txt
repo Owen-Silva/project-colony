@@ -437,6 +437,7 @@
 124 test_ship_art.gd
 603 test_ships.gd
 30000 test_ships_1224.gd alone
+20000 test_ships_2.gd
 1079 test_simfix.gd
 2555 test_simfix2.gd
 4070 test_simfix3.gd
