@@ -47,6 +47,7 @@ func _env_int(k: String, d: int) -> int:
 func _run(sc: String, n: int, warm: int, diff: int) -> void:
 	var sun: bool = sc.ends_with("sun") or sc.ends_with("both")
 	Sim.sun_new_worlds = sun
+	Sim.weather_new_worlds = false   # (wx below starts it; new worlds have it on since v0.3.3)
 	var s = Sim.new()
 	s.new_game(77, -1, -1, _env_int("WXB_GEN", 0))   # 0 = the frozen gen 1; 2 = the biome worlds players get
 	if s.sun_on != sun:
@@ -63,6 +64,8 @@ func _run(sc: String, n: int, warm: int, diff: int) -> void:
 	var wx: bool = not sc.ends_with("off") and not sc.ends_with("sun")
 	if wx:
 		s._wx_start(false)
+	if s.weather_on != wx:
+		print("SCRIPT ERROR weather_bench: weather_on is %s in %s" % [s.weather_on, sc])
 	var h: Vector2i = s.colony.home
 	if sc == "rain":
 		Weather.force(s, Weather.RAIN, h.x, h.y, BIG, WD.STORM_LEVEL)
