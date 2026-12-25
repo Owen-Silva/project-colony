@@ -196,6 +196,10 @@
 #   No later merge moves them. The town's recorder also gives other commands now, so its new end hash is not the old
 #   file's played back (1020726622). recorder_match diff=0, script errors 0; survival, letters, navy, ship and air
 #   replayed ok unchanged.
+# Sixth file, 12-25 (lane sun-tests, run 20261225-151014-129f23): the army battle under the real sun and the weather,
+#   MODE=army_record SCENARIO=sky -> lockstep_xplat_sky.json (Hard; 5400 ticks of night, 3600 of storm, all of them at
+#   night, 68 fallen; end hash 2587593881 at tick 9000). recorder_match diff=0, script errors 0. The older files keep
+#   the old clock and stay as they are.
 # Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
