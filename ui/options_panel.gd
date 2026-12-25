@@ -67,6 +67,7 @@ func _ready() -> void:
 	if theme == null:
 		GameTheme.apply(self)
 	GameTheme.set_min(self, Vector2(PANEL_W, 0))
+	get_viewport().size_changed.connect(_fit_width)
 	var m := MarginContainer.new()
 	_margin = m
 	_set_margins()
@@ -168,7 +169,7 @@ func _ready() -> void:
 	music_credits.text = MUSIC_CREDITS
 	music_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# Under the panel's inner width: an autowrap label with no width asks for one word a line (the panel grew to 1744 px).
-	GameTheme.set_min(music_credits, Vector2(_inner_w(), 0))
+	GameTheme.set_min(music_credits, Vector2(_inner_w(PANEL_W), 0))
 	GameTheme.set_font(music_credits, 1)
 	music_credits.modulate = Color(1, 1, 1, 0.75)
 	music_credits.visible = false
@@ -203,6 +204,7 @@ func _ready() -> void:
 	_wire_keys(fps_option)
 	_wire_keys(design_option)
 	_refresh()
+	_fit_width()
 
 func _row(label: String, ctl: Control) -> Control:
 	var h := HBoxContainer.new()
@@ -220,8 +222,21 @@ func _row(label: String, ctl: Control) -> Control:
 	return h
 
 ## The content width inside GamePanel (11 art px a side) and the margin.
-static func _inner_w() -> int:
-	return PANEL_W - 2 * 11 - 2 * MARGIN - 4
+static func _inner_w(panel_w: int) -> int:
+	return panel_w - 2 * 11 - 2 * MARGIN - 4
+
+## Lane small-10: PANEL_W is wider than the narrowest window (320 art px: both edges were cut there). It then takes the
+## window less 8 art px each side, as the title's other pages do; the credits wrap at that width too.
+func _fit_width() -> void:
+	if not is_inside_tree() or sound_credits == null:
+		return
+	var vp := get_viewport_rect().size
+	var w := PANEL_W
+	if vp.x >= 320.0:                  # (less is no real window)
+		w = mini(PANEL_W, int(vp.x / GameTheme.scale_for(vp)) - 16)
+	GameTheme.set_min(self, Vector2(w, 0))
+	for l: Label in [music_credits, sound_credits]:
+		GameTheme.set_min(l, Vector2(_inner_w(w), 0))
 
 func _set_margins() -> void:
 	if _margin == null:
@@ -492,7 +507,7 @@ func _build_sound_page(m: Control) -> void:
 	sound_credits.text = sound_credits_text()
 	sound_credits.visible = sound_credits.text != ""
 	sound_credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	GameTheme.set_min(sound_credits, Vector2(_inner_w(), 0))    # as MusicCredits: an autowrap label needs a width
+	GameTheme.set_min(sound_credits, Vector2(_inner_w(PANEL_W), 0))    # as MusicCredits: an autowrap label needs a width
 	GameTheme.set_font(sound_credits, 1)
 	sound_credits.modulate = Color(1, 1, 1, 0.75)
 	sound_page.add_child(sound_credits)
@@ -616,6 +631,7 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree() and discord_check != null:
 		_discord_sync()
 	elif what == NOTIFICATION_THEME_CHANGED:
+		_fit_width()
 		_set_margins()           # fix-map-opts: the Scaler re-themes on resize; the margin follows ui_scale
 
 func _discord_sync() -> void:
