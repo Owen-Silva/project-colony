@@ -16,7 +16,7 @@ while read -r f b tf x err; do
 	[ -f "red_whole_$tf.log" ] || run "whole_$tf" "$tf"
 	for one in ${f//,/ }; do git show "$b:$one" > "$one" || echo "no $one at $b"; done
 	run "$n" "$tf"
-	git checkout -q -- sim net game
+	git checkout -q -- sim net game ui
 	e=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "red_$n.log")
 	if grep -qE "^PASS [a-z0-9_.]*:$x( |\$)" "red_whole_$tf.log" && grep -qE "^FAIL [a-z0-9_.]*:$x( |\$)" "red_$n.log" && { [ "$e" = 0 ] || [ "${err:-}" = errors ]; }; then
 		red=$((red + 1)); echo "RED   $f at $b -> $x: $(grep -m1 -F ":$x]" "red_$n.log" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-260)"
