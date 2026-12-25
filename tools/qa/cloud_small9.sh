@@ -6,9 +6,11 @@ set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 L=$PWD/shots/tests; mkdir -p "$L"
+bash tools/qa/cloud_small9_parse.sh || { echo "S9 BAD parse"; exit 1; }
+[ "${ALL:-1}" = 0 ] && echo "S9 every script: not checked in this run" || {
 bash tools/qa/cloud_left_parse.sh all 2>&1 | tail -15 | tee "$L/parse.txt"
 grep -qE "PARSE CHECK files=[0-9]+ ok=[0-9]+ bad=0" "$L/parse.txt" || { echo "S9 BAD parse"; exit 1; }
-echo "S9 PARSE OK"
+echo "S9 PARSE OK"; }
 one() { # <tree> <log> <test file>: the whole log stays outside the artifacts, its end inside
 	cd "$1" && XDG_DATA_HOME="$RUNNER_TEMP/home_$2" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$3 timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 >"$RUNNER_TEMP/$2.log"
 	tail -c 200000 "$RUNNER_TEMP/$2.log" >"$L/$2.log"

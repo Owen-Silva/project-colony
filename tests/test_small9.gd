@@ -164,9 +164,14 @@ func scene_test_small9_wall_tool_knows_what_refuses_it(t) -> void:
 
 # --- 7: a quarry without rock --------------------------------------------------------------------------------------------
 
+static func _new_world():
+	var s = Sim.new()
+	s.new_game(SEED)
+	return s
+
 ## The town has stone enough and the quarry's rock is gone: the card says so, not "paused, town has enough".
 func test_small9_worked_out_quarry_says_so(t) -> void:
-	var s = Sim.new(SEED)
+	var s = _new_world()
 	var c = s.colony
 	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "quarry", c.home)
 	t.check(p.x != -1, "a spot for a quarry")
@@ -198,7 +203,7 @@ static func _why_of(s, b: Dictionary) -> String:
 
 ## Stokers stop AT 180 s, so the last coal may take it over: the line must not call 180 the most it can be.
 func test_small9_fuel_line_is_true(t) -> void:
-	var s = Sim.new(SEED)
+	var s = _new_world()
 	var c = s.colony
 	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "coal_generator", c.home)
 	t.check(p.x != -1, "a spot for a power station")

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Lane small-9, cloud only: every script parsed first (an error ends the run), then the building cards (panels1225.gd) and
+# Lane small-9, cloud only: this lane's scripts parsed first (an error ends the run), then the building cards (panels1225.gd) and
 # the outline and the alarm (small9_shots.gd) at five sizes, one sheet per size and part in shots/sheets.
 # Judge by "S9 SHOTS OK|BAD" and look at the sheets.
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 S=$PWD/shots; bad=0
 mkdir -p "$S/p" "$S/a" "$S/sheets"
-bash tools/qa/cloud_left_parse.sh all 2>&1 | tail -15 | tee "$S/parse_tail.txt"
-grep -qE "PARSE CHECK files=[0-9]+ ok=[0-9]+ bad=0" "$S/parse_tail.txt" || { echo "S9 SHOTS BAD parse"; exit 1; }
+bash tools/qa/cloud_small9_parse.sh || { echo "S9 SHOTS BAD parse"; exit 1; }
 play() { # <size> <script> <out> <last line> [more]
 	local log=$S/$3-$1.log
 	XDG_DATA_HOME="$PWD/home_$3$1" timeout 600 xvfb-run -a -s "-screen 0 1920x1080x24" "$G" --path . --resolution $1 --rendering-driver opengl3 \
