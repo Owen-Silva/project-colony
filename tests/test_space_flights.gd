@@ -14,6 +14,7 @@ const PadTest = preload("res://tests/test_space_pad.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
 const Look = preload("res://sim/look.gd")
+const MeView = preload("res://game/me_view.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -262,6 +263,31 @@ func test_flights_saved_on_the_way_and_offline(t) -> void:
 	u.enqueue_net(Commands.player_online(0, 0))
 	u.step()
 	t.check(_here(u, 0) == [g[2]], "he comes back on the planet he flew to")
+
+## What another player's screen asks before it draws the first player's hero at home: not while he is aboard a ship or on
+## another planet, in the game or out of it.
+func test_flights_nobody_sees_a_hero_who_is_aboard(t) -> void:
+	var g := _game()
+	var u = g[0]
+	t.check(MeView.present(u.home, 0) and MeView.present(u.home, 1), "setup: two heroes at home")
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 2)}))
+	u.step()
+	t.check(not MeView.present(u.home, 0), "aboard, in the game")
+	_do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+	u.enqueue_net(Commands.player_offline(0, 0))
+	for i in 3:
+		u.step()
+	t.check(not u.online(0) and u.where(0) == -1, "setup: he left the game on his way")
+	t.check(not MeView.present(u.home, 0), "aboard, out of the game")
+	_arrive(u, 1)
+	u.step()
+	t.check(u.where(0) == g[2] and not MeView.present(u.home, 0) and not MeView.present(u.bodies[g[2]], 0), "landed, still out of the game: on neither planet")
+	u.enqueue_net(Commands.player_online(0, 0))
+	for i in 3:
+		u.step()
+	t.check(MeView.present(u.bodies[g[2]], 0) and not MeView.present(u.home, 0), "back: on the planet he flew to")
+	t.check(MeView.present(u.home, 1), "and the other one stood at home all the time")
 
 # --- A full town -----------------------------------------------------------------------------------------------------
 
