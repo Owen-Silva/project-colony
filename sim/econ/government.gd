@@ -1619,8 +1619,10 @@ func _own_by_news() -> Array:
 
 ## The goods whose reserve is the player's by all that a save without `reserve_own` tells, sorted: by the news, and those he
 ## holds from a minister (officials.holds: he overruled one on it and has not handed it back). to_dict writes an empty
-## list where this would guess wrong (after Auto).
+## list where this would guess wrong (after Auto). A module on its own, with no economy round it, has nothing to tell by.
 func _own_guess() -> Array:
+	if econ() == null:
+		return []
 	var out := _own_by_news()
 	for r in reserve.size():
 		if not out.has(r) and econ().officials.held_by("reserve:" + String(Defs.RES_IDS[r])) >= 0:
