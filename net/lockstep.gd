@@ -1308,14 +1308,16 @@ static func slice_names(s) -> Array:
 
 ## small-8: what a player's save keeps that the whole-world hash does not hold (it must not move): the tile his hero is told
 ## to dig out, the jobs the works crew left open, the plants nobody goes to for now (each only while there is any), what his
-## look-out counted last, and the households' books that canonical() leaves out. SPACE: a visitor has no town here: his
-## look-out and his dig are all there is.
+## look-out counted last, and the households' books that canonical() leaves out. SPACE: the tick a ship founded his town (the
+## shelter of a new town counts from it after a load). A visitor has no town here: his look-out and his dig are all there is.
 static func _seat_more(p) -> Array:
 	var a: Array = []
 	if p.explore != null:
 		a.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])
 	if p.hero.dig >= 0:
 		a.append(["dig", p.hero.dig])
+	if p.founded >= 0:
+		a.append(["founded", p.founded])
 	var h = p.colony.cit_host if p.colony != null else null
 	if h == null:
 		return a

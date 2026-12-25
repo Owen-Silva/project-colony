@@ -58,6 +58,7 @@ CASES = [
     ("search_itself", L, ', s.joining.map(func(j): return Player.spread_contents(j["ls"]))])', "])", T + "the_search_itself", "a remembered answer moves w:rules"),
     ("search_order", P, "\t(d[\"memo\"] as Array).sort()\n", "", T + "the_search_itself", "found in another order"),
     ("dig", L, "\tif p.hero.dig >= 0:", "\tif false:", T + "found_and_repaired_seat", "a dig: named"),
+    ("founded", L, "\tif p.founded >= 0:", "\tif false:", T + "found_and_repaired_seat", "when his town began: named"),
     ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
     ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
     ("econ_whole", C, "v = econ.to_dict() if hi < 0 else econ.piece(lo)", "v = econ.to_dict()", T + "the_economy_comes_in_pieces", "not its piece 0 alone"),
@@ -67,6 +68,8 @@ CASES = [
     ("econ_handover", E, "\telif not cit_hand.is_empty():\n\t\td[\"cit\"] = cit_hand.duplicate(true)\n", "", T + "the_economy_comes_in_pieces", "together they are the save's words"),
     # The guard over the save: a value saved and in no slice is named.
     ("saved_posts", L, "\tif not h.posts.is_empty():", "\tif false:", G2 + "every_key", "citizens.host.posts"),
+    ("saved_founded", L, "\tif p.founded >= 0:", "\tif false:", G2 + "every_key", "players.*.founded"),
+    ("saved_founded_alone", L, "\tif p.founded >= 0:", "\tif false:", G2 + "a_world_of_one", "founded: p0 shows it"),
     ("saved_seen", L, '\tif p.explore != null:\n\t\ta.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])\n', "", G2 + "every_key", "explore.counts.0"),
     ("saved_hh", Z, "\t\thh.rest_words(),\n", "", G2 + "every_key", "citizens.hh.alive"),
     ("saved_barter", Z, "\t\tbarter.rest_words(),\n", "", G2 + "every_key", "citizens.barter.news"),

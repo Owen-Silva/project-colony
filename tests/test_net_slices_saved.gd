@@ -18,7 +18,8 @@ const TLS = preload("res://tests/test_lockstep.gd")
 ## The optional parts of the world (test_net_slices_all.gd knows how to make each).
 const PARTS := ["c.walls", "defences", "raids", "civ_war", "town_fight", "letters", "transport", "deals", "diplo", "relations",
 	"army", "c.ground", "orders", "p.orders", "trade", "p.trade", "pack", "h.pack", "explore", "p.explore", "p.goals",
-	"sun_on", "weather_on", "h.air", "hero_air", "p.lost_at", "hero_gather", "h.gather", "families", "p.families"]
+	"sun_on", "weather_on", "h.air", "hero_air", "p.lost_at", "hero_gather", "h.gather", "families", "p.families",
+	"held_towns", "drops", "land_rules"]
 
 ## A key (and all below it) no slice shows, and why that is right. "*" = any row or id.
 const EXCEPT := {
@@ -39,6 +40,9 @@ const OTHER := {
 
 ## Keys of the save's own functions that this world does not have, and why that is enough.
 const ABSENT := {
+	"sim.absent": "only a world of one writes it: test_net_slices_saved_a_world_of_one",
+	"sim.founded": "only a world of one writes it here (else each player has his own): test_net_slices_saved_a_world_of_one",
+	"sim.ids": "only a planet without a town writes it: test_net_slices_saved_a_world_of_one",
 	"sim.params": "the planet itself: sent once with the world (a made planet only)",
 	"sim.biomes": "the planet itself (a made planet only)",
 	"army.orders": "w:army hashes army.canonical(), which has orders.canonical()",
@@ -62,6 +66,7 @@ static func _rich(t) -> TLS.Loop:
 		s.wx_force.append(1)
 	s.hero_dig = Defs.tkey(7, 9)
 	s.players[1].hero.dig = Defs.tkey(8, 9)
+	s.players[1].founded = s.tick + 2
 	s.players[0].goals.dismissed = true
 	s.players[1].away = {"t0": s.tick, "born": 0, "came": 0, "built": 1, "died": {"hunger": 1}, "tech": 0}
 	s.joining.append({"pid": 2, "name": "Third", "civ": "Free Folk", "color": 2, "ls": Player.spread_from_save(NS._search(2))})
@@ -82,6 +87,14 @@ static func _rich(t) -> TLS.Loop:
 	var civ := int(s.civs.sets.keys()[0])
 	for p in s.players:
 		p.trade.routes[civ] = {"mode": 1, "port": 0, "force": false, "bad": 0, "pts": [Vector2i(5, 5), Vector2i(6, 5)]}
+	var taken := int(s.civs.sets.keys()[-1])       # a town player 0 holds, beside the one that asks what to do with it
+	var row := NS._row(s.held_towns.K_INT, s.held_towns.K_ARR)
+	for k in s.held_towns.K_INT:
+		row[k] = 1
+	row.merge({"sid": taken, "civ": int(s.civs.sets[taken].civ), "pid": 0, "due": [0, 2], "last": [0, 3]}, true)
+	s.held_towns.rows[taken] = row
+	s.drops.rows[0].men = {0: {"cls": 1, "t0": 5, "grad": 9, "kit": [1, 0], "who": {"age": 900, "skill": 2}, "lo": [[1, 2]], "down": 3}}
+	s.drops.rows[0].goods = [[0, 3]]
 	s.diplo.truce[civ * 8 + 1] = s.tick + 900
 	s.diplo.decl[civ * 8 + 1] = s.tick + 900
 	s.relations.pvp_seen = true
@@ -241,13 +254,31 @@ func test_net_slices_saved_the_world_has_every_key(t) -> void:
 			["res://sim/trade.gd", "to_save", seat["trade"], []], ["res://sim/orders.gd", "to_dict", seat["orders"], []],
 			["res://sim/army/army.gd", "to_dict", d["army"], []], ["res://sim/army/relations.gd", "to_dict", d["relations"], []],
 			["res://sim/army/defences.gd", "to_dict", d["defences"], []], ["res://sim/civs/diplo.gd", "to_dict", d["diplo"], []],
-			["res://sim/civs/town_fight.gd", "to_dict", d["town_fight"], []]]:
+			["res://sim/civs/town_fight.gd", "to_dict", d["town_fight"], []], ["res://sim/civs/held_towns.gd", "to_dict", d["held_towns"], []],
+			["res://sim/space/drops.gd", "to_dict", d["drops"]["rows"][0], ["rows"]]]:
 		var body := NS._body(FileAccess.get_file_as_string(r[0]).replace("\r", ""), r[1], true)
 		var ks := NS._keys(body, pat, r[3])
 		t.check(ks.size() > 0, "%s %s: the source text was read" % [r[0], r[1]])
 		for k: String in ks:
 			var nm := "%s.%s" % [String(r[0]).get_file().get_basename(), k]
 			t.check((r[2] as Dictionary).has(k) or ABSENT.has(nm), "%s is saved (%s), but the test's world has none: make it in _rich(), or give the reason on ABSENT" % [nm, r[1]])
+
+## SPACE: what only a world of one player, or a planet without a town, writes: a slice shows each of them as well.
+func test_net_slices_saved_a_world_of_one(t) -> void:
+	var s = Sim.new()
+	s.new_world(7)
+	s.world.next_id = 40
+	s.players[0].present = false
+	s.players[0].founded = 5
+	var d: Dictionary = JSON.parse_string(_text(s))
+	var now := NS._all(_load(d))
+	t.check(not d.has("players"), "a world of one")
+	for r in [["absent", false, "p0"], ["founded", 6, "p0"], ["ids", 41, "w:clock"]]:
+		t.check(d.has(r[0]), "%s is saved" % r[0])
+		var other := d.duplicate(true)
+		other[r[0]] = r[1]
+		var moved := NS._changed(now, NS._all(_load(other)))
+		t.check(moved == [r[2]], "%s: %s shows it: %s" % [r[0], r[2], moved])
 
 ## Two towns that lived a while: a machine that loads the world has the slices of the one that ran on (else the next
 ## checkpoint after a join would call a healthy world broken).
