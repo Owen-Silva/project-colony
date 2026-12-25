@@ -1333,6 +1333,7 @@ func test_orbit_picks_up_whom_he_named(t) -> void:
 			var far := NC._land(s, u.home.colony.home, dx)
 			if spots.size() == 1 and far.x >= 0 and Defs.tile_dist(spots[0], far) > 3 * Drops.LIFT_NEAR:
 				spots.append(far)
+				break
 		t.check(spots.size() == 2, "two places to land: %s" % [spots])
 		for at: Vector2i in spots:
 			t.check(Drops.land(s, 1, 0, [Away._squad(1)], at, {"name": "Sam", "civ": "", "color": 1}) == "", "one is down at %s" % at)
