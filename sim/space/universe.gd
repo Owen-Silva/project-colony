@@ -90,6 +90,10 @@ static func home_of(w):
 func has_away() -> bool:
 	return ids.size() > 1
 
+## The same, with the planets that sleep: they are nobody's to draw, but there is a town to turn to.
+func has_others() -> bool:
+	return ids.size() > 1 or not naps.is_empty()
+
 ## Something of this game is not in any planet's own state: a hero away, a ship.
 func has_state() -> bool:
 	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1 or not naps.is_empty() or not orbit.is_empty()
@@ -908,10 +912,11 @@ func _ship_row(r: Dictionary) -> Dictionary:
 	var kind := clampi(int(r.kind), 0, Ships.HP_MAX.size() - 1)
 	var over: bool = ph == Ships.Ph.WAITING
 	var full: bool = over and bodies.has(int(r.to)) and Manifest.crowded(bodies[int(r.to)], int(r.pid), l)
+	var no_town: bool = over and Manifest.no_founder(l) and population(int(r.pid), int(r.to)) < 0   # no place there can take it
 	return {"id": int(r.id), "owner": int(r.pid), "from": int(r.from), "to": int(r.to), "start": int(r.t0), "end": int(r.t1),
 		"phase": ph, "phase_name": Ships.PH_NAME[ph], "name": String(r.get("name", "Ship %d" % int(r.id))),
 		"pad": int(r.get("pad", 0)), "fuel": over or int(r.get("pad", 0)) > 0 or int(r.get("fuel", 0)) > 0, "full": full,
-		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
+		"no_town": no_town, "at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods,
 		"kind": kind, "hp": int(r.get("hp", Ships.HP_MAX[kind])), "hp_max": int(Ships.HP_MAX[kind]),
 		"held": Orbit.held(self, r) if over else 0,
@@ -957,7 +962,8 @@ func _look(id: int):
 	return _looks[id]
 
 ## "" = a good place to land on planet `to`, else one plain sentence. With `ship`: for its owner and what is aboard.
-func landing(to: int, x: int, y: int, ship := 0) -> String:
+## Without one: for player `pid`, whose own land is no reason against it; -1 = for a stranger.
+func landing(to: int, x: int, y: int, ship := 0, pid := -1) -> String:
 	if x < 0 or x >= Sim.Defs.WORLD_W or y < 0 or y >= Sim.Defs.WORLD_H:
 		return Flights.E_OFF_MAP
 	var s = _look(to)
@@ -966,7 +972,9 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 	var r: Dictionary = fleet.ship(ship)
 	if not r.is_empty() and (bodies.has(to) or naps.has(to)):
 		return Flights.for_kind(int(r.kind), Flights.place_on(s, int(r.pid), r.load, x, y))
-	var rep: Dictionary = Landing.report(s, x, y, null)
+	if pid >= 0 and population(pid, to) >= 0:
+		return Flights.place_on(s, pid, {}, x, y)
+	var rep: Dictionary = Landing.report(s, x, y, s.player(pid) if pid >= 0 else null)
 	return "" if rep.ok else String(rep.why)
 
 ## Places to land on planet `to`, best first, at most 5: near his own town when he has one there. Each is one landing()

@@ -22,6 +22,11 @@ const Bake = preload("res://game/art/biome_bake.gd")
 const Screens = preload("res://tests/test_uifix_screens.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const Transport = preload("res://sim/transport/transport.gd")
+const Rest = preload("res://sim/space/rest.gd")
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")
+const BoardPanel = preload("res://ui/transport/board_panel.gd")
+const LettersUI = preload("res://ui/letters/letters_ui.gd")
 
 ## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
 static func _look(m) -> void:
@@ -499,6 +504,129 @@ func _pad_home(t, m, _s, pad: int) -> void:
 		Fly._arrive(u, id)
 		t.check(u.where(0) == 0, "my hero is home: %d" % u.where(0))
 
+## My second town sleeps when nobody is there to look at it. It is still mine: the button that turns the screen to it stays,
+## and so does the one to the map of space.
+func scene_test_space_a_sleeping_town_keeps_its_button(t) -> void:
+	_with_town(t, "space_sleeper/", _sleeper)
+
+func _sleeper(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to := _settle(u, pad)
+	m._process(0.016)
+	m.hud_colony.panel.hide()
+	m.space_ui.view.place_button(true)
+	t.check(m.space_ui.view.button.visible, "setup: awake, the button is there")
+	Rest.put_to_sleep(u, to)
+	t.check(u.naps.has(to) and not u.bodies.has(to) and u.planets_of(0).has(to), "setup: my town there sleeps: %s" % [u.planets_of(0)])
+	m.space_ui.view.place_button(true)
+	t.check(m.space_ui.view.button.visible, "asleep, the button is still there")
+	# (no pad at home any more and no ship: the town asleep is all he has out there)
+	u.home.player(0).colony.building(pad).done = false
+	u.fleet.rows.clear()
+	t.check(u.ships(0).is_empty(), "setup: no ship of mine: %s" % [u.ships(0)])
+	t.check(m.space_ui.has_space(), "and there is something to look at in space")
+	u.home.player(0).colony.building(pad).done = true
+	m.space_ui.view.button.pressed.emit()
+	for i in 600:                         # (it wakes first)
+		if m.sim == u.bodies.get(to):
+			break
+		u.step()
+		m._process(0.016)
+	t.check(u.bodies.has(to) and m.sim == u.bodies.get(to), "pressed, the screen shows it")
+
+## 20 bread and 20 logs aboard, and the town has room for 15 more. I plan ten bread fewer: ten go back, and the ship holds
+## what I planned. (It once took everything back first: only 15 fitted, and the ship kept a load nobody had asked for.)
+func scene_test_space_fewer_goods_in_a_full_town(t) -> void:
+	_with_town(t, "space_fewer/", _fewer)
+
+func _fewer(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var c = s.player(0).colony
+	var bread: int = Defs.Res.BREAD
+	var logs: int = Defs.Res.LOGS
+	c.stock[Defs.Res.STONE] = 0
+	for r in [bread, logs]:
+		c.stock[r] = maxi(int(c.stock[r]), 40)
+	Fly._do(u, Commands.space_load(0, pad, {"goods": [[bread, 20], [logs, 20]]}))
+	var ls = m.space_ui.load_screen
+	ls.open(u, s, m.me, pad, u.target())
+	var on: Dictionary = ls.aboard()
+	t.check(int(on.goods.get(bread, 0)) == 20 and int(on.goods.get(logs, 0)) == 20, "setup: 20 and 20 aboard: %s" % [on])
+	c.stock[Defs.Res.STONE] += c.storage_free() - 15
+	t.check(c.storage_free() == 15 and int(c.stock[Defs.Res.STONE]) >= 0, "setup: room for 15: %d" % c.storage_free())
+	var had := int(c.stock[bread])
+	ls._good(bread, -10)
+	if not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	ls.refresh(u, s)
+	u.step()
+	var goods := {}                       # (the ship itself: the window may be closed by now, and then reads nothing)
+	for g in ls.ship_on(u, s, 0, pad).get("goods", []):
+		goods[int(g[0])] = int(goods.get(int(g[0]), 0)) + int(g[1])
+	t.check(int(goods.get(bread, 0)) == 10 and int(goods.get(logs, 0)) == 20 and goods.size() == 2, "the ship holds the plan, 10 bread and 20 logs: %s" % [goods])
+	t.check(int(c.stock[bread]) >= had + 5, "the bread is back in town: %d, was %d" % [int(c.stock[bread]), had])
+
+## Windows opened at home, then my screen turns to the other planet: none stays open over it, still reading the old ground.
+func scene_test_space_turning_closes_every_window(t) -> void:
+	_with_town(t, "space_turn/", _turn)
+
+func _turn(t, m, s, pad: int) -> void:
+	var to := _settle(m.uni, pad)
+	m._process(0.016)
+	var row = m.hud_colony.ports_row
+	row.lines_win = LinesPanel.new()
+	row.board_win = BoardPanel.new()
+	m.letters_ui = LettersUI.new()
+	m.add_child(m.letters_ui)
+	var write = m.letters_ui.write_dialog
+	for win in [row.lines_win, row.board_win]:
+		m.hud_colony.add_child(win)
+		win.sim = s
+		win.visible = true
+	m.wp_dialog.open_new(s, 50, 90)
+	write.sim = s
+	write._open = true
+	write.root.visible = true
+	t.check(m.wp_dialog.is_open() and write.is_open(), "setup: they are open")
+	m.show_body(to)
+	t.check(m.sim == m.uni.bodies[to], "setup: the screen shows the other planet")
+	t.check(not row.lines_win.visible and not row.board_win.visible, "the harbour's lines and its board are closed: %s %s" % [row.lines_win.visible, row.board_win.visible])
+	t.check(not m.wp_dialog.is_open(), "the waypoint's window is closed")
+	t.check(not write.is_open() and not write.root.visible, "the letter is closed")
+
+## I pick a place for the next ship beside my own town there. The window says yes where the ship may land: my own land is
+## no reason against it, before anything is aboard and after.
+func scene_test_space_a_place_by_my_own_town(t) -> void:
+	_with_town(t, "space_own_land/", _own_land)
+
+func _own_land(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to := _settle(u, pad)
+	Fly._rocket(u)
+	var near: Array = u.good_spots(to, 0)
+	t.check(not near.is_empty() and u.landing(to, near[0].x, near[0].y) != "", "setup: a place by my town, no stranger may land there")
+	if near.is_empty():
+		return
+	for more in [{}, {"goods": [[Defs.Res.BREAD, 5]]}]:
+		if not more.is_empty():
+			Fly._do(u, Commands.space_load(0, pad, more))
+			t.check(not u.ships(0).is_empty(), "setup: bread aboard")
+		m.space_ui.map_pad = pad
+		m.space_ui.pick_place(to, 0)
+		var why := String(m.space_ui.picker._check.call(near[0].x, near[0].y))
+		t.check(why == "" and Flights.place_on(u.bodies[to], 0, more, near[0].x, near[0].y) == "", "aboard %s: '%s'" % [more, why])
+		m.space_ui.close()
+
+## Two settlers fly to the other planet and found my town there. My hero stays at home. -> the planet
+func _settle(u, pad: int) -> int:
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, u.fleet.next_id - 1)
+	return to
+
 ## Home storage is full when my ship lands on its pad: the goods stay aboard. The pad is filling the next rocket, and
 ## still the panel has the button that takes them off, once there is room.
 func scene_test_space_unload_on_the_pad(t) -> void:
@@ -598,6 +726,12 @@ func _hero_words(t, ls, u, s, to: int) -> void:
 		t.check(ls.hero_lbl.text == c[2] and ls.hero_btn.disabled, "'%s' wanted, it says '%s'" % [c[2], ls.hero_lbl.text])
 	u.set_where(0, here)
 	hero.down = 0
+	var was = s.transport                    # on a ferry of this planet: only looked at, no tick runs with it
+	s.transport = Transport.new()
+	s.transport.vessels[1] = {"hero": 1}
+	ls.refresh(u, s)
+	t.check(ls.hero_lbl.text == "Your hero is riding: get off first." and ls.hero_btn.disabled, "on a ferry it says '%s'" % ls.hero_lbl.text)
+	s.transport = was
 	ls.refresh(u, s)
 	t.check(ls.hero_lbl.text == "Your hero stays here." and not ls.hero_btn.disabled, "and back again: '%s'" % ls.hero_lbl.text)
 
@@ -988,6 +1122,42 @@ func _pad_buttons(t, m, _s, pad: int) -> void:
 		var seen: Rect2 = hc._mid_box.get_global_rect().intersection(Rect2(Vector2.ZERO, Vector2(vp)))
 		for b: Button in [hc.pad_row.load_btn, hc.pad_row.where_btn, hc.pad_row.launch_btn]:
 			t.check(b.is_visible_in_tree() and seen.grow(0.5).encloses(b.get_global_rect()), "%s: '%s' %s shows in %s without scrolling" % [vp, b.text, b.get_global_rect(), seen])
+
+## Lane space-test-5: a rocket is being built and the crew sleeps, the longest panel. Its lower edge cuts no button in two.
+func scene_test_space_pad_no_button_cut(t) -> void:
+	_with_town(t, "space_pad_cut/", _no_button_cut)
+
+func _no_button_cut(t, m, s, pad: int) -> void:
+	var b: Dictionary = s.colony.building(pad)
+	s.colony.set_workers(pad, 4)
+	b["rk"] = {"s": 1, "n": 5}
+	b["pw"] = 1
+	s.paused = true                            # a game step in between would wake the crew and count the (missing) power plants
+	var crew: Array = s.colony.agents.filter(func(a): return int(a.b) == pad)
+	t.check(not crew.is_empty(), "setup: the pad has a crew")
+	for a in crew:
+		a["task"] = {"k": "shelter", "s": "go"}
+	m.select_building(pad)
+	m._process(0.016)
+	var hc = m.hud_colony
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(320, 568)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_look_sized(m)
+		hc._mid_box.scroll_vertical = 0
+		_look(m)
+		t.check(hc.pad_row.why.text.begins_with("The crew is asleep"), "setup: %s: '%s'" % [vp, hc.pad_row.why.text])
+		var box: Rect2 = hc._mid_box.get_global_rect()
+		var n := 0
+		for c: Control in hc._mid.find_children("*", "BaseButton", true, false):
+			if not c.is_visible_in_tree():
+				continue
+			n += 1
+			var r := c.get_global_rect()
+			var whole: bool = r.end.y <= box.end.y + 0.5
+			var below: bool = r.position.y >= box.end.y - 0.5
+			t.check(whole or below, "%s: '%s' (%s) is whole or below the edge at %d" % [vp, c.get("text"), r, int(box.end.y)])
+		t.check(n > 0 and box.size.y >= GameTheme.px(hc.MID_MIN), "%s: %d buttons, the part is %d high" % [vp, n, int(box.size.y)])
+		print("space pad: %s: the middle part is %d high, its details %d, %d buttons" % [vp, int(box.size.y), int(hc._mid.size.y), n])
 
 ## At night the whole crew sleeps: the panel says why the rocket stands still, and by day it says nothing.
 func scene_test_space_pad_crew_asleep(t) -> void:

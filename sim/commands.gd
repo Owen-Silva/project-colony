@@ -491,8 +491,12 @@ static func pact(tick: int, to: int, op: String, kind: String) -> Dictionary:
 static func space_load(tick: int, pad: int, want: Dictionary) -> Dictionary:
 	return {"type": "space_load", "tick": tick, "pad": pad, "want": want}
 
-static func space_unload(tick: int, pad: int) -> Dictionary:
-	return {"type": "space_unload", "tick": tick, "pad": pad}
+## `want` {} = all of it, {"goods": [[res, n]..]} = only these goods.
+static func space_unload(tick: int, pad: int, want := {}) -> Dictionary:
+	var cmd := {"type": "space_unload", "tick": tick, "pad": pad}
+	if not want.is_empty():
+		cmd["want"] = want
+	return cmd
 
 ## x = -1: the place is picked on the way (space_land).
 static func space_launch(tick: int, pad: int, to: int, x := -1, y := -1) -> Dictionary:

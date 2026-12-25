@@ -41,6 +41,7 @@ const APART_WAIT := " Storage has no room for %d of these. They wait in the ship
 const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
+const NO_TOWN := "Your town on %s is gone and nobody on your ship can build a new one. Send the ship back: open the map, then Space map."
 const ALL_WAIT := "Your ship waits over %s because the town there is full. Open the map, then Space map."
 const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
 const E_LEFT := "You left before your ship could do that. Give the order again."
@@ -128,7 +129,7 @@ static func order(u, cmd: Dictionary) -> void:
 		"space_load":
 			why = _load(u, pid, body, whole(cmd.get("pad")), clean(cmd.get("want")))
 		"space_unload":
-			why = _unload(u, pid, body, whole(cmd.get("pad")))
+			why = _unload(u, pid, body, whole(cmd.get("pad")), cmd.get("want"))
 		"space_launch":
 			why = _launch(u, pid, body, whole(cmd.get("pad")), whole(cmd.get("to")), whole(cmd.get("x", -1)), whole(cmd.get("y", -1)))
 		"space_land":
@@ -224,11 +225,44 @@ static func _touched(u, r: Dictionary) -> void:
 	r.t0 = u.tick
 	r.t1 = u.tick
 
-static func _unload(u, pid: int, body: int, pad: int) -> String:
+## `want` null = everyone and everything, else only its goods.
+static func _unload(u, pid: int, body: int, pad: int, want = null) -> String:
 	var r := standing(u, pid, body, pad)
 	if r.is_empty() or (r.load as Dictionary).is_empty() or not u.bodies.has(body):
 		return E_NOTHING
-	return _put_back(u, r)
+	return _put_back(u, r) if want == null else _goods_back(u, r, clean(want))
+
+## Some of the goods go back to storage; what has no room there stays aboard.
+static func _goods_back(u, r: Dictionary, want) -> String:
+	if want == null or want.keys() != ["goods"]:
+		return E_BAD
+	var sim = u.bodies[int(r.from)]
+	var p = sim.player(int(r.pid))
+	if p == null or p.colony == null:
+		return E_NOBODY
+	var asked := {}
+	for g in want.goods:
+		asked[int(g[0])] = int(asked.get(int(g[0]), 0)) + int(g[1])
+	var part: Array = []
+	var stay: Array = []
+	for g in r.load.get("goods", []):
+		var n := mini(int(g[1]), int(asked.get(int(g[0]), 0)))
+		if n > 0:
+			part.append([int(g[0]), n])
+		if n < int(g[1]):
+			stay.append([int(g[0]), int(g[1]) - n])
+	if part.is_empty():
+		return E_NOTHING
+	var back := {"goods": part}
+	Manifest.unload(sim, int(r.pid), back)
+	r.load.erase("goods")
+	if not stay.is_empty():
+		r.load["goods"] = stay
+	for g in back.get("goods", []):
+		Manifest._add_goods(r.load, int(g[0]), int(g[1]))
+	_touched(u, r)
+	_used_up(u, r)
+	return E_STORE if back.has("goods") else ""
 
 ## Everyone and everything steps off where the ship stands. "" or what is left aboard and why.
 static func _put_back(u, r: Dictionary) -> String:
@@ -302,7 +336,7 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 	if l.has("people") or l.has("squads") or l.has("goods"):
 		var pop: int = u.population(pid, to)
 		if pop < 0:
-			if not people.any(func(e): return Manifest.Families.can_work(e.a)):
+			if Manifest.no_founder(l):
 				return for_kind(int(r.kind), Manifest.E_FOUND)
 		elif (not people.is_empty() or l.has("squads")) and pop + _on_the_way(u, pid, to) > Defs.POP_MAX:
 			if not (up and l.has("hero")):   # a full town never keeps a hero in the air: he gets out alone there
@@ -507,6 +541,15 @@ static func _check_pad(u, r: Dictionary) -> void:
 	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
 	_put_back(u, r)
 
+## Who lands, for a planet that has never seen him. A town he founds there has wage jobs if his town at home has them (if
+## he has none left, as the first town there): the setting for new worlds is only right while a game is being made.
+static func _who(u, q) -> Dictionary:
+	var out := {"name": q.name, "civ": q.civ, "color": q.color}
+	var c = q.colony if q.colony != null else u.home.rules_colony()
+	if c != null and c.cit != null:
+		out["jobs"] = bool(c.cit.jobs_on)
+	return out
+
 static func _arrive(u, r: Dictionary, seen := {}) -> void:
 	if u.orbit.blocked(u, r, seen):
 		return
@@ -526,6 +569,10 @@ static func _arrive(u, r: Dictionary, seen := {}) -> void:
 			tell(u, pid, -1, "Your ship is in orbit over %s." % u.body_name(to))
 		return
 	var late: int = u.tick - int(r.t1)
+	if not Routes.on(r) and not r.has("down") and Manifest.no_founder(r.load) and u.population(pid, to) < 0:   # (out of orbit: back up, below)
+		if late % REMIND == 0 and u.online(pid):   # no place there can take it: not "pick a place"
+			tell(u, pid, -1, NO_TOWN % u.body_name(to))
+		return
 	var at: Vector2i = u.fleet.spot(r)
 	var s = u.bodies.get(to)
 	if s == null:
@@ -574,7 +621,7 @@ static func _arrive(u, r: Dictionary, seen := {}) -> void:
 	else:
 		var q = u.home.player(pid)
 		r.at = [at.x, at.y]
-		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to,
+		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, _who(u, q), to,
 			sure | (Manifest.QUIET if Routes.on(r) else 0))
 	if why != "":
 		r.at = []

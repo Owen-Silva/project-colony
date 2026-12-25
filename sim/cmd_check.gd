@@ -78,7 +78,7 @@ const FIELDS := {
 	"econ_freight_nationalize": "co:I", "econ_freight_privatize": "line:I",
 	"held_town": "",             # (its three fields: below)
 	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean, a route by Routes.clean.
-	"space_rocket": "pad:I on:F kind:I", "space_load": "pad:I want:D", "space_unload": "pad:I", "space_launch": "pad:I to:I x:X y:X",
+	"space_rocket": "pad:I on:F kind:I", "space_load": "pad:I want:D", "space_unload": "pad:I want:D", "space_launch": "pad:I to:I x:X y:X",
 	"space_land": "ship:I x:X y:X", "space_name": "ship:I name:T", "space_route": "ship:I pad:I route:D",
 	"orbit_go": "ship:I pad:I to:I", "orbit_task": "ships:L task:I foe:I aim:I",   # (their shape: _orbit_ok)
 	"orbit_drop": "ship:I x:X y:X", "orbit_fire": "ship:I x:X y:X", "orbit_lift": "ship:I x:X y:X",

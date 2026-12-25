@@ -553,7 +553,8 @@ static func canonical(u) -> Array:
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
-		out.append([id, u.awake_rows[id].stay, u.awake_rows[id].sum])
+		var last: Dictionary = u.awake_rows[id].last       # its next sleep may work by them
+		out.append([id, u.awake_rows[id].stay, u.awake_rows[id].sum] + ([] if last.is_empty() else [Books.books_hash(last)]))
 	out.append_array(news_rows(u))
 	return out
 
@@ -720,4 +721,6 @@ static func _books(b, empty_ok: bool) -> bool:
 		for k in ["stock", "make", "use"]:
 			if not _wholes(t.get(k)) or t[k].size() != Defs.RES_COUNT:
 				return false
+		if not _wholes(t.get("dep", [])) or t.get("dep", []).size() % 4 != 0:
+			return false
 	return true

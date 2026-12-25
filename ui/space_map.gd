@@ -239,6 +239,8 @@ static func ship_line(ship: Dictionary, to_name: String, tick: int) -> String:
 				return "%s lands on %s in %s. Until then it can be shot at." % [ship.name, to_name, time_text(ship.held)]
 			if ship.get("full", false):
 				return "%s waits over %s because the town there is full. It lands as soon as there is room." % [ship.name, to_name]
+			if ship.get("no_town", false):
+				return "%s waits over %s. Your town there is gone and nobody aboard can build a new one." % [ship.name, to_name]
 			return "%s is above %s. Pick a place to land." % [ship.name, to_name]
 	return "%s stands on %s." % [ship.name, to_name]
 
@@ -251,7 +253,7 @@ static func ship_do(ship: Dictionary) -> String:
 	if int(ship.phase) == 2:
 		if ship.get("held", 0) > 0:
 			return "Change place"
-		if not ship.get("full", false):
+		if not ship.get("full", false) and not ship.get("no_town", false):
 			return "Pick a place"
 		return "Send it back" if ship.get("can_go", false) else ""
 	if int(ship.phase) == 1:

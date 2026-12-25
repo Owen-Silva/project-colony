@@ -18,6 +18,7 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Families = preload("res://sim/families.gd")
+const Pad = preload("res://sim/space/pad.gd")
 
 const START_CITY := "city"
 const FAMILIES := 120                # x the pattern below = 420 colonists = 2,100 econ citizens (the ~2,000 reference
@@ -278,26 +279,41 @@ static func _refill(hh, full: int) -> void:
 ## market and the rest went to public services, so the city would land with no logs, stone or planks and under a
 ## day of food. Put the finite stock back (the same SUPPLY_DAYS / BUILD_GOODS as step 6) and raise the reserve to
 ## it, so the state keeps it instead of selling it on (a player can lower it on the Stockpile tab).
-## Lane space-test: not for what the generators burn. No workshop draws a good down past the state's reserve
-## (HostColony.avail_for), so with all the coal reserved nobody carried any to them and the launch pad had no power.
-## Coal keeps the charter's own reserve, as in a player's town.
+## Lane space-test: not for what the workshops and the pad use up. None of them draws a good down past the state's
+## reserve (HostColony.avail_for), so with all the coal reserved nobody carried any to the generators, and with all the
+## iron ore, wool, flour ... reserved those workshops stood still beside a full store. Such a good keeps the charter's own
+## reserve, as in a player's town. Meals and building materials stay reserved (Government.reserve_kept: none and at most
+## one building's worth of those is held back from the workshops).
 static func _restock(sim, want: Array) -> void:
 	_stock_to(sim, want, false)
 	var g = sim.colony.econ.gov
-	var burned := _burned(sim)
+	var used := _used_up()
 	for r in Defs.RES_COUNT:
-		if not burned.has(r):
+		if g._is_bres(r) or int(Defs.MEAL_VALUE[r]) > 0 or not used.has(r):
 			g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
 
-## The goods the city's generators burn.
-static func _burned(sim) -> Array:
+## Every good some workshop, generator or launch pad takes in (a player can build each kind here), ascending.
+static func _used_up() -> Array:
+	var rows: Array = []
+	var kinds: Array = []
+	for cat in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_LEVELS]:
+		kinds.append_array(cat.keys())
+	for kind in kinds:
+		var d: Dictionary = Defs.bdef(String(kind))
+		if d.has("recipe"):
+			rows.append([int(d.recipe["in"]), 1])
+		if d.has("craft"):
+			rows.append_array(d.craft.ins)
+			rows.append_array(d.craft.get("opt", []))
+		for rc in d.get("crafts", []):
+			rows.append_array(rc["in"])
+	for st in Pad.STEPS:
+		rows.append_array(st["in"])
 	var out: Array = []
-	for b in sim.colony.buildings:
-		var d: Dictionary = Defs.bdef(b.kind)
-		if d.has("craft") and str(d.craft.out) == "fuel":
-			for row in d.craft.ins:
-				if not out.has(int(row[0])):
-					out.append(int(row[0]))
+	for e in rows:
+		if not out.has(int(e[0])):
+			out.append(int(e[0]))
+	out.sort()
 	return out
 
 ## Every kind the plan builds: homes for `families` (stone houses for one in STONE_HOUSE_EVERY), shelters, PLAN.

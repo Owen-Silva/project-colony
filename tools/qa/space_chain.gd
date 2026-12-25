@@ -31,6 +31,7 @@ const Charter = preload("res://sim/charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Outp = preload("res://sim/outposts.gd")
 const Universe = preload("res://sim/space/universe.gd")
 const Galaxy = preload("res://sim/space/galaxy.gd")
 const Pad = preload("res://sim/space/pad.gd")
@@ -78,6 +79,9 @@ const NO_SPACE := ["electronics_plant", "oil_pump", "refinery", "engine_works", 
 const FREE_MIN := 8                     # --post=1: this many of the crew stay free for the sites
 const PACK := [[R.LOGS, 80], [R.STONE, 20], [R.PLANKS, 30], [R.FOOD, 100]]
 const SETTLERS := 4
+const SCOUT_RINGS := [104, 168]         # tiles from home he walks out to, looking for rock (he sees 40 tiles far)
+const SCOUT_R := 200                    # his way out stays this near home
+const NEAR_HOME := 40
 const AWAY_PLAN := ["shelter", "forager", "campfire", "shelter", "farm", "woodcutter"]
 
 
@@ -139,6 +143,17 @@ class ChainPlayer extends S3.S3Player:
 	var hut_left := 0            # workers who left a hut today
 	var hut_orders := 0          # crew orders he sent to huts today
 	var rock_said := {}          # the game's lines about rock and outposts, each printed once
+	var told := false            # one of them told him to go for rock at an outpost
+	var step4 := ""              # the game's next step to more stone, while stone is short
+	var step_said := ""
+	var legs: Array = []         # places he still walks to, looking for rock
+	var leg_path: Array = []     # tile keys, the end first
+	var leg_ring := 0            # rings of SCOUT_RINGS begun
+	var leg_next := 0            # tick of the next ring: the game looks at the land he has seen once a day
+	var leg_still := 0
+	var leg_pos := Vector2i.ZERO
+	var leg_stuck := 0
+	var ops_sent := 0            # outposts ordered
 
 	func _init(sd: int, diff: int, pct: int) -> void:
 		super(sd, diff)
@@ -194,6 +209,7 @@ class ChainPlayer extends S3.S3Player:
 				_hut_look()
 				if t % DAY == 0:
 					_hut_row()
+					_op_row()
 				if ms.has(until):
 					return "done"
 				if t > 0 and s.colony.population() <= 0:     # the landing party comes ashore on the first step
@@ -224,6 +240,7 @@ class ChainPlayer extends S3.S3Player:
 			if not recent.has(line):
 				recent.append(line)
 			var whole := str(e)
+			told = told or (whole.contains("outpost") and whole.containsn("rock"))
 			if (whole.containsn("rock") or whole.containsn("outpost")) and rock_said.size() < 40 and not rock_said.has(whole):
 				rock_said[whole] = true
 				say("H seed=%d %s the game says: %s" % [seed_v, clock4(s.tick), whole.left(300)])
@@ -588,6 +605,7 @@ class ChainPlayer extends S3.S3Player:
 			late = s.tick
 			say("MS seed=%d cost=%d late player from here %s" % [seed_v, cost_pct, clock4(s.tick)])
 		_look4()
+		_way4()
 		_tech4()
 		_clean4()
 		_staff4()
@@ -617,7 +635,7 @@ class ChainPlayer extends S3.S3Player:
 				continue
 			pubs.append(b)
 			if not b.done:
-				var cost: Array = Defs.bdef(b.kind).cost
+				var cost: Array = Defs.cost_of(b)
 				for r in Defs.RES_COUNT:
 					owed4[r] += maxi(0, int(cost[r]) - int(b.delivered[r]))
 
@@ -637,6 +655,8 @@ class ChainPlayer extends S3.S3Player:
 			if not b.done:
 				if c.is_unreachable(b):
 					cancelled += 1
+					if b.kind == Outp.KIND or c.claim_op(b) > 0:
+						_told_note("he takes the %s site at %s down: colonists can't reach it" % [b.kind, _where4(b)])
 					s.enqueue(Commands.cancel(s.tick, b.id))
 				continue
 			var gone := false
@@ -753,6 +773,8 @@ class ChainPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.kind != _real(name):
 				continue
+			if told and b.kind == "quarry" and int(b.get("dry", 0)) == 1:
+				continue             # nothing left in it: the game told him to build one at an outpost
 			if b.kind == "mine":
 				var here := false
 				for oy in 2:
@@ -815,6 +837,11 @@ class ChainPlayer extends S3.S3Player:
 		var d := Defs.bdef(kind)
 		if d.get("deposit", false):
 			return _dep_spot(kind, _dep_of(name))
+		if kind == "quarry" and told:
+			var there := _op_spot() if step4.begins_with("build a quarry at your outpost") else Vector2i(-1, -1)
+			if there.x < 0:
+				there = _gather_spot(kind)
+			return there if there.x >= 0 else _op_spot()
 		if d.has("gather"):
 			return _gather_spot(kind)
 		var near: Vector2i = s.colony.home
@@ -871,6 +898,15 @@ class ChainPlayer extends S3.S3Player:
 			if _put4("warehouse") == "" or _put4("storage") == "":
 				return
 			wish_now = "storage"
+		if step4.begins_with("build an outpost") and _outpost4():
+			wish_now += " outpost: %s" % said.get("outpost", "ordered")
+			return
+		if step4.begins_with("build a quarry at your outpost") and _open4("quarry") == 0:
+			var why := _put4("quarry")
+			if why == "":
+				return
+			said["quarry at the outpost"] = why
+			_told_note("no quarry ordered at the outpost: %s" % why)
 		if _open4() - _stuck4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
@@ -978,6 +1014,240 @@ class ChainPlayer extends S3.S3Player:
 				if ok and _may("up %d" % int(b.id), MIN):
 					s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
 					return
+
+	# --- Rock farther out: he does what the game's line says, step by step (Colony.way_out, the words on the screen) ---
+
+	func _told_note(line: String) -> void:
+		if rock_said.size() < 120 and not rock_said.has(line):
+			rock_said[line] = true
+			say("NOTE seed=%d %s %s" % [seed_v, clock4(s.tick), line.left(330)])
+
+	func _where4(b) -> String:
+		return "%d,%d (%d tiles from home)" % [int(b.x), int(b.y), Defs.tile_dist(Vector2i(int(b.x), int(b.y)), s.colony.home)]
+
+	## The step the game names now, only once a line told him of it and while stone is short.
+	func _way4() -> void:
+		var c = s.colony
+		step4 = ""
+		_op_marks()
+		if not told or c.rock.is_empty() or _have(R.STONE) >= int(MARKS[R.STONE][1]):
+			return
+		step4 = c.way_out(R.STONE)
+		if step4 != step_said:
+			step_said = step4
+			_told_note("stone=%d, the game's next step: %s" % [_have(R.STONE), step4 if step4 != "" else "(none)"])
+		if step4 == "":
+			return
+		if not step4.begins_with("explore"):
+			if not legs.is_empty() and legs[0] != c.home:
+				legs = [c.home]
+				leg_path = []
+			return
+		if not legs.is_empty() or int(s.tick) < leg_next or s.shelter_call():
+			return
+		if leg_ring >= SCOUT_RINGS.size():
+			_told_note("he has looked all round and the game still names no rock: %s" % str(c.rock))
+			return
+		var far: int = SCOUT_RINGS[leg_ring]
+		leg_ring += 1
+		leg_next = int(s.tick) + DAY + 2 * MIN
+		for d: Vector2i in [Vector2i(10, 0), Vector2i(7, 7), Vector2i(0, 10), Vector2i(-7, 7), Vector2i(-10, 0), Vector2i(-7, -7),
+				Vector2i(0, -10), Vector2i(7, -7)]:
+			legs.append(Vector2i(posmod(c.home.x + d.x * far / 10, Defs.WORLD_W), c.home.y + d.y * far / 10))
+		legs.append(c.home)
+		_told_note("he goes to look for rock, about %d tiles out" % far)
+
+	func _hero() -> void:
+		if not _scout():
+			super._hero()
+
+	## True while he is out looking for rock. At night he stays near home like any other day.
+	func _scout() -> bool:
+		if legs.is_empty() or s.hero_down > 0:
+			leg_path = []
+			return false
+		var home: Vector2i = s.colony.home
+		var h: Vector2i = s.hero_tile()
+		if s.shelter_call():
+			if Defs.tile_dist(h, home) <= NEAR_HOME or int(s.tick) < int(wait_till.get("way home", 0)):
+				leg_path = []
+				return false
+			if legs[0] != home:
+				legs.push_front(home)
+				leg_path = []
+		path = null
+		gathering = false
+		target = Vector2i(-1, -1)
+		var hp := Vector2i(s.hero_x, s.hero_y)
+		leg_still = leg_still + 1 if hp == leg_pos and dir != Vector2i.ZERO else 0
+		leg_pos = hp
+		if leg_still >= 20:
+			leg_still = 0
+			leg_stuck += 1
+			leg_path = []
+		if leg_path.is_empty():
+			var there: bool = legs[0] == home and Defs.tile_dist(h, home) <= NEAR_HOME / 2
+			if there or leg_stuck > 5 or not _leg_plan(legs[0]):
+				if not there and legs[0] == home:
+					wait_till["way home"] = int(s.tick) + MIN
+					_told_note("he finds no way home from %d,%d" % [h.x, h.y])
+				legs.pop_front()
+				leg_stuck = 0
+				_move(Vector2i.ZERO)
+				return true
+		var w := Defs.key_tile(leg_path.back())
+		var dx := Defs.wrap_delta_sub(w.x * Defs.SUB + Defs.SUB / 2, s.hero_x)
+		var dy: int = w.y * Defs.SUB + Defs.SUB / 2 - s.hero_y
+		if absi(dx) <= 40 and absi(dy) <= 40:
+			leg_path.pop_back()
+		_move(Vector2i(signi(dx) if absi(dx) > 40 else 0, signi(dy) if absi(dy) > 40 else 0))
+		return true
+
+	## The way to the seen ground nearest to `goal` that he can walk to; there he sees more and plans again. False when
+	## that is no nearer than where he stands.
+	func _leg_plan(goal: Vector2i) -> bool:
+		var home: Vector2i = s.colony.home
+		var h: Vector2i = s.hero_tile()
+		var w := 2 * SCOUT_R + 1
+		var from := PackedInt32Array()
+		from.resize(w * w)
+		from.fill(-1)
+		var i0 := Defs.wrap_delta_sub(h.x * Defs.SUB, home.x * Defs.SUB) / Defs.SUB + SCOUT_R
+		var j0 := h.y - home.y + SCOUT_R
+		if i0 < 0 or j0 < 0 or i0 >= w or j0 >= w:
+			return false
+		var open := PackedInt32Array([j0 * w + i0])
+		from[open[0]] = open[0]
+		var best := open[0]
+		var bd := Defs.tile_dist(h, goal)
+		var need := bd - 4
+		var k := 0
+		while k < open.size():
+			var q := open[k]
+			k += 1
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var i := q % w + d.x
+				var j := q / w + d.y
+				if i < 0 or j < 0 or i >= w or j >= w or from[j * w + i] >= 0:
+					continue
+				var x := posmod(home.x - SCOUT_R + i, Defs.WORLD_W)
+				var y := home.y - SCOUT_R + j
+				if not s.explore.is_explored(x, y) or not s.world.passable(x, y):
+					continue
+				from[j * w + i] = q
+				open.append(j * w + i)
+				var td := Defs.tile_dist(Vector2i(x, y), goal)
+				if td < bd:
+					bd = td
+					best = j * w + i
+		if bd > need:
+			return false
+		leg_path = []
+		while best != open[0]:
+			leg_path.append(Defs.tkey(posmod(home.x - SCOUT_R + best % w, Defs.WORLD_W), home.y - SCOUT_R + best / w))
+			best = from[best]
+		return not leg_path.is_empty()
+
+	## Orders the outpost at the place the game names, or right beside it. True when nothing else is begun now: it is
+	## ordered, or he saves for it because home has no place for a quarry.
+	func _outpost4() -> bool:
+		var c = s.colony
+		if _open4(Outp.KIND) > 0:
+			return false
+		for b in pubs:
+			if b.kind == "quarry" and c.claim_op(b) > 0 and int(b.get("dry", 0)) == 0:
+				return false         # one out there still digs, or is being built
+		if not c.rock.has("ox"):
+			said["outpost"] = "the game names no place yet"
+			return false
+		var cost: Array = c.outpost_cost()
+		for r in Defs.RES_COUNT:
+			if _have(r) < int(cost[r]):
+				said["outpost"] = "short of %s, %d of %d" % [Defs.RES_NAMES[r], _have(r), int(cost[r])]
+				return c.rock.has("none")
+		if int(s.tick) < int(wait_till.get("outpost", 0)):
+			return false
+		var at := Vector2i(int(c.rock.ox), int(c.rock.oy))
+		var no: String = s.placement_error(Outp.KIND, at.x, at.y)
+		var p := at if no == "" else _beside(Outp.KIND, at, 12)
+		if p.x < 0:
+			wait_till["outpost"] = int(s.tick) + RETRY
+			said["outpost"] = no
+			_told_note("no outpost at %d,%d, where the game says, nor within 12 tiles: %s" % [at.x, at.y, no])
+			return false
+		wait_till["outpost"] = int(s.tick) + MIN
+		said.erase("outpost")
+		ops_sent += 1
+		_told_note("he orders outpost %d at %d,%d (%d tiles from home), %d logs and %d stone%s" % [ops_sent, p.x, p.y,
+			Defs.tile_dist(p, c.home), int(cost[R.LOGS]), int(cost[R.STONE]), "" if no == "" else "; the game's own place: " + no])
+		s.enqueue(Commands.place(s.tick, Outp.KIND, p.x, p.y))
+		return true
+
+	func _beside(kind: String, at: Vector2i, far: int) -> Vector2i:
+		for rad in range(1, far + 1):
+			for oy in range(-rad, rad + 1):
+				for ox in range(-rad, rad + 1):
+					if maxi(absi(ox), absi(oy)) == rad:
+						var p := Vector2i(posmod(at.x + ox, Defs.WORLD_W), at.y + oy)
+						if s.placement_error(kind, p.x, p.y) == "":
+							return p
+		return Vector2i(-1, -1)
+
+	## The place for a quarry with the most rock in the land of his finished outposts, looked at every third tile.
+	func _op_spot() -> Vector2i:
+		var c = s.colony
+		for e in Outp.claims_of(c):
+			if not e.done:
+				continue
+			var rows: Array = []
+			for oy in range(-int(e.r), int(e.r) + 1, 3):
+				for ox in range(-int(e.r), int(e.r) + 1, 3):
+					var n: int = c.gather_count("quarry", posmod(int(e.c.x) + ox, Defs.WORLD_W), int(e.c.y) + oy, false)
+					if n >= Defs.GATHER_MIN_TILES:
+						rows.append([-n, oy, ox])
+			rows.sort()
+			var no := "no rock in its land"
+			for row in rows:
+				var p := Vector2i(posmod(int(e.c.x) + int(row[2]), Defs.WORLD_W), int(e.c.y) + int(row[1]))
+				var err: String = s.placement_error("quarry", p.x, p.y)
+				if err == "" and int(c.gather_tiles("quarry", p.x, p.y)) >= Defs.GATHER_MIN_TILES:
+					return p
+				no = err if err != "" else "the rock can't be walked to"
+			_told_note("no place for a quarry at the outpost at %d,%d: %s" % [e.c.x, e.c.y, no])
+		return Vector2i(-1, -1)
+
+	func _op_marks() -> void:
+		var c = s.colony
+		var n := 0
+		var q := 0
+		for b in pubs:
+			if b.kind == Outp.KIND:
+				n += 1
+				mark("outpost%d" % n, "at %s" % _where4(b))
+				if b.done:
+					mark("outpost%d_built" % n)
+				if int(Outp.store_of(c, int(b.id)).get(R.STONE, 0)) > 0:
+					mark("outpost_stone", "the first stone lies in an outpost's store")
+			elif b.kind == "quarry" and c.claim_op(b) > 0:
+				q += 1
+				mark("out_quarry%d" % q, "at %s" % _where4(b))
+				if b.done:
+					mark("out_quarry%d_built" % q)
+
+	## Once a day: every outpost and every quarry in its land.
+	func _op_row() -> void:
+		var c = s.colony
+		var row := ""
+		for b in pubs:
+			if b.kind == Outp.KIND or (b.kind == "quarry" and c.claim_op(b) > 0):
+				row += " %s at %s %s" % [b.kind, _where4(b), "" if b.done else "site %s," % str(b.delivered.slice(0, 2))]
+				row += "%d/%d %s dry=%d" % [int(b.workers), Levels.crew_max(b), c.building_status(b), int(b.get("dry", 0))]
+				if b.kind == Outp.KIND:
+					row += " store=%s" % str(Outp.store_of(c, int(b.id)))
+				row += ";"
+		if row != "" or told:
+			say("OP seed=%d %s stone=%d made=%d step[%s]%s" % [seed_v, clock4(s.tick), _have(R.STONE), int(c.produced[R.STONE]),
+				step4, row.left(900)])
 
 	# --- The flight ---
 

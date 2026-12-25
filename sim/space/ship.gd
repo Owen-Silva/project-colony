@@ -195,6 +195,9 @@ func from_dict(d: Dictionary) -> void:
 		var g = r.get("gnd", [])
 		if r.has("gnd") and not (g is Array and g.size() == 2 and g[0] is int and g[1] is int and g[0] > 0):
 			r.erase("gnd")
+		var at = r.get("at")                     # no tile, or a broken one, in the file: none is picked yet
+		if not (at is Array and at.size() == 2 and at[0] is int and at[1] is int):
+			r["at"] = []
 
 var _seen: Array = []     # the rows as canonical() last saw them, and what it made of them: never saved, never hashed
 var _sorted: Array = []

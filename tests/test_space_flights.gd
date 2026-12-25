@@ -14,6 +14,7 @@ const PadTest = preload("res://tests/test_space_pad.gd")
 const Rest = preload("res://sim/space/rest.gd")
 const ShipTest = preload("res://tests/test_space_ship.gd")
 const Look = preload("res://sim/look.gd")
+const MeView = preload("res://game/me_view.gd")
 
 # --- Helpers ---------------------------------------------------------------------------------------------------------
 
@@ -23,6 +24,17 @@ static func _game() -> Array:
 	u.home.add_player("Sam", "", 1)
 	u.home.colony.stock[Defs.Res.BREAD] = 300
 	return [u, _rocket(u), u.target()]
+
+## The same with families, who have landed: only the public share of the goods may go along.
+static func _family_game() -> Array:
+	var was: bool = PadTest.Sim.citizens_new_worlds
+	PadTest.Sim.citizens_new_worlds = true
+	var g := _game()
+	PadTest.Sim.citizens_new_worlds = was
+	for i in 2:
+		g[0].step()
+	g[0].home.colony.cit.deposit(0, Defs.Res.BREAD, 300)      # _game's bread, which nobody had written down yet
+	return g
 
 static func _rocket(u) -> int:
 	var b := PadTest._pad(u.home)
@@ -67,6 +79,41 @@ static func _arrive(u, id: int) -> void:
 	Rest.gather(u)
 
 # --- The tests -------------------------------------------------------------------------------------------------------
+
+## A new town has wage jobs if its founder's town at home has them, and its people keep the skills they learned.
+func test_flights_a_new_town_keeps_jobs_and_skills(t) -> void:
+	for on in [true, false]:
+		var g := _family_game()
+		var u = g[0]
+		var to: int = g[2]
+		var c = u.home.player(0).colony
+		t.check(c.cit != null and c.agents.size() > 2, "setup: families at home")
+		if on:
+			c.cit_host.jobs_switch_on(true)
+		t.check(c.cit.jobs_on == on, "setup: jobs at home")
+		var ids := _people(u, 2)
+		if on:
+			for i in 2:
+				c.cit.sk.xp[ids[i] * c.cit.sk.SK] = 4000 + 1000 * i
+		var was := _count(u)
+		_do(u, Commands.space_load(0, g[1], {"people": ids, "goods": [[Defs.Res.BREAD, 40]]}))
+		var at: Vector2i = u.good_spots(to, 0)[0]
+		_do(u, Commands.space_launch(0, g[1], to, at.x, at.y))
+		_arrive(u, 1)
+		var there = u.bodies[to].player(0).colony
+		t.check(there != null and there.agents.size() == 2, "a town of two")
+		t.check(there.cit.jobs_on == on and there.cit_jobs == on, "jobs there as at home: %s" % on)
+		if on and there.cit.sk != null:
+			var xp: Array = there.agents.map(func(a): return int(there.cit.sk.xp[int(a.id) * there.cit.sk.SK]))
+			xp.sort()
+			t.check(xp == [4000, 5000], "their skills came along: %s" % [xp])
+		t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+		var v = Universe.new()
+		t.check(SaveSystem.from_json(SaveSystem.to_json(u, 1), v) == "" and _hash(v) == _hash(u), "saved and loaded")
+		for w in [u, v]:
+			for i in 300:
+				w.step()
+		t.check(_hash(v) == _hash(u), "and both play on alike")
 
 func test_flights_there_and_back(t) -> void:
 	var g := _game()
@@ -228,6 +275,31 @@ func test_flights_saved_on_the_way_and_offline(t) -> void:
 	u.enqueue_net(Commands.player_online(0, 0))
 	u.step()
 	t.check(_here(u, 0) == [g[2]], "he comes back on the planet he flew to")
+
+## What another player's screen asks before it draws the first player's hero at home: not while he is aboard a ship or on
+## another planet, in the game or out of it.
+func test_flights_nobody_sees_a_hero_who_is_aboard(t) -> void:
+	var g := _game()
+	var u = g[0]
+	t.check(MeView.present(u.home, 0) and MeView.present(u.home, 1), "setup: two heroes at home")
+	var at: Vector2i = u.good_spots(g[2], 0)[0]
+	_do(u, Commands.space_load(0, g[1], {"hero": true, "people": _people(u, 2)}))
+	u.step()
+	t.check(not MeView.present(u.home, 0), "aboard, in the game")
+	_do(u, Commands.space_launch(0, g[1], g[2], at.x, at.y))
+	u.enqueue_net(Commands.player_offline(0, 0))
+	for i in 3:
+		u.step()
+	t.check(not u.online(0) and u.where(0) == -1, "setup: he left the game on his way")
+	t.check(not MeView.present(u.home, 0), "aboard, out of the game")
+	_arrive(u, 1)
+	u.step()
+	t.check(u.where(0) == g[2] and not MeView.present(u.home, 0) and not MeView.present(u.bodies[g[2]], 0), "landed, still out of the game: on neither planet")
+	u.enqueue_net(Commands.player_online(0, 0))
+	for i in 3:
+		u.step()
+	t.check(MeView.present(u.bodies[g[2]], 0) and not MeView.present(u.home, 0), "back: on the planet he flew to")
+	t.check(MeView.present(u.home, 1), "and the other one stood at home all the time")
 
 # --- A full town -----------------------------------------------------------------------------------------------------
 

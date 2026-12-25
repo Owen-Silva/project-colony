@@ -17,6 +17,7 @@ const Ship = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Census = preload("res://sim/space/census.gd")
 const Families = preload("res://sim/families.gd")
+const Hooks = preload("res://tests/test_transport_hooks.gd")
 
 const TRIPS := 1000
 const RUN_ON := 3000
@@ -141,6 +142,38 @@ func test_ship_rows(t) -> void:
 		for b in bodies:
 			var n: int = Ship.trip_ticks(gal, a, b)
 			t.check(n >= 3600 and n <= 7200, "trip %d to %d takes %d ticks" % [a, b, n])
+
+## A ship row in a file that says nothing of the landing tile, or something odd: no tile is picked, and the ship flies on.
+func test_a_row_without_a_tile(t) -> void:
+	var sh = Ship.new()
+	var id: int = sh.add(0, 0, 5, 100)
+	sh.launch(id, 6, 100, 1)
+	for odd in [null, [], [3], [1, 2, 3], ["a", "b"], "x", 7, {"x": 1}]:
+		var d: Dictionary = sh.to_dict().duplicate(true)
+		if odd == null:
+			d.rows[0].erase("at")
+		else:
+			d.rows[0]["at"] = odd
+		var q = Ship.new()
+		q.from_dict(d)
+		var r: Dictionary = q.ship(id)
+		t.check(r.get("at") is Array and (r.at as Array).is_empty(), "%s: no tile, not %s" % [odd, r.get("at")])
+		if r.has("at") and r.at is Array:
+			t.check(q.spot(r) == Vector2i(-1, -1) and q.canonical() == sh.canonical(), "%s: the ship is as it was" % [odd])
+			t.check(q.choose(id, Vector2i(7, 8)) == "" and q.spot(r) == Vector2i(7, 8), "%s: and a tile can be picked" % [odd])
+
+## A hero on a ferry can't step onto a rocket as well.
+func test_a_riding_hero_stays_off(t) -> void:
+	var d := Hooks.hero_setup()
+	var s = d[0]
+	s.enqueue(Hooks.Commands.board(s.tick, d[3], d[4]))
+	s.step()
+	t.check(s.hero_riding(0), "setup: he is on the ferry")
+	var load_ := {}
+	var h := _hash(s)
+	var why := Manifest.lift(s, 0, {"hero": true}, load_)
+	t.check(why.begins_with("You are riding"), "refused, with the reason: '%s'" % why)
+	t.check(load_.is_empty() and _hash(s) == h and s.player(0).present and s.hero_riding(0), "and nothing changed")
 
 func test_refusals_and_founding(t) -> void:
 	for citizens in [false, true]:

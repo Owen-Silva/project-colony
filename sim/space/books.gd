@@ -77,7 +77,7 @@ static func _open_town(c, rows: Array, last: Dictionary) -> Dictionary:
 	var t := {"pid": int(c.pid), "still": 1 if _chartered(c) or int(c.population()) == 0 else 0, "stock": stock, "make": _zeros(), "use": _zeros(),
 		"cap": int(c.capacity()) * K, "room": int(c.food_room()) * K, "beds": _beds_for(c) * K,
 		"pop": int(c.population()) * K, "pop0": int(c.population()) * K, "eat": 0, "grow": 0, "hungry": 0,
-		"cribs": _cribs(c).size() * K, "born": 0, "kids": 0}
+		"cribs": _cribs(c).size() * K, "born": 0, "kids": 0, "dep": _deposits(c)}
 	if rows.size() >= 2:
 		_rates(t, rows)
 	elif not last.is_empty():
@@ -87,6 +87,54 @@ static func _open_town(c, rows: Array, last: Dictionary) -> Dictionary:
 		t.grow = int(last.grow)
 		t.born = int(last.born)
 	return t
+
+## The deposits this town's mines dig, by number, four numbers each: which one, its ore, what is left in it, what was dug
+## while the town sleeps (both in thousandths). A deposit number of -1: a workshop here makes that ore without a deposit.
+static func _deposits(c) -> Array:
+	var ore_of := {}
+	var kinds := {}
+	for b in c.buildings:
+		if not b.done:
+			continue
+		if not Defs.bdef(b.kind).get("deposit", false):
+			kinds[String(b.kind)] = true
+			continue
+		var d: Dictionary = c.world.deposit(int(b.get("dep", -1)))
+		if not d.is_empty():
+			ore_of[int(b.dep)] = int(Defs.DEPOSIT_RES[int(d.kind)])
+	var ids: Array = ore_of.keys()
+	ids.sort()
+	var out: Array = []
+	for id: int in ids:
+		out.append_array([id, ore_of[id], int(c.deposit_left(id)) * K, 0])
+	for r: int in _ores():
+		for k: String in kinds:
+			if Defs.crafts_of(k).any(func(rc): return typeof(rc.out) == TYPE_INT and int(rc.out) == r):
+				out.append_array([-1, r, 0, 0])
+				break
+	return out
+
+static func _ores() -> Array:
+	return Defs.DEPOSIT_RES.slice(1)
+
+## The most of this ore the town can still bring in: what is left in its deposits, or no limit (-1).
+static func _ore_left(dep: Array, r: int) -> int:
+	var n := 0
+	for i in range(0, dep.size(), 4):
+		if int(dep[i + 1]) == r:
+			if int(dep[i]) < 0:
+				return -1
+			n += int(dep[i + 2])
+	return n
+
+## n of this ore came out of the town's deposits, the first one emptied first.
+static func _dig(dep: Array, r: int, n: int) -> void:
+	for i in range(0, dep.size(), 4):
+		if int(dep[i + 1]) == r and int(dep[i]) >= 0:
+			var take := mini(n, int(dep[i + 2]))
+			dep[i + 2] = int(dep[i + 2]) - take
+			dep[i + 3] = int(dep[i + 3]) + take
+			n -= take
 
 ## How many people the town has a bed for: the game's own rule for letting a settler in (Colony.growth_rate).
 static func _beds_for(c) -> int:
@@ -222,6 +270,12 @@ static func _step_town(t: Dictionary, ticks: int, births := true) -> void:
 		make.append(int(t.make[r]) * ticks / Defs.DAY_TICKS)
 	for rc in _recipes():                                  # no more bread than there is flour
 		make[rc[1]] = mini(int(make[rc[1]]), int(stock[rc[0]]) * int(rc[3]) / int(rc[2]))
+	var dep: Array = t.get("dep", [])
+	if t.has("dep"):                                       # and no more ore than there is in the ground
+		for r: int in _ores():
+			var left := _ore_left(dep, r)
+			if left >= 0:
+				make[r] = mini(int(make[r]), left)
 	var used := 0
 	for r in Defs.RES_COUNT:
 		var n: int = mini(int(stock[r]), int(t.use[r]) * ticks / Defs.DAY_TICKS)
@@ -256,7 +310,9 @@ static func _step_town(t: Dictionary, ticks: int, births := true) -> void:
 			stock[r] = int(stock[r]) + n
 			given += n
 		else:
-			stock[r] = int(stock[r]) + int(make[r]) * may / up
+			var n: int = int(make[r]) * may / up
+			stock[r] = int(stock[r]) + n
+			_dig(dep, r, n)
 	if up_food == 0:
 		stock[Defs.Res.FOOD] = int(stock[Defs.Res.FOOD]) + may_food - given
 	owed = _eat(stock, owed)
@@ -383,7 +439,36 @@ static func apply(sim, books: Dictionary, ticks := -1, today := -1) -> Dictionar
 			news.towns.append(_apply_town(p.colony, t))
 	return news
 
+## Books of a save from before they knew the deposits: they are looked up now, and ore that was never there goes again.
+static func _dep_old(c, t: Dictionary) -> void:
+	t["dep"] = _deposits(c)
+	for r: int in _ores():
+		var got: int = int(t.stock[r]) - int(c.stock[r]) * K
+		var left := _ore_left(t.dep, r)
+		if got > 0:
+			if left >= 0 and got > left:
+				t.stock[r] = int(t.stock[r]) - got + left
+				got = left
+			_dig(t.dep, r, got)
+
+## What was dug while the town slept is gone from its deposits. `lost` = ore that found no room: it is still down there.
+static func _dug(c, dep: Array, lost: Dictionary) -> void:
+	for i in range(0, dep.size(), 4):
+		var id := int(dep[i])
+		var n: int = int(dep[i + 3]) / K
+		var back := mini(n, int(lost.get(int(dep[i + 1]), 0)))
+		if id < 0 or n <= 0:
+			continue
+		lost[int(dep[i + 1])] = int(lost.get(int(dep[i + 1]), 0)) - back
+		if n > back:
+			c.mined[id] = int(c.mined.get(id, 0)) + n - back
+			if c.deposit_left(id) == 0:
+				c.deposit_ended(int(dep[i + 1]))
+
 static func _apply_town(c, t: Dictionary) -> Dictionary:
+	if not t.has("dep"):
+		_dep_old(c, t)
+	var lost := {}
 	var goods := {}
 	for r in Defs.RES_COUNT:                       # out first, so there is room for what comes in
 		var d: int = int(t.stock[r]) / K - int(c.stock[r])
@@ -395,6 +480,9 @@ static func _apply_town(c, t: Dictionary) -> Dictionary:
 			var n := _put_in(c, r, d)
 			if n > 0:
 				goods[r] = n
+			if n < d:
+				lost[r] = d - n
+	_dug(c, t.dep, lost)
 	var born := 0
 	for crib in _cribs(c).slice(0, int(t.kids) / K):
 		var was: int = c.agents.size()

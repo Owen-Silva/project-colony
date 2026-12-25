@@ -42,8 +42,10 @@ static func trade(sim, pid: int):
 static func families(sim, pid: int):
 	return player(sim, pid).families
 
+## Is this player's hero on the planet of `sim`? In a shared world it is the same question for player 0 as for the others:
+## Sim.afar only knows who is in the game, and one who left it aboard a ship is on no planet all the same.
 static func present(sim, pid: int) -> bool:
-	return not sim.afar.has(0) if pid == 0 else bool(player(sim, pid).present)
+	return not sim.afar.has(0) if pid == 0 and not is_mp(sim) else bool(player(sim, pid).present)
 
 static func color(sim, pid: int) -> Color:
 	return Player.COLORS[posmod(int(player(sim, pid).color), Player.COLORS.size())]

@@ -249,7 +249,7 @@ func refresh() -> void:
 	_landings()
 	var own: bool = main.hud_survival.away_card.visible   # one card at a time: my own absence first
 	away.aside(own)
-	if main.uni.has_away():
+	if main.uni.has_others():
 		away.look(main.uni.news(main.me), main.uni.tick, not own and not main._modal() and not main.map_view.visible, here())
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
@@ -547,7 +547,7 @@ func _ship_do(id: int) -> void:
 		route_screen.open(main.uni, main.me, id, 0)
 		return
 	if int(r.phase) == 2:
-		if not r.full:
+		if not r.full and not r.no_town:
 			pick_place(int(r.to), id)
 		elif _can_go_back(r):
 			_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
@@ -568,7 +568,7 @@ func _ship_do(id: int) -> void:
 static func on_route(r: Dictionary) -> bool:
 	return not r.route.is_empty() and (int(r.route.on) == 1 or (int(r.phase) == 0 and int(r.pad) > 0))
 
-## Where a ship that waits over a full town can go instead: back over the way it came.
+## Where a ship that waits over a full town, or where his town is gone, can go instead: back over the way it came.
 func _back(r: Dictionary) -> int:
 	return main.uni.target() if int(r.to) == HOME else HOME
 
@@ -776,7 +776,7 @@ func banner(card_) -> void:
 func has_space() -> bool:
 	if main.sim == null:
 		return false
-	if main.uni.has_away() or not main.uni.ships(main.me).is_empty():
+	if main.uni.has_others() or not main.uni.ships(main.me).is_empty():
 		return true
 	var c = main.my_colony()
 	if c == null:
@@ -812,7 +812,7 @@ func _travel() -> Dictionary:
 	for r: Dictionary in rows:
 		if int(r.phase) == Ships.Ph.WAITING:
 			r["blocked"] = String(_blockade(int(r.id)).get("line", ""))
-		if r.full:
+		if r.full or r.no_town:
 			r["can_go"] = _can_go_back(r)
 		if on_route(r):
 			r["words"] = Routes.state(uni, uni.fleet.ship(int(r.id)))[0]
@@ -832,8 +832,9 @@ func pick_place(to: int, ship: int) -> void:
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
 	if ship > 0:
 		at = main.uni.ship(ship).get("at", at)
+	var of := ship if ship > 0 else (int(_ship(map_pad).get("id", 0)) if map_pad != 0 else 0)   # the one on my pad: what is aboard counts
 	_open_picker({"to": to, "planet": main.uni.body_name(to), "ship": ship, "at": at}, _find(to),
-		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship))
+		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, of, main.me))
 
 func _find(to: int):
 	if not _finds.has(to):

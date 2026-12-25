@@ -1503,6 +1503,8 @@ func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: boo
 		if above >= GameTheme.px(MID_CLEAR):
 			h = above
 	h = maxf(h, GameTheme.px(MID_MIN))
+	if pad_row != null and pad_row.visible:
+		h = _whole_buttons(h)
 	var was := _mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 	if was and _to_levels:
 		_to_levels = false
@@ -1512,6 +1514,16 @@ func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: boo
 	_mid_box.custom_minimum_size.y = h
 	_mid_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	return true
+
+## Lane space-test-5: `h`, or as much less that no button of the middle part is cut in two by its lower edge.
+func _whole_buttons(h: float) -> float:
+	var out := h
+	for b: Control in _mid.find_children("*", "BaseButton", true, false):
+		if b.is_visible_in_tree():
+			var top := b.get_global_rect().position.y - _mid.get_global_rect().position.y
+			if top < h and top + b.size.y > h:
+				out = minf(out, floorf(top - GameTheme.px(1)))
+	return out if out >= GameTheme.px(MID_MIN) else h
 
 func _scroll_info(full: float, room: float, on: bool) -> bool:
 	if full <= room or not _info.visible:

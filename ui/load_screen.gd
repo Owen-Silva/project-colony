@@ -2,8 +2,8 @@ extends CanvasLayer
 ## SPACE: "Load the ship", opened from the launch pad's panel. Left: who goes (the hero yes or no, settlers 0 to 8), what a
 ## first base needs and one button that packs for it. Right: my squads, each with a button (a squad goes whole), the goods free in storage with minus and plus, and how much
 ## still fits. Nothing leaves the town until "Load the ship" is pressed: the numbers here are a plan, started from what
-## is already on the ship. More than that is sent as one load; less goes back first (the sim only takes all of it back)
-## and the plan is sent as soon as the ship is empty. game/space_ui.gd owns it and calls refresh() four times a second.
+## is already on the ship. More than that is sent as one load. Fewer goods: just those go back to storage. Fewer people or
+## no hero: everything goes back first, and the plan is sent as soon as the ship is empty. game/space_ui.gd owns it and calls refresh() four times a second.
 ## A space fighter takes only its pilot: then nothing but the hero's own button is there to press.
 
 signal command(cmd: Dictionary)
@@ -560,7 +560,9 @@ func hero_why() -> String:
 	var p = _sim.player(_me)
 	if p == null or not p.present or _uni.where(_me) != _uni.id_of(_sim):
 		return Manifest.E_HERO
-	return Manifest.E_DOWN if int(p.hero.down) > 0 else ""
+	if int(p.hero.down) > 0:
+		return Manifest.E_DOWN
+	return Manifest.E_RIDING if _sim.hero_riding(_me) else ""
 
 ## Who is not here can't stay here: where he is instead (as game/planet_view.gd hero_line says it), or that he is down.
 func _hero_line(aboard_now: bool) -> String:
@@ -569,7 +571,12 @@ func _hero_line(aboard_now: bool) -> String:
 	var at: int = _uni.where(_me)
 	if not aboard_now and at != _uni.id_of(_sim):
 		return "Your hero is on %s." % _uni.body_name(at) if at >= 0 else "Your hero is on a ship."
-	return "Your hero is knocked out." if hero_why() == Manifest.E_DOWN else "Your hero stays here."
+	match hero_why():
+		Manifest.E_DOWN:
+			return "Your hero is knocked out."
+		Manifest.E_RIDING:
+			return "Your hero is riding: get off first."
+	return "Your hero stays here."
 
 ## Ids of the grown colonists the sim lets go, one always staying behind to run the town.
 func _who_can(c) -> Array:
@@ -609,6 +616,17 @@ func _more(on: Dictionary) -> Dictionary:
 		want["goods"] = g
 	return want
 
+## Goods the plan has fewer of than the ship, [[res, n]..]. [] too when somebody is to step off: then all goes back.
+func _back(on: Dictionary) -> Array:
+	if (on.hero and not plan.hero) or int(plan.people) < int(on.people) or int(plan.soldiers) < int(on.soldiers):
+		return []
+	var out: Array = []
+	for r in on.goods:
+		var d := int(on.goods[r]) - int(plan.goods.get(r, 0))
+		if d > 0:
+			out.append([int(r), d])
+	return out
+
 static func same(a: Dictionary, b: Dictionary) -> bool:
 	if a.hero != b.hero or int(a.people) != int(b.people) or a.goods.size() != b.goods.size():
 		return false
@@ -626,6 +644,17 @@ func send() -> void:
 	if not _open or _wait > 0 or load_btn.disabled:
 		return
 	var on := aboard()
+	var back: Array = [] if empty(plan) else _back(on)
+	if not back.is_empty():
+		command.emit(Commands.space_unload(_sim.tick, pad, {"goods": back}))
+		on = on.duplicate(true)
+		for g in back:
+			on.goods[g[0]] = int(on.goods[g[0]]) - int(g[1])
+		var rest := _more(on)
+		if not rest.is_empty():
+			command.emit(Commands.space_load(_sim.tick, pad, rest))
+		close()
+		return
 	var want := _more(on)
 	if want.is_empty():
 		command.emit(Commands.space_unload(_sim.tick, pad))

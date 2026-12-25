@@ -198,6 +198,9 @@ func scene_test_pad_panel(t) -> void:
 	t.check(p.visible and p.info.text == "No rocket on the pad.", "empty pad: %s" % p.info.text)
 	t.check(p.needs.text.begins_with("A rocket takes ") and p.needs.text.contains("48 steel"),
 		"what a rocket takes: %s" % p.needs.text)
+	t.check(p.needs.text.contains("8 engines"), "more than one engine: %s" % p.needs.text)
+	t.check(Contract.amount(1, Defs.Res.ENGINE) == "1 engine" and Contract.amount(2, Defs.Res.ENGINE) == "2 engines" and Contract.amount(2, Defs.Res.STEEL) == "2 steel"
+		and Contract.amount(2, Defs.Res.PARTS) == "2 parts" and Contract.amount(1, Defs.Res.PARTS) == "1 part", "one and many")
 	print("space pad: needs line '%s'" % p.needs.text)
 	t.check(p.build_btn.visible and not p.build_btn.disabled and not p.stop_btn.visible, "Build a rocket can be pressed")
 	s.colony.tech.done.erase("space_flight")

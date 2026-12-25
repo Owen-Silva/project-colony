@@ -43,6 +43,7 @@ const E_NOTHING := "Nothing was picked."
 const E_HERO := "You are not on this planet. Fly there first, or leave your hero off."
 const E_HERO_ABOARD := "You are already aboard."
 const E_DOWN := "You are knocked out: wait until you are back on your feet."
+const E_RIDING := "You are riding right now: get off first, then come aboard."
 const E_NO_TOWN := "You have no town here."
 const E_PERSON := "That colonist is not in town right now."
 const E_PERSON_DOWN := "That colonist is hurt and can't travel yet."
@@ -123,6 +124,8 @@ static func lift(sim, pid: int, want: Dictionary, load_: Dictionary) -> String:
 			return E_HERO
 		if int(p.hero.down) > 0:
 			return E_DOWN
+		if sim.hero_riding(pid):               # aboard a ferry or a plane: he would be in two places
+			return E_RIDING
 	if c == null and not (ids.is_empty() and sqs.is_empty() and goods.is_empty()):
 		return E_NO_TOWN
 	var why := _people_error(c, ids, load_)
@@ -442,6 +445,11 @@ static func crowded(sim, pid: int, load_: Dictionary) -> bool:
 	return p != null and p.colony != null and (not (load_.get("people", []) as Array).is_empty() or load_.has("squads")) \
 		and p.colony.population() > Defs.POP_MAX
 
+## Is this a load that needs a town, with nobody aboard who can build one? Where his town is gone no tile takes it.
+static func no_founder(load_: Dictionary) -> bool:
+	return (load_.has("people") or load_.has("squads") or load_.has("goods")) \
+		and not (load_.get("people", []) as Array).any(func(e): return Families.can_work(e.a))
+
 ## Would put() land this load here? Read only: "" or why not. It is the whole load or nothing; when it says E_POP and the
 ## hero is aboard, flights.gd lets him out alone.
 static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), how := 0) -> String:
@@ -461,12 +469,8 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), 
 		if not rep.ok:
 			return String(rep.why)
 	var c = p.colony if p != null else null
-	var people: Array = load_.get("people", [])
 	if c == null:
-		var town: bool = load_.has("people") or load_.has("squads") or load_.has("goods")
-		if town and not people.any(func(e): return Families.can_work(e.a)):
-			return E_FOUND
-		return ""
+		return E_FOUND if no_founder(load_) else ""
 	if not (load_.has("people") or load_.has("squads") or load_.has("goods")):
 		return ""
 	if how & ROOM == 0 and crowded(sim, pid, load_):
@@ -508,7 +512,7 @@ static func near_town(sim, pid: int, load_: Dictionary, how := 0) -> Vector2i:
 ## Land a load for player pid at tile `at` ((-1, -1) = on the pad). His first landing with colonists founds his town
 ## there: a crate and what the ship carried, no gifts. A hero alone just stands there. "" or why not. Goods the
 ## stores have no room for stay in `load_`; otherwise it is {} afterwards. `who` {name, civ, color}: a player this
-## planet has never seen, when his hero is not aboard.
+## planet has never seen, when his hero is not aboard. `who.jobs`: whether a town founded here has wage jobs.
 static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who := {}, how := 0) -> String:
 	var why := put_error(sim, pid, load_, at, how)
 	if why != "":
@@ -522,7 +526,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 		p = sim.add_visitor(String(w.get("name", "")), String(w.get("civ", "")), int(w.get("color", 0)), spot)
 		sim.set_present(pid, false)
 	if town and p.colony == null:
-		_found(sim, p, spot)
+		_found(sim, p, spot, who.get("jobs"))
 	if not hero.is_empty():
 		_put_hero(sim, p, hero, spot if p.colony == null else _tiles(p.colony, spot, 1)[0])
 		load_.erase("hero")
@@ -566,8 +570,9 @@ static func unload(sim, pid: int, load_: Dictionary) -> int:
 	return moved
 
 ## A town with a crate and nothing in it: what add_player does, without the landing party and its supplies (the ship
-## brought them). Citizens: the party counts as landed, so none comes on the next step.
-static func _found(sim, p, spot: Vector2i) -> void:
+## brought them). Citizens: the party counts as landed, so none comes on the next step. `jobs`: wage jobs on or off, null =
+## as any new world. Before anybody steps off, or their skills would find no place here.
+static func _found(sim, p, spot: Vector2i, jobs = null) -> void:
 	var here: bool = p.present
 	var map = p.explore                     # what he has seen here and his waypoints: a founding would start them anew
 	sim._flush_hero()
@@ -576,6 +581,8 @@ static func _found(sim, p, spot: Vector2i) -> void:
 	p.founded = sim.tick
 	var c = p.colony
 	if c.cit_host != null:
+		if jobs != null:
+			c.cit_host._jobs_new = bool(jobs)
 		c.cit_host.land_town([])
 	else:
 		c.agents.clear()
