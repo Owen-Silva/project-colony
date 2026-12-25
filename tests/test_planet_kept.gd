@@ -186,6 +186,67 @@ func _make_land(w, at: Vector2, view: Vector2) -> void:
 			if y >= 0 and y < Defs.WORLD_HEIGHT_CHUNKS:
 				w.get_chunk(x, y)
 
+## Objects that note the time they are given.
+class Trees extends ObjectLayer:
+	var given := 0
+	func update_view(view: Rect2, hold_usec := 0) -> void:
+		given = hold_usec
+		super(view, hold_usec)
+
+## The frames after a turn or a landing are seen (no cover): however long the frame before was, none of them makes more than
+## the everyday budget's squares, and ground and trees together get 8 ms. Under a cover a slow machine still gets more.
+## (Counted, not timed: with a budget of 0 one square a frame; the frame before is said to have taken 0.4 s.)
+func scene_test_no_long_frame_after_the_turn(t) -> void:
+	Bake.reset()
+	var w = World.new(424242, 2, _ids(A))
+	var at := Vector2(150.5 * CPX, (Defs.WORLD_HEIGHT_CHUNKS / 2 + 0.5) * CPX)
+	var r = ChunkRenderer.new()
+	r.async_gen = false
+	r.budget_usec = 0
+	t.root.add_child(r)
+	r.objects = Trees.new()
+	r.objects.ysort = Node2D.new()
+	t.root.add_child(r.objects.ysort)
+	t.root.add_child(r.objects)
+	r.setup(w)
+	r.drain_bake()
+	r.set_origin(at.x, at.y)
+	_make_land(w, at, VIEW)
+	r.clear()
+	r.setup(w)
+	r.at_once()
+	r.update_view(at.x, at.y, VIEW)
+	t.check(r.cover == null and r._hold_t0 > 0 and _holes(r, at, VIEW) == 0, "setup: the turn's own frame, all its ground, the trees to come")
+	var most := 0
+	var given := 0
+	var n := 0
+	while r._hold_t0 > 0 and n < 2000:
+		var b0: int = r.built_total
+		r._view_t = Time.get_ticks_usec() - 400000
+		r.update_view(at.x, at.y, VIEW)
+		most = maxi(most, r.built_total - b0)
+		given = maxi(given, r.objects.given)
+		n += 1
+	print("  after the turn: %d frames, at most %d squares and %d us for the trees in one" % [n, most, given])
+	t.check(n > 0 and most <= 1, "no frame makes more squares than the everyday budget (%d)" % most)
+	t.check(given > 0 and given <= 8000, "no frame gives the trees more than 8 ms (%d us)" % given)
+	r.clear()
+	r.setup(w)
+	r.cover_landing()
+	t.check(r.cover != null and r.cover.covering(), "setup: a cover is up")   # (looked at before: a fast machine is done in one frame)
+	r._view_t = Time.get_ticks_usec() - 400000
+	var c0: int = r.built_total
+	r.update_view(at.x, at.y, VIEW)
+	print("  under a cover: %d squares and %d us for the trees in one frame" % [r.built_total - c0, r.objects.given])
+	t.check(r.built_total - c0 > 1 or r.objects.given > 8000, "under a cover a slow machine still makes more in a frame")
+	r.drain_bake()
+	r.clear()
+	r.objects.ysort.queue_free()
+	r.objects.queue_free()
+	r.queue_free()
+	Bake.reset()
+	Ambient.view_biome = 0
+
 ## The turn itself (main.show_body): no cover any more, so the first picture has all of its ground, however small the budget;
 ## the trees follow with the bigger budget; land that is not made yet comes in under the cover.
 func scene_test_first_picture_has_all_its_ground(t) -> void:
