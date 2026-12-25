@@ -2077,6 +2077,15 @@ func _close_screens() -> void:
 		if scr.is_open():
 			scr.close()
 
+## SPACE: windows that hold on to the planet they were opened on: a harbour's lines and board, a waypoint's or a ship's
+## name, a letter being written. (A re-attach is the same planet: _repoint_view gives them the new one, and they stay.)
+func _close_old_ground() -> void:
+	for w in [hud_colony.ports_row.lines_win, hud_colony.ports_row.board_win, wp_dialog]:
+		if w != null:
+			w.close()
+	if letters_ui != null:
+		letters_ui.write_dialog.cancel()
+
 func _show_now() -> void:
 	if cit_ui != null: cit_ui.sync()   # lane cit-ui
 	# v021-fixup: fill the top bar on the first frame in the world (view only): the 4 Hz HUD timer and the ticker's
@@ -2121,6 +2130,7 @@ func show_body(id: int) -> void:
 	_att_steps.clear()           # where a turn to another planet spends its time (tools/qa prints it)
 	_att_us = Time.get_ticks_usec()
 	_close_screens()
+	_close_old_ground()
 	space_ui.close()
 	menus.close_all()
 	_att_mark("close")

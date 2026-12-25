@@ -24,6 +24,9 @@ const ClicksRig = preload("res://tests/clicks_rig.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Transport = preload("res://sim/transport/transport.gd")
 const Rest = preload("res://sim/space/rest.gd")
+const LinesPanel = preload("res://ui/transport/lines_panel.gd")
+const BoardPanel = preload("res://ui/transport/board_panel.gd")
+const LettersUI = preload("res://ui/letters/letters_ui.gd")
 
 ## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
 static func _look(m) -> void:
@@ -529,6 +532,34 @@ func _sleeper(t, m, _s, pad: int) -> void:
 		u.step()
 		m._process(0.016)
 	t.check(u.bodies.has(to) and m.sim == u.bodies.get(to), "pressed, the screen shows it")
+
+## Windows opened at home, then my screen turns to the other planet: none stays open over it, still reading the old ground.
+func scene_test_space_turning_closes_every_window(t) -> void:
+	_with_town(t, "space_turn/", _turn)
+
+func _turn(t, m, s, pad: int) -> void:
+	var to := _settle(m.uni, pad)
+	m._process(0.016)
+	var row = m.hud_colony.ports_row
+	row.lines_win = LinesPanel.new()
+	row.board_win = BoardPanel.new()
+	m.letters_ui = LettersUI.new()
+	m.add_child(m.letters_ui)
+	var write = m.letters_ui.write_dialog
+	for win in [row.lines_win, row.board_win]:
+		m.hud_colony.add_child(win)
+		win.sim = s
+		win.visible = true
+	m.wp_dialog.open_new(s, 50, 90)
+	write.sim = s
+	write._open = true
+	write.root.visible = true
+	t.check(m.wp_dialog.is_open() and write.is_open(), "setup: they are open")
+	m.show_body(to)
+	t.check(m.sim == m.uni.bodies[to], "setup: the screen shows the other planet")
+	t.check(not row.lines_win.visible and not row.board_win.visible, "the harbour's lines and its board are closed: %s %s" % [row.lines_win.visible, row.board_win.visible])
+	t.check(not m.wp_dialog.is_open(), "the waypoint's window is closed")
+	t.check(not write.is_open() and not write.root.visible, "the letter is closed")
 
 ## I pick a place for the next ship beside my own town there. The window says yes where the ship may land: my own land is
 ## no reason against it, before anything is aboard and after.
