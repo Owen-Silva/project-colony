@@ -25,6 +25,13 @@ case "$MODE" in
 	*) echo "CHAIN GATE BAD unknown mode $MODE"; exit 1 ;;
 esac
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || { echo "CHAIN GATE BAD import"; exit 1; }
+timeout 900 "$G" --headless --path . -s tools/qa/space_parse.gd -- --all > "$OUT/parse.log" 2>&1
+if ! grep -aq "^PARSE GATE OK" "$OUT/parse.log" || grep -aqE "SCRIPT ERROR|Parse Error" "$OUT/parse.log"; then
+	grep -aE "PARSE|SCRIPT ERROR|Parse Error|  at:" "$OUT/parse.log" | head -40
+	echo "CHAIN GATE BAD parse"
+	exit 1
+fi
+grep -a "^PARSE GATE" "$OUT/parse.log"
 . tools/qa/cloud_capped.sh
 one() { # <name> <args of space_chain.gd...>
 	local name=$1
@@ -61,8 +68,9 @@ while read -r name _; do
 	[ -n "$name" ] || continue
 	log=$OUT/$name.log
 	echo "== $name"
-	grep -am 5 -E "SCRIPT ERROR|Parse Error" "$log" && bad=1
-	grep -aE "^(MS|STUCK|NOTE|END) " "$log" | cut -c1-400 | head -160
+	grep -am 5 -E "SCRIPT ERROR|Parse Error|Error calling method" "$log" && bad=1
+	grep -aE "^(MS|STUCK|NOTE|END|LACK|ADV|ADVEND) " "$log" | cut -c1-400 | head -260
+	grep -aE "^(ZERO|OP) " "$log" | tail -3 | cut -c1-600
 	last=$(grep -aE "^CHAIN " "$log" | tail -1)
 	echo "${last:-CHAIN MISSING $name BAD}" | cut -c1-1500
 	[[ $last == *" OK" ]] || bad=1

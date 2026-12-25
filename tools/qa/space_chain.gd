@@ -38,6 +38,9 @@ const Pad = preload("res://sim/space/pad.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const TB = preload("res://tests/test_balance.gd")
 const S3 = preload("res://tests/test_stage3_pacing.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
+const SurvivalHud = preload("res://ui/survival_hud.gd")
+const RaidWords = preload("res://sim/army/raid_words.gd")
 const R = Defs.Res
 
 const MIN := 1800                       # ticks in a minute at 1x
@@ -150,6 +153,9 @@ class ChainPlayer extends S3.S3Player:
 	var told_m := {}             # coal, iron ore -> true: a line or a card told him the way to more of it
 	var steps := {}              # good -> the game's next step to more of it, while it is short (step4 = stone's)
 	var steps_said := {}
+	var read4 := {}              # good -> the advice he follows now (a row of advs)
+	var advs: Array = []         # every piece of advice he read, in order: where, when, the step, what became of it
+	var zero := {}               # good -> [tick the store fell to 0 (-1: there is some), first tick at 0, ticks at 0 in all, times]
 	var asked := {}              # good -> true: he asked the traders for it
 	var legs: Array = []         # places he still walks to, looking for rock
 	var leg_path: Array = []     # tile keys, the end first
@@ -237,6 +243,7 @@ class ChainPlayer extends S3.S3Player:
 			_note()
 			if t % 64 == 0:
 				_hear()
+				_zeros()
 		return "days"
 
 	func _hear() -> void:
@@ -245,10 +252,11 @@ class ChainPlayer extends S3.S3Player:
 			if not recent.has(line):
 				recent.append(line)
 			var whole := str(e)
-			told = told or (whole.contains("outpost") and whole.containsn("rock"))
-			for r in WAY_WORD:
-				if whole.contains("outpost") and whole.containsn(WAY_WORD[r]):
-					told_m[r] = true
+			for r in WAY_WORD:           # one good a line: "Coal near home is running low", "A deposit of iron ore is used up"
+				var of: String = WAY_WORD[r]
+				if whole.containsn(of + " near home") or whole.contains("deposit of " + of + " is") or whole.contains("no " + of + " to dig") \
+						or (r == R.STONE and whole.contains("another quarry is left")):
+					_read4(r, "event", whole)
 			if (whole.containsn("rock") or whole.containsn("outpost") or whole.contains(" near home") or whole.contains("deposit of")) \
 					and rock_said.size() < 100 and not rock_said.has(whole):
 				rock_said[whole] = true
@@ -256,6 +264,28 @@ class ChainPlayer extends S3.S3Player:
 		while recent.size() > 10:
 			recent.pop_front()
 		s.events.clear()
+
+	## When coal, ore and stone lay at 0 in the town's store.
+	func _zeros() -> void:
+		for r in WAY_WORD:
+			var z: Array = zero.get_or_add(r, [-1, -1, 0, 0])
+			if _have(r) > 0:
+				z[0] = -1
+				continue
+			if z[0] < 0:
+				z[0] = int(s.tick)
+				z[3] += 1
+				if z[1] < 0:
+					z[1] = int(s.tick)
+			z[2] += 64
+
+	func zero_row() -> String:
+		var line := ""
+		for r in zero:
+			var z: Array = zero[r]
+			line += " %s: %s;" % [WAY_WORD[r], "never at 0" if z[1] < 0 else "%s, first day %.1f, %.1f days in all, %d times" % [
+				"at 0 since day %.1f" % (float(z[0]) / DAY) if z[0] >= 0 else "%d in store" % _have(r), float(z[1]) / DAY, float(z[2]) / DAY, z[3]]]
+		return line
 
 	func _marks() -> void:
 		var c = s.colony
@@ -849,7 +879,7 @@ class ChainPlayer extends S3.S3Player:
 			var out := String(steps.get(good, "")).begins_with("build a mine at your outpost")
 			var at := _op_mine(kind, _dep_of(name)) if out else Vector2i(-1, -1)
 			if at.x < 0:
-				at = _dep_spot(kind, _dep_of(name))
+				at = _dep_spot(kind, _dep_of(name), _named_place(good) if String(steps.get(good, "")).begins_with("build a mine on") else Vector2i(-1, -1))
 			return at if at.x >= 0 or out or not told_m.has(good) else _op_mine(kind, _dep_of(name))
 		if kind == "quarry" and told:
 			var there := _op_spot() if step4.begins_with("build a quarry at your outpost") else Vector2i(-1, -1)
@@ -867,14 +897,20 @@ class ChainPlayer extends S3.S3Player:
 		return _spot3(kind, near)
 
 	## The stage 3 player's _mine_spot for any kind that stands on a deposit.
-	func _dep_spot(kind: String, dep: int) -> Vector2i:
+	## Only on land he has seen, the deposit the game named first.
+	func _dep_spot(kind: String, dep: int, named := Vector2i(-1, -1)) -> Vector2i:
 		var c = s.colony
 		var rad: int = Defs.COLONY_RADIUS
 		var tiles: Array = []
 		for d in s.world.deposits_in_rect(c.home.x - rad, c.home.y - rad, 2 * rad + 1, 2 * rad + 1):
 			if int(d.kind) == dep and c.deposit_left(int(d.id)) > 0:
 				tiles.append_array(d.tiles)
-		tiles.sort_custom(func(a, b): return Defs.tile_dist(c.home, a) < Defs.tile_dist(c.home, b))
+		var seen: Array = tiles.filter(func(p): return s.explore.is_explored(int(p.x), int(p.y)))
+		if seen.is_empty() and not tiles.is_empty():
+			_told_note("a deposit for a %s lies near home on land he has not seen: he does not know of it" % kind)
+		tiles = seen
+		var near: Vector2i = named if named.x >= 0 else c.home
+		tiles.sort_custom(func(a, b): return Defs.tile_dist(near, a) < Defs.tile_dist(near, b))
 		for p in tiles:
 			for oy in [0, -1]:
 				for ox in [0, -1]:
@@ -916,7 +952,7 @@ class ChainPlayer extends S3.S3Player:
 			if String(steps[r]).begins_with("build an outpost") and _outpost4(r):
 				wish_now += " outpost: %s" % said.get("outpost", "ordered")
 				return
-			if String(steps[r]).contains("give up the one") and _give_up4():
+			if String(steps[r]).contains("give up the one") and _give_up4(r):
 				return
 		if step4.begins_with("build a quarry at your outpost") and _open4("quarry") == 0:
 			var why := _put4("quarry")
@@ -924,11 +960,13 @@ class ChainPlayer extends S3.S3Player:
 				return
 			said["quarry at the outpost"] = why
 			_told_note("no quarry ordered at the outpost: %s" % why)
+			_adv_no(R.STONE, why)
 		for r in [R.COAL, R.IRON_ORE]:
 			if String(steps.get(r, "")).begins_with("build a mine") and _open4("mine") == 0:
 				var why := _put4(MARKS[r][2])
 				if why == "":
 					return
+				_adv_no(r, why)
 				_told_note("no mine ordered for %s, where the game says: %s" % [WAY_WORD[r], why])
 		if _open4() - _stuck4() >= SITES_MAX:
 			wish_now += " sites open"
@@ -1048,23 +1086,39 @@ class ChainPlayer extends S3.S3Player:
 	func _where4(b) -> String:
 		return "%d,%d (%d tiles from home)" % [int(b.x), int(b.y), Defs.tile_dist(Vector2i(int(b.x), int(b.y)), s.colony.home)]
 
-	## The step the game names now, only once a line told him of it and while stone is short.
+	## The step of the last advice he read about each good, while the town is short of it. What he reads: the events, and once
+	## a minute the card of a building that stands still for want of it, a used-up mine's card and the line under the clock.
 	func _way4() -> void:
 		var c = s.colony
 		step4 = ""
 		_op_marks()
 		steps = {}
 		for r in WAY_WORD:
-			if _have(r) >= int(MARKS[r][1]) or not _told4(r) or c._way_note(r).is_empty():
+			if _may("look %d" % r, MIN):
+				var seen: Array = _screen4(r)
+				if not seen.is_empty():
+					_read4(r, seen[0], seen[1])
+		for a in advs:
+			_adv_look(a)
+		for r in read4:
+			var a: Dictionary = read4[r]
+			if a.end != "" or _have(r) >= int(MARKS[r][1]):
 				continue
-			var st: String = c.way_out(r)
+			var st: String = a.step
+			var there = c.building(int(a.op)) if int(a.op) != 0 else null
+			if there != null:
+				st = "build a %s at your outpost" % c.WAYS[r].kind if there.done else "the outpost is being built"
+			elif st.begins_with("explore"):
+				if a.place.x < 0 and _may("seen %d" % r, MIN):
+					a.place = _seen_place(r, -1, "", a.known)
+				if a.place.x >= 0:
+					st = "build an outpost at the %s he found himself" % WAY_WORD[r]
+			steps[r] = st
 			if st != String(steps_said.get(r, "")):
 				steps_said[r] = st
 				wait_till.erase("spot " + String(MARKS[r][2]))   # something changed: he looks for a place again
-				_told_note("%s=%d, the game's next step: %s" % [String(Defs.RES_NAMES[r]).to_lower(), _have(r), st if st != "" else "(none)"])
-			if st != "":
-				steps[r] = st
-			if st.contains("trade with"):
+				_told_note("%s=%d, his next step: %s" % [String(Defs.RES_NAMES[r]).to_lower(), _have(r), st])
+			if st.contains("trade with") and not st.contains("another player"):
 				_trade4(r)
 		step4 = String(steps.get(R.STONE, ""))
 		if steps.is_empty():
@@ -1088,28 +1142,210 @@ class ChainPlayer extends S3.S3Player:
 		legs.append(c.home)
 		_told_note("he goes to look for %s, about %d tiles out" % [" and ".join(steps.keys().map(func(r): return WAY_WORD[r])), far])
 
-	## True once a line named the way to more of good r. Coal and iron ore: the card of a building they are missing from
-	## says it too (Colony.way_card), so an empty store is enough to read it there, once in ten minutes.
-	func _told4(r: int) -> bool:
-		if r == R.STONE:
-			return told
-		if not told_m.has(r) and _have(r) < int(MARKS[r][0]) and _may("card %d" % r, 10 * MIN) \
-				and String(s.colony.way_card(r)).contains("outpost"):
+	## What stands on the screen about good r now: [where, the words], [] = nothing.
+	func _screen4(r: int) -> Array:
+		var c = s.colony
+		if r == R.STONE and SurvivalHud.short_good(c) == r:
+			return ["line under the clock", SurvivalHud.short_text(c, r)]
+		for b in pubs:
+			if not b.done:
+				continue
+			var st: String = c.building_status(b)
+			var line := ""
+			if st == "deposit used up":
+				if int(b.get("ore", -1)) == r:
+					line = ColonyHud.status_words(c, b, st)
+			else:
+				line = ColonyHud.no_ore_line(c, b, Defs.bdef(b.kind), st)
+				if not line.begins_with("No %s in the store" % Defs.RES_NAMES[r]):
+					line = ""
+			if line != "":
+				return ["card of a " + String(b.kind), line]
+		return []
+
+	## The step in the game's words, "" = it names none.
+	func _step_of(line: String, r: int) -> String:
+		var t := line.to_lower().replace("for an outpost at ", "build an outpost at ").replace(", and build a ", " and a ")
+		for k in ["no more %s is in reach" % WAY_WORD[r], "explore to find", "build an outpost at", "at your outpost", "build a mine on the",
+				"build a mine at the", "most for now"]:
+			var i := t.find(k)
+			if i < 0:
+				continue
+			if k == "at your outpost":
+				i = t.rfind("build a ", i)
+			elif k == "most for now":
+				i = t.rfind("your ", i)
+			return t.substr(maxi(i, 0)).get_slice(".", 0).strip_edges()
+		return ""
+
+	func _read4(r: int, src: String, line: String) -> void:
+		var st := _step_of(line, r)
+		if st == "":
+			return
+		var a: Dictionary = read4.get(r, {})
+		if not a.is_empty():
+			if a.step == st and (a.end == "" or (src != "event" and a.gone == "" and int(s.tick) - int(a.endt) < DAY)):
+				return                                       # a card still says it: he gives what he built a day
+			if a.end == "":
+				a.end = "the game said something else on day %.1f" % (float(s.tick) / DAY)
+		a = {"n": advs.size() + 1, "r": r, "step": st, "src": src, "at": int(s.tick), "had": _makers4(r), "op": 0, "op_at": Vector2i(-1, -1),
+			"place": Vector2i(-1, -1), "known": {}, "bid": 0, "did": "", "no": "", "end": "", "endt": 0, "gone": "",
+			"keep": line.contains("Keep ") or line.containsn("no place for another") or line.contains("No rock is left")}
+		if st.begins_with("explore"):
+			_seen_place(r, -1, "", {}, a.known)
+		advs.append(a)
+		read4[r] = a
+		if line.contains("outpost"):
 			told_m[r] = true
-		return told_m.has(r)
+			told = told or r == R.STONE
+		say("ADV seed=%d %s no=%d good=%s from=%s: %s" % [seed_v, clock4(s.tick), a.n, WAY_WORD[r], src, line.left(300)])
+
+	func _adv_no(r: int, why: String) -> void:
+		if read4.has(r):
+			read4[r].no = why
+
+	## The town's own quarries, or its mines on good r (sites too): their ids.
+	func _makers4(r: int) -> Array:
+		var out := []
+		for b in s.colony.buildings:
+			if int(b.get("own", 0)) != 0 or b.has("eo") or b.kind != String(s.colony.WAYS[r].kind):
+				continue
+			if r != R.STONE:
+				var here := false
+				for i in 4:
+					here = here or int(s.world.deposit_at(posmod(int(b.x) + i % 2, Defs.WORLD_W), int(b.y) + i / 2)) == int(s.colony.WAYS[r].dep)
+				if not here:
+					continue
+			out.append(int(b.id))
+		return out
+
+	## What became of one piece of advice.
+	func _adv_look(a: Dictionary) -> void:
+		var c = s.colony
+		if a.end != "" and int(a.endt) == 0:
+			a.endt = int(s.tick)
+		if a.gone != "" or (a.end != "" and int(a.bid) == 0):
+			return
+		if int(a.bid) != 0:
+			var b = c.building(int(a.bid))
+			var day := float(s.tick) / DAY
+			if b == null:
+				a.gone = "gone on day %.1f" % day
+				if a.end == "":                          # the site was refused or taken down: he starts that half again
+					a.no = "the site was taken down on day %.1f" % day
+					a.gone = ""
+					a.bid = 0
+				return
+			if b.done and a.end == "":
+				a.end = "%s stands since day %.1f at %s" % [b.kind, day, _where4(b)]
+			if b.done and (int(b.get("dry", 0)) == 1 or (int(b.get("dep", -1)) >= 0 and c.deposit_left(int(b.dep)) <= 0)):
+				a.gone = "dug out on day %.1f" % day
+			return
+		if a.op_at.x >= 0 and int(a.op) == 0:
+			for b in pubs:
+				if b.kind == Outp.KIND and Vector2i(int(b.x), int(b.y)) == a.op_at:
+					a.op = int(b.id)
+		elif int(a.op) != 0 and c.building(int(a.op)) == null:
+			a.no = "the outpost at %s was taken down" % str(a.op_at)
+			a.op = 0
+			a.op_at = Vector2i(-1, -1)
+			a.place = Vector2i(-1, -1)
+		if int(a.get("give", 0)) != 0 and c.building(int(a.give)) == null:
+			a.end = "he gave that outpost up"
+			return
+		var out: bool = a.step.contains("outpost") or a.step.begins_with("explore")
+		for id in _makers4(a.r):
+			if not a.had.has(id) and (not out or c.claim_op(c.building(id)) > 0):
+				a.bid = id
+				return
+
+	func adv_rows() -> Array:
+		var out := []
+		for a in advs:
+			var how: String = a.end if a.end != "" else ("open, last refusal: " + a.no if a.no != "" else "open")
+			out.append("ADVEND no=%d day=%.1f good=%s from=%s step=[%s] did=[%s] outcome=[%s%s]" % [a.n, float(a.at) / DAY, WAY_WORD[a.r], a.src,
+				a.step, a.did, how, "; " + a.gone if a.gone != "" else ""])
+		return out
+
+	## The place the last advice names by distance and direction, found on the part of the map he has seen.
+	func _named_place(r: int) -> Vector2i:
+		var a: Dictionary = read4.get(r, {})
+		if a.is_empty():
+			return Vector2i(-1, -1)
+		if a.place.x < 0:
+			var re := RegEx.create_from_string("(\\d+) tiles ([a-z-]+)")
+			var m := re.search(a.step)
+			a.place = _seen_place(r, int(m.get_string(1)), m.get_string(2)) if m != null else _seen_place(r, -1, "")
+			var note: Dictionary = s.colony._way_note(r)   # for the log only: how far off he is
+			_told_note("for \"%s\" he picks %d,%d on the map%s" % [a.step, a.place.x, a.place.y, "; the game means a place %d tiles from it" % Defs.tile_dist(
+				a.place, Vector2i(int(note.ox), int(note.oy))) if note.has("ox") and a.place.x >= 0 else ""])
+		return a.place
+
+	## The seen deposit (or thickest seen rock) nearest to `far` tiles from home in that direction; far = -1: the nearest one
+	## outside home's land. `not_in` = places left out; `all` gets the key of every place there is.
+	func _seen_place(r: int, far: int, dir_word: String, not_in := {}, all = null) -> Vector2i:
+		var c = s.colony
+		var home: Vector2i = c.home
+		var rad: int = far + 12 if far >= 0 else SCOUT_R
+		var rows: Array = []                       # [key, x, y, how much]
+		if r != R.STONE:
+			for d in s.world.deposits_in_rect(home.x - rad, home.y - rad, 2 * rad + 1, 2 * rad + 1):
+				if int(d.kind) == int(c.WAYS[r].dep) and c.deposit_left(int(d.id)) > 0 \
+						and d.tiles.any(func(p): return s.explore.is_explored(int(p.x), int(p.y))):
+					rows.append([int(d.id), int(d.cx), int(d.cy), 1])
+		else:
+			var cells := {}                        # 8 x 8 tiles -> [seen rock tiles looked at, their x, their y (from home)]
+			for oy in range(-rad, rad + 1, 2):
+				for ox in range(-rad, rad + 1, 2):
+					var x := posmod(home.x + ox, Defs.WORLD_W)
+					var y := home.y + oy
+					if y < 0 or y >= Defs.WORLD_H or not s.explore.is_explored(x, y) or not int(s.world.tile(x, y)) in [Defs.Terrain.ROCK, Defs.Terrain.BOULDER]:
+						continue
+					var e: Array = cells.get_or_add(Vector2i(x / 8, y / 8), [0, 0, 0])
+					e[0] += 1
+					e[1] += ox
+					e[2] += oy
+			for k in cells:
+				var e: Array = cells[k]
+				if e[0] >= 6:
+					rows.append([k, posmod(home.x + e[1] / e[0], Defs.WORLD_W), home.y + e[2] / e[0], e[0]])
+		var best := Vector2i(-1, -1)
+		var bv := 1 << 30
+		for q in rows:
+			var p := Vector2i(q[1], q[2])
+			var dist := Defs.tile_dist(p, home)
+			if far < 0 and dist <= Defs.COLONY_RADIUS + 8:
+				continue
+			if all != null:
+				all[q[0]] = true
+			if not_in.has(q[0]) or (far >= 0 and RaidWords.way([p.x, p.y], [home.x, home.y]) != dir_word):
+				continue
+			var v: int = dist * 10 if far < 0 else absi(dist - far) * 10 - int(q[3])
+			if v < bv:
+				bv = v
+				best = p
+		return best
 
 	## "trade with ... for it": on the Trade screen he asks for a store of it, and the traders bring what they have.
 	func _trade4(r: int) -> void:
 		if asked.has(r):
 			return
 		asked[r] = true
+		read4[r].did = "asked the traders for it on day %.1f" % (float(s.tick) / DAY)
 		_told_note("he asks the traders for %s: keep at least 300" % WAY_WORD[r])
 		s.enqueue({"type": "trade", "op": "policy", "tick": int(s.tick), "res": r, "keep": 300, "buy": true})
 
 	## "give up the one ...": what stands on that outpost's land goes first, the game refuses it else, then the outpost.
-	func _give_up4() -> bool:
+	func _give_up4(r: int) -> bool:
 		var c = s.colony
-		var id: int = c._op_spent()
+		var id := 0
+		for b in pubs:                             # the one the words name: "give up the one 96 tiles south-east"
+			if b.kind == Outp.KIND and b.done:
+				var mid: Vector2i = c.center(b)
+				if String(steps[r]).ends_with("give up the one " + c._from_home(mid.x, mid.y)):
+					id = int(b.id)
+		if id != 0:
+			read4[r]["give"] = id
 		var op = c.building(id) if id != 0 else null
 		if op == null or not _may("give up", MIN):
 			return false
@@ -1219,7 +1455,7 @@ class ChainPlayer extends S3.S3Player:
 	## it is ordered, or he saves for it because home has no place for a quarry (for a mine: none of his has any left).
 	func _outpost4(r0: int) -> bool:
 		var c = s.colony
-		var note: Dictionary = c._way_note(r0)
+		var a: Dictionary = read4[r0]
 		if _open4(Outp.KIND) > 0:
 			return false
 		for b in pubs:
@@ -1227,29 +1463,36 @@ class ChainPlayer extends S3.S3Player:
 				return false         # one out there still digs, or is being built
 			if r0 != R.STONE and b.kind == "mine" and c.claim_op(b) > 0 and not b.done:
 				return false
-		if not note.has("ox"):
-			said["outpost"] = "the game names no place yet"
+		var at := _named_place(r0)
+		if at.x < 0:
+			said["outpost"] = "he finds no such place on the map"
+			_adv_no(r0, "he finds no such place on the part of the map he has seen")
+			if _may("place %d" % r0, RETRY):
+				_told_note("\"%s\": he finds no such place on the map he has seen" % a.step)
 			return false
 		var cost: Array = c.outpost_cost()
 		for r in Defs.RES_COUNT:
 			if _have(r) < int(cost[r]):
 				said["outpost"] = "short of %s, %d of %d" % [Defs.RES_NAMES[r], _have(r), int(cost[r])]
-				return note.has("none") if r0 == R.STONE else _count4(MARKS[r0][2]) == 0 and _have(r0) < int(MARKS[r0][0])
+				_adv_no(r0, "outpost " + said["outpost"])
+				return bool(a.keep) if r0 == R.STONE else _count4(MARKS[r0][2]) == 0 and _have(r0) < int(MARKS[r0][0])
 		if int(s.tick) < int(wait_till.get("outpost", 0)):
 			return false
-		var at := Vector2i(int(note.ox), int(note.oy))
 		var no: String = s.placement_error(Outp.KIND, at.x, at.y)
 		var p := at if no == "" else _beside(Outp.KIND, at, 12)
 		if p.x < 0:
 			wait_till["outpost"] = int(s.tick) + RETRY
 			said["outpost"] = no
-			_told_note("no outpost at %d,%d, where the game says, nor within 12 tiles: %s" % [at.x, at.y, no])
+			_adv_no(r0, "outpost refused: " + no)
+			_told_note("no outpost at %d,%d, where he takes the words to mean, nor within 12 tiles: %s" % [at.x, at.y, no])
 			return false
 		wait_till["outpost"] = int(s.tick) + MIN
 		said.erase("outpost")
 		ops_sent += 1
+		a.op_at = p
+		a.did = "%s outpost ordered day %.1f at %d,%d" % [a.did, float(s.tick) / DAY, p.x, p.y]
 		_told_note("he orders outpost %d for %s at %d,%d (%d tiles from home), %d logs and %d stone%s" % [ops_sent, WAY_WORD[r0], p.x, p.y,
-			Defs.tile_dist(p, c.home), int(cost[R.LOGS]), int(cost[R.STONE]), "" if no == "" else "; the game's own place: " + no])
+			Defs.tile_dist(p, c.home), int(cost[R.LOGS]), int(cost[R.STONE]), "" if no == "" else "; the place he picked: " + no])
 		s.enqueue(Commands.place(s.tick, Outp.KIND, p.x, p.y))
 		return true
 
@@ -1298,6 +1541,8 @@ class ChainPlayer extends S3.S3Player:
 				if int(d.kind) != dep or c.deposit_left(int(d.id)) <= 0:
 					continue
 				for p in d.tiles:
+					if not s.explore.is_explored(int(p.x), int(p.y)):
+						continue
 					for i in 4:
 						var x := posmod(int(p.x) - i % 2, Defs.WORLD_W)
 						var y: int = int(p.y) - i / 2
@@ -1342,7 +1587,8 @@ class ChainPlayer extends S3.S3Player:
 				if b.kind == Outp.KIND:
 					row += " store=%s" % str(Outp.store_of(c, int(b.id)))
 				row += ";"
-		if row != "" or told:
+		say("ZERO seed=%d %s%s" % [seed_v, clock4(s.tick), zero_row()])
+		if true:
 			say("OP seed=%d %s stone=%d made=%d coal=%d made=%d ore=%d made=%d steps%s%s" % [seed_v, clock4(s.tick), _have(R.STONE),
 				int(c.produced[R.STONE]), _have(R.COAL), int(c.produced[R.COAL]), _have(R.IRON_ORE), int(c.produced[R.IRON_ORE]),
 				str(steps), row.left(900)])
@@ -1541,6 +1787,9 @@ func _initialize() -> void:
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	if end != "done":
 		p.say("END seed=%d cost=%d %s why=%s" % [sd, pct, end, p._why4()])
+	for line in p.adv_rows():
+		p.say("%s seed=%d" % [line, sd])
+	p.say("ZERO seed=%d %s%s" % [sd, p.clock4(p.s.tick), p.zero_row()])
 	p.say("LACK seed=%d %s %s" % [sd, p.clock4(p.s.tick), p.lack_row()])
 	var kind := "none"
 	if p.to >= 0:
