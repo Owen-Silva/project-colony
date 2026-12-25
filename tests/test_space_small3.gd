@@ -73,3 +73,33 @@ func _clear(t, m, vp: Vector2i, what: String, card: Control) -> void:
 		t.check(b.is_visible_in_tree() and UL._inside(br, vp), "%s, %s: setup: %s is on the screen: %s" % [vp, what, b.name, br])
 		t.check(not br.intersects(r), "%s, %s: %s %s is off the card %s" % [vp, what, b.name, br, r])
 	t.check(UL._inside(r, vp), "%s, %s: the card %s is on the screen" % [vp, what, r])
+
+# --- 2: the pressed button's own tooltip over the question ------------------------------------------------------------
+
+## A tooltip as the viewport makes it: a PopupPanel of the theme's own kind, under the button it belongs to.
+func scene_test_small3_question_drops_the_tooltip(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var sv := SubViewport.new()
+	sv.size = Vector2i(393, 852)
+	sv.gui_embed_subwindows = true
+	t.root.add_child(sv)
+	var c = load("res://ui/mp_confirm.gd").new()
+	sv.add_child(c)
+	var btn := Button.new()
+	sv.add_child(btn)
+	var tip := _tip(btn, &"TooltipPanel")
+	var menu := _tip(btn, &"")
+	t.check(tip.visible and menu.visible, "setup: a tooltip and another popup are up")
+	c.ask("Go up?", "Mia stays on the planet.", "Go up", "Not now", Callable(), Callable())
+	t.check(c.is_open(), "the question is open")
+	t.check(not tip.visible, "the tooltip of the pressed button is gone")
+	t.check(menu.visible, "another popup is left alone")
+	sv.free()
+	GameTheme.ui_scale = keep
+
+static func _tip(at: Node, kind: StringName) -> PopupPanel:
+	var p := PopupPanel.new()
+	p.theme_type_variation = kind
+	at.add_child(p)
+	p.popup(Rect2i(20, 400, 80, 30))
+	return p

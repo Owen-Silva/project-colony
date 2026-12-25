@@ -94,6 +94,8 @@ func ask(title: String, body: String, yes_text: String, no_text: String, on_yes:
 	_on_yes = on_yes
 	_on_no = on_no
 	_on_esc = on_esc
+	if is_inside_tree():
+		GameTheme.hide_tooltips(get_tree().root)   # the pressed button's own tip lay over the heading
 	visible = true
 	_fit_buttons(GameTheme.ui_scale)           # the window may be narrower than when this was built
 	yes_btn.grab_focus()

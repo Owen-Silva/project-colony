@@ -104,6 +104,19 @@ static func apply(c: Control) -> Node:
 	c.add_child(s)
 	return s
 
+## Hides every tooltip on the screen, for a window or a question that opens over it: the tip of the button that was pressed
+## stayed up and lay over the new heading, and it takes the next Esc for itself. Hidden, never freed: the viewport still
+## holds the popup and frees it on the next mouse move. Runs once per open, not per frame.
+static func hide_tooltips(top: Node) -> void:
+	var todo: Array[Node] = [top]
+	while not todo.is_empty():
+		var n: Node = todo.pop_back()
+		var pp := n as PopupPanel
+		if pp != null and pp.visible and pp.theme_type_variation == &"TooltipPanel":
+			pp.hide()
+			continue
+		todo.append_array(n.get_children(true))
+
 ## Font size = k x the pixel font's base size at the current scale (always a PixelFont multiple).
 static func set_font(c: Control, k: int = 1) -> void:
 	c.set_meta(&"gt_fs", k)

@@ -334,19 +334,10 @@ static func info_text(p_sim, t: Vector2i, p_me: int = -1) -> String:
 	return "Tile %d, %d   %d t away" % [t.x, t.y, roundi(d)]
 
 ## fix-map-opts K-4: hide any tooltip still showing (e.g. "Command mode (2)" from a bar click). An open tooltip popup
-## takes the next key as ui_cancel and hides itself, so the dialog's "Esc cancel" needed a second Esc. Hidden, never
-## freed: the viewport still holds the popup and frees it itself on the next mouse move. Runs once per open, not per frame.
+## takes the next key as ui_cancel and hides itself, so the dialog's "Esc cancel" needed a second Esc.
 func _drop_tooltips() -> void:
-	if not root.is_inside_tree():
-		return
-	var todo: Array[Node] = [root.get_tree().root]
-	while not todo.is_empty():
-		var n: Node = todo.pop_back()
-		var pp := n as PopupPanel
-		if pp != null and pp.visible and pp.theme_type_variation == &"TooltipPanel":
-			pp.hide()
-			continue
-		todo.append_array(n.get_children(true))
+	if root.is_inside_tree():
+		GameTheme.hide_tooltips(root.get_tree().root)
 
 ## fix-map-opts K-4 backstop: Esc closes the dialog before any other _input handler or a focused box sees it.
 func _input(ev: InputEvent) -> void:
