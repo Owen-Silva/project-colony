@@ -9,6 +9,7 @@ const Tech = preload("res://sim/tech.gd")
 const Commands = preload("res://sim/commands.gd")
 const DevCity = preload("res://sim/dev_city.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const Power = preload("res://sim/power.gd")
 const DevBuild = preload("res://game/dev_build.gd")
 const Walls = preload("res://sim/army/walls.gd")
 const WorldStore = preload("res://game/world_store.gd")
@@ -281,10 +282,14 @@ func test_dev_city_space(t) -> void:
 	var pad: Dictionary = pads[0]
 	t.check(int(pad.workers) > 0, "it has workers (%d)" % int(pad.workers))
 	t.check(Pad.order(c, int(pad.id), true) == "", "a rocket can be ordered")
-	var on := false
-	for i in 1500:
+	var gens: Array = c.buildings.filter(func(b): return String(b.kind) == "coal_generator" and Power.dist_to_foot(c.center(pad), b) <= 14)
+	var on := -1
+	for i in 6000:
 		s.step()
-		on = int(pad.get("pw", 0)) > 0
-		if on:
-			break
-	t.check(on, "the pad has power: %s" % Pad.why(s, pad))
+		if i % 750 == 0:
+			print("dev_city: tick %d pad pw %d; generators %s; coal %d" % [i, int(pad.get("pw", 0)), gens.map(func(g): return [g.x - pad.x, g.y - pad.y,
+				int(g.workers), int(g.get("fuel", 0)), int(g.inp[Defs.Res.COAL])]), int(c.stock[Defs.Res.COAL])])
+		if on < 0 and int(pad.get("pw", 0)) > 0:
+			on = i
+	print("dev_city: the pad has power after %d ticks" % on)
+	t.check(on >= 0 and on < 1500, "the pad has power within 50 seconds (%d): %s" % [on, Pad.why(s, pad)])
