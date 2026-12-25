@@ -4572,9 +4572,17 @@ func _rel_restart(p, loot := true) -> void:
 				if Walls.is_gun(old.walls.kind_at(tx, ty)):
 					defences.remove_turret(tx, ty)
 				old.wall_block(tx, ty, false)   # (a no-op unless the tile is blocked: unlocked gates are not)
-		if kp != null and kp.colony != null:
+		if kp != null:
 			var total: int = old.stock_total()
-			got = _take_split(old, Relations.elim_loot(total), total, kp.colony)
+			var want: int = Relations.elim_loot(total)
+			var bag = null
+			if kp.colony == null and drops != null:   # as in _rel_rob: soldiers from orbit carry it to the ship
+				bag = drops.bag_against(by, pid)
+				want = mini(want, bag.room()) if bag != null else 0
+			if kp.colony != null or bag != null:
+				got = _take_split(old, want, total, bag if bag != null else kp.colony)
+			if got > 0 and bag != null:
+				Drops.eat(self, bag.r)
 		old.others = []   # (break the old colony's `others` cycle, as _reset_players)
 	if not world.is_home():
 		_town_gone(p, old)
