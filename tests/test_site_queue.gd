@@ -210,13 +210,14 @@ func test_sitequeue_save_load(t) -> void:
 		for k in ["shop", "sawmill", "tavern", "shop", "woodcutter"]:
 			a.append(_site(e, k, g, 60 + a.size() * 7, 2000))
 		var sel := DE.ACC_FIRM + int(e.firms.create("tavern", -1, OWN))
-		for i in 50:
-			e.market.supply_add(sel, g, 3)
-			if reload and i % 3 == 1:
+		for i in 36:
+			_offer(e, g, 4, sel)             # (4 an hour and nothing else: the town's own stock is off the market)
+			if reload and i % 2 == 1:
+				var before := int(_row(e, a[1])[3]) if e.construction._by_pid.has(a[1]) else 1
 				for s in 4:
 					e.run_next_slot(r[1])
-				for pid in a:
-					held += int(e.construction._by_pid.has(pid) and int(_row(e, pid)[3]) > 0)
+				if before == 0 and int(_row(e, a[1])[3]) > 0:
+					held += 1                # (the sawmill had not asked this time, the line gave it some)
 				e = l3._reload(e)
 				for s in 24:
 					if int(e.phase_next) != 0:
@@ -224,7 +225,8 @@ func test_sitequeue_save_load(t) -> void:
 			else:
 				e.hour(r[1])
 		runs.append([e.state_hash(), _has(e, a), e.canonical()])
-	print("SITEQUEUE after 50 hours of waiting: %s, reloads with goods on the way %d" % [str(runs[0][1]), held])
-	t.check(held > 0, "setup: some saves fall between paid and taken in")
+	print("SITEQUEUE after 36 hours of waiting: %s, reloads with goods on the way to a sawmill that had not asked %d" % [str(runs[0][1]), held])
+	t.check(held > 2, "setup: some saves fall between paid and taken in (%d)" % held)
+	t.check(int(runs[0][1][3]) < 81, "setup: they do wait: %s" % str(runs[0][1]))
 	t.check(int(runs[0][1][1]) > int(runs[0][1][3]), "the sawmill is ahead of a shop: %s" % str(runs[0][1]))
 	t.check(runs[0][1] == runs[1][1] and runs[0][0] == runs[1][0] and runs[0][2] == runs[1][2], "saved and loaded in the middle of the wait: the same run (%s and %s)" % [str(runs[0][1]), str(runs[1][1])])
