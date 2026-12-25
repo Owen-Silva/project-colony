@@ -858,19 +858,19 @@ const BUILDINGS_LEVELS := {
 	"cement_works":      {"name": "Cement works", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "cement", "wood": false, "power_use": 6, "nuisance": true,
 		"craft": {"ins": [[Res.STONE, 3], [Res.COAL, 1]], "out": Res.CONCRETE, "out_n": 2, "ticks": 150},
-		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power."},
+		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power, and a kiln's bricks to build."},
 	"glassworks":        {"name": "Glassworks", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "glassmaking", "wood": false, "power_use": 6,
 		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.GLASS, "out_n": 1, "ticks": 150},
-		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power."},
+		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power, and a kiln's bricks to build."},
 	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
 		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
 		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
-		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power."},
+		"cat": "Industry", "desc": "Builds electronics from parts and glass. Needs power, a glassworks, and a cement works to build."},
 	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
 		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
 		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
-		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
+		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power, and a cement works and an electronics plant to build."},
 }
 
 ## BUILDINGS_LEVELS kinds the town itself may place (v0.3.1): each makes one of the three goods that levels 3-5 are
