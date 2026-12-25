@@ -361,7 +361,8 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 		var m = _game(t, vp)
 		var box := _army_up(m)
 		_army_calm(m, box)
-		for pg: Array in _pages(m) + [["Build", m.inventory, func(): m.inventory.open(m.sim)]]:
+		for pg: Array in _pages(m) + [["Build", m.inventory, func(): m.inventory.open(m.sim)],
+				["Build, full stock", m.inventory, func(): m.sim.colony.stock.fill(9999); m.inventory.open(m.sim)]]:   # its widest
 			var scr = pg[1]
 			var who := "%s %s" % [vp, pg[0]]
 			(pg[2] as Callable).call()

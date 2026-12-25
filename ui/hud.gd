@@ -735,7 +735,14 @@ func _desk_place(desk: Control) -> Rect2:
 		if c != null and c.visible:
 			r.end.y = c.get_global_rect().position.y - col.get_theme_constant(&"separation")
 			break
-	return r
+	return _in_sight(r)
+
+## small-9: a full stock makes the Build page wider than the smallest phone: the part of the column that is on the screen.
+func _in_sight(r: Rect2) -> Rect2:
+	var g := 2.0 * GameTheme.ui_scale
+	var from := maxf(r.position.x, g)
+	var to := minf(r.end.x, _view().x - g)
+	return Rect2(from, r.position.y, to - from, r.size.y) if to > from else r
 
 ## The news fitted to that column, and where it stands: on the end of the strip.
 func _stand_on(desk: Control, view: Vector2, k: float) -> Vector2:
