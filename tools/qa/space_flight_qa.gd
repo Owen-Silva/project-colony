@@ -206,17 +206,21 @@ func _choose(s) -> void:
 	_fits("travel map", sm, sm.panel)
 	await qa.shot("6-map-target")
 	var gal = uni.gal()
+	var far := false
 	for id in gal.body_ids(0):
 		if id == uni.target() or id == 0:
 			continue
 		var at: Vector2 = sm.screen_pos(id)
 		if at == Vector2.INF or not Rect2(Vector2.ZERO, Vector2(root.size)).has_point(at):
 			continue
+		far = true
 		await qa.click(at)
 		await qa.wait(0.4)
 		check("another planet can not be reached yet", _words("TravelGo") == SpaceMap.NO_WAY and qa.node("TravelGo").disabled, "%s '%s'" % [gal.body_name(id), _words("TravelGo")])
 		await qa.shot("7-map-no-way")
 		break
+	if not far:
+		print("FLYQA SKIP another planet can not be reached yet: none on the map")
 	await qa.click(sm.screen_pos(uni.target()))
 	await qa.wait(0.4)
 	check("the planet in reach can be chosen", _words("TravelGo") == "Choose a place to land", _words("TravelGo"))
@@ -236,6 +240,7 @@ func _choose(s) -> void:
 	check("up to five places are offered", qa.node("Place1") != null and spots.size() <= 5, "%d" % spots.size())
 	# the sea, or the edge of the seen ground, is refused with a reason
 	var refused := false
+	var tried := false
 	for d in [Vector2i(0, 0), Vector2i(12, 0), Vector2i(-12, 0), Vector2i(0, 9), Vector2i(0, -9), Vector2i(18, 8), Vector2i(-18, -8), Vector2i(20, -8)]:
 		var t: Vector2i = spots[0] + d
 		var why: String = uni.landing(uni.target(), t.x, t.y)
@@ -245,7 +250,12 @@ func _choose(s) -> void:
 		await qa.wait(0.4)
 		refused = check("a bad place is refused with the sim's reason", _words("LandingLine").contains(why) and qa.node("LandHere").disabled, "'%s' / '%s'" % [_words("LandingLine"), why])
 		await qa.shot("9-landing-refused")
-	if qa.node("Place2") != null:
+		tried = true
+	if not tried:                      # every world is another one: here all eight are good land
+		print("FLYQA SKIP a bad place is refused: no bad place near %s" % spots[0])
+	if qa.node("Place2") == null:
+		print("FLYQA SKIP the second place: only one is offered")
+	else:
 		await _press("Place2")
 		await qa.wait(1.5)
 		await qa.shot("10-landing-second")
