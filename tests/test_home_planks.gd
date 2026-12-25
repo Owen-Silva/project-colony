@@ -141,7 +141,10 @@ func test_homepl_home_grows(t) -> void:
 		wants.append([DE.good_of_res(r), WAITS])
 	_company_site(e, wants)
 	# [reserve, set by the player, units past what must stay (-1 = one short of the step), does the home grow]
-	for row in [[5000, false, -1, false], [5000, false, 0, true], [700, true, 0, true], [700, true, 100, false], [700, true, WAITS * 2, true]]:
+	# (The player's 700: the town's own workshops keep 112 more, so with the step's 30 the store is past 770 and the office
+	# sells: the home waits. His 5000: the same 142 lie inside the office's tenth, it sells none, the home grows.)
+	for row in [[5000, false, -1, false], [5000, false, 0, true], [700, true, 0, false], [5000, true, -1, false], [5000, true, 0, true],
+			[5000, true, 500, false], [700, true, WAITS * 2, true]]:
 		var note: Array = []
 		for r in goods:
 			if bool(row[1]):

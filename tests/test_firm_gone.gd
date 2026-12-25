@@ -207,6 +207,29 @@ func test_firmgone_inputs_and_open_bids(t) -> void:
 	e.market.clear_b2b_hour(e.h)
 	t.check(int(e.market.supply(g)) == 200 and int(e.market.take_filled(acct, g)) == 0, "the 50 are not bought any more: %d on sale" % e.market.supply(g))
 
+## The same, and a part of its goods is sold before the hour's bids are cleared: it has money again, and buys nothing.
+func test_firmgone_open_bids_with_money(t) -> void:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var fid := q._firm(e, "shop", g, RICH)
+	e.firms.activate(fid, 1)
+	e.firms.cell[fid] = LOT
+	var acct := DE.ACC_FIRM + fid
+	var by := DE.ACC_FIRM + q._firm(e, "tavern", g, RICH)
+	q._offer(e, g, 200)
+	e.market.bq = PackedInt64Array()
+	e.market.bid(acct, g, 100, DE.CAT_INPUT)
+	e.market.clear_b2b_hour(e.h)
+	e.market.bid(acct, g, 50, DE.CAT_INPUT)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
+	t.check(e.market.order(by, g, 100, DE.CAT_INPUT) == 100 and int(e.market.supply(g)) == 100, "setup: half of all planks sold, %d left" % e.market.supply(g))
+	t.check(int(e.ledger.bal(acct)) >= 10 * int(e.market.price(g)), "setup: the closing company was paid for its part: %d" % e.ledger.bal(acct))
+	var due: int = e.ledger.bal(acct)
+	e.market.clear_b2b_hour(e.h)
+	t.check(int(e.market.supply(g)) == 100 and int(e.market.take_filled(acct, g)) == 0 and int(e.ledger.bal(acct)) == due, "and it buys none of the 50: %d on sale, %d of %d coins left" % [
+		e.market.supply(g), e.ledger.bal(acct), due])
+
 # --- One look at the producers per good and pass (D) -----------------------------------------------------------------
 
 func test_firmgone_made_rate_once(t) -> void:

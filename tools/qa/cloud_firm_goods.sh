@@ -47,7 +47,7 @@ CASES = [
     ("twice", K, PUT, "m._fill(py, g, 2 * x)", Q, q("work_beside_a_site", "line_beside_bought_goods", "short_hour", "builder_with_own_site", "the_town_too", "real_hours")),
     ("all_is_building", K, BOOK, "pass", Q, q("work_beside_a_site", "builder_with_own_site")),
     ("A_contract", F, "\te.contracts.firm_gone(fid)\n", "", W, w("contract_fails_at_once", "replacement_pays_nothing")),
-    ("A_bids", F, "\tm.drop_bids(acct)\n", "", W, w("contract_fails_at_once", "inputs_and_open_bids")),
+    ("A_bids", F, "\tm.drop_bids(acct)\n", "", W, w("contract_fails_at_once", "open_bids_with_money")),
     ("A_payee", "sim/econ/contracts.gd", "e.gov.pay_bill(_payee(e, it), x,", "e.gov.pay_bill(DE.ACC_FIRM + int(it.fid), x,", W, w("late_pay")),
     ("B_lost", F, "\t\t\tm.supply_add(acct, g, x)\n", "\t\t\tpass\n", W, w("goods_sold_before_it_closes", "goods_sold_after_it_closed", "inputs_and_open_bids")),
     ("B_number", F, "\tm.hand_over(acct, owner_pool[fid])", "\tpass", W, w("goods_sold_after_it_closed")),
