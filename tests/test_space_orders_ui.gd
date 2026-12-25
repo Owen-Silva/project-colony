@@ -998,6 +998,7 @@ func _no_button_cut(t, m, s, pad: int) -> void:
 	s.colony.set_workers(pad, 4)
 	b["rk"] = {"s": 1, "n": 5}
 	b["pw"] = 1
+	s.paused = true                            # a game step in between would wake the crew and count the (missing) power plants
 	var crew: Array = s.colony.agents.filter(func(a): return int(a.b) == pad)
 	t.check(not crew.is_empty(), "setup: the pad has a crew")
 	for a in crew:
@@ -1009,7 +1010,6 @@ func _no_button_cut(t, m, s, pad: int) -> void:
 		(m.get_viewport() as SubViewport).size = vp
 		_look_sized(m)
 		hc._mid_box.scroll_vertical = 0
-		b["pw"] = 1                                # a game step in between counts the (missing) power plants again
 		_look(m)
 		t.check(hc.pad_row.why.text.begins_with("The crew is asleep"), "setup: %s: '%s'" % [vp, hc.pad_row.why.text])
 		var box: Rect2 = hc._mid_box.get_global_rect()
