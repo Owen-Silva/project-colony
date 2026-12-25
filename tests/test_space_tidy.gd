@@ -42,7 +42,7 @@ func scene_test_space_tidy_closing_waits_for_the_pad_pictures(t) -> void:
 	t.check(SpaceView._task == -1, "nobody waited for worker %d" % id)
 	if SpaceView._task >= 0:
 		SpaceView.finish()
-	sv.queue_free()
+	sv.free()                             # at once: what the menus put off to the end of the frame needs a window
 	GameTheme.ui_scale = keep
 	t0 = Time.get_ticks_msec()
 	SpaceView.finish()                    # the next game has its pictures
