@@ -138,8 +138,13 @@ func test_craft_the_pad_counts_by_kind(t) -> void:
 		t.check(Pad.missing(c, b) == (Defs.Res.STEEL if kind > 0 else -1), "%s: waits for steel only if it has guns: %d" % [n, Pad.missing(c, b)])
 		for e in guns["in"]:
 			c.stock[int(e[0])] = int(e[1]) * int(guns.n)
+		var was: Dictionary = F.Census.of_sim(s)
 		var hand := func(): return c.agents.any(func(a): return a.task.get("k", "") == "craft" and a.task.get("w", false) and int(a.task.b) == int(b.id))
 		t.check(Rig._run(s, 6000, hand) >= 0, "%s: a bundle is being worked on" % n)
+		var now: Dictionary = F.Census.of_sim(s)
+		for e in guns["in"]:
+			var good := "good " + String(Defs.RES_IDS[int(e[0])])
+			t.check(int(now.get(good, 0)) == int(was.get(good, 0)), "%s: the bundle in hand is counted, %s: %d, now %d" % [n, good, int(was.get(good, 0)), int(now.get(good, 0))])
 		t.check(Pad.command(c, int(b.id), false) == "" and Rig._said(s, "%s stopped." % n), "%s: stopped" % n)
 		for e in guns["in"]:
 			t.check(Rig._held(s, int(e[0])) == int(e[1]) * int(guns.n), "%s: all %s is back" % [n, Defs.RES_IDS[int(e[0])]])
