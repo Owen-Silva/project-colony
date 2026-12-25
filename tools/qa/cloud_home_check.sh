@@ -74,6 +74,10 @@ if [[ " $WHAT " == *" range "* ]]; then
 				[ "$(grep -c "HC HOUR" "$cn")" = 1 ] && [ "$(grep -c "HC GONE" "$cn")" = 1 ] || { echo "TREE BAD $x!gone"; bad=$((bad + 1)); }
 				x+="_gone"; continue
 			fi
+			if [ "$f" = waits ]; then     # base!waits = every company site day by day, its place in the line for goods, and what ended it (lane site-order)
+				python3 tools/qa/trace_waits.py patch "$d" || { echo "TREE BAD $x!waits"; bad=$((bad + 1)); }
+				x+="_waits"; continue
+			fi
 			if [ "$f" = grow ]; then      # base!grow = every day what a home could grow with, each full home asked, and every death (lane firm-goods)
 				hg="$d/sim/citizens/home_growth.gd"; hc="$d/sim/citizens/host_colony.gd"
 				sed -i -e 's/^\tvar big: PackedInt32Array = fams\[1\]$/&\n\tprint("HC GDAY day=%d people=%d big=%d running=%d stats=%s" % [int(c.host.cit_day()), people, big.size(), int(c.host.cit_upgrades_running()), str(c._stats).replace(" ", "")])/' \
@@ -138,6 +142,9 @@ for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
 print("HC LEFTSUM %s times=%d units=%d mills=%d by_kind_good=%s" % (sys.argv[1].split("/")[-1], sum(n.values()), sum(u.values()), sum(m.values()),
     " ".join("%s/%d:%dx,%du,%dm" % (k[0], k[1], n[k], u[k], m[k]) for k in sorted(u))))
 PY
+done
+for x in $(ls "$OUT"/range*_waits_*.log 2>/dev/null | sed 's/_[0-9]*\.log$//' | sort -u); do
+	echo "=== WAITS ${x##*/}"; python3 tools/qa/trace_waits.py sum "$x"_[0-9]*.log || bad=$((bad + 1))
 done
 if [[ " $WHAT " == *" late "* ]]; then
 	python3 - "$OUT" <<'PY' || bad=$((bad + 1))
