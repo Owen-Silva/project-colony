@@ -264,7 +264,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:
-          name: release-macos-${{ needs.tag.outputs.tag }}
+          name: release-macos-${{ needs.tag.outputs.tag }}-drill
           path: dist
 
       - name: Say that the download is tried again

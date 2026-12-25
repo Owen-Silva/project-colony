@@ -45,8 +45,9 @@ limited() {   # run "$@" for at most $SECS seconds
 
 n=1
 while :; do
+	real=$SECS; [ "$n$TRIES" = 12 ] && SECS=1   # DRILL, never merged: every first try is cut off after 1 second
 	limited "$@"
-	rc=$?
+	rc=$?; SECS=$real
 	[ "$rc" != 0 ] || exit 0
 	if [ "$rc" = 124 ]; then why="was not done after $SECS seconds and was stopped"; else why="failed (exit code $rc)"; fi
 	if [ "$n" -ge "$TRIES" ]; then
