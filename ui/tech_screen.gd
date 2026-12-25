@@ -680,7 +680,7 @@ func _fit() -> void:
 	_pad.custom_minimum_size.y = pad
 
 ## nits-3: a window narrower than VIEW_COLS cards (1024x768 is 512 art px across) shows fewer columns: the tree already
-## scrolls sideways. The stage note wraps there. A stub window (tests) counts as wide.
+## scrolls sideways. The stage note and the first line wrap there. A stub window (tests) counts as wide.
 func _fit_width(vp: Vector2) -> void:
 	var k := float(GameTheme.ui_scale)
 	var sb := panel.get_theme_stylebox(&"panel")
@@ -690,7 +690,11 @@ func _fit_width(vp: Vector2) -> void:
 	var now := room if vp.x >= 320.0 and room < most else INF
 	if now != _view_art:
 		_view_art = now
-		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
+		var narrow := now < INF
+		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+		status.autowrap_mode = stage_note.autowrap_mode   # small-10: the first line too: read whole, not cut with "..."
+		status.clip_text = not narrow
+		status.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING if narrow else TextServer.OVERRUN_TRIM_ELLIPSIS
 		_rescale()
 	_fit_rows((now + Inventory.SCROLLBAR_W + BAR_ROOM) * k if now < INF else INF, k)
 
