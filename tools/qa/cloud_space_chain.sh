@@ -5,7 +5,8 @@
 #   charter   first and cheap: seeds 1 and 2, only to the town charter. Does the played game work at all?
 #   full      seeds 1 and 2 and a seed with a lava or barren planet near home, to a town alive there, normal costs
 #   seeds     seeds 5 and 7 to the first launch (a change of the town's economy). WITHOUT=<commit> plays it with
-#             sim/citizens/host_colony.gd as it was in that commit, to compare (needs --fetch-depth 0)
+#             sim/citizens/host_colony.gd as it was in that commit, to compare (needs --fetch-depth 0).
+#             SEEDS="1 2 3" plays those; UNTIL, STUCK and GIVE_UP go to the player (minutes)
 #   cost      seeds 1 and 2 with the three space techs at 60 and at 40 percent (only in this tool, never in the game)
 # Every run ends by itself: game days (DAYS), real seconds (WALL), 200 stuck minutes, 2 MB of its own lines, 20 MB of log.
 # cloudtest --committed --timeout 170 --artifacts "chain_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_space_chain.sh charter"
@@ -50,7 +51,7 @@ case "$MODE" in
 			echo "NOTE no seed from 1 to 20 has a lava or barren planet to land on near home: that run is left out"
 		fi ;;
 	seeds)
-		for s in 5 7; do add "seed_$s --seed=$s --until=launch"; done ;;
+		for s in ${SEEDS:-5 7}; do add "seed_$s --seed=$s --until=${UNTIL:-launch} --stuck=${STUCK:-40} --give_up=${GIVE_UP:-200}"; done ;;
 	cost)
 		for s in 1 2; do for c in 60 40; do add "cost${c}_$s --seed=$s --cost=$c"; done; done ;;
 esac
@@ -61,7 +62,7 @@ while read -r name _; do
 	log=$OUT/$name.log
 	echo "== $name"
 	grep -am 5 -E "SCRIPT ERROR|Parse Error" "$log" && bad=1
-	grep -aE "^(MS|STUCK|NOTE|END) " "$log" | cut -c1-400 | head -120
+	grep -aE "^(MS|STUCK|NOTE|END) " "$log" | cut -c1-400 | head -160
 	last=$(grep -aE "^CHAIN " "$log" | tail -1)
 	echo "${last:-CHAIN MISSING $name BAD}" | cut -c1-1500
 	[[ $last == *" OK" ]] || bad=1
