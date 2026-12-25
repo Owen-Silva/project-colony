@@ -1110,6 +1110,7 @@ func _update_ambient(delta: float) -> void:
 	ambient.night = sim.is_night_at(cam_tx) or stormy
 	ambient.day_frac = float(sim.local_time_at(cam_tx)) / Defs.DAY_TICKS   # lane look-lk6: the dawn mist follows the clock
 	ambient.storm = stormy
+	ambient.live_weather = sim.weather_on   # lane small-10: the real weather draws its own rain and snow
 	_amb_t -= delta
 	if _amb_t > 0.0:
 		return

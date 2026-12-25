@@ -15,6 +15,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const WayAhead = preload("res://sim/way_ahead.gd")   # way-cheap: a look's ways, worked out while it waits
 const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats (lane v023-crewsail)
 const T = Defs.Terrain
 const R = Defs.Res
@@ -37,6 +38,7 @@ const RaidWords = preload("res://sim/army/raid_words.gd")   # stone-dry: the com
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 building levels (lane LV-B): upgrades (sites, "up" tasks)
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # LV-C: econ_desirability
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: a pure read, for the words of an event only
 
 const PATHS_PER_TICK := 4
 ## Lane dawn (QA run 2 S2-1): idle colonists who may look for work (`_think_idle`) per tick. At dawn every jobless
@@ -52,6 +54,12 @@ const WANDER_WAIT := 75
 const PF_HOME := 3               # v0.2.1 Bug 14: failed path searches in a row before an idle colonist walks home
 const PF_WAIT := 150             # ... and each failed walk past that waits this much longer (to PF_WAIT_MAX)
 const PF_WAIT_MAX := 600
+const OUT_MAX := 6               # lane closed-in: a colonist shut in climbs over at most this many building tiles to get out
+const OUT_AGAIN := 16            # ... and a pocket of more than one tile is looked at again every 16th failed search
+const OUT_POCKET := 8            # ... an idle one asks once a game hour if he stands in a closed pocket of at most this many tiles
+const OUT_ASK := Defs.DAY_TICKS / 24
+const OUT_TRIES := 3             # ... and at most this many pieces of open ground are tried as the way out
+const D4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 const WANDER_R := 6              # the reach square round the crate the wander pick reads (picks are home +- 4)
 const SKIP_TICKS := 1800         # an unreachable resource tile is ignored for a minute
 const FARM_FIELDS := 12
@@ -217,7 +225,9 @@ var works_ask := {}
 var rock := {}
 # coal-way: the same for the goods in deposits, a note for each by its word ("coal"): "low", "told", "say", "left" and "look" as
 # above; "dep", "op", "x", "y" = a place for a mine (its deposit, the outpost whose land it is in or 0, the tile); "ok" 1 = an
-# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ops" = the outposts at that look. Hashed and saved
+# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ex", "ey" = where the land nobody has seen begins;
+# "dark" = there is some near home, only on land nobody has seen ("dim": so far, while the look is on);
+# "ops" = the outposts at that look. Hashed and saved
 # (key "ways") only when not empty.
 var ways := {}
 var fx: Array = []
@@ -256,6 +266,7 @@ var cit_fires := false           # citizens (lane gov-laws): night work "fires",
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
 var _paths_left := 0
 var crew_trips := 0             # v0.2.3 crew boats: crossings started (not saved; tests and QA read it)
+var _out_left := 1               # lane closed-in, derived: looks for a way out left this tick (_climb_out)
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 ## Lane perf-city2, late-fast (derived, never saved): capacity() kept across calls and steps, with the building list's
@@ -330,6 +341,7 @@ var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Path
 ## takes both from the world again.
 var _chg: Array = []
 var _chg_base := 0
+var _sum_memo := {}              # derived: _sums_kept's lists and their sums
 static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
                                   # recomputed from scratch and compared (reach_stats[3] counts mismatches)
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
@@ -455,6 +467,7 @@ func _new_agent(p: Vector2i) -> Dictionary:
 		"path": [], "task": {}, "work": 0, "wait": 0}
 	a.merge(_agent_v3(), true)
 	a.merge(Families.arrival_fields(tick, a.id), true)   # lane families: "born" tick + life stage "ls" (arrives an adult)
+	if families != null: a.born += families.rest_left    # (as everybody else's while the player is away)
 	next_id += 1
 	return a
 
@@ -1384,7 +1397,7 @@ func ship_migrants(n: int, tile: Vector2i, nc: int = 0, ne: int = 0) -> int:
 func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	if buildings.is_empty():
 		return false
-	var key := -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+	var key := _cut_key(x, y, size)
 	var e = _reach_memo.get(key)
 	if e != null and _still(e, 2):
 		if reach_verify and _cut_off_calc(x, y, size)[0] != e[0]:
@@ -1395,6 +1408,14 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	var got := _cut_off_calc(x, y, size)
 	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1], Rect2i(x - 1, y - 1, size.x + 2, size.y + 2)]
 	return got[0]
+
+static func _cut_key(x: int, y: int, size: Vector2i) -> int:
+	return -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+
+## Is _cut_off's answer there and still good (it costs next to nothing to ask)?
+func _cut_known(x: int, y: int, size: Vector2i) -> bool:
+	var e = _reach_memo.get(_cut_key(x, y, size))
+	return e != null and _still(e, 2)
 
 ## [cut off?, the region (tiles) Pathfind.connected floods for it (size 0: the answer reads no ground)].
 func _cut_off_calc(x: int, y: int, size: Vector2i) -> Array:
@@ -2250,6 +2271,7 @@ func step(now: int) -> void:
 	tick = now
 	_dk = world.decks
 	_paths_left = PATHS_PER_TICK
+	_out_left = 1
 	_cap_hold = -1
 	var t0 := 0
 	if prof_on:
@@ -2443,7 +2465,7 @@ func _tick_agent(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var k: String = t.get("k", "")
 	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
-		if k != "shelter":
+		if k != "shelter" and not (k == "wander" and t.get("s") == "out"):   # (climbing out of a gap: first off the roof)
 			_release(a)
 			a.wait = 0
 			t = {"k": "shelter", "s": "go"}
@@ -2459,6 +2481,8 @@ func _tick_agent(a: Dictionary) -> void:
 	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
 	if w > 0:
 		a.wait = w - 1
+		if t.is_empty() or t.k == "shelter":   # lane closed-in: idle, or no roof for the night
+			_ask_out(a)
 		return
 	if not a.path.is_empty():
 		_move(a)
@@ -2467,6 +2491,7 @@ func _tick_agent(a: Dictionary) -> void:
 		_think(a)
 		t = a.task
 		if t.is_empty():
+			_ask_out(a)              # lane closed-in
 			return
 	if t.get("mv", false):
 		t.mv = false
@@ -2474,6 +2499,8 @@ func _tick_agent(a: Dictionary) -> void:
 	elif t.get("w", false):
 		if t.k != "shelter":     # (sitting it out: _work's first line)
 			_work(a)
+		elif not a.inside:       # lane closed-in: he found no way to a bed and sits the night out where he is
+			_ask_out(a)
 	else:
 		_go(a)
 
@@ -2486,7 +2513,8 @@ func _move(a: Dictionary) -> void:
 	# Stage 2 (pop 60 cost): check the next tile once per step, when leaving a tile centre,
 	# not on every tick of the ~11-tick walk between centres.
 	if posmod(ax, Defs.SUB) == Defs.SUB / 2 and posmod(ay, Defs.SUB) == Defs.SUB / 2 \
-			and not world.passable(n.x, n.y):
+			and not world.passable(n.x, n.y) \
+			and not (a.task.get("s") == "out" and path.size() > 1 and _own_roof(nk)):   # lane closed-in: over a building
 		a.path.clear()           # something was built in the way: plan again next tick
 		a.task.mv = false
 		return
@@ -2520,6 +2548,157 @@ func _move(a: Dictionary) -> void:
 
 static func _agent_tile(a: Dictionary) -> Vector2i:
 	return Vector2i(a.x / Defs.SUB, a.y / Defs.SUB)
+
+# --- Shut in between buildings (lane closed-in) ----------------------------------------
+## A building or a site put on the last open side of the tile a colonist stands on shut him in for good (weeks in
+## every town measured). He now walks out over the buildings, as if squeezing between them, to the nearest open ground
+## he can reach the crate from. Integers and fixed orders only; nothing kept but the walk itself (task, path).
+
+## Do buildings close all four sides of the colonist's tile? (A step past a corner needs both sides open: Pathfind.)
+## Four look-ups at most, one for nearly everybody. Walls, water and cliffs alone never answer yes.
+func _shut_in(a: Dictionary) -> bool:
+	var x: int = a.x / Defs.SUB
+	var y: int = a.y / Defs.SUB
+	var own := false
+	for d: Vector2i in D4:
+		if world.passable(x + d.x, y + d.y):
+			return false
+		own = own or _own_roof(Defs.tkey(x + d.x, y + d.y))
+	return own
+
+## Someone with nothing to do asks once a game hour if he stands in a closed pocket, and walks out if there is a way.
+## Whose hour it is follows from the tick and his id, so nothing is kept: up to 750 ids never ask two in one tick, and
+## ids 750 apart have hours of 750, 751, 752, ... ticks: one who looks in vain never holds up the same other for good.
+func _ask_out(a: Dictionary) -> void:
+	if _ask_due(a) and _out_left > 0 and _in_pocket(a):
+		_climb_out(a)
+
+func _ask_due(a: Dictionary) -> bool:
+	var id: int = a.id
+	return tick % (OUT_ASK + id / OUT_ASK) == id % OUT_ASK
+
+## Is all the open ground he can walk to at most `most` tiles, with an own building beside it and not the crate (_way_out
+## finds nothing there)? Stops at the next tile. (The walking code's own tile test: a gate, a bridge or a road is open
+## ground. Corners need both sides open.)
+func _in_pocket(a: Dictionary, most := OUT_POCKET) -> bool:
+	var q := PackedInt32Array([Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)])
+	var own := false
+	var i := 0
+	while i < q.size():
+		var x := q[i] % Defs.WORLD_W
+		var y := q[i] / Defs.WORLD_W
+		i += 1
+		for d: Vector2i in D4:
+			var nk := Defs.tkey(x + d.x, y + d.y)
+			if not world.passable(x + d.x, y + d.y):
+				own = own or _own_roof(nk)
+			elif not q.has(nk):
+				if q.size() >= most:
+					return false
+				q.append(nk)
+	if not own or buildings.is_empty():
+		return false
+	var ring := _ring_goals(_crate_of(_agent_tile(a)))
+	for k: int in q:
+		if ring.has(k):
+			return false
+	return true
+
+## Where the way out has to lead: on an island claim to its outpost, else to the crate.
+func _crate_of(p: Vector2i) -> Dictionary:
+	var ob = building(claim_op_at(p)) if op_count() > 0 else null
+	return buildings[0] if ob == null else ob
+
+## A tile of one of this colony's own buildings or sites that stands on land (a dock on water is no way out; walls,
+## another colony's buildings and civ towns neither).
+func _own_roof(k: int) -> bool:
+	return _by_id.has(int(world.blocked.get(k, 0))) and Defs.is_passable(world.tile(k % Defs.WORLD_W, k / Defs.WORLD_W))
+
+## Starts the walk out if there is one. The load stays in his hands, his job and his orders stay his.
+## One look per colony and tick (a wall of houses round a square shuts in many at once): the callers ask _out_left first.
+## A walk that has to wait for its turn is tried again next tick, in the order of `agents`, which is saved (_go).
+func _climb_out(a: Dictionary) -> bool:
+	_out_left -= 1
+	var way := _way_out(_agent_tile(a))
+	if way.is_empty():
+		return false
+	_release(a)
+	a.erase("pf")
+	a.wait = 0
+	a.task = {"k": "wander", "s": "out", "t": int(way[0]), "mv": true}
+	a.path = way
+	return true
+
+## The way out of the pocket round p: tile keys, the open ground first and the first step last (as Pathfind.find), []
+## if p is in no pocket or there is no way. The fewest building tiles first, then the fixed order of the search.
+func _way_out(p: Vector2i) -> Array:
+	if buildings.is_empty():
+		return []
+	var hb := _crate_of(p)
+	var ring := _ring_goals(hb)
+	var start := Defs.tkey(p.x, p.y)
+	var from := {start: -1}            # tile key -> the tile before it
+	var cur := PackedInt32Array([start])
+	var i := 0
+	while i < cur.size():              # the pocket: all the open ground he can walk to
+		var k := cur[i]
+		i += 1
+		if ring.has(k):
+			return []
+		for d: Vector2i in D4:
+			var n := Vector2i(posmod(k % Defs.WORLD_W + d.x, Defs.WORLD_W), k / Defs.WORLD_W + d.y)
+			var nk := Defs.tkey(n.x, n.y)
+			if from.has(nk) or not world.passable(n.x, n.y):
+				continue
+			if cur.size() >= Defs.REACH_FLOOD_TILES:
+				return []              # that is no pocket
+			from[nk] = k
+			cur.append(nk)
+	var bad := {}                      # open ground that does not lead home
+	var tries := 0
+	for step in OUT_MAX + 1:           # building tiles behind him: 0, 1, 2, ...
+		var next := PackedInt32Array()
+		for k: int in cur:
+			for d: Vector2i in D4:
+				var n := Vector2i(posmod(k % Defs.WORLD_W + d.x, Defs.WORLD_W), k / Defs.WORLD_W + d.y)
+				var nk := Defs.tkey(n.x, n.y)
+				if from.has(nk) or bad.has(nk):
+					continue
+				if world.passable(n.x, n.y):
+					_paths_left -= 1   # (may go below 0: the next searches wait for the next tick)
+					if Pathfind.find(world, n, ring, center(hb)) != null:
+						var way: Array = [nk]
+						var b := k
+						while b != start:
+							way.append(b)
+							b = from[b]
+						return way
+					tries += 1
+					if tries >= OUT_TRIES:
+						return []
+					_same_ground(nk, bad)
+				elif step < OUT_MAX and _own_roof(nk):
+					from[nk] = k
+					next.append(nk)
+		if next.is_empty():
+			return []
+		cur = next
+	return []
+
+## Adds the open ground joined to tile k to `into`, at most 64 tiles of it.
+func _same_ground(k: int, into: Dictionary) -> void:
+	var q := PackedInt32Array([k])
+	into[k] = true
+	var i := 0
+	while i < q.size() and q.size() < 64:
+		var x := q[i] % Defs.WORLD_W
+		var y := q[i] / Defs.WORLD_W
+		i += 1
+		for d: Vector2i in D4:
+			var nk := Defs.tkey(x + d.x, y + d.y)
+			if not into.has(nk) and world.passable(x + d.x, y + d.y):
+				into[nk] = true
+				q.append(nk)
 
 # --- Deciding what to do -------------------------------------------------------------
 
@@ -3340,6 +3519,9 @@ func way_out(r: int) -> String:
 	var k: String = WAYS[r].kind
 	var what: String = WAYS[r].what
 	var n := _way_note(r)
+	var idle := {} if n.is_empty() else _way_idle(r)
+	if not idle.is_empty():
+		return _way_empty(idle)
 	if n.has("dep"):                             # a place for a mine is known
 		if _dug(k).has(int(n.dep)):
 			return ""                            # taken since: the next look says what then
@@ -3349,6 +3531,8 @@ func way_out(r: int) -> String:
 		return "build a %s at your outpost" % k
 	if n.has("ok") or (r != R.STONE and n.has("look") and not n.has("out")):
 		return ""                                # an outpost's mine still digs, or the first look isn't over
+	if n.has("dark"):                            # lane way-words: there is some near home, on land nobody has seen
+		return "explore to find %s near home" % what
 	if Outp.at_cap(self):
 		var spent := _op_spent()
 		var most := "your %d outposts are the most for now" % op_count()
@@ -3360,10 +3544,52 @@ func way_out(r: int) -> String:
 		0:
 			if n.has("all"):
 				return _way_none(r)
+			if n.has("ex"):                      # lane way-words: where the land nobody has seen begins
+				return "explore %s to find %s, then build an outpost and a %s there" % [_way_edge(n), what, k]
 			return "explore to find %s farther out, then build an outpost and a %s there" % [what, k]
 		1:
 			return "build an outpost at %s and a %s there" % [_way_seen(r), k]
 	return "build an outpost at %s farther away and a %s there" % [what, k]
+
+## Lane way-words: a finished mine (stone: quarry) of the town's on an outpost's land that has some of good r left and
+## nobody at work ({} = none), so no other one is named while it stands empty. Not one that burns or is out of reach.
+func _way_idle(r: int) -> Dictionary:
+	var k: String = WAYS[r].kind
+	for b in buildings:
+		if b.kind != k or not b.done or int(b.workers) > 0 or int(b.get("own", 0)) != 0 or b.has("eo"):
+			continue
+		if WAYS[r].has("dep"):
+			var d := int(b.get("dep", -1))
+			if d < 0 or int(world.deposit(d).kind) != int(WAYS[r].dep) or deposit_left(d) <= 0:
+				continue
+		elif int(b.get("dry", 0)) != 0:
+			continue
+		if int(b.get("fire", 0)) <= 0 and not _skip_unreachable(b) and claim_op(b) > 0:
+			return b
+	return {}
+
+## Why nobody works there, as the building's own panel says it (its first words), in one short line. With crew to spare it
+## asks for a hand (the staffing pass serves the other empty buildings first, maybe). The crew kept free for a site or a
+## home never comes by itself, and the site may wait for just this good: so not "a building first", as the panel says.
+func _way_empty(b: Dictionary) -> String:
+	var line := "your outpost's %s has no workers" % b.kind
+	var why := "put some in it"
+	if cit != null and cit_host != null:
+		if int(cit_host.held.get(int(b.id), 1)) <= 0:
+			why = "you set it to 0"
+		elif cit.crew_ids().is_empty():
+			why = "the town has no crew"
+		else:
+			var said: String = cit_host.pub_staff_why(int(b.id))
+			for at: String in [".", ";", ":"]:
+				said = said.get_slice(at, 0)
+			if said.begins_with("Free crew"):
+				why = "free crew are kept for building"
+			elif said.begins_with(def(b.kind).name + " needs "):   # small-10: the name stands before it, "School" is enough
+				why = "it" + said.trim_prefix(def(b.kind).name).trim_suffix(" credentials")
+			elif said != "":
+				why = said[0].to_lower() + said.substr(1)
+	return line if line.length() + why.length() > 73 else line + ": " + why
 
 ## Good r is dug out as far as the town looks, and all of that land is seen: who sells it, if anybody does.
 func _way_none(r: int) -> String:
@@ -3421,11 +3647,15 @@ func _way_seen(r: int) -> String:
 func _from_home(x: int, y: int) -> String:
 	return "%d tiles %s" % [Defs.tile_dist(Vector2i(x, y), home), RaidWords.way([x, y], [home.x, home.y])]
 
+## The direction of the unseen land that the last look found a way to (_edge_tick): "south-east".
+func _way_edge(n: Dictionary) -> String:
+	return RaidWords.way([int(n.ex), int(n.ey)], [home.x, home.y])
+
 func _way_line(r: int) -> String:
 	var w := way_out(r)
 	if w == "":
 		return ""
-	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") or _way_note(r).has("all") else _op_lock())
+	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") or _way_note(r).has("all") or _way_note(r).has("dark") else _op_lock())
 
 ## The next step for the card of a building that good r is missing from: _way_line, or, where home has enough of it and so
 ## no note, the mine nobody has built yet ("" = nothing to add). Reads only; the HUD asks while such a card is open.
@@ -3436,15 +3666,23 @@ func way_card(r: int) -> String:
 	var k: String = WAYS[r].kind
 	if not tech.kind_unlocked(k):
 		return "Research %s first." % tech.name_of(String(def(k).get("tech", "")))
-	return "Build a %s at the %s near home." % [k, WAYS[r].what] if _way_undug(r) else ""
+	var at := _way_place(r)
+	if at == 2:
+		return "Explore to find %s near home." % WAYS[r].what
+	return "Build a %s at the %s near home." % [k, WAYS[r].what] if at == 1 else ""
 
-## Good r lies near home where a mine can be built, and no mine of the town (a site counts) has any of it left to dig.
 func _way_undug(r: int) -> bool:
+	return _way_place(r) > 0
+
+## Good r lies near home where a mine can be built, and no mine of the town (a site counts) has any of it left to dig:
+## 1 = on land the town has seen, 2 = only on land nobody has seen, 0 = no.
+func _way_place(r: int) -> int:
 	var k: String = WAYS[r].kind
 	var on := _dug(k)
 	for id: int in on:
 		if id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:
-			return false
+			return 0
+	var found := 0
 	var size: Vector2i = def(k).size
 	var rad := Defs.COLONY_RADIUS
 	for d in world.deposits_in_rect(home.x - rad, home.y - rad, 2 * rad + 1, 2 * rad + 1):
@@ -3457,8 +3695,20 @@ func _way_undug(r: int) -> bool:
 				continue
 			tries -= 1
 			if placement_error(k, p.x, p.y) == "" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
-				return true
-	return false
+				if _way_seen_at(p, size):
+					return 1
+				found = 2
+	return found
+
+## Lane way-words: the town has seen all the ground of a building of this size at p.
+func _way_seen_at(p: Vector2i, size: Vector2i) -> bool:
+	var ex = _explore()
+	if ex == null:
+		return true
+	for i in size.x * size.y:
+		if not ex.is_explored(posmod(p.x + i % size.x, Defs.WORLD_W), p.y + i / size.x):
+			return false
+	return true
 
 ## Nothing but open ground near home under a building of this size at p (the cheap half of placement_error).
 func _way_clear(p: Vector2i, size: Vector2i) -> bool:
@@ -3524,11 +3774,11 @@ func _tick_way() -> void:
 			if int(l[3]) > 1 or _my_turn():
 				var e := _edge_tick(l)
 				if e > 0:
-					_way_all(r, n, e == 2)
+					_way_all(r, n, e, l)
 					_way_answer(r, n)
 		elif int(l[0]) == WAY_OUT and int(l[2]) > 1:
 			l[2] = int(l[2]) - 1
-			_warm_way(Vector2i(int(l[4]), int(l[5])), def(WAYS[r].kind).size)
+			_ahead_mine(r, Vector2i(int(l[4]), int(l[5])), int(l[2]))
 		elif _my_turn():
 			if _way_near(r, n, l) if int(l[0]) == WAY_NEAR else _way_far(r, n, l):
 				_way_answer(r, n)
@@ -3557,6 +3807,8 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 	var on := _dug(k)
 	var o = building(int(l[1])) if int(l[1]) > 0 else null
 	var tries := LOOK_TRIES
+	if int(l[1]) == 0 and int(l[2]) == 0 and int(l[3]) == 0:
+		n.erase("dim")
 	if int(l[1]) == 0 or o != null:
 		var at := center(o) if o != null else home
 		var rad := Defs.OUTPOST_R if o != null else Defs.COLONY_RADIUS
@@ -3578,16 +3830,24 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 					elif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:
 						l[5] += units            # an outpost's land may reach over a mine at home
 				elif o == null or l.size() == 6:
-					while int(l[3]) < d.tiles.size() * 4:
+					var feet: int = d.tiles.size() * 4       # lane way-words: the places he has seen, then the others
+					while int(l[3]) < 2 * feet:
+						var p := _way_foot(d, int(l[3]) % feet)
+						var seen: bool = int(l[3]) < feet
+						if _way_seen_at(p, size) != seen:
+							l[3] = int(l[3]) + 1
+							continue
 						if tries == 0:
 							return false
 						tries -= 1
-						var p := _way_foot(d, int(l[3]))
 						l[3] = int(l[3]) + 1
 						if placement_error(k, p.x, p.y) == "" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
 							if o == null:
 								l[4] += units
-							if l.size() == 6:
+							if not seen:
+								if o == null:
+									n["dim"] = 1
+							elif l.size() == 6:
 								l.append_array([int(d.id), int(l[1]), p.x, p.y])
 							break
 			l[2] = int(l[2]) + 1
@@ -3614,7 +3874,8 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 		n.erase("told")
 		if not n.has("say"):
 			return true
-	for k2 in ["ok", "dep", "op", "x", "y"]:
+	var dim := n.has("dim")
+	for k2 in ["ok", "dep", "op", "x", "y", "dark", "dim"]:
 		n.erase(k2)
 	if l.size() > 6:
 		for k2 in ["out", "ox", "oy"]:
@@ -3626,6 +3887,11 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 		return true
 	if int(l[5]) > 0 and not n.has("say"):
 		n["ok"] = 1
+		return true
+	if dim:
+		for k2 in ["out", "ox", "oy"]:
+			n.erase(k2)
+		n["dark"] = 1
 		return true
 	if Outp.at_cap(self) or _explore() == null:
 		return true
@@ -3641,8 +3907,8 @@ const EDGE_BLOCKS := 4       # blocks a tick looks over for land nobody has seen
 const EDGE_TRIES := 24       # blocks nobody gets to before that look gives up (and says nothing new)
 
 ## Would a site of size s at p be reached? The rule that judges it once it is placed (place_checked): a walk from the
-## supply crate within that search's budget, or across the water a boat from the town's own port. One search, and the walkers
-## get that much less this tick.
+## supply crate within that search's budget, or across the water a boat from the town's own port. One search a tick at most
+## over all goods and towns (_my_turn). Not taken from _paths_left: a line of advice must never change how people walk.
 func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
 	if _cut_off(p.x, p.y, s):
@@ -3652,9 +3918,199 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	for k in _ring_goals(buildings[0]):
 		var start := Defs.key_tile(k)
 		var fw := _far_weight(start, center(b))
-		_paths_left = maxi(0, _paths_left - fw)
-		return Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
+		var goals := _ring_goals(b)
+		if world.way_ahead != null:              # the same answer, worked out in the ticks before
+			var known: int = world.way_ahead.answer(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw)
+			if known >= 0:
+				return known == 1
+		return Pathfind.find(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
 	return true
+
+## A look will ask in `left` ticks whether one gets to a site of size s at p (_site_way): its ground is made ready, a chunk
+## a tick, and then the way is worked out in pieces (_ahead_work). The question as it stands (WayAhead.Job; null = it has none).
+## Read-only and kept outside the save and the hash: it only makes the answer cheap.
+func _ahead_way(p: Vector2i, s: Vector2i, left: int):
+	if buildings.is_empty():
+		return null
+	if world.way_ahead == null:
+		world.way_ahead = WayAhead.new()
+	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
+	for k in _ring_goals(buildings[0]):
+		var start := Defs.key_tile(k)
+		var goals := _ring_goals(b)
+		if goals.is_empty():
+			break
+		var j = world.way_ahead.want(start, goals, center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), tick + left, tick)
+		world.way_ahead.ready(world, j, goals, tick)
+		return j
+	return null
+
+## The tick's piece of work, for whichever town's question is asked soonest.
+func _ahead_work() -> void:
+	if world.way_ahead != null and world.way_ahead.busy(world, tick) and _ahead_turn(1):
+		world.way_ahead.work(world, tick)
+
+## May this town do the tick's one thing ahead? kind 0 = a question asked ahead, 1 = a piece of a search. While both kinds
+## wait they take turns: the searches of the first towns must not keep the later towns from asking at all.
+func _ahead_turn(kind := 0) -> bool:
+	var h = port_host
+	if h == null:
+		return true
+	if h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):
+		h.ahead_want[kind] = tick
+		return false
+	h.ahead_tick = tick
+	h.ahead_kind = kind
+	return true
+
+const ROCK_READY := 13 + LOOK_TRIES   # _ahead_rock's last step
+
+## The wait of the look for rock farther out: whatever its next ticks will ask about a place at p is asked ahead, one thing
+## a tick over all towns, so that the answers (_reach_memo, world.way_ahead) are there: may it stand there with stone to
+## work, does one get there, has a quarry a place beside it, which of its land do its people get to; and where the look
+## (l, at place i of block k) goes on after that, a refused place's ground first. Read-only, and those ticks ask it all
+## again: what changed since is worked out then, as in a computer that has nothing here.
+func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0: int) -> void:
+	if buildings.is_empty():
+		return
+	if world.way_ahead == null:
+		world.way_ahead = WayAhead.new()
+	var wa = world.way_ahead
+	var e: Array = wa.ops.get([pid, R.STONE], [])
+	if e.is_empty() or e[0] != p.x or e[1] != p.y or left > e[5]:   # (left > : a new wait for the same place)
+		e = [p.x, p.y, 0, WayAhead._stamp(world), tick, left, -1]
+		wa.ops[[pid, R.STONE]] = e
+	e[5] = left
+	var goals := _ring_goals({"x": p.x, "y": p.y, "w": s.x, "h": s.y})
+	if goals.is_empty():
+		return
+	var at: int = e[2]
+	if at == ROCK_READY:                     # all is ready: again if somebody built
+		if tick - e[4] >= WayAhead.REWARM and e[3] != WayAhead._stamp(world):
+			e[2] = 0
+			e[3] = WayAhead._stamp(world)
+			e[4] = tick
+			e[6] = -1
+		_ahead_work()
+	elif at == 0:                            # the ground on the way there
+		for k in _ring_goals(buildings[0]):
+			if wa.warm(world, Defs.key_tile(k), goals, tick):
+				return
+			break
+		e[2] = 1
+	elif at == 3:                            # the way
+		if not _cut_off(p.x, p.y, s):
+			var j = _ahead_way(p, s, left - (ROCK_READY - 3))   # (the steps after it take a tick each)
+			if j != null and j.state == WayAhead.OPEN:
+				_ahead_work()
+				return
+			if j != null and j.state == WayAhead.NO:
+				e[2] = 12
+				e[6] = 512
+				return
+		e[2] = 4
+	elif at == 4:                            # the ground of its land
+		var r := Defs.OUTPOST_R
+		if not wa.warm(world, Defs.key_tile(goals.keys()[0]), {Defs.tkey(p.x - r, p.y - r): true,
+				Defs.tkey(p.x + r + 1, p.y + r + 1): true}, tick):
+			e[2] = 5
+	elif _ahead_turn():
+		e[2] = at + 1
+		if at == 1:
+			if _out_error(p) != "" or (_cut_off(p.x, p.y, s) and CrewSail.home_ports(self).is_empty()):
+				e[2] = 12                    # refused without a search
+				e[6] = 256 if _cut_off(p.x, p.y, s) else 0
+		elif at == 2:
+			if _out_stone(p, ex) < OUT_STONE:
+				e[2] = 12
+				e[6] = 256 if _cut_off(p.x, p.y, s) else 0
+		elif at < 8:
+			if not _quarry_beside(p, ex, at - 5):
+				e[2] = 8
+		elif at < 12:
+			if at == 8 and not _quarry_beside(p, ex):
+				e[2] = 12
+				e[6] = 0
+				return
+			_land_reach(p, at - 8)
+			if at == 11:
+				e[2] = 13                    # taken: the look goes on with the next block
+		elif at == 12:                       # refused: the rest of its block, but not the same ground
+			var b := LOOK_PLACE_B
+			var q := int(def("quarry").radius)
+			var bi := _out_blocks()[k0]
+			var nb := 2 * OUT_R / b
+			_area_reach(p, 4, Rect2i(home.x / b * b - OUT_R + bi % nb * b + 1 - q, home.y / b * b - OUT_R + bi / nb * b + 1 - q, b + 2 * q, b + 2 * q))
+		else:                                # one full check more each time
+			var to := l.duplicate()
+			to[3] = 0
+			if e[6] >= 0:
+				to.append(i0 + e[6])
+			_out_next(to, k0, i0 + 1 if e[6] >= 0 else 256, ex, at - 12)
+			if to[3] != 0:
+				e[2] = ROCK_READY
+
+## The same for a mine at m, and beside it for the place for an outpost the look will come to (_way_far): the first one
+## that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
+func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
+	var size: Vector2i = def(WAYS[r].kind).size
+	var os: Vector2i = Defs.bdef(Outp.KIND).size
+	var known := buildings.is_empty() or _cut_known(m.x, m.y, size)
+	if known and _cut_off(m.x, m.y, size):       # the look asks that first, and goes on
+		if world.way_ahead != null:
+			world.way_ahead.forget(center({"x": m.x, "y": m.y, "w": size.x, "h": size.y}))
+		_ahead_work()
+		return
+	var j = _ahead_way(m, size, left * 3 / 4)     # (the way to the outpost's place comes after it)
+	if j == null:
+		return
+	if not known:
+		if world.way_ahead.warmed != tick and _ahead_turn():   # its ground is ready
+			_cut_off(m.x, m.y, size)
+		else:
+			_ahead_work()                        # (the searches' turn)
+		return
+	var ops: Dictionary = world.way_ahead.ops
+	var e: Array = ops.get([pid, r], [])
+	if e.is_empty() or e[0] != m.x or e[1] != m.y or left > e[6] or e[7] != j.again:   # another mine, a new wait, other ground
+		e = [m.x, m.y, 0, -1, 0, false, left, j.again]
+		ops[[pid, r]] = e
+	e[6] = left
+	if j.state == WayAhead.NO or j.ready < 0 or e[4] >= OUT_PLACES or (e[3] < 0 and e[2] >= 144):
+		_ahead_work()
+		return
+	if e[3] >= 0:
+		var o = _ahead_way(_way_op(m, e[3]), os, left)
+		if o != null and o.state == WayAhead.NO:
+			e[3] = -1
+			e[4] += 1
+		_ahead_work()
+		return
+	if world.way_ahead.warmed == tick:
+		return
+	if not _ahead_turn():
+		_ahead_work()                            # (the searches' turn)
+		return
+	for step in LOOK_TRIES:
+		if e[2] >= 144:
+			return
+		var p := _way_op(m, e[2])
+		if not e[5]:
+			e[5] = _op_near(p, m) and _out_error(p) == ""
+			if e[5]:
+				return                           # its other questions in a tick of their own
+			e[2] += 1
+			continue
+		e[5] = false
+		e[2] += 1
+		if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
+			if not _cut_off(p.x, p.y, os):
+				e[3] = e[2] - 1
+			elif CrewSail.home_ports(self).is_empty():
+				e[4] += 1                        # refused without a search
+			else:
+				e[4] = OUT_PLACES                # a boat's way: nothing to work out ahead
+		return
 
 ## One more place the look farther out may name, with what there is to dig; true = enough to look no further.
 ## note.best = [x, y, units] of each.
@@ -3692,10 +4148,15 @@ func _out_forget(n: Dictionary, x: int, y: int) -> void:
 		for k in ["out", "ox", "oy"]:
 			n.erase(k)
 
-func _way_all(r: int, n: Dictionary, all: bool) -> void:
-	n.erase("all")
-	n.erase("buy")
-	if all:
+## The look for unseen land l is over with answer e (_edge_tick): the note keeps where it begins, or that all is seen.
+func _way_all(r: int, n: Dictionary, e: int, l: Array) -> void:
+	for k in ["all", "buy", "ex", "ey"]:
+		n.erase(k)
+	if e == 3:
+		var at := _edge_dark(int(l[2]))
+		n["ex"] = at.x
+		n["ey"] = at.y
+	if e == 2:
 		n["all"] = 1
 		n["buy"] = _way_seller(r)
 
@@ -3707,8 +4168,16 @@ func _edge_at(at: int) -> Vector2i:
 	return Vector2i(posmod(home.x / b * b - OUT_R + bi % nb * b + at % 4 * 4 + 1, Defs.WORLD_W),
 			home.y / b * b - OUT_R + bi / nb * b + (at & 15) / 4 * 4 + 1)
 
+## The land nobody has seen beside that tile, OUT_R tiles from home at most; (-1, -1) if there is none.
+func _edge_dark(at: int) -> Vector2i:
+	for o: Vector2i in [Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
+		var e := _edge_at(at) + o
+		if e.y >= 0 and e.y < Defs.WORLD_H and Defs.tile_dist(e, home) <= OUT_R and not _explore().is_explored(e.x, e.y):
+			return Vector2i(posmod(e.x, Defs.WORLD_W), e.y)
+	return Vector2i(-1, -1)
+
 ## One tick of the look for seen ground the town's people get to with land beside it that nobody has seen, OUT_R tiles from
-## home at most: 0 = it goes on, 1 = there is some (or the look gives up), 2 = all of it is seen.
+## home at most: 0 = it goes on, 3 = there is some, at the look's cell, 1 = the look gives up, 2 = all of it is seen.
 ## look = [LOOK_EDGE or WAY_EDGE, 0, cell, ticks until the way there is asked for, blocks asked for].
 func _edge_tick(l: Array) -> int:
 	var ex = _explore()
@@ -3720,8 +4189,9 @@ func _edge_tick(l: Array) -> int:
 		if int(l[3]) > 0:
 			_warm_way(p, Vector2i.ONE)
 			return 0
-		if not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():
-			return 1
+		var dark := _edge_dark(int(l[2])).x >= 0     # somebody may have seen it meanwhile
+		if dark and (not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty()):
+			return 3
 		l[2] = int(l[2]) + 1
 	var blocks := EDGE_BLOCKS
 	while int(l[2]) >> 4 < _out_blocks().size():
@@ -3735,16 +4205,14 @@ func _edge_tick(l: Array) -> int:
 				var p := _edge_at((at >> 4 << 4) + i)
 				if not ex.is_explored(p.x, p.y) or not world.passable(p.x, p.y):
 					continue
-				for o: Vector2i in [Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
-					var e := p + o
-					if e.y >= 0 and e.y < Defs.WORLD_H and Defs.tile_dist(e, home) <= OUT_R and not ex.is_explored(e.x, e.y):
-						l[2] = (at >> 4 << 4) + i
-						l[3] = 1                 # the block's other cells: the way there is ready
-						if at & 15 == 0:
-							l[3] = OUT_WARM if int(l[4]) == 0 else OUT_WARM / 4
-							l[4] = int(l[4]) + 1
-							return int(int(l[4]) > EDGE_TRIES)
-						return 0
+				if _edge_dark((at >> 4 << 4) + i).x >= 0:
+					l[2] = (at >> 4 << 4) + i
+					l[3] = 1                         # the block's other cells: the way there is ready
+					if at & 15 == 0:
+						l[3] = OUT_WARM if int(l[4]) == 0 else OUT_WARM / 4
+						l[4] = int(l[4]) + 1
+						return int(int(l[4]) > EDGE_TRIES)
+					return 0
 		l[2] = ((at >> 4) + 1) << 4
 	return 2
 
@@ -3812,11 +4280,15 @@ func _way_far(r: int, n: Dictionary, l: Array) -> bool:
 		var p := _way_op(m, i)
 		i += 1
 		l[3] = i
-		if Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= WAY_REACH * WAY_REACH and _out_error(p) == "":
+		if _op_near(p, m) and _out_error(p) == "":
 			if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
 				l[2] = -1
 			return false
 	return false
+
+## Does an outpost at p reach as far as a mine at m?
+static func _op_near(p: Vector2i, m: Vector2i) -> bool:
+	return Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= WAY_REACH * WAY_REACH
 
 ## The i-th place for an outpost round a mine at m.
 func _way_op(m: Vector2i, i: int) -> Vector2i:
@@ -3824,8 +4296,8 @@ func _way_op(m: Vector2i, i: int) -> Vector2i:
 	var bi := _out_blocks()[i]
 	return Vector2i(posmod(m.x + (bi % nb * 2 + 1 - nb) * 3 - 1, Defs.WORLD_W), m.y + (bi / nb * 2 + 1 - nb) * 3 - 1)
 
-## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit, the
-## town's own land holds it, or nothing can stand there.
+## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit or no
+## such place on it, the town's own land holds it, or nothing can stand there.
 func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 	var none := Vector2i(-1, -1)
 	var at := Vector2i(int(d.cx), int(d.cy))
@@ -3839,7 +4311,7 @@ func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 		for oy in size.y:
 			for ox in size.x:
 				free = free and world.passable(p.x + ox, p.y + oy) and not world.decks.has(Defs.tkey(p.x + ox, p.y + oy))
-		if free and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
+		if free and _way_seen_at(p, size) and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
 			return p
 	return none
 
@@ -3873,7 +4345,9 @@ const ROCK_LOW := 450        # stone still in the rock near home when the town i
 func _dry_line(b: Dictionary, end: String) -> void:
 	var what: String = GATHER_WORDS.get(b.kind, "resources")
 	var nm := Levels.name_of(b).to_lower()
-	if int(b.dry) == 2:
+	if int(b.dry) == 2 and ShutIn.shut_in(self, b):   # closed-off: another one elsewhere is not the answer
+		_event("The %s is shut in by buildings: take one away." % nm)
+	elif int(b.dry) == 2:
 		_event("Colonists can't reach any more %s around the %s%s" % [what, nm, end])
 	else:
 		_event("The %s has run out of %s in range%s" % [nm, what, end])
@@ -4039,7 +4513,7 @@ func _tick_look() -> void:
 		var e := _edge_tick(l)
 		if e == 0:
 			return
-		_way_all(R.STONE, rock, e == 2)
+		_way_all(R.STONE, rock, e, l)
 		rock.erase("look")
 		_look_answer(0, not rock.has("none"))
 	else:
@@ -4090,7 +4564,8 @@ func _look_answer(op: int, found: bool) -> void:
 			var none := _way_none(R.STONE)
 			_event(line + none[0].to_upper() + none.substr(1) + ".")
 		elif found and op_count() == 0:
-			var way: String = ["Keep %d stone for an outpost, and explore to find rock farther out for it.%s",
+			var way: String = ["Keep %d stone for an outpost, and explore " + (_way_edge(rock) + " to find rock for it.%s" if rock.has("ex") \
+					else "to find rock farther out for it.%s"),
 				"Keep %d stone for an outpost at " + _way_seen(R.STONE) + ", and build a quarry there.%s",
 				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
 			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
@@ -4173,7 +4648,7 @@ func _out_tick(l: Array) -> bool:
 		var at := int(l[3])
 		l[3] = at - 1
 		if at > 1:
-			_warm_way(p, s)
+			_ahead_rock(p, s, at, ex, l, k, i)
 			return false
 		if at == 1:
 			if _out_error(p) == "":
@@ -4202,10 +4677,19 @@ func _out_tick(l: Array) -> bool:
 			_out_forget(rock, p.x, p.y)
 		l[3] = 0
 		i += 1
-		if i > 255 or l.size() >= 4 + OUT_GROUNDS:
-			k += 1
-			i = 0
-			l.resize(4)
+	return _out_next(l, k, i, ex)
+
+## The look farther out goes on at place i of block k of its order: the next place it finds, noted in l; true = there is no
+## more land to look at. Nothing but l changes (_ahead_rock calls it with a copy, and with `most` full checks).
+func _out_next(l: Array, k: int, i: int, ex, most := LOOK_TRIES) -> bool:
+	var b := LOOK_PLACE_B
+	var nb := 2 * OUT_R / b
+	var c := Vector2i(home.x / b * b, home.y / b * b)
+	var order := _out_blocks()
+	if i > 255 or l.size() >= 4 + OUT_GROUNDS:
+		k += 1
+		i = 0
+		l.resize(4)
 	while k < order.size():                  # land nobody has seen, or at home, costs next to nothing
 		var bi := order[k]
 		var q := c + Vector2i(bi % nb * b - OUT_R, bi / nb * b - OUT_R)
@@ -4214,7 +4698,7 @@ func _out_tick(l: Array) -> bool:
 			return true
 		if ex.seen_block(q.x, q.y) and (Defs.tile_dist(q, home) > Defs.COLONY_RADIUS
 				or Defs.tile_dist(q + Vector2i(b, b), home) > Defs.COLONY_RADIUS) and not _out_beside(mid):
-			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex, l.slice(4))
+			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex, l.slice(4), most)
 			if part[1].x >= 0:
 				l[3] = OUT_WARM if l.size() == 4 else OUT_WARM / 4
 			if int(part[0]) >> 8 == bi:
@@ -4236,12 +4720,13 @@ func _out_beside(q: Vector2i) -> bool:
 	return false
 
 ## May a quarry stand beside an outpost at p, joined to it on foot and with rock in range (placement_error asks for
-## GATHER_MIN_TILES once the outpost stands)? The nearest few places are asked.
-func _quarry_beside(p: Vector2i, ex) -> bool:
+## GATHER_MIN_TILES once the outpost stands)? The nearest few places are asked. With `ahead` only that one's ground is made
+## ready, the first is 0 (_ahead_rock); false = there is none.
+func _quarry_beside(p: Vector2i, ex, ahead := -1) -> bool:
 	var q := int(def("quarry").radius)
 	var s: Vector2i = def("quarry").size
 	var reach := _gather_reach("quarry", p.x, p.y)       # the outpost and a quarry are the same size
-	var tries := OUT_PLACES
+	var tries := OUT_PLACES if ahead < 0 else ahead + 1
 	for off: Vector2i in _rings(6):
 		if absi(off.x) < s.x and absi(off.y) < s.y:
 			continue
@@ -4259,9 +4744,14 @@ func _quarry_beside(p: Vector2i, ex) -> bool:
 			joined = joined or reach[(t.y - p.y - 1 + q) * (2 * q + 1) + Defs.wrap_dx(t.x, p.x) - 1 + q] == 1
 		if not joined:
 			continue
+		tries -= 1
+		if ahead >= 0:
+			if tries == 0:
+				_gather_reach("quarry", w.x, w.y)
+				return true
+			continue
 		if _out_stone(w, ex) >= 3 * Defs.GATHER_MIN_TILES:      # 3 = the most a tile gives
 			return true
-		tries -= 1
 		if tries == 0:
 			return false
 	return false
@@ -4271,22 +4761,52 @@ func _claim_stone(p: Vector2i, part: int, ex) -> int:
 	var r := Defs.OUTPOST_R
 	var x0 := p.x + 1 - r + part % 2 * r
 	var y0 := p.y + 1 - r + part / 2 * r
-	var f := _rock_part(x0, y0, r, r, null, ex)
-	if int(f[1]) == 0:
-		return 0
-	var on: PackedByteArray = f[0]
+	var terr := _tile_rect(x0, y0, r, r)
+	var reach := PackedByteArray()
+	var n := 0
+	for k: int in def("quarry").gather:
+		var each := int(Defs.GATHER[k][1])
+		var i := terr.find(k)
+		while i >= 0:
+			var x := x0 + i % r
+			var y := y0 + i / r
+			var dx := x - p.x - 1
+			var dy := y - p.y - 1
+			if dx * dx + dy * dy <= r * r and ex.is_explored(x, y):
+				if reach.is_empty():
+					reach = _land_reach(p, part)
+				if reach[i] == 1:
+					n += each
+			i = terr.find(k, i + 1)
+	return n
+
+## Which tiles of quarter `part` of the land of an outpost at p its people get to on foot (1 each), in rows.
+func _land_reach(p: Vector2i, part: int) -> PackedByteArray:
+	var r := Defs.OUTPOST_R
+	return _area_reach(p, part, Rect2i(p.x + 1 - r + part % 2 * r, p.y + 1 - r + part / 2 * r, r, r))
+
+## The same for any square: `part` = its number for an outpost at p (4 = the block of the look p lies in). Kept in
+## _reach_memo as _gather_reach's answers are, by the same rule (_still).
+func _area_reach(p: Vector2i, part: int, rect: Rect2i) -> PackedByteArray:
+	var key := Vector4i(p.x, p.y, -1 - part, world.pass_ver)
 	var starts: Array = []
 	for g in _ring_goals({"x": p.x, "y": p.y, "w": 2, "h": 2}):
 		starts.append(Defs.key_tile(g))
-	var reach := Pathfind.reach_area(world, starts, Rect2i(x0, y0, r, r))
-	var n := 0
-	for i in on.size():
-		if on[i] > 0 and reach[i] == 1:
-			var dx := x0 + i % r - p.x - 1
-			var dy := y0 + i / r - p.y - 1
-			if dx * dx + dy * dy <= r * r:
-				n += on[i]
-	return n
+	var e = _reach_memo.get(key)
+	if e != null and e[5] == rect and _still(e, 0):
+		if reach_verify and Pathfind.reach_area(world, starts, rect) != e[0]:
+			_verify_fail("_area_reach", p)
+		return e[0]
+	var out := Pathfind.reach_area(world, starts, rect)
+	if starts.is_empty():
+		return out
+	if _reach_memo.size() > 4096:
+		_reach_memo.clear()
+	var a := rect.position
+	var z := rect.end
+	_reach_memo[key] = [out, _chg_base + _chg.size(), world.pass_ver, _region_tiles(starts[0], [a - Vector2i.ONE, z,
+		Vector2i(a.x - 1, z.y), Vector2i(z.x, a.y - 1)] + starts), Rect2i(p.x - 1, p.y - 1, 4, 4), rect, a.y < 1]
+	return out
 
 ## A chunk of the ground between the supply crate and a site of size s at p is made ready.
 func _warm_way(p: Vector2i, s: Vector2i) -> void:
@@ -4342,8 +4862,11 @@ func _rock_note(p: Vector2i) -> void:
 func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 	var terr := _tile_rect(x0, y0, w, h)
 	var on := PackedByteArray()
+	var seen := PackedByteArray()        # explored? asked once for each of its cells: 1 = yes, 2 = no
+	var cw := w / 4 + 2
 	if ex != null:
 		on.resize(w * h)
+		seen.resize(cw * (h / 4 + 2))
 	var reach := PackedByteArray()
 	var tiles := 0
 	var stone := 0
@@ -4352,7 +4875,10 @@ func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 		var i := terr.find(k)
 		while i >= 0:
 			if ex != null:
-				if ex.is_explored(x0 + i % w, y0 + i / w):
+				var ci := ((y0 & 3) + i / w >> 2) * cw + ((x0 & 3) + i % w >> 2)
+				if seen[ci] == 0:
+					seen[ci] = 1 if ex.is_explored(x0 + i % w, y0 + i / w) else 2
+				if seen[ci] == 1:
 					on[i] = each
 					tiles += 1
 					stone += each
@@ -4386,11 +4912,11 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
-## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
+## full, `most` of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
 ## OUT_STONE in one quarry's range (a rock tile gives 2, a boulder 3), and a place found gives where it is instead of -1;
 ## `refused` = the block's places the look farther out has asked for in vain (_out_tick): their ground is passed over,
 ## unless a place on it has more stone or, with no way there on foot, a shore.
-func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array = []) -> Array:
+func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array = [], most := LOOK_TRIES) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
 	var bi := at >> 8
@@ -4405,21 +4931,15 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 	if int(f[1 if ex == null else 2]) < need:
 		return [next, none]
 	var v := w + 1
-	var sum := _sums(f[0], w)
+	var sum := _sums(f[0], w) if ex == null else _sums_kept(Vector2i(bi, -1), f[0], PackedByteArray(), w)
 	var grounds: Array = []             # per refused place: [1 = joined to it, by tile; the sums of the stone worked from it; no way there: 1 = on foot, 2 = nor by boat]
 	for g in refused:
-		var rx := posmod(c.x - r + bx + (int(g) & 255) % LOOK_PLACE_B, Defs.WORLD_W)
-		var starts: Array = []
-		for k in _ring_goals({"x": rx, "y": c.y - r + by + (int(g) & 255) / LOOK_PLACE_B, "w": 2, "h": 2}):
-			starts.append(Defs.key_tile(k))
-		if starts.is_empty():
+		var gp := Vector2i(posmod(c.x - r + bx + (int(g) & 255) % LOOK_PLACE_B, Defs.WORLD_W), c.y - r + by + (int(g) & 255) / LOOK_PLACE_B)
+		if _ring_goals({"x": gp.x, "y": gp.y, "w": 2, "h": 2}).is_empty():
 			continue
-		var near := Pathfind.reach_area(world, starts, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
-		var got: PackedByteArray = f[0].duplicate()
-		for i in got.size():
-			if near[i] == 0:
-				got[i] = 0
-		grounds.append([near, _sums(got, w), int(g) >> 8])
+		var near := _area_reach(gp, 4, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
+		grounds.append([near, _sums_kept(Vector2i(bi, int(g) & 255), f[0], near, w), int(g) >> 8])
+	var coast := PackedInt32Array()     # sums of the water in the block and a ring round it, for grounds with no way on foot
 	var tries := 0
 	for i in range(at & 255, LOOK_PLACE_B * LOOK_PLACE_B):
 		var x := i % LOOK_PLACE_B
@@ -4428,21 +4948,23 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 		if bx + x >= 2 * r or by + y >= 2 * r \
 				or sum[a + d * v + d] - sum[a + d * v] - sum[a + d] + sum[a] < need:
 			continue
+		var vain := false                   # (first of all: nothing but packed reads)
+		for g in grounds:
+			if g[0][(y + q - 1) * w + x + q - 1] == 1:
+				var gs: PackedInt32Array = g[1]
+				if g[2] == 1 and coast.is_empty():
+					coast = _water_sums(c.x - r + bx - 1, c.y - r + by - 1, LOOK_PLACE_B + 3)
+				vain = vain or gs[a + d * v + d] - gs[a + d * v] - gs[a + d] + gs[a] < need \
+						or g[2] == 2 or (g[2] == 1 and not _by_water(coast, x, y))
+		if vain:
+			continue
 		var p := Vector2i(posmod(c.x - r + bx + x, Defs.WORLD_W), c.y - r + by + y)
 		if not world.passable(p.x, p.y):
 			continue
 		if ex != null and (Defs.tile_dist(p, home) <= Defs.COLONY_RADIUS or not ex.is_explored(p.x, p.y)
 				or Outp.near_own(self, Vector2i(posmod(p.x + 1, Defs.WORLD_W), p.y + 1))):
 			continue
-		var vain := false
-		for g in grounds:
-			if g[0][(y + q - 1) * w + x + q - 1] == 1:
-				var gs: PackedInt32Array = g[1]
-				vain = vain or gs[a + d * v + d] - gs[a + d * v] - gs[a + d] + gs[a] < need \
-						or g[2] == 2 or (g[2] == 1 and not Outp._coastal(world, p.x, p.y, Vector2i(2, 2)))
-		if vain:
-			continue
-		if tries == LOOK_TRIES:
+		if tries == most:
 			return [(bi << 8) + i, none]
 		tries += 1
 		if ex != null:
@@ -4451,6 +4973,42 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 		elif placement_error("quarry", p.x, p.y) == "":
 			return [-1, p]
 	return [next, none]
+
+## _sums of the water in the w x w tiles from (x0, y0).
+func _water_sums(x0: int, y0: int, w: int) -> PackedInt32Array:
+	var terr := _tile_rect(x0, y0, w, w)
+	var on := PackedByteArray()
+	on.resize(w * w)
+	var i := terr.find(T.WATER)
+	while i >= 0:
+		on[i] = 1
+		i = terr.find(T.WATER, i + 1)
+	return _sums(on, w)
+
+## Outp._coastal for the 2 x 2 place (x, y) of a block, from _water_sums of the block and a ring round it: water in the
+## 4 x 4 tiles round it, its own 2 x 2 left out.
+static func _by_water(s: PackedInt32Array, x: int, y: int) -> bool:
+	var v := LOOK_PLACE_B + 4
+	var a := y * v + x
+	var b := a + v + 1
+	return s[a + 4 * v + 4] - s[a + 4 * v] - s[a + 4] + s[a] > s[b + 2 * v + 2] - s[b + 2 * v] - s[b + 2] + s[b]
+
+## _sums of `on` where `near` is 1 (empty = everywhere), kept for the look's next step: only for the very same lists.
+func _sums_kept(key: Vector2i, on: PackedByteArray, near: PackedByteArray, w: int) -> PackedInt32Array:
+	var e = _sum_memo.get(key)
+	if e != null and e[0] == on and e[1] == near:
+		return e[2]
+	var got := on
+	if not near.is_empty():
+		got = on.duplicate()
+		for i in got.size():
+			if near[i] == 0:
+				got[i] = 0
+	if _sum_memo.size() >= 32:
+		_sum_memo.clear()
+	var out := _sums(got, w)
+	_sum_memo[key] = [on, near.duplicate(), out]
+	return out
 
 ## Running sums of a w x w square: out[y * (w + 1) + x] = the sum of `on` above and left of (x, y).
 static func _sums(on: PackedByteArray, w: int) -> PackedInt32Array:
@@ -5068,6 +5626,16 @@ func _go(a: Dictionary) -> void:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
 	else:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
+	var shut := false        # lane closed-in: shut in by buildings and no way over them
+	if path == null or path.is_empty():   # no way, or his work is next to him: he may stand in a gap that was built shut
+		shut = _shut_in(a)
+		var n := int(a.get("pf", 0)) + 1 - PF_HOME
+		# (Asked before his turn: who is only cut off, by water or a wall, never waits for a look somebody else took.)
+		if shut or (path == null and n >= 0 and n % OUT_AGAIN == 0 and _in_pocket(a, Defs.REACH_FLOOD_TILES)):
+			if _out_left <= 0:
+				return           # (not his turn: the same walk is tried again next tick)
+			if _climb_out(a):
+				return
 	if path == null and t.k == "shelter":
 		drop_bed(a)              # can't get there: huddle where you are until the call ends
 		t.w = true
@@ -5106,6 +5674,8 @@ func _go(a: Dictionary) -> void:
 			strand_stats[0] += 1
 			if pf > PF_HOME:                 # its walk home failed too: cut off; try again later and later
 				a.wait = mini(PF_WAIT_MAX, PF_WAIT * (pf - PF_HOME))
+		if shut:
+			a.wait = PF_WAIT_MAX
 		return
 	if a.has("pf"):
 		a.erase("pf")                    # a way again: the count starts over
@@ -5271,6 +5841,9 @@ func _arrive(a: Dictionary) -> void:
 			t.w = true
 			a.work = Defs.DOUSE_TICKS * 100
 		"wander":
+			if t.s == "out":                       # lane closed-in: out of the gap: back to work at once
+				_end(a)
+				return
 			_end(a)
 			a.wait = WANDER_WAIT + rng.randi_range(0, 60)
 		"shelter":
@@ -6161,6 +6734,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	for rf in _rf:
 		rf.at = -1              # fs-perf-2: _refuge's housing list rebuilds
 	_reach_memo.clear()
+	_sum_memo.clear()
 	if keep_blocked:
 		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
 	_chg.clear()                                 # today's reset (the change number base kept; in place, the world's)
@@ -6839,7 +7413,7 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 				v = {"instant": instant_build}
 		"econ":
 			if econ != null and econ.chartered():
-				v = econ.to_dict()
+				v = econ.to_dict() if hi < 0 else econ.piece(lo)
 		"mil":
 			if mil != null and not mil.is_empty():
 				v = mil.to_dict()

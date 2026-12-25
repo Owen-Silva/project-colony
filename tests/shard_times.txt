@@ -3,7 +3,8 @@
 # a test. A file that is not listed counts as an average one, and runs alone if it reads a clock (get_ticks_).
 # "alone" = the file checks a time budget: it runs after the parts, with nothing beside it.
 # Made from the "file ms:" lines of a full suite's suite.log (3 parts at once) of 2026-12-24; the five files newer than
-# that run from the first suite with 4 parts. test_site_queue.gd, test_bid_order.gd and test_farzoom.gd are estimates.
+# that run from the first suite with 4 parts. test_site_queue.gd and test_bid_order.gd are estimates.
+# test_farzoom.gd, test_levels_place.gd and the test_net_slices files: the full suite of 2026-12-25.
 # The files of space and orbit: from the suites of 2026-12-24 (planets on top of v0.3.1).
 20000 built-in
 13040 test_age_away.gd alone
@@ -195,7 +196,7 @@
 653 test_families_view.gd
 48160 test_farm_day.gd
 1711 test_farm_levels.gd
-6000 test_farzoom.gd
+12991 test_farzoom.gd
 842 test_fire_safety.gd
 9000 test_firm_gone.gd
 9000 test_firm_goods.gd
@@ -270,7 +271,7 @@
 106 test_levels.gd
 4601 test_levels_art.gd
 885 test_levels_b2.gd
-1766 test_levels_place.gd
+4421 test_levels_place.gd
 1698 test_levels_sim.gd
 2334 test_levels_view.gd alone
 10355 test_lockstep.gd
@@ -349,7 +350,9 @@
 398 test_net_pvp_lobby.gd
 4333 test_net_rejoin.gd
 2094 test_net_send.gd
-1275 test_net_slices.gd alone
+1585 test_net_slices.gd alone
+25600 test_net_slices_all.gd alone
+18934 test_net_slices_saved.gd alone
 533 test_net_small.gd alone
 7987 test_net_waiting.gd alone
 42 test_net_width.gd
@@ -445,6 +448,8 @@
 186 test_sfx_files.gd
 124 test_ship_art.gd
 603 test_ships.gd
+30000 test_ships_1224.gd alone
+20000 test_ships_2.gd
 1079 test_simfix.gd
 2555 test_simfix2.gd
 4070 test_simfix3.gd
@@ -453,7 +458,12 @@
 433 test_simfix4b.gd
 665 test_simfollow_family_keeps.gd
 374 test_simp_c.gd
+2842 test_site_crew.gd
+3000 test_site_finish.gd
 20000 test_site_queue.gd
+12000 test_small7.gd
+15000 test_small7_age.gd
+12000 test_small7_firms.gd
 3748 test_small_rules.gd
 7436 test_small_screens.gd
 2811 test_smallfix.gd
@@ -556,6 +566,8 @@
 4922 test_war_view.gd
 4029 test_water_route.gd
 1122 test_wave_b.gd
+29446 test_way_cheap.gd
+13677 test_way_out.gd
 27365 test_weather.gd
 2243 test_wire_letters.gd
 536 test_wire_transport.gd

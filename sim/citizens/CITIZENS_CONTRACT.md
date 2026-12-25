@@ -479,7 +479,7 @@ needs a lecturer and a lecturer a degree, so gating them would lock the universi
 
 **Other jobs-on hooks (lane v021-hooks).** `Colony.hurt` on Hard, before the kill: `families.clinic_save` (a clinic's
 `clinic_save_pct` chance; hp 1, down) and `cit.count_stat("clinic_saves")`; never called with jobs off.
-`cit_agent` carries `"born"` (school age). A load with jobs on turns the tech jobs block on in `attach` (citizens'
+`cit_agent` carries `"born"` (school age; the true tick, without `families.rest_left`). A load with jobs on turns the tech jobs block on in `attach` (citizens'
 own load also asks through `host.c`). `citizens.on_building_done`: a housebuilder's finished house goes on the
 housing market (`housing.on_home_done`) and the family keeps its old home (its review still queued).
 

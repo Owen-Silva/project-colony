@@ -34,6 +34,7 @@ var view: CanvasItem           # the chunk renderer: the cover is drawn only whi
 var bg: ColorRect
 var label: Label
 var bar: ProgressBar           # hidden while there is nothing to measure
+var note_label: Label
 var fading := false
 var timed_out := false
 var _t0 := 0                   # Time.get_ticks_msec() of the landing (up())
@@ -118,14 +119,15 @@ func _ready() -> void:
 	var vp := get_viewport()
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	dress(label, sz)
-	bg.add_child(note(sz))
+	note_label = note(sz)
+	bg.add_child(note_label)
 	place_bar(bar, sz)
 	_sync_visible()
 	_sync_bar()
 
 func _sync_bar() -> void:
 	var f: float = view.bake_progress() if view != null and is_instance_valid(view) and view.has_method("bake_progress") else -1.0
-	if f >= 0.0:                      # a finished bake (-1 while fading) keeps the bar as it was
+	if f >= 0.0 and not fading:                      # a finished bake (-1 while fading) keeps the bar as it was
 		bar.value = f
 		bar.visible = true
 
@@ -136,11 +138,21 @@ func up() -> void:
 	timed_out = false
 	_a = 1.0
 	bg.modulate.a = 1.0
+	_say(true)
 	_sync_visible()
 
-## The screen is ready (or the cap): fade out over FADE_S, then the node frees itself.
+## The screen is ready (or the cap): fade out over FADE_S, then the node frees itself. The words go at once: over the
+## landing laws' cards two texts lay on top of each other (small-9).
 func fade() -> void:
 	fading = true
+	_say(false)
+
+func _say(on: bool) -> void:
+	label.visible = on
+	if note_label != null:
+		note_label.visible = on
+	if not on:
+		bar.visible = false            # (_sync_bar shows it again)
 
 ## Fully up (opaque, not fading) and drawn over the world.
 func covering() -> bool:

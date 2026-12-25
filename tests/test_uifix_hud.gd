@@ -209,6 +209,11 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		var b: Dictionary = c._new_building("machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 20)
 		b.done = true
 		c._add_building(b)
+		if cut:                                       # closed-off: the mark alone, on open land, is no red line any more
+			for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+				for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+					if not Rect2i(int(b.x), int(b.y), int(b.w), int(b.h)).has_point(Vector2i(x, y)):
+						s.world.set_tile(x, y, Defs.Terrain.WATER)
 		b["wear"] = 90
 		s.enqueue(Commands.set_target(s.tick, int(b.id), 10))
 		for i in 2:

@@ -1439,7 +1439,7 @@ func stow_hand() -> void:
 	set_hand("", false)
 
 func _sync_hand() -> void:
-	hud_colony.set_hand(build_kind, recent)
+	hud_colony.set_hand(build_kind, recent, build_lv, int(_hand_lv.get(String(recent[0]), -1)) if not recent.is_empty() else -1)
 	if inventory != null:
 		inventory.hand = build_kind
 		inventory.recent = recent
@@ -1798,22 +1798,7 @@ func _on_new_world(id: String) -> void:
 
 ## Lane exchange-start: a plain full-screen card over everything while the game is busy for a few seconds.
 func _busy_card(text: String) -> CanvasLayer:
-	var layer := CanvasLayer.new()
-	layer.name = "BusyCard"
-	layer.layer = 120
-	var bg := ColorRect.new()
-	bg.color = Color(0.07, 0.08, 0.1, 0.92)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(bg)
-	var lbl := Label.new()
-	lbl.text = text
-	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 26)
-	layer.add_child(lbl)
-	add_child(layer)
-	return layer
+	return load("res://game/lock_wait.gd").card(self, text)
 
 ## Lane server-mode step 0: land a world that has only its meta (Create New World, and + New world, whose
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
@@ -1991,6 +1976,9 @@ func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
 func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
+	var wet: String = MeView.swim_why(sim, me)          # small-9: the sim refuses this before it looks at the ground
+	if wet != "":
+		return wet
 	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
 
 ## first-hour job 6: "too far from the colony" (sim words, others compare them) as the whole rule and the way home.
@@ -1999,6 +1987,8 @@ static func land_rule() -> String:
 	return "You can build within %d tiles of your own landing place." % Defs.COLONY_RADIUS
 
 func refusal_words(err: String, pre := "") -> String:
+	if err == MeView.E_SWIM:
+		return err                       # a whole sentence: not about this spot
 	if err != Outposts.E_TOO_FAR or my_colony() == null:
 		return pre + err
 	var home: Vector2i = my_colony().home
@@ -2250,6 +2240,7 @@ func quit_to_title() -> void:
 			scr.close()
 	space_ui.reset()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
+	chunks.far_close()
 	title.open()
 
 func _auto_path(i: int) -> String:
@@ -2279,6 +2270,12 @@ func show_on_map(tx: float, ty: float) -> void:
 		return
 	if not map_view.visible:
 		press_menu(menus.slot_of("map"))
+	_army_ui_look(tx, ty)
+
+## small-9: the alarm card's Show button, also on an open page or window: those shut, so he sees the place.
+func show_army(tx: float, ty: float) -> void:
+	if landing_laws == null or not landing_laws.is_open():     # shut, that one would choose for him
+		hud.shut_windows()
 	_army_ui_look(tx, ty)
 
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
@@ -2910,7 +2907,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
 		map_view.ghost = []
 		colony_view.ghost_kind = ""
-		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true, map_labels() + [_placed_rect(size)])
+		hud_colony.set_tip("Placed %s. Move to place another." % (bd.name if build_lv < 0 else Contract.held_name(build_kind, build_lv)), mp, true, map_labels() + [_placed_rect(size)])
 		return
 	err = refusal_words(err)
 	if map_view.visible:
@@ -2928,7 +2925,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 ## outpost's price is not the usual one (stone-dry).
 func ghost_price(kind: String, lv: int) -> String:
 	if lv >= 0:
-		return "%s (L%d): %s" % [Levels.level_name(kind, lv), lv, ColonyHud.cost_text(Levels.cost(kind, lv))]
+		return "%s: %s" % [Contract.held_name(kind, lv), ColonyHud.cost_text(Levels.cost(kind, lv))]
 	var bd: Dictionary = Defs.bdef(kind)
 	var why := Contract.price_why(sim, kind)
 	return "%s: %s" % [bd.name, ColonyHud.cost_text(Contract.price(sim, kind, bd.cost))] + ("\n" + why if why != "" else "")
@@ -2961,6 +2958,9 @@ func road_error(t: Vector2i) -> String:
 	var c = my_colony()
 	if c == null:
 		return "no colony here"
+	var wet: String = MeView.swim_why(sim, me)
+	if wet != "":
+		return wet
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
@@ -3290,6 +3290,7 @@ func _host_back_to_title() -> void:
 	playing = false
 	world_id = ""
 	_unlock_world()   # lane sm2-lock
+	chunks.far_close()
 	title.open()
 	title.show_page("multiplayer")
 
@@ -3644,7 +3645,7 @@ func _server_gone_then(id: String, then: Callable) -> void:
 	var until := Time.get_ticks_msec() + SERVER_GONE_MS
 	var gone := false
 	while is_inside_tree():
-		gone = String(WorldLock.holder(world_store.world_dir(id)).get("kind", "")) != "server"
+		gone = not WorldLock.still_serves(world_store.world_dir(id))
 		if gone or Time.get_ticks_msec() >= until:
 			break
 		await get_tree().create_timer(0.25).timeout
@@ -3893,7 +3894,7 @@ func _army_ui_init() -> void:
 	hud.army_banner.hud = hud
 	hud.army_banner.sim_fn = func(): return sim if playing else null
 	hud.army_banner.me_fn = func(): return me
-	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.army_banner.show_army.connect(show_army)
 	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)

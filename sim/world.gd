@@ -32,6 +32,7 @@ var edit_ver := {}        # perf5 (derived, never saved): chunk key -> set_tile 
 var load_ver := 0         # perf5 (derived): bumped when diffs_from_array replaces every edit (a load)
 var pass_ver := 0         # simfix4 (derived): bumped by every edit that changes a tile's passability (none in play today)
 var path_cache = null     # space-w0 (derived, never saved, never hashed): this world's Pathfind.Cache, made on first use
+var way_ahead = null      # way-cheap (derived, never saved, never hashed): ways worked out ahead (sim/way_ahead.gd), made on first use
 var water_ver := 0        # navy-slow (derived): bumped by every edit that turns a tile to or from water (bridge decks)
 var dirty_chunks := {}    # chunk key -> true when its tiles changed; the renderer drains it (view only)
 var map_dirty := {}       # same, drained by the map view (view only)

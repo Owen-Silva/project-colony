@@ -581,6 +581,14 @@ static func price(sim, kind: String, cost):
 	var c = colony(sim) if kind == "outpost" and sim != null else null
 	return c.outpost_cost() if c != null else cost
 
+## The name and the cost of a building held at level lv ("Fusion reactor (L7)"); lv < 0 = its first level: "" / the
+## price() above, so the words of a level 1 building stay the caller's.
+static func held_name(kind: String, lv: int) -> String:
+	return "%s (L%d)" % [Levels.level_name(kind, lv), lv] if lv >= 0 else ""
+
+static func held_price(sim, kind: String, lv: int, cost):
+	return Levels.cost(kind, lv) if lv >= 0 else price(sim, kind, cost)
+
 ## Why that price is not the usual one ("" = it is).
 static func price_why(sim, kind: String) -> String:
 	var c = colony(sim) if kind == "outpost" and sim != null else null

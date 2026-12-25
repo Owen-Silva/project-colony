@@ -181,7 +181,7 @@ func test_charter_hall_text_by_world(t) -> void:
 
 const CIVICS_DESC := "Plan a Town Hall, where the camp can sign its town charter: money, taxes, wages and businesses."
 
-## Lane th-text: the Civics tech's text (Charter.tech_desc: the tech screen's card tooltip and detail strip) doesn't tell
+## Lane th-text: the Civics tech's text (Charter.tech_desc: the tech screen's detail strip) doesn't tell
 ## a citizens world to sign the charter; a world without citizens keeps Tech's text exactly; other nodes never change.
 func test_charter_civics_text_by_world(t) -> void:
 	var w := _worlds()
@@ -198,12 +198,13 @@ func test_charter_civics_text_by_world(t) -> void:
 	var ts = TechScreen.new()
 	ts.hovered = Charter.CIVICS
 	ts.refresh(s)
-	t.check(String(ts.cards[Charter.CIVICS].tooltip_text) == Charter.CIVICS_CITIZENS_DESC, "citizens: card tooltip: %s" % ts.cards[Charter.CIVICS].tooltip_text)
 	t.check(ts.detail.text.contains(Charter.CIVICS_CITIZENS_DESC) and not ts.detail.text.contains(CIVICS_DESC),
 		"citizens: detail strip: %s" % ts.detail.text)
-	t.check(String(ts.cards["roads"].tooltip_text) == roads, "citizens: roads card tooltip unchanged")
+	ts.hovered = "roads"
+	ts.refresh(s)
+	t.check(ts.detail.text.contains(roads), "citizens: roads in the strip unchanged: %s" % ts.detail.text)
+	ts.hovered = Charter.CIVICS
 	ts.refresh(s2)                 # citizens off now: back to Tech's text
-	t.check(String(ts.cards[Charter.CIVICS].tooltip_text) == CIVICS_DESC, "non-citizens: card tooltip: %s" % ts.cards[Charter.CIVICS].tooltip_text)
 	t.check(ts.detail.text.contains(CIVICS_DESC), "non-citizens: detail strip: %s" % ts.detail.text)
 	ts.free()
 

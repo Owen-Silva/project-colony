@@ -120,8 +120,10 @@ func test_age_away_200_days(t) -> void:
 	t.check(f.deaths_old_total == d0, "died of old age while he was away: %d" % (f.deaths_old_total - d0))
 	t.check(f.births_total == b0, "born while he was away: %d" % (f.births_total - b0))
 	t.check(c.agents.size() == pop, "%d people, were %d" % [c.agents.size(), pop])
-	var off := _off(was, _ages(s, c), GRACE)
-	t.check(off < DAY, "somebody's age is %d ticks off (a day is %d)" % [off, DAY])
+	# "born" is ahead by what rest_left says (a whole day at the start of each day of the absence): with it, not a day but
+	# two of the families' seconds.
+	var off := _off(was, _ages(s, c), GRACE - int(f.to_save().get("rest_left", 0)))
+	t.check(off <= 60, "somebody's age is %d ticks off (a day is %d)" % [off, DAY])
 	for i in 2:
 		t.check(int(kids[i].ls) == Families.CHILD and c.agents.has(kids[i]), "child %d is no child any more" % i)
 	t.check(f.pregnant.has(first) and first[0] - s.tick == 3 * DAY, "three days to the birth, now %d ticks" % (first[0] - s.tick))

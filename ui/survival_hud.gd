@@ -8,6 +8,7 @@ signal title_pressed
 signal place_storage_pressed      # the STORAGE FULL banner's button (storage in hand; see _on_place_storage)
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")   # clock_text: one day/night clock for the HUD and the town log
 const GameTheme = preload("res://ui/game_theme.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")   # look-fix 4: the top bar's short numbers ("215k")
@@ -18,6 +19,7 @@ const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the bo
 const Sun = preload("res://sim/sun.gd")   # lane sun-l6: the local clock while the real sun is on
 const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: is there a way in
 
 var clock_bar: Control
 var clock_label: Label
@@ -1244,7 +1246,9 @@ static func _short_advice(c, r: int) -> String:
 	var open := 0      # the town's own, by what holds each one up
 	var idle := 0
 	var dry := 0
+	var shut := false       # lane closed-off: one of those has buildings all round it: opening it is the answer
 	var works := 0
+	var posts := false      # lane way-words: one of them has room for more workers
 	for b in c.buildings:
 		if String(b.kind) != kind or int(b.get("own", 0)) != 0:
 			continue
@@ -1252,20 +1256,27 @@ static func _short_advice(c, r: int) -> String:
 			open += 1
 		elif int(b.get("dry", 0)) != 0:
 			dry += 1
-		elif int(b.workers) <= 0:
-			idle += 1
+			shut = shut or ShutIn.shut_in(c, b)
 		else:
-			works += 1
+			posts = posts or (int(b.workers) < Levels.crew_max(b) and not c._skip_unreachable(b))
+			if int(b.workers) <= 0:
+				idle += 1
+			else:
+				works += 1
 	if works > 0 and r == Defs.Res.PLANKS and _town_has(c, Defs.Res.LOGS) <= 0:
 		return "The sawmill needs logs first."
 	if r == Defs.Res.STONE and c.rock.has("none") and idle == 0 and open == 0:   # stone-dry: no "build one on grey rock" that can't be done
 		return "No rock is left near home: %s." % c.rock_way()
+	if works > 0 and posts:
+		return "Put more workers in the %s." % kind
 	if works > 0:
 		return "Your %s is too slow: build another one%s." % [kind, place]
 	if idle > 0:
 		return "Put workers in the %s." % kind
 	if open > 0:
 		return "Finish the %s first." % kind
+	if shut:
+		return "The %s is shut in by buildings: take one away." % kind
 	if dry > 0:
 		return "The %s has no %s left in reach: build a new one%s." % [kind, SHORT_FROM[r][2], place]
 	return "Build a %s%s." % [kind, place]

@@ -4,7 +4,7 @@ extends CanvasLayer
 ##   name, cost ("40 pts" / "12 / 40" / "Done" / "Locked"), the building or effect icon, a thin
 ##   progress bar while banked points exist, a "#n" badge when queued; brass ring = researching.
 ## Wires between cards follow `req` (brass once the prereq is done). Hover a card: its description,
-## prereqs and unlocks show in the strip under the tree (and as the card's tooltip).
+## prereqs and unlocks show in the strip under the tree.
 ## Click: research it now (an available node), or queue it with its missing prereqs (a locked one).
 ## Shift-click: queue it, or take it out of the queue. Buttons: stop research, clear the queue.
 ## Visual only: it never touches the sim; every action is a Command dict (sim/commands.gd) sent
@@ -78,7 +78,6 @@ var _hint: Label                     # "Click: research ..." (hidden with no col
 var _blank = null                    # lane space2: an empty tree (names, costs, what needs what) for a player with no colony
 var _cit_on := false                 # lane th-text: the shown sim is a citizens world (Civics' text follows it)
 var card := CARD                     # v0.2.4 LV-D: this page's card size: wider when a name would not fit (High-rise construction)
-var _tips_dirty := true              # v0.2.4 LV-D: cards were rebuilt (a stage page or the node list changed)
 var _open := false
 var _drawn := {}                     # node id -> State last styled (theme overrides + wires change only with it)
 var _fit_key := ""                   # viewport + panel heights the tree scroll was last fitted for
@@ -249,7 +248,6 @@ func _rebuild(nodes: Array) -> void:
 	_compute_layout()
 	_fill_grid()
 	_rescale()
-	_tips_dirty = true                   # re-apply the card tooltips in refresh (new cards carry the raw text)
 
 ## v0.2.4 LV-D: the card size for `nodes`: CARD, wider when a name would be cut ("High-rise construction").
 ## v024-simp (item 11): never wider than CARD_MAX_W; a longer name breaks at a word onto a second line (the card one
@@ -597,12 +595,7 @@ func refresh(sim) -> void:
 	if stage_note.text != sl:
 		stage_note.text = sl
 	stage_note.visible = sl != ""
-	var on := Charter.citizens_world(col)
-	if on != _cit_on or _tips_dirty:     # lane th-text: citizens on/off for this sim changed (or new cards): the card tooltips
-		_cit_on = on
-		_tips_dirty = false
-		for id in cards:
-			(cards[id] as Button).tooltip_text = Charter.tech_desc(id, String(_node(id).desc), on)
+	_cit_on = Charter.citizens_world(col)
 	for id in cards:
 		var st := node_state(tech, id) if mine else State.LOCKED
 		if st == State.AVAILABLE:
@@ -729,7 +722,7 @@ func _tech():
 	return _blank
 
 ## nits-3: a window narrower than VIEW_COLS cards (1024x768 is 512 art px across) shows fewer columns: the tree already
-## scrolls sideways. The stage note wraps there. A stub window (tests) counts as wide.
+## scrolls sideways. The stage note and the first line wrap there. A stub window (tests) counts as wide.
 func _fit_width(vp: Vector2) -> void:
 	var k := float(GameTheme.ui_scale)
 	var sb := panel.get_theme_stylebox(&"panel")
@@ -739,7 +732,11 @@ func _fit_width(vp: Vector2) -> void:
 	var now := room if vp.x >= 320.0 and room < most else INF
 	if now != _view_art:
 		_view_art = now
-		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if now < INF else TextServer.AUTOWRAP_OFF
+		var narrow := now < INF
+		stage_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow else TextServer.AUTOWRAP_OFF
+		status.autowrap_mode = stage_note.autowrap_mode   # small-10: the first line too: read whole, not cut with "..."
+		status.clip_text = not narrow
+		status.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING if narrow else TextServer.OVERRUN_TRIM_ELLIPSIS
 		_rescale()
 	_fit_rows((now + Inventory.SCROLLBAR_W + BAR_ROOM) * k if now < INF else INF, k)
 
@@ -807,7 +804,7 @@ func _make_card(id: String) -> Button:
 	b.toggle_mode = true
 	b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 	b.focus_mode = Control.FOCUS_NONE
-	b.tooltip_text = n.desc
+	# small-10: no tooltip: the strip under the tree says the same words, and a tooltip lay over them
 	GameTheme.set_min(b, card)
 	b.pressed.connect(func(): click_node(id, Input.is_key_pressed(KEY_SHIFT)))
 	b.mouse_entered.connect(func():

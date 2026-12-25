@@ -1073,6 +1073,24 @@ func canonical() -> PackedInt32Array:
 			out.append(v & 0xffffffff)
 	return out
 
+## What the live check compares (net/lockstep.gd "w:war"): canonical(), when the next event is due, and also a PINNED
+## sleeping state, which is saved but not in canonical(). [] = nothing, or a sleeping state that any load works out again.
+## Asleep, the colonies' wealth, defence and walls are left out: Sim._raids_event writes them before every event, and a
+## machine that worked the camps out again has 0 there until then.
+func live_words() -> Array:
+	if awake or not lazy:
+		var ca := canonical()
+		return [ca, _next_event] if not ca.is_empty() else []
+	if not pinned or is_empty():
+		return []
+	var k := cols.duplicate()
+	for p in PLAYERS:
+		k[p * K_N + K_WEALTH] = 0
+		k[p * K_N + K_DEF] = 0
+		k[p * K_N + K_WALLS] = 0
+	return ["pinned", difficulty, next_raid_id, last_target, sched_hash, launched, called_off, _next_world, _next_event,
+		camps, raids, k]
+
 ## Plain ints only (JSON-safe: every value stays at or under 2^50; the seed is a string, as in Sim.to_dict).
 func to_dict() -> Dictionary:
 	if is_empty() or (lazy and not awake and not pinned):

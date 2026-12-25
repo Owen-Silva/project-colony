@@ -13,6 +13,9 @@ extends SceneTree
 ## weaver on days 2, 10 and 20 after signing. SITE = one public building (or level up): days from placing to done.
 ## --late=54,56,58 = the same three buildings once more on those days, meant for after homes have grown. BEFORE = what the
 ## town looked like when one was placed; LATE = days to finish, what it waited for, what reached growing homes meanwhile.
+## --late=short = a school, a clinic and a warehouse together, in the first hour after day 20 in which at least two family
+## homes are open and miss planks that are not on their way either. SHORT = that hour, or none until day 60 and the most
+## such homes seen in one hour.
 ## --mode=firms = only what companies do, no question about homes; runs on v0.3.1 too. FIRMS = one row a day, FIRMSUM at the
 ## end: hours from start to finish of every site, companies open a day, people who go hungry and arrears (looked at hourly),
 ## worth of the public buildings (base value of their materials).
@@ -287,7 +290,23 @@ class Watch:
 				out[Defs.RES_IDS[x[1]]] = int(out.get(Defs.RES_IDS[x[1]], 0)) + int(x[2])
 		return out
 
-	func placed(s, d: int, kind: String, id: int) -> void:
+	## The family homes (new ones and growing ones) that miss planks which are not on their way: how many, and the planks.
+	static func short_homes(c) -> Vector2i:
+		var out := Vector2i.ZERO
+		for b in c.buildings:
+			if int(b.get("own", 0)) <= 0 or not DC.is_home(String(b.kind)):
+				continue
+			var left := 0
+			if not b.done:
+				left = int(Defs.cost_of(b)[Defs.Res.PLANKS]) - int(b.delivered[Defs.Res.PLANKS]) - int(b.incoming[Defs.Res.PLANKS])
+			elif b.has("up") and int(b.get("up_by", 0)) > 0:
+				left = int(Levels.step_cost(String(b.kind), int(b.up))[Defs.Res.PLANKS]) - int(b.up_dl[Defs.Res.PLANKS]) \
+					- int(b.up_inc[Defs.Res.PLANKS])
+			if left > 0:
+				out += Vector2i(1, left)
+		return out
+
+	func placed(s, d: int, kind: String, id: int, short := false) -> void:
 		if not on:
 			return
 		var c = s.colony
@@ -302,7 +321,7 @@ class Watch:
 		var grown := since(c.cit._stats, "homes_grown")
 		var got := reached(int(s.tick) - 5 * DAY, int(s.tick))
 		var x := {"kind": kind, "id": id, "d": d, "tick": int(s.tick), "goods": -1, "done": -1, "gone": id == 0, "wait": {},
-			"grown": grown, "got": got, "real": full_store and grown > 0 and not got.is_empty()}
+			"grown": grown, "got": got, "real": short or (full_store and grown > 0 and not got.is_empty())}
 		late.append(x)
 		print("HC BEFORE %s d=%d %s #%d full_store=%s homes_grown=%d growing_now=%d reached_homes_5d=%s need/store %s exercised=%s" % [tag, d,
 			kind, id, full_store, grown, rising.size(), str(got).replace(" ", ""), " ".join(need), x.real])
@@ -702,12 +721,31 @@ func _play(days: int, wall: int) -> void:
 	var sites := {2: "barracks", 10: "warehouse", 20: "weaver"} if _arg("sites", "0") == "1" else {}
 	var late := {}
 	var kinds := ["barracks", "warehouse", "weaver"]
-	for x in _arg("late", "").split(",", false):
+	var seek: bool = _arg("late", "") == "short"
+	var most := Vector2i.ZERO
+	for x in ("" if seek else _arg("late", "")).split(",", false):
 		late[int(x)] = kinds[late.size() % 3]
 	var d := 0
 	while d < days and Time.get_ticks_msec() < wall * 1000:
 		d += 1
 		_feed(c)
+		for h in (range(1, 25) if seek and d > 20 and d <= 60 else []):
+			_to(s, PRE + (d - 1) * DAY + 10 + h * DAY / 24)
+			var miss: Vector2i = Watch.short_homes(c)
+			most = Vector2i(maxi(most.x, miss.x), maxi(most.y, miss.y))
+			if miss.x < 2:
+				continue
+			seek = false
+			print("HC SHORT %s d=%d hour=%d homes=%d planks_missing=%d store=%d" % [w.tag, d, h, miss.x, miss.y, int(c.cit.pub[Defs.Res.PLANKS])])
+			c.tech.unlock("writing")
+			c.tech.unlock("medicine")
+			for kind in ["school", "clinic", "warehouse"]:
+				var hp2: Vector2i = Sandbox._spot(s, kind, c.home)
+				w.placed(s, d, kind, c.place_checked(kind, hp2.x, hp2.y), true)
+			break
+		if seek and d == 60:
+			seek = false
+			print("HC SHORT %s none until day 60, most homes=%d most planks_missing=%d" % [w.tag, most.x, most.y])
 		_to(s, PRE + d * DAY + 10)
 		if d == 3:
 			var at: Vector2i = Sandbox._spot(s, "farm", c.home)

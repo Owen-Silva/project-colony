@@ -60,6 +60,7 @@ const TAP := "Tap a button to give an order."      # a finger does not point
 const LOSS := "If you lose a ship, its soldiers and goods are gone. Your hero always comes home."
 
 var root: Control
+var panel: Control                    # the whole page: what ui/hud.gd open_windows() asks a window for
 var sky: Control
 var foe_box: VBoxContainer              # the other player's name and ships
 var status: Label
@@ -213,6 +214,7 @@ func _init() -> void:
 	name = "OrbitView"
 	root = Control.new()
 	root.name = "OrbitRoot"
+	panel = root
 	GT.apply(root).rescaled.connect(func(_s: int) -> void: _fit())
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP

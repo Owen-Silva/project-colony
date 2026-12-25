@@ -5,6 +5,7 @@ extends RefCounted
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
 const Cost = preload("res://tools/firm_take_cost.gd")
+const Shed = preload("res://tools/firm_shed_cost.gd")
 
 ## What a tick did before the repair: every company under its count looks through everybody from the first one on.
 func _old_sync(h) -> void:
@@ -16,7 +17,7 @@ func _old_sync(h) -> void:
 		var want: int = h._fs_want[i]
 		var have := int(b.workers)
 		if have > want:
-			h._firm_shed(int(b.id), have - want)
+			_old_shed(h, int(b.id), have - want)
 		elif have < want:
 			var n := want - have
 			var owner := int(b.get("own", 0))
@@ -32,6 +33,16 @@ func _old_sync(h) -> void:
 				if HostColony._firm_idle(a):
 					h.cit_set_job(int(a.id), DC.Job.BUILDING, int(b.id))
 					n -= 1
+
+## And every company over its count looks through everybody from the last one on.
+func _old_shed(h, bid: int, n: int) -> void:
+	var i: int = h.c.agents.size() - 1
+	while i >= 0 and n > 0:
+		var a = h.c.agents[i]
+		i -= 1
+		if int(a.b) == bid:
+			h.cit_set_job(int(a.id), DC.Job.NONE, 0)
+			n -= 1
 
 func _who(c) -> Array:
 	var out := []
@@ -70,6 +81,44 @@ func test_small7_same_people_hired(t) -> void:
 				filled += 1 if HostColony._firm_idle(x) else 0
 	t.check(moved >= 6, "people did change places (%d of 8 turns)" % moved)
 	t.check(filled == 0, "with too few people nobody is left over (%d)" % filled)
+
+## Lane site-order-3: companies with too many people let the same ones go as before, also when some hire in between.
+func test_small7_same_people_let_go(t) -> void:
+	var a = Cost.town(160)
+	var b = Cost.town(160)
+	var ha = a.colony.cit_host
+	var hb = b.colony.cit_host
+	ha._firm_sync()
+	hb._firm_sync()
+	var firms: int = ha._fs_bid.size()
+	var most := 0
+	for turn in 9:
+		var over := 0
+		for i in firms:
+			var w: int = 8                                  # turns 0, 3, 6: everybody finds work
+			if turn % 3 == 1:
+				w = (i * 5 + turn) % 8                      # nearly all lose some, a few of them all
+			elif turn % 3 == 2:
+				w = 0 if i % 2 == 0 else 9                  # every second one empties, the others take them on
+			var bl = a.colony.building(int(ha._fs_bid[i]))
+			over += 1 if bl != null and bl.done and int(bl.workers) > w else 0
+			ha._fs_want[i] = w
+			hb._fs_want[i] = w
+		most = maxi(most, over)
+		ha._firm_sync()
+		_old_sync(hb)
+		t.check(_who(a.colony) == _who(b.colony), "turn %d: the same people at the same companies" % turn)
+		t.check(a.state_hash() == b.state_hash(), "turn %d: the same town" % turn)
+	t.check(most >= 3, "setup: three companies or more let people go at once (%d)" % most)
+
+func test_small7_one_walk_to_let_go(t) -> void:
+	var c = Cost.town(700).colony
+	for a in c.agents:
+		c.cit_host.cit_set_job(int(a.id), DC.Job.NONE, 0)
+	var one: Array = Shed.cost(c, Shed.shops(c, 1), "front", 25)
+	var many: Array = Shed.cost(c, Shed.shops(c, 30), "front", 25)
+	t.check(int(one[3]) == 1 and int(many[3]) == 30, "setup: every company lost one (%d, %d)" % [one[3], many[3]])
+	t.check(int(many[0]) - int(many[2]) < maxi(1, int(one[0])) * 6, "thirty companies look about as long as one (%d us, %d of them for the leaving itself, against %d us)" % [many[0], many[2], one[0]])
 
 func test_small7_one_search_for_all(t) -> void:
 	var s = Cost.town(700)

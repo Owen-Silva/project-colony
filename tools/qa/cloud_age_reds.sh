@@ -26,12 +26,12 @@ rm -f /tmp/age_*.out
 {
 	red 1_never_rests sim/sim.gd 's/var rest := away(colony.pid)/var rest := false/' 200_days &
 	red 2_no_grace sim/sim.gd 's/var rest := away(colony.pid)/var rest: bool = not players[colony.pid].present/' not_before &
-	red 3_only_the_roll_skipped $F '/^\t\t\trest_day(c.agents\[_cur\], t)$/d' 200_days &
+	red 3_only_the_roll_skipped $F 's/_shift(c, out, Defs.DAY_TICKS)/pass/' 200_days &
 	red 4_births_do_not_wait $F 's/e\[0\] = int(e\[0\]) + 30/pass/' 200_days &
 	wait
 	red 0_control sim/families.gd '' none &
-	red 5_soldiers $F 's/^\t\t\t\trest_day(a, t)$/\t\t\t\tpass/' soldiers &
-	red 6_couriers sim/sim.gd 's/Families.rest_day(cr.agent, tick)/pass/' couriers &
+	red 5_soldiers $F 's/c.mil.people() if c.mil != null else \[\], out/out/' soldiers &
+	red 6_couriers sim/sim.gd 's/out.append(cr.agent)/pass/' couriers &
 	red 7_no_line ui/away_card.gd '/Nobody grew older/s/out.append.*/pass/' card_line &
 	wait
 }

@@ -122,6 +122,18 @@ func lend_to(acct: int, amt: int, cause: int) -> int:
 		e.firms.note_capital(acct - DE.ACC_FIRM, x)
 	return x
 
+## Lane site-finish: amt for the last hours of a building worth `value` to company account acct whose own credit is used up:
+## all of it or nothing, never more than the bank would finance of such a building (project_limit) or has room for.
+## Nothing for a company that credit_limit shuts out altogether. A loan as any other. Returns the amount lent.
+func lend_finish(acct: int, amt: int, value: int, cause: int) -> int:
+	var e = econ()
+	if amt <= 0 or amt > mini(project_limit(value), _room(e.ledger)) or _shut_out(e, acct - DE.ACC_FIRM):
+		return 0
+	var x: int = e.ledger.lend(acct, amt, cause)
+	lent_q += x
+	e.firms.note_capital(acct - DE.ACC_FIRM, x)
+	return x
+
 func loans_gov() -> int:
 	return econ().ledger.loan(DE.ACC_GOV)
 
@@ -354,18 +366,24 @@ func debt_gdp_bp() -> int:
 func gdp_base() -> int:
 	return _gdp()
 
+## What the bank can still lend to everybody together, mills.
+func _room(lg) -> int:
+	return maxi(0, F.mulbp(_money(lg), LTM_MAX_BP) - lg.loans_total)
+
+## True for a company nobody lends to: gone, closing, or in distress and worth less than nothing.
+func _shut_out(e, fid: int) -> bool:
+	var st: int = e.firms.status_of(fid)
+	return st == DE.FS_FREE or st == DE.FS_LIQUIDATING or (st == DE.FS_DISTRESS and e.firms.equity(fid) < 0)
+
 ## How much more the bank would lend this borrower now, mills (0 = no credit).
 func credit_limit(acct: int) -> int:
 	var e = econ()
 	var lg = e.ledger
-	var room: int = maxi(0, F.mulbp(_money(lg), LTM_MAX_BP) - lg.loans_total)
+	var room: int = _room(lg)
 	var lim := 0
 	if acct >= DE.ACC_FIRM:
 		var fid := acct - DE.ACC_FIRM
-		var st: int = e.firms.status_of(fid)
-		if st == DE.FS_FREE or st == DE.FS_LIQUIDATING:
-			return 0
-		if st == DE.FS_DISTRESS and e.firms.equity(fid) < 0:
+		if _shut_out(e, fid):
 			return 0
 		var col: int = e.firms.collateral(fid)
 		var max_debt: int = (F.mulbp(col, LTV_BP) + maxi(0, e.firms.profit_ema[fid]) * PROFIT_DAYS) * credit_cond / DE.BP

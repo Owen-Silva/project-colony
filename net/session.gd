@@ -79,7 +79,13 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 23                   # 23: fights in orbit joined onto the space version: the orbit_* commands, "kind" on space_rocket, three
+const PROTO := 25                   # 25: the space version took in the version after v0.3.3: everything 23 and 24 below name, together. A
+									#    23 has none of 24's rules, a 24 no planets
+									# 24: the version after v0.3.3: a town that was away counts its absence to the second and ages its people
+									#    by it (lane small-7: saved key "rest_left" in families), a company's own builders go home while
+									#    a site lacks goods and are asked back when they come (lane site-order), and boats and trading
+									#    ships stop at a way that was closed (lane ships-1224). Planets and ships: not in it
+									# 23: fights in orbit joined onto the space version: the orbit_* commands, "kind" on space_rocket, three
 									#    kinds of ships, soldiers down from orbit in the pacts and wars of a planet (saved keys "orbit", "drops",
 									#    "came"): 21 has none of it. 22 is the v0.3.3 line
 									# 22: v0.3.3: only the last 16 cancelled contracts stay in the history, a block built behind a ship no

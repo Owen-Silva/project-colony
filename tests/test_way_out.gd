@@ -5,6 +5,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const SD = preload("res://tests/test_stone_dry.gd")
 const CW = preload("res://tests/test_coal_way.gd")
 const TO = preload("res://tests/test_outposts.gd")
@@ -112,12 +113,51 @@ func test_too_long_a_way_is_not_named(t) -> void:
 	t.check(not c._site_way(p, Z), "too long for the rule that judges a site")
 	_look(t, s)
 	t.check(int(c.rock.out) == 0 and not c.rock.has("ox"), "not named: %s, room at %s" % [c.rock, p])
-	t.check(c.way_out(R.STONE) == SD.GO, "'%s'" % c.way_out(R.STONE))
+	t.check(c.way_out(R.STONE) == SD._go(c), "'%s'" % c.way_out(R.STONE))
 	c.tech.done["logistics"] = true
 	TW._set_town(c, R.LOGS, 300)
 	TW._set_town(c, R.STONE, 100)
 	t.check(c.place("outpost", p.x, p.y) > 0, "it could be placed: '%s'" % c.placement_error("outpost", p.x, p.y))
 	t.check(SD._count(s, "Colonists can't find a way to that outpost") == 1, "but nobody would get there: %s" % SD._said(s))
+
+## The look's own search leaves the people's walks of that tick alone, and there is one such search a tick at most, however
+## many goods are looked for (rock, coal and iron ore here, each at the step that asks for the way into the maze).
+func test_a_look_takes_no_walk_from_the_people(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var c = s.colony
+	var p := Vector2i(posmod(c.home.x + 104, Defs.WORLD_W), c.home.y + (1 if c.home.y + 200 < Defs.WORLD_H else -1) * 104)
+	_open(s, p)
+	SD._clear(s, p, 90)
+	_maze(s, p)
+	SD._paint(s, p, 60)
+	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
+	c._reach_memo.clear()
+	var n := 0
+	while n < 9000 and not (c.rock.has("look") and int(c.rock.look[0]) == c.LOOK_OUT and int(c.rock.look[3]) == -1):
+		s.step()
+		n += 1
+	t.check(n < 9000 and c.port_host == s, "the look for rock is about to ask for the way: %s" % [c.rock])
+	s.world.way_ahead = null                     # a computer that joined just now: nothing worked out in the wait (way-cheap)
+	for k in ["coal", "iron ore"]:
+		c.ways[k] = {"low": 1, "look": [c.WAY_OUT, 0, 1, -1, p.x, p.y]}
+	s.look_tick = -1                             # a new tick (by hand: nobody else asks for a walk in it)
+	c._paths_left = 4
+	var was: int = Pathfind.calls
+	c._tick_look()
+	t.check(Pathfind.calls == was + 1, "rock: %d searches" % (Pathfind.calls - was))
+	t.check(c._paths_left == 4, "rock: %d of 4 walks left for the people" % c._paths_left)
+	c._tick_look()
+	c._tick_way()
+	t.check(Pathfind.calls == was + 1 and int(c.ways["coal"].look[3]) == -1, "no other good searches in that tick: %d" % (Pathfind.calls - was))
+	for k in ["coal", "iron ore"]:
+		s.look_tick = -1
+		was = Pathfind.calls
+		c._tick_way()
+		c._tick_way()
+		c._tick_look()
+		t.check(Pathfind.calls == was + 1 and int(c.ways[k].look[3]) == 144, "%s: %d searches, %s" % [k, Pathfind.calls - was, c.ways[k]])
+		t.check(c._paths_left == 4, "%s: %d of 4 walks left for the people" % [k, c._paths_left])
+		c.ways.erase(k)
 
 func test_a_place_that_is_named_is_reached(t) -> void:
 	var s = SD._dry_town(t, 0).s
@@ -261,7 +301,7 @@ func test_unseen_land_counts_only_if_one_gets_there(t) -> void:
 			t.check(not c._cut_off(p.x + 4, p.y, Vector2i.ONE), "one gets to it")
 		_look(t, s)
 		t.check(int(c.rock.out) == 0 and c.rock.has("all") == wall, "wall %s: %s" % [wall, c.rock])
-		t.check(c.way_out(R.STONE) == ("no more rock is in reach" if wall else SD.GO), "wall %s: '%s'" % [wall, c.way_out(R.STONE)])
+		t.check(c.way_out(R.STONE) == ("no more rock is in reach" if wall else SD._go(c)), "wall %s: '%s'" % [wall, c.way_out(R.STONE)])
 
 # --- 5: at the most outposts ---
 
@@ -276,6 +316,9 @@ func test_the_used_up_outpost_is_the_one_to_give_up(t) -> void:
 		SD._steps(s, 2 * (SD.HOUR + SD.LOOK))
 		var most := _fill_up(c)
 		var words := "your %d outposts are the most for now" % most
+		if not dug:                                # lane way-words: its quarry has rock and nobody in it, that comes first
+			t.check(c.way_out(R.STONE) == "your outpost's quarry has no workers: put some in it", "empty: '%s'" % c.way_out(R.STONE))
+			pair[1].fire = 1                       # nobody can work in it now: the outposts are the reason
 		var at: Vector2i = c.center(pair[0])
 		var want: String = words + (": give up the one " + c._from_home(at.x, at.y) if dug else "")
 		t.check(c.way_out(R.STONE) == want, "dug %s: '%s' %s" % [dug, c.way_out(R.STONE), c.rock])
@@ -335,8 +378,23 @@ func test_coal_behind_too_long_a_way_is_not_named(t) -> void:
 	s.player(0).explore.reveal_disc(s.world, int(far[0].cx), int(far[0].cy), 60)
 	c._reach_memo.clear()
 	var m: Vector2i = c._way_spot(R.COAL, far[0], c._explore())
+	# No outpost fits in the room, one does outside it: so it is the mine's way alone that is too long.
+	var a := 1 if int(far[0].cy) >= c.home.y else -1
+	for i in 144:
+		var p: Vector2i = c._way_op(m, i)
+		if absi(Defs.wrap_dx(p.x, int(far[0].cx))) <= 13 and a * (p.y - int(far[0].cy)) in range(-14, 8) and c._out_error(p) == "":
+			SD._fill(s, p.x + 1, p.y, p.x + 1, p.y, T.MOUNTAIN)
+	c._reach_memo.clear()
 	t.check(m.x >= 0 and not c._cut_off(m.x, m.y, Z), "a mine could stand there, if one got there: %s" % m)
+	t.check(c._way_spot(R.COAL, far[0], c._explore()) == m, "the same place as before")
 	t.check(not c._site_way(m, Z), "too long for the rule that judges a site")
+	var op := Vector2i(-1, -1)
+	for i in 144:
+		var p: Vector2i = c._way_op(m, i)
+		if op.x < 0 and Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= c.WAY_REACH * c.WAY_REACH \
+				and c._out_error(p) == "" and TO.Outp.site_reach_error(c, "outpost", p.x, p.y, Z) == "":
+			op = p
+	t.check(op.x >= 0 and c._site_way(op, Z), "the nearest place for an outpost is reached: %s" % op)
 	CW._day(t, s)
 	n = CW._note(c)
 	t.check(int(n.get("out", -1)) == 0 and not n.has("ox"), "not named: %s" % [n])

@@ -17,6 +17,8 @@ const Slices = preload("res://tests/test_net_slices.gd")
 const TLS = preload("res://tests/test_lockstep.gd")
 const WD2 = preload("res://tests/test_army_wire_defences2.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 const NEW := ["w:defences", "w:drops", "w:war", "w:traffic", "w:rules"]
 const WORDS := {"w:defences": "the world (guns, traps and launchers)", "w:drops": "the world (soldiers from orbit)",
@@ -416,6 +418,24 @@ func test_net_slices_all_found_and_repaired_war(t) -> void:
 	_heal(t, L, "a fallen town", "w:war", WORDS["w:war"], func(s): s.town_fight.fallen[s.town_fight.fallen.keys()[0]] += 1)
 	L.dispose()
 
+## Sleeping camps whose state no load can work out again (a town was protected anew): in the save, so in the slice too.
+func test_net_slices_all_found_and_repaired_pinned_camps(t) -> void:
+	var L := _loop()
+	_level(L)
+	var hs = L.host.sim
+	t.check(hs.raids.camp_count() > 0 and not hs.raids.awake and not hs.raids.pinned, "camps, asleep (%d)" % hs.raids.camp_count())
+	t.check(Lockstep.slice_hash(hs, "w:war") == 0, "asleep and not pinned: nothing to compare")
+	var now: int = hs.tick
+	var full: int = hs.state_hash()
+	for s in [hs, L.cl.sim]:
+		s.raids.reprotect(1, now)
+	t.check(hs.raids.pinned and hs.state_hash() == full, "pinned, and not in the full hash")
+	var b = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(hs, 1), b) == "" and Lockstep.slice_hash(b, "w:war") == Lockstep.slice_hash(hs, "w:war"), "the same after a load")
+	_heal(t, L, "a sleeping camp", "w:war", WORDS["w:war"], func(s): s.raids.camps[3] += 1)
+	_heal(t, L, "the next event", "w:war", WORDS["w:war"], func(s): s.raids._next_event -= 1)
+	L.dispose()
+
 func test_net_slices_all_found_and_repaired_traffic(t) -> void:
 	var L := _loop()
 	_level(L)
@@ -490,6 +510,42 @@ func test_net_slices_all_found_and_repaired_joining(t) -> void:
 	L.dispose()
 	Player.spread_budget = was
 
+## A landing search with something of everything in it, in the save's words.
+static func _search(pid: int) -> Dictionary:
+	return {"pid": pid, "memo": [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 4, 4, 5, 6, 7, 8, 9, 10]], "wm": [[5, 6, 7, 8], [5, 6, 8, 9]],
+		"wf": 3, "cur": {"k": [1, 2, 3], "at": [1, 2, 3, 4, 5, 6, 7, 8, 9], "bad": [11, 12]}, "seen": [21, 22], "steps": 4,
+		"units": 5, "hv": true, "fw": {"k": [3, 2, 1], "heap": [31, 33, 32], "seen": [41, 42], "pops": 6},
+		"sc": {"at": [1, 2, 3, 4, 5, 6], "bad": [51, 52]}}
+
+## The search's remembered answers and its open list, not only how many there are.
+func test_net_slices_all_the_search_itself(t) -> void:
+	var L := _loop()
+	var s = L.host.sim
+	s.joining.append({"pid": 2, "name": "Third", "civ": "Free Folk", "color": 2, "ls": Player.spread_from_save(_search(2))})
+	var ls: Dictionary = s.joining[0]["ls"]
+	var was := Lockstep.slice_hash(s, "w:rules")
+	var full: int = s.state_hash()
+	var turned := _search(2)
+	for l in [turned.memo, turned.wm, turned.cur.bad, turned.seen, turned.fw.seen, turned.sc.bad]:
+		(l as Array).reverse()
+	s.joining[0]["ls"] = Player.spread_from_save(turned)
+	t.check(Lockstep.slice_hash(s, "w:rules") == was, "the same things found in another order")
+	s.joining[0]["ls"] = ls
+	var cases := {"a remembered answer": func(d): d.memo[0][9] = 11, "a remembered place": func(d): d.memo[0][0] = 9,
+		"a remembered flood": func(d): d.wm[0][3] = 7, "where it stands": func(d): d.cur.at[3] = 9, "a bad tile": func(d): d.cur.bad[0] = 13,
+		"a tile seen": func(d): d.seen[0] = 23, "the open list": func(d): d.fw.heap[2] = 34,
+		"the open list's order": func(d): d.fw.heap = [31, 32, 33], "the flood's tiles": func(d): d.fw.seen[1] = 43,
+		"a bad tile of the last scan": func(d): d.sc.bad[1] = 53}
+	for nm: String in cases:
+		var d := _search(2)
+		cases[nm].call(d)
+		s.joining[0]["ls"] = Player.spread_from_save(d)
+		t.check(Lockstep.slice_hash(s, "w:rules") != was, nm + " moves w:rules")
+		t.check(s.state_hash() == full, nm + ": the full hash keeps its words")
+	s.joining[0]["ls"] = ls
+	t.check(Lockstep.slice_hash(s, "w:rules") == was, "and back")
+	L.dispose()
+
 func test_net_slices_all_words(t) -> void:
 	var L := _loop()
 	var plain := {}
@@ -501,6 +557,8 @@ func test_net_slices_all_words(t) -> void:
 			plain[w] = nm
 	L.dispose()
 
+## What a player's save keeps and the full hash does not: his hero's dig, the jobs the crew left open, the plants nobody
+## goes to for now.
 func test_net_slices_all_found_and_repaired_seat(t) -> void:
 	var L := _loop()
 	_level(L)
@@ -514,3 +572,56 @@ func test_net_slices_all_found_and_repaired_seat(t) -> void:
 	_heal(t, L, "a job left open", "p1", words, func(s): s.players[1].colony.cit_host.posts[900] = 1)
 	_heal(t, L, "a plant left alone", "p1", words, func(s): s.players[1].colony.cit_host._commons_skip[0][1] += 1)
 	L.dispose()
+
+## A chartered town's economy took 1.6 ms in its one turn: it comes in pieces. Together they are the save's words, each
+## has a turn, and each part of the economy moves its own piece and no other.
+func test_net_slices_all_the_economy_comes_in_pieces(t) -> void:
+	var L := _loop()
+	for s in [L.host.sim, L.cl.sim]:
+		t.check(Sandbox.charter(s) == "", "the first town signs")
+	var s = L.host.sim
+	var e = s.players[0].colony.econ
+	var names: Array = Lockstep.slice_names(s)
+	var mine := names.filter(func(nm): return nm.begins_with("c0:econ"))
+	t.check(mine == range(Econ.pieces()).map(func(i): return "c0:econ:%d" % i) and mine.size() > 3, "its pieces: %s" % [mine])
+	t.check(names == Lockstep.slice_names(L.cl.sim), "the same list on both machines")
+	var odd := range(names.size() * 2).filter(func(u): return Lockstep.slice_pick(s, u) != names[u % names.size()])
+	t.check(odd.is_empty(), "each has its turn, not in %s" % [odd])
+	t.check(Lockstep.slice_count(s) == names.size(), "a game with several planets counts them too: %d, there are %d" % [Lockstep.slice_count(s), names.size()])
+	var d := {}
+	var n := 0
+	for i in Econ.pieces():
+		n += e.piece(i).size()
+		d.merge(e.piece(i))
+	t.check(n == d.size() and JSON.stringify(d, "", true) == e.canonical(), "together they are the save's words: %d keys, the save has %d" % [n, e.to_dict().size()])
+	t.check(JSON.stringify(e.to_dict()) == JSON.stringify(_as_before(e)), "the save has them in the order it always had")
+	var other := _econ_other(e)
+	for k: String in other:
+		var now := _all(s)
+		other[k].call()
+		var i := 0 if not k in Econ.MOD_KEYS else 1 + Econ.MOD_KEYS.find(k) / Econ.PIECE_MODS
+		t.check(_changed(now, _all(s)) == ["c0:econ:%d" % i], "%s: moves %s, not its piece %d alone" % [k, _changed(now, _all(s)), i])
+	L.dispose()
+	L = _loop()
+	for x in [L.host.sim, L.cl.sim]:
+		Sandbox.charter(x)
+	_heal(t, L, "a price", "c0:econ:1", L.host.part_name("c0:econ:1"), func(x): x.players[0].colony.econ.market.prices[0] += 7)
+	L.dispose()
+
+## The economy's save as one function wrote it before it had pieces.
+static func _as_before(e) -> Dictionary:
+	var d := {"v": e.SAVE_V, "chartered": true, "h": e.h, "phase_next": e.phase_next, "seed": e.world_seed, "difficulty": e.difficulty,
+		"charter_tick": e.charter_tick, "shocks": e.shocks.duplicate(true), "ledger": e.ledger.to_dict()}
+	for i in Econ.MOD_KEYS.size():
+		var md: Dictionary = e._mods[i].to_dict()
+		if not (md.is_empty() and Econ.MOD_KEYS[i] in ["freight", "notables"]):
+			d[Econ.MOD_KEYS[i]] = md
+	if not e.cit_hand.is_empty():
+		d["cit"] = e.cit_hand.duplicate(true)
+	return d
+
+## One other value in parts from each end and the middle of the economy.
+static func _econ_other(e) -> Dictionary:
+	return {"h": func(): e.h += 1, "cit": func(): e.cit_hand["goods"] = 99, "market": func(): e.market.prices[0] += 7, "gov": func(): e.gov.benefit += 1,
+		"firms": func(): e.firms.next_serial += 1, "contracts": func(): e.contracts.next_cid += 1, "news": func(): e.news.next_seq += 1,
+		"stats": func(): e.stats.news_seq += 1, "notables": func(): e.notables.recs.append([1, 2])}

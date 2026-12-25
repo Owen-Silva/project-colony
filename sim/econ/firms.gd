@@ -54,6 +54,7 @@ const SHRINK_Q := 2
 const REOPEN_MARGIN_BP := 1000
 const CREW_WAGE_BP := 10000
 const CREW_UNPAID_D := 2
+const CREW_BACK_D := 2                 # a crew that left unpaid is asked back when the cash covers this many days of it
 const VACANT_MAX := 8
 const EMPTY_D := 6                   # v0.2.4 LV-C: a let with no tenants this many days running is given up (VACANT)
 const DECAY_D := 60                  # an empty building nobody re-lets in this many days is pulled down (DECAYED)
@@ -582,6 +583,13 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 ## builders draws its construction loan as it goes: when the cash no longer covers what the build still needs at today's
 ## prices (a long queue, inflation, materials made do with builder-hours), the firm borrows the shortfall within its
 ## credit line (collateral = the work done + the project's value), so a site is not abandoned an hour from completion.
+## Lane site-order: a crew that has had nothing to do for want of goods goes home, unpaid (it used to be paid every day of
+## the wait: that, not its place in the line, is what most given-up founding sites spent their money on). It is asked back
+## once goods are there. Nothing is kept for it: crew_n and the project's crew stay, the site says it (waits_for_goods).
+## While it is at home its company borrows for the goods as one without a crew does.
+## A crew that walked off unpaid is asked back once its site has work for it and the cash covers CREW_BACK_D days of its
+## wages: nobody else ever works on a site with a crew of its own, so without this such a site stood until it was given up.
+## For the last hours the cash for just those is enough (_last_hours).
 func _crew_day(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var si: int = kind[fid]
@@ -589,7 +597,7 @@ func _crew_day(e, fid: int) -> void:
 	var lg = e.ledger
 	if pr[0] > 0 and lg.bal(acct) < pr[0] * 2:
 		e.bank.lend_to(acct, pr[0] * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
-	elif crew_n[fid] <= 0:
+	elif crew_n[fid] <= 0 or e.construction.waits_for_goods(proj[fid]):
 		var left: int = e.construction.remaining_cost(proj[fid])
 		if left > lg.bal(acct):
 			e.bank.lend_to(acct, left - lg.bal(acct), proj_cause[fid])
@@ -601,30 +609,63 @@ func _crew_day(e, fid: int) -> void:
 	int_d[fid] = it
 	cap_book[fid] += it
 	if crew_n[fid] <= 0:
-		return
+		_last_hours(e, fid)
+		var back: int = e.construction.crew_wanted(proj[fid])
+		if back <= 0 or lg.bal(acct) < mini(_crew_wages(e, back) * CREW_BACK_D, e.construction.remaining_cost(proj[fid])):
+			return
+		crew_n[fid] = back
 	if refused_d[fid] >= CREW_UNPAID_D:
 		crew_n[fid] = 0
 		for c in DE.WORK_CLS:
 			want_c[fid * DE.CLS_COUNT + c] = 0
 			e.labor.post(acct, c, 0, wage_c[fid * DE.CLS_COUNT + c], DE.Cause.CREDIT_TIGHT)
 		return
-	_post_crew(e, fid, crew_n[fid], false)
+	if e.construction.waits_for_goods(proj[fid]):
+		_post_crew(e, fid, 0, false, DE.Cause.SHORTAGE)
+	else:
+		_post_crew(e, fid, crew_n[fid], false)
 
-## Post an in-house crew of n by the builder sector's class mix at the market wage x CREW_WAGE_BP.
-func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
+## Lane site-finish: a site that has all its goods and stands still because its company's money AND credit are used up (goods
+## bought dear, wages, interest) gets what its last hours cost, once per site (construction.finish_cost, bank.lend_finish):
+## the finished building is worth more to the bank than a ruin. While its own credit covers it, that is used.
+func _last_hours(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
+	var left: int = e.construction.finish_cost(proj[fid])
+	var miss: int = left - e.ledger.bal(acct)
+	if left <= 0 or miss <= 0:
+		return
+	if e.bank.credit_limit(acct) >= miss:
+		e.bank.lend_to(acct, miss, proj_cause[fid])
+	elif e.bank.lend_finish(acct, miss, proj_val[fid], proj_cause[fid]) > 0:
+		e.construction.finish_paid(proj[fid])
+
+## An in-house crew of cnt by the builder sector's class mix.
+func _crew_split(cnt: int) -> PackedInt64Array:
 	var sb := DE.sector("builder")
 	var w := PackedInt64Array()
 	for c in DE.WORK_CLS:
 		w.append(s_cls[sb * DE.WORK_CLS + c])
-	var split := F.alloc_largest_remainder(maxi(0, cnt), w)
+	return F.alloc_largest_remainder(maxi(0, cnt), w)
+
+## What such a crew costs a day at today's wages, mills.
+func _crew_wages(e, cnt: int) -> int:
+	var split := _crew_split(cnt)
+	var s := 0
+	for c in DE.WORK_CLS:
+		s += split[c] * (e.labor.wage(c) * CREW_WAGE_BP / DE.BP)
+	return s
+
+## Post an in-house crew of n by the builder sector's class mix at the market wage x CREW_WAGE_BP.
+func _post_crew(e, fid: int, cnt: int, force: bool, cause: int = DE.Cause.DEMAND_UP) -> void:
+	var acct := DE.ACC_FIRM + fid
+	var split := _crew_split(cnt)
 	for c in DE.WORK_CLS:
 		var i := fid * DE.CLS_COUNT + c
 		var wage: int = e.labor.wage(c) * CREW_WAGE_BP / DE.BP
 		if force or split[c] != want_c[i] or absi(wage - wage_c[i]) * 100 > wage_c[i]:
 			want_c[i] = split[c]
 			wage_c[i] = wage
-			e.labor.post(acct, c, split[c], wage, DE.Cause.DEMAND_UP)
+			e.labor.post(acct, c, split[c], wage, cause)
 
 ## Milli-units one worker makes per day now (trait, technology, shock losses).
 func _upw(fid: int, si: int) -> int:
@@ -675,6 +716,8 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	# 4 interest (may overdraw: distress below)
 	var it: int = e.bank.charge_interest(acct)
 	int_d[fid] = it
+	if proj[fid] >= 0:
+		_last_hours(e, fid)
 	# 5 profit
 	var bal: int = lg.bal(acct)
 	var dep: int = cap_book[fid] * s_dep[si] / DE.BP / DE.QUARTER_DAYS
@@ -718,7 +761,7 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	_day_plan = false
 	# 10 finance: repay from cash above the reserve
 	cash = lg.bal(acct)
-	var res := reserve(fid)
+	var res: int = reserve(fid) + e.construction.finish_kept(proj[fid])
 	var ln: int = lg.loan(acct)
 	if status[fid] == DE.FS_ACTIVE and ln > 0 and cash > res:
 		var amt: int = ln / AMORT_DAYS + 1 + maxi(0, cash - 3 * res) / 2

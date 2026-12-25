@@ -5,7 +5,7 @@ extends PanelContainer
 ## SPACE: it looks at my towns on every planet that is awake. An army on one I am not looking at names the planet, and
 ## Show turns my screen to that planet first (`turn_fn`).
 ## Read only: the head count is the Raids tab's (CivHosts). Bandits never get a row here. main.gd makes it, inside the
-## HUD, and answers `show_army`; ui/hud.gd places it (place_banner) and hides it under full screens.
+## HUD, and answers `show_army`; ui/hud.gd places it (place_banner), on an open page or window too.
 
 signal show_army(tx: int, ty: int)
 

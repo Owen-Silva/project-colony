@@ -144,7 +144,8 @@ func show_building(sim, b: Dictionary) -> void:
 	_jobs = UiApi.jobs_on(sim)
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
-	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
+	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b) \
+		and int(b.get("dry", 0)) == 0   # (a worked-out quarry's crew don't come back)
 	_saved = Contract.saved_say(Contract.colony(sim), b) if _at_target else ""
 	_left = Contract.left_for(Contract.colony(sim), b) if _saved != "" else ""
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]

@@ -16,6 +16,9 @@ extends SceneTree
 ##   BT skip  wall_s= floor_s= slow_turns=     (the night at 3x; lockstep model: turn k may start at k/30 s or when
 ##                                              turn k-1 ended, whichever is later; floor = turns/30 s, no lag)
 ##   BT slices n= avg_us= max_us= max= pulse_us=  (lockstep per-turn record cost: slice_hash per slice, pulse)
+##   BT charter hall= why= chartered=         (BT_CHARTER=1: the first town has signed, its colony key `econ` is there)
+##   BT walls n=                                (BT_WALLS=<pieces>: that many wall pieces around the towns; 0 = none)
+##   BT family <slices of one kind> n= first_us= us= slice=   (the dearest slice: its first hash, and its best of 9)
 ##   BT spike us= tick= m30= m150= day_time= [phases | branches]  (the SPIKE_K slowest day ticks)
 ##   BT end   pop= tick= hash=                 (same seed = same hash; base and head must print the same hash)
 ##   BT prof  <phase>=us/tick ...              (BT_PROF=1 only)
@@ -23,6 +26,8 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
+const Charter = preload("res://sim/charter.gd")
 
 const TURN_STEPS := 3            # sim ticks per lockstep turn at the top speed (3x); lane sun-l2: was the vote's 30
 const TURN_US := 1000000.0 / 30.0
@@ -53,12 +58,19 @@ func _init() -> void:
 	for pid in np:
 		var want: int = pop / np + (1 if pid < pop % np else 0)
 		bld += _build_town(s.players[pid].colony, want)
+	_walls(s, _env_int("BT_WALLS", 0))
+	if _env_int("BT_CHARTER", 0) == 1:
+		_charter(s)
 	var have := 0
 	for p in s.players:
 		have += int(p.colony.population())
 	print("BT setup pop=%d players=%d bld=%d setup_ms=%d day_time=%d" % [have, np, bld, Time.get_ticks_msec() - t0, s.day_time])
 	for i in warm:
 		s.step()
+	if _env_int("BT_CLOSED", 0) == 1:   # lane closed-in: what one colonist shut in costs, and nothing else
+		load("res://tools/qa/closed_cost.gd").new().run(s)
+		quit()
+		return
 	if prof:
 		Sim.prof_on = true
 		Colony.prof_on = true
@@ -146,6 +158,7 @@ func _slices(s) -> void:
 	var worst := ""
 	var worst_us := 0
 	var big: Array = []
+	var fam := {}            # kind of slice -> [n, first us, best us, name]
 	for nm in names:
 		var t0 := Time.get_ticks_usec()
 		L.slice_hash(s, nm)
@@ -156,11 +169,57 @@ func _slices(s) -> void:
 			worst = nm
 		if dt >= 500:
 			big.append("%s=%d" % [nm, dt])
+		var least := dt
+		for i in 8:
+			t0 = Time.get_ticks_usec()
+			L.slice_hash(s, nm)
+			least = mini(least, Time.get_ticks_usec() - t0)
+		var ps: PackedStringArray = nm.split(":")
+		var f: String = nm if ps[0] == "w" else ("p" if ps.size() == 1 else ps[1])
+		var e: Array = fam.get_or_add(f, [0, 0, 0, ""])
+		e[0] += 1
+		e[1] = maxi(e[1], dt)
+		if least > e[2]:
+			e[2] = least
+			e[3] = nm
+	var fs: Array = fam.keys()
+	fs.sort_custom(func(x, y): return fam[x][2] > fam[y][2])
+	for f in fs:
+		print("BT family %s n=%d first_us=%d us=%d slice=%s" % [f, fam[f][0], fam[f][1], fam[f][2], fam[f][3]])
 	var t1 := Time.get_ticks_usec()
 	for i in 100:
 		L.pulse(s)
 	var pulse_us := (Time.get_ticks_usec() - t1) / 100.0
 	print("BT slices n=%d avg_us=%.0f max_us=%d max=%s pulse_us=%.1f big: %s" % [names.size(), tot / float(maxi(1, names.size())), worst_us, worst, pulse_us, " ".join(big)])
+
+## The first town gets its hall and signs the charter, so that the slices have an `econ` to hash.
+func _charter(s) -> void:
+	var c = s.colony
+	c.tech.unlock("civics")
+	var at: Vector2i = Sandbox._spot(s, Charter.KIND, c.home)
+	var hid: int = c.place_checked(Charter.KIND, at.x, at.y)
+	if hid != 0:
+		c.debug_complete(hid)
+	print("BT charter hall=%d why='%s' chartered=%s" % [hid, Sandbox.charter(s), Charter.chartered(c)])
+
+## `want` wall pieces, the same number around each town: rings from 12 tiles out, where a piece may stand.
+func _walls(s, want: int) -> void:
+	if want <= 0:
+		return
+	var n := 0
+	for p in s.players:
+		var c = p.colony
+		var left: int = want / s.players.size()
+		for off: Vector2i in c._rings(48):
+			if left <= 0:
+				break
+			var d := maxi(absi(off.x), absi(off.y))
+			if d < 12 or d % 3 != 0:
+				continue
+			if c.walls.place(posmod(c.home.x + off.x, Defs.WORLD_W), c.home.y + off.y, 0, 0, p.pid) == "":
+				left -= 1
+				n += 1
+	print("BT walls n=%d" % n)
 
 ## The slowest day ticks: which tick (mod 30 / mod 150 / day_time) and, with BT_PROF=1, the Sim phases (us) and the
 ## colony branches that ran on it (us/calls, all colonies).

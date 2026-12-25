@@ -14,7 +14,7 @@ H, Z, C, N = "sim/citizens/host_colony.gd", "sim/citizens/citizens.gd", "sim/col
 G, U, O, L, A = "ui/gov_screen.gd", "ui/colony_hud.gd", "ui/overview.gd", "ui/transport/lines_panel.gd", "ui/away_card.gd"
 CASES = [
     ("a1", H, "\tids.sort()\n\tfor bid in ids:\n\t\tvar b = c.building(int(bid))\n\t\tif b == null or not b.done or not _state_staffs", "\tfor bid in ids:\n\t\tvar b = c.building(int(bid))\n\t\tif b == null or not b.done or not _state_staffs", "open_jobs_go_by"),
-    ("a6", H, "\t\tif b.kind == \"quarry\" and int(b.get(\"dry\", 0)) != 0:   # cross-fix a6", "\t\tif false:   # cross-fix a6", "no_crew_for_a_quarry"),
+    ("a6", H, "\t\tif _pub_worked_out(b):   # cross-fix a6", "\t\tif false:   # cross-fix a6", "no_crew_for_a_quarry"),
     ("a2", H, "if DC.is_home(b.kind) and not b.has(\"eo\"):   # cross-fix a2", "if DC.is_home(b.kind):", "company_home"),
     ("a7_job", C, " and not roads.has(tk):   # v0.2.2: never till", ":   # v0.2.2: never till", "till_only"),
     ("a7_road", C, "not _dk.has(t.t) and not roads.has(t.t) and fm", "not _dk.has(t.t) and fm", "till_only"),

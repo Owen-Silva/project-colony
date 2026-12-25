@@ -27,6 +27,15 @@ static var guard_ms := 5000    # tests: a short wait
 static var looked := Callable() # tests: called with the folder when it is free, before the lock is written
 static var wrote := Callable() # tests: called with the folder once the lock is written, before it is read back
 
+# small-9: Windows is asked about a process with a program of its own (tasklist: 0.2 to several seconds). An answer is good
+# for FRESH_MS, so what the wait's thread learned (game/lock_wait.gd) is not asked again by whoever acts on it.
+const FRESH_MS := 2000
+const ASK_MAX_MS := 20000      # no answer by then: unknown
+static var ask := Callable()   # tests: (pid, exe) -> bool, asked instead of Windows
+static var stop := false       # the game quits: a wait in a thread ends at once, and nothing is taken any more
+static var _told := {}         # "pid exe" -> [ticks_msec of the answer, the answer]
+static var _told_mutex := Mutex.new()
+
 static func me() -> int:
 	return own_pid if own_pid != 0 else OS.get_process_id()
 
@@ -40,6 +49,19 @@ static func read(dir: String) -> Dictionary:
 ## The live lock of another process in this folder ({} = free: none, stale, or this process's own).
 static func holder(dir: String) -> Dictionary:
 	return _live(read(dir))
+
+## small-9: whose lock this is only Windows can say, and it has not just been asked: holder() and take() wait for it.
+static func asks(dir: String) -> bool:
+	if dir == "" or not (ask.is_valid() or OS.get_name() == "Windows"):
+		return false
+	var l := read(dir)
+	var pid := int(l.get("pid", 0))
+	return pid > 0 and pid != me() and pid != OS.get_process_id() and _answer(pid, String(l.get("exe", ""))).is_empty()
+
+## A server's lock that still serves, by its port alone: Windows is not asked (for whoever looks again and again).
+static func still_serves(dir: String) -> bool:
+	var l := read(dir)
+	return String(l.get("kind", "")) == "server" and serving(l)
 
 static func _live(l: Dictionary) -> Dictionary:
 	if l.is_empty():
@@ -62,10 +84,15 @@ static func take(dir: String, kind: String, port: int = 0) -> Dictionary:
 		var h := _live(was)               # (asking the system can take a second: before the guard, not under it)
 		if not h.is_empty():
 			return h
+		if stop:
+			return {"kind": kind}
 		var text := JSON.stringify({"pid": me(), "port": port, "kind": kind, "started": int(Time.get_unix_time_from_system()),
 			"exe": OS.get_executable_path().get_file(), "comm": _comm(OS.get_process_id())}, "\t")
 		var g: Dictionary = {} if last else _guard(dir, was, text, until)
 		var mark: String = g.get("mark", "")
+		if stop:
+			_let_guard(dir, mark)
+			return {"kind": kind}
 		if not last and (g.has("changed") or read(dir) != was):   # (somebody wrote meanwhile)
 			_let_guard(dir, mark)
 			continue
@@ -105,7 +132,7 @@ static func _guard(dir: String, was: Dictionary, text: String, until: int) -> Di
 	var asked := {}                       # ... -> true: the system was asked about its process
 	var broke := false
 	var fails := 0
-	while Time.get_ticks_msec() < until and fails < 10:
+	while Time.get_ticks_msec() < until and fails < 10 and not stop:
 		if read(dir) != was:
 			return {"changed": true}
 		DirAccess.make_dir_absolute(g)
@@ -199,23 +226,66 @@ static func alive(pid: int, exe: String = "", comm: String = "") -> bool:
 	if pid == OS.get_process_id():
 		return true
 	var os_name := OS.get_name()
-	if os_name == "Windows":
-		var out: Array = []
-		if OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], out) != 0 or out.is_empty():
-			return true
-		for line in String("\n".join(out)).split("\n"):
-			var row := String(line).strip_edges()
-			if not row.begins_with("\""):
-				continue           # "INFO: No tasks ..." (localized): no row = not running
-			var cells := row.trim_prefix("\"").split("\",\"")
-			if cells.size() >= 2 and String(cells[1]) == str(pid):
-				return exe == "" or String(cells[0]).to_lower() == exe.to_lower()
-		return false
+	if os_name == "Windows" or ask.is_valid():
+		var got := _answer(pid, exe)
+		if got.is_empty():
+			got = [0, bool(ask.call(pid, exe)) if ask.is_valid() else _ask_windows(pid, exe)]
+			if not stop:
+				got[0] = Time.get_ticks_msec()
+				_told_mutex.lock()
+				_told["%d %s" % [pid, exe]] = got
+				_told_mutex.unlock()
+		return got[1]
 	if os_name == "Linux" or os_name == "Android" or os_name.ends_with("BSD"):
 		if DirAccess.dir_exists_absolute("/proc/self"):
 			return DirAccess.dir_exists_absolute("/proc/%d" % pid) and (comm == "" or _comm(pid) in ["", comm])
 	var code := OS.execute("ps", ["-p", str(pid)], [])
 	return code != 1          # 0 found, 1 not found, anything else (no ps): unknown
+
+## The answer about this process if it is fresh, else [].
+static func _answer(pid: int, exe: String) -> Array:
+	_told_mutex.lock()
+	var a: Array = _told.get("%d %s" % [pid, exe], [])
+	_told_mutex.unlock()
+	return a if not a.is_empty() and Time.get_ticks_msec() - int(a[0]) < FRESH_MS else []
+
+## tasklist, read while it runs, so that a quitting game (stop) need not wait for its end. No answer = unknown = true.
+static func _ask_windows(pid: int, exe: String) -> bool:
+	var p := OS.execute_with_pipe("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], false)
+	if p.is_empty():
+		return true
+	var io: FileAccess = p.stdio
+	var out := PackedByteArray()
+	var until := Time.get_ticks_msec() + ASK_MAX_MS
+	var runs := true
+	while runs:
+		runs = OS.is_process_running(p.pid)     # (first, then read: its last words are in the pipe when it has ended)
+		out.append_array(io.get_buffer(4096))
+		if runs and (stop or Time.get_ticks_msec() >= until):
+			OS.kill(p.pid)
+			return true
+		if runs:
+			OS.delay_msec(5)
+	if OS.get_process_exit_code(p.pid) != 0 or out.is_empty():
+		return true
+	return _in_list(out, pid, exe)
+
+## tasklist's answer: is <pid> in it, under this name? A name with other than plain letters can't be compared here (the
+## console's own letters): then the number alone says yes.
+static func _in_list(out: PackedByteArray, pid: int, exe: String) -> bool:
+	var plain := true
+	for i in out.size():
+		if out[i] > 127:
+			plain = false
+			out[i] = 63            # "?"
+	for line in out.get_string_from_ascii().split("\n"):
+		var row := String(line).strip_edges()
+		if not row.begins_with("\""):
+			continue               # "INFO: No tasks ..." (localized): no row = not running
+		var cells := row.trim_prefix("\"").split("\",\"")
+		if cells.size() >= 2 and String(cells[1]) == str(pid):
+			return exe == "" or not plain or String(cells[0]).to_lower() == exe.to_lower()
+	return false
 
 ## Linux: the name of a running process ("" = unknown).
 static func _comm(pid: int) -> String:

@@ -4,7 +4,8 @@
 # (bricks_town.gd's towns SEEDS), late (the play town on maps 1, 2 and 4 with three more public buildings after homes have
 # grown, base against this tree, 75 days; judge by its table and the LATE line), range (the play town, DAYS days, on every
 # commit in TREES, once with each set of ARGS "a;b;c"; a TREES entry base-commit or base+commit takes one out or adds it)
-# or several. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already. EXTRA = arguments for every town.
+# or several. LATE="1:short 2:short 4:short" = the late buildings at once, in the first hour in which two family homes miss
+# planks; a town without such an hour until day 60 is counted under no_such_hour, not as harm. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already. EXTRA = arguments for every town.
 # Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same), then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "home_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_home_check.sh"
 set -u
@@ -35,7 +36,7 @@ one() {   # log tree args...
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|SHORT|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
@@ -73,6 +74,10 @@ if [[ " $WHAT " == *" range "* ]]; then
 					-e '/^func cancel(pid: int, cause: int) -> void:$/,/^\tp.end_h = e.h$/s/^\tp.end_h = e.h$/&\n\tprint("HC GONE h=%d pid=%d kind=%s owner=%d cause=%d idle=%d" % [e.h, pid, p.kind, p.owner, cause, int(e.h) - int(p.last_h)])/' "$cn"
 				[ "$(grep -c "HC HOUR" "$cn")" = 1 ] && [ "$(grep -c "HC GONE" "$cn")" = 1 ] || { echo "TREE BAD $x!gone"; bad=$((bad + 1)); }
 				x+="_gone"; continue
+			fi
+			if [ "$f" = waits ]; then     # base!waits = every company site day by day, its place in the line for goods, and what ended it (lane site-order)
+				python3 tools/qa/trace_waits.py patch "$d" || { echo "TREE BAD $x!waits"; bad=$((bad + 1)); }
+				x+="_waits"; continue
 			fi
 			if [ "$f" = grow ]; then      # base!grow = every day what a home could grow with, each full home asked, and every death (lane firm-goods)
 				hg="$d/sim/citizens/home_growth.gd"; hc="$d/sim/citizens/host_colony.gd"
@@ -139,15 +144,25 @@ print("HC LEFTSUM %s times=%d units=%d mills=%d by_kind_good=%s" % (sys.argv[1].
     " ".join("%s/%d:%dx,%du,%dm" % (k[0], k[1], n[k], u[k], m[k]) for k in sorted(u))))
 PY
 done
+for x in $(ls "$OUT"/range*_waits_*.log 2>/dev/null | sed 's/_[0-9]*\.log$//' | sort -u); do
+	echo "=== WAITS ${x##*/}"; python3 tools/qa/trace_waits.py sum "$x"_[0-9]*.log || bad=$((bad + 1))
+done
 if [[ " $WHAT " == *" late "* ]]; then
 	python3 - "$OUT" <<'PY' || bad=$((bad + 1))
 import re, sys
 def rows(m, side):
     t = open("%s/late%d_%s.log" % (sys.argv[1], m, side), encoding="utf-8", errors="replace").read()
     return [dict(re.findall(r"(\w+)=(\S+)", l), what=l.split()[4]) for l in re.findall(r"^HC LATE .*", t, re.M)]
-n = harm = idle = 0
+n = harm = idle = none = 0
+def nohour(m, side):
+    t = open("%s/late%d_%s.log" % (sys.argv[1], m, side), encoding="utf-8", errors="replace").read()
+    for l in re.findall(r"^HC SHORT .*", t, re.M):
+        print("LATE map", m, side, l)
+    return re.search(r"^HC SHORT \S+ none ", t, re.M) is not None
 for m in (1, 2, 4):
     new, old = rows(m, "new"), rows(m, "old")
+    if [nohour(m, "new"), nohour(m, "old")].count(True):
+        none += 1; continue
     if len(new) != 3 or len(old) != 3:
         print("LATE map", m, "rows missing", len(new), len(old)); harm += 1; continue
     for a, b in zip(old, new):
@@ -159,8 +174,8 @@ for m in (1, 2, 4):
         print("LATE map %d %s day %s | base %s %s days, goods in %s, waited %s | mine %s %s days, goods in %s, waited %s | slower by %.3f | homes grown before %s, goods to homes 5 days before %s, meanwhile %s | exercised %s%s" % (
             m, b["what"], b["placed"], a["state"], a["days"], a["goods_in"], a["waited"], b["state"], b["days"], b["goods_in"], b["waited"], slow,
             b["grown_before"], b["reached_5d"], b["reached_meanwhile"], b["exercised"], " HARM?" if bad else ""))
-print("LATE buildings=%d harm=%d not_exercised=%d" % (n, harm, idle))
-sys.exit(1 if harm or n != 9 else 0)
+print("LATE buildings=%d harm=%d not_exercised=%d no_such_hour=%d" % (n, harm, idle, none))
+sys.exit(1 if harm or n + 3 * none != 9 else 0)
 PY
 fi
 echo "HOME GATE $([ $bad = 0 ] && echo OK || echo BAD) towns=$n bad=$bad"

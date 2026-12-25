@@ -146,7 +146,7 @@ there is no night skip in multiplayer (section "Sun").
 - **Shared trees.** A colony's workers skip a tile another colony has reserved (plan bug 4).
 - **Hash slices for MP-NET.** `colony.canonical_keys() -> PackedStringArray` and
   `colony.canonical_part(key, lo := 0, hi := -1) -> String` (lo/hi = an id range for `buildings` and `agents`;
-  ignored for other keys). `canonical()` is unchanged.
+  for `econ` with hi >= 0 the piece `lo` of `Econ.pieces()`; ignored for other keys). `canonical()` is unchanged.
 
 ### 5. Save: the optional `players` key (no version bump)
 
@@ -178,6 +178,9 @@ traps and who mans a tower; `w:war` = raids, civ wars, town fights; `w:traffic` 
 `w:rules` = players on their way in, a world's landing rules and the id counter of a planet without a town; `w:war` also holds
 towns players took, `w:drops` = soldiers from orbit; colony key `walls`.
 `tests/test_net_slices_all.gd` reads the source of `state_array()` and names a part that was forgotten.
+What the save keeps and the whole-world hash leaves out (the tile to dig, open jobs, skipped plants, the households' books)
+goes into the slice only (`Lockstep._seat_more`), so no pinned hash moves. `tests/test_net_slices_saved.gd` changes every
+saved value alone and names one that no slice shows.
 
 ### 7. What each lane may rely on, and what it owes
 
@@ -1059,7 +1062,7 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   on load.
 - **Proof:** `tests/test_civ_diplo.gd`; `tools/cloud_diplo_xplat.sh` (Linux and Windows).
 
-### Planets and ships (lane space-wire, 2026-12-22, PROTO 21; the orders of orbit PROTO 23, `sim/space/universe.gd`)
+### Planets and ships (lane space-wire, 2026-12-22, PROTO 21; the orders of orbit PROTO 23; both with the rules of 24 = PROTO 25, `sim/space/universe.gd`)
 
 - **One game, many planets.** `Lockstep` drives a `Universe`: `sim` is its home planet, `uni.bodies` the planets awake. One
   turn steps every planet awake and the ship clock (`Universe.step`), all at home's speed. A pause stops everything.

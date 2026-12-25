@@ -38,7 +38,7 @@ func test_s3view_tech_screen_builds_from_nodes(t) -> void:
 	var all: Array = Tech.NODES + Tech.TRANSPORT_NODES + Tech.NAVY_NODES   # fs-fix-ui 13, v0.2.10: tech.nodes() with jobs off
 	t.check(ts.cards.size() == all.size(), "a card per node: %d of %d" % [ts.cards.size(), all.size()])
 	for id in ["boatbuilding", "seafaring", "aviation", "naval_yards", "shipbuilding_heavy", "radar_aa"]:
-		t.check(ts.cards.has(id) and String(ts.cards[id].tooltip_text) != "", "fs-fix-ui 13: a %s card with its words" % id)
+		t.check(ts.cards.has(id) and String(ts._node(id).desc) != "", "fs-fix-ui 13: a %s card with its words" % id)
 	var seen := {}
 	for n in Tech.NODES:
 		t.check(ts.cards.has(n.id), "card for %s" % n.id)
@@ -123,7 +123,9 @@ func test_s3view_tech_screen_shows_states(t) -> void:
 	t.check(ts.detail.text.contains(tech.node("machining").desc) and ts.detail.text.contains("Needs: Power"),
 		"hover detail: %s" % ts.detail.text)
 	for id in ts.cards:
-		t.check(ts.cards[id].tooltip_text == tech.node(id).desc, "%s tooltip = desc" % id)
+		ts.hovered = id
+		ts.refresh(s)
+		t.check(ts.detail.text.contains(tech.node(id).desc), "%s: the strip has its words" % id)
 	ts.free()
 
 ## The whole screen fits the 640x360 art-px HUD canvas (= 1280x720 at 2x, 1920x1080 at 3x).

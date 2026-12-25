@@ -95,6 +95,8 @@ var _tips: Array = []                    # per slot tooltip, as set
 var recent: Array = []                   # building ids shown in the strip
 var _sim = null                          # the last sim refresh_locks saw: an outpost's price is the town's (stone-dry)
 var _op_price := ""
+var hand_lv := -1                        # the level it is held at (-1 = its first)
+var recent_lv := -1                      # the off-hand's level
 var hand := ""                           # the building in hand ("" = empty hand)
 var _name_t := 0.0
 var _recent_tech := -1                   # Inventory._tech_key the recent dimming was computed for
@@ -294,11 +296,14 @@ func more_open() -> bool:
 # --- State from main ------------------------------------------------------------------------------------
 
 ## The building in hand and the recent strip (main owns both; ids are validated there).
-func set_hand(kind: String, recent_ids: Array) -> void:
-	var changed := kind != hand
+## lv, off_lv: the level each is held at (-1 = its first).
+func set_hand(kind: String, recent_ids: Array, lv := -1, off_lv := -1) -> void:
+	var changed := kind != hand or lv != hand_lv
 	hand = kind
-	if recent_ids != recent:
+	hand_lv = lv
+	if recent_ids != recent or off_lv != recent_lv:
 		recent = recent_ids.duplicate()
+		recent_lv = off_lv
 		for i in RECENT_MAX:
 			var id: String = String(recent[i]) if i < recent.size() else ""
 			_recent_slots[i].visible = id != ""
@@ -315,7 +320,8 @@ func set_hand(kind: String, recent_ids: Array) -> void:
 		place_recent()
 	if changed:
 		var e := Contract.entry(hand)
-		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, Contract.cost_text(Contract.price(_sim, hand, e.cost))]
+		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [
+			e.name if lv < 0 else Contract.held_name(hand, lv), Contract.cost_text(Contract.held_price(_sim, hand, lv, e.cost))]
 		_name_t = NAME_SHOW_S
 		item_name.visible = true
 
@@ -323,7 +329,8 @@ func _recent_tip(i: int) -> void:
 	var id: String = String(recent[i]) if i < recent.size() else ""
 	var e := Contract.entry(id)
 	_recent_slots[i].tooltip_text = "" if e.is_empty() else "Off-hand: %s\n%s\nF, the wheel or a click: swap hands" % [
-		e.name, Contract.cost_text(Contract.price(_sim, id, e.cost))]
+		e.name if recent_lv < 0 else Contract.held_name(id, recent_lv),
+		Contract.cost_text(Contract.held_price(_sim, id, recent_lv, e.cost))]
 
 ## The recent strip's spot: on the bar's row (bottom-aligned with it), its right edge RECENT_RIGHT_ART left of
 ## the screen centre, growing left and up (1 row up to RECENT_COLS buildings, then 2). Called on a show / count

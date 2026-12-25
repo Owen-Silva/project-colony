@@ -9,6 +9,7 @@ const Levels = preload("res://sim/levels.gd")
 const Commands = preload("res://sim/commands.gd")
 const LS = preload("res://tests/test_levels_sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
+const Contract = preload("res://ui/contract.gd")
 
 ## The building whose top-left is home + (ox, oy), or null.
 static func _at(c, h: Vector2i, ox: int, oy: int):
@@ -265,4 +266,40 @@ func scene_test_lvplace_unchanged_buildings_are_skipped(t) -> void:
 	b["lv"] = 5
 	cv.update_sprites(0.0)
 	t.check(int(cv._bld[b.id].lk) == 5, "and the next one")
+	m.queue_free()
+
+## Lane small-8: a building held at a level is named as that level, with its cost, on the bar's line, on the off-hand
+## slot and in the tip after placing (all three said "Coal generator" for a Fusion reactor). Level 1 as it always was.
+func scene_test_lvplace_the_hands_level_is_named(t) -> void:
+	var m = load("res://tests/test_build_mode.gd").new()._new_main(t)
+	m.sim.colony.tech.unlock_all(true)
+	var said := func() -> String: return m.hud_colony.tip.text.replace("\n", " ")   # (the tip breaks a long line)
+	for row: Array in [["coal_generator", 1, "Coal generator"], ["coal_generator", 6, "Solar tower (L6)"],
+			["coal_generator", 7, "Fusion reactor (L7)"], ["house", 1, "House"], ["house", 4, "Apartment block (L4)"]]:
+		m.set_hand("")
+		m._placed_kind = ""                                  # (nothing placed in this round yet)
+		m.recent = []
+		m.set_hand(row[0], true, row[1])
+		var cost: String = Contract.cost_text(Defs.bdef(row[0]).cost if row[1] == 1 else Levels.cost(row[0], row[1]))
+		var line := "%s   (%s)" % [row[2], cost]
+		if row[1] == 1:
+			t.check(row[2] == Contract.entry(row[0]).name, "level 1's name is %s" % Contract.entry(row[0]).name)
+		t.check(m.menu_bar.item_name.text == line, "the line says '%s', not '%s'" % [m.menu_bar.item_name.text, line])
+		m.map_view.visible = false
+		var at := Vector2(640, 300)
+		m._update_ghost_at(at)
+		t.check(said.call().begins_with("%s: %s" % [row[2], cost]), "before placing: '%s'" % m.hud_colony.tip.text)
+		m._placed_kind = m.build_kind                       # just placed here: the spot is taken by it
+		m._placed_tile = m.ghost_tile
+		var w = m.sim.world
+		for dy in 5:
+			for dx in 5:
+				w.set_tile(posmod(m.ghost_tile.x + dx, Defs.WORLD_W), m.ghost_tile.y + dy, Defs.Terrain.WATER)
+		m._update_ghost_at(at)
+		t.check(said.call() == "Placed %s. Move to place another." % row[2], "after placing: '%s'" % m.hud_colony.tip.text)
+		m.stow_hand()
+		t.check(m.menu_bar._recent_slots[0].tooltip_text.begins_with("Off-hand: %s\n%s\n" % [row[2], cost]), "off-hand: '%s'" % m.menu_bar._recent_slots[0].tooltip_text)
+	m.set_hand("coal_generator", true, 7)                  # the same kind, another level: the line follows
+	m.set_hand("coal_generator", true, -1)
+	t.check(m.menu_bar.item_name.text.begins_with("Coal generator   ("), "back to level 1: '%s'" % m.menu_bar.item_name.text)
 	m.queue_free()
