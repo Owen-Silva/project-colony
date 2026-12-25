@@ -64,8 +64,8 @@ func test_a_quarry_gets_its_first_hand_while_a_site_waits_for_stone(t) -> void:
 	for i in 4:
 		_staff(w)
 	t.check(_at(w, "quarry") == 1 and _free(w) == 2, "one hand only, and half the crew stays free: quarry %d, free %d" % [_at(w, "quarry"), _free(w)])
-	w.c.cit.pub[R.STONE] = 500
-	w.c.cit.pub[R.LOGS] = 500
+	w.c.cit.pub[R.STONE] = 30                        # just what the site needs (a full store would close the quarry anyway)
+	w.c.cit.pub[R.LOGS] = 40
 	w.c.set_workers(w.quarry, 0)
 	w.c.set_workers(w.mill, 2)
 	_staff(w)
@@ -74,10 +74,11 @@ func test_a_quarry_gets_its_first_hand_while_a_site_waits_for_stone(t) -> void:
 func test_a_the_last_hand_is_not_taken_back_while_stone_is_missing(t) -> void:
 	var w := _crew_town(t, 2, 1)
 	w.c.set_workers(w.quarry, 1)
+	w.c.cit.pub[R.LOGS] = 40                         # logs enough: only the stone is missing
 	t.check(_free(w) == 0 and _at(w, "quarry") == 1, "everybody at a job")
 	_staff(w)
 	t.check(_at(w, "quarry") == 1 and _at(w, "mill") == 0, "the woodcutter gives one back, not the quarry: %d, %d" % [_at(w, "quarry"), _at(w, "mill")])
-	w.c.cit.pub[R.STONE] = 500
+	w.c.cit.pub[R.STONE] = 30
 	w.c.set_workers(w.mill, 1)
 	_staff(w)
 	t.check(_at(w, "quarry") == 0, "stone enough: the newer one gives back as before: %d" % _at(w, "quarry"))
@@ -134,7 +135,7 @@ func test_a_what_stays_as_it_was(t) -> void:
 func test_a_the_panel_does_not_say_wait_for_a_building(t) -> void:
 	var w := _crew_town(t, 4, 2)
 	t.check(w.h.pub_staff_why(w.quarry) == "", "its first hand comes at once: '%s'" % w.h.pub_staff_why(w.quarry))
-	w.c.cit.pub[R.STONE] = 500
+	w.c.cit.pub[R.STONE] = 30
 	w.h._need_tick = -1
 	t.check(w.h.pub_staff_why(w.quarry) == "Free crew finish a building first.", "with stone enough: '%s'" % w.h.pub_staff_why(w.quarry))
 
