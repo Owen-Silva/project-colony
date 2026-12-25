@@ -25,7 +25,7 @@ parse() {   # tree
 bash tools/godot_import.sh "$G" . "$OUT/import_new.log" || { echo "HOME GATE BAD import"; exit 1; }
 parse . || { echo "HOME GATE BAD parse"; exit 1; }
 git worktree add -q /tmp/homeold "$OLD" || { echo "HOME GATE BAD no old tree"; exit 1; }
-cp tools/qa/bricks_town.gd tools/qa/home_check.gd /tmp/homeold/tools/qa/
+cp tools/qa/bricks_town.gd tools/qa/home_check.gd tools/qa/turns.gd /tmp/homeold/tools/qa/
 bash tools/godot_import.sh "$G" /tmp/homeold "$OUT/import_old.log" || { echo "HOME GATE BAD import old"; exit 1; }
 parse /tmp/homeold || { echo "HOME GATE BAD parse old"; exit 1; }
 one() {   # log tree args...
@@ -35,7 +35,7 @@ one() {   # log tree args...
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^TURNSUM|^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
@@ -93,7 +93,7 @@ if [[ " $WHAT " == *" range "* ]]; then
 				|| { echo "TREE BAD $x"; bad=$((bad + 1)); continue; }
 			echo "TREE $x: $(git -C "$d" diff --cached --shortstat -- sim)"
 		fi
-		cp tools/qa/bricks_town.gd tools/qa/home_check.gd "$d/tools/qa/" \
+		cp tools/qa/bricks_town.gd tools/qa/home_check.gd tools/qa/turns.gd "$d/tools/qa/" \
 			&& bash tools/godot_import.sh "$G" "$d" "$OUT/import_$i.log" || { bad=$((bad + 1)); continue; }
 		if ! parse "$d"; then            # an old tree may not know what today's town player reads: its own one then
 			git -C "$d" checkout -q HEAD -- tools/qa/bricks_town.gd && echo "TREE $x: its own bricks_town.gd" && parse "$d" || { bad=$((bad + 1)); continue; }
@@ -124,7 +124,7 @@ for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$
 	n=$((n + 1))
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
-	grep -aE "^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
+	grep -aE "^TURNSUM|^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
 	[[ "$f" == *_sales* ]] && awk -F'[ =]' -v n="${f##*/}" '/^HC SOLD/{u[$4]+=$6;m[$4]+=$8;U+=$6;M+=$8} END{o="HC SOLDSUM " n " units=" U+0 " mills=" M+0 " by_good=";for(g in u)o=o g ":" u[g] "u," m[g] "m;";print o}' "$f"
 	[[ "$f" == *_left* ]] && python3 - "$f" <<'PY'
 import re, sys
