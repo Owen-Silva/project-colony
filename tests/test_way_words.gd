@@ -11,6 +11,9 @@ const SD = preload("res://tests/test_stone_dry.gd")
 const TW = preload("res://tests/test_words_1222.gd")
 const SH = preload("res://ui/survival_hud.gd")
 const RaidWords = preload("res://sim/army/raid_words.gd")
+const Sim = preload("res://sim/sim.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const R := Defs.Res
 
 # --- Helpers ---
@@ -112,6 +115,58 @@ func test_b1_why_the_outposts_quarry_is_empty(t) -> void:
 	c.set_workers(mill, 0)
 	c.set_workers(int(q.id), 1)
 	t.check(int(q.workers) == 1 and not c.rock_way().begins_with(idle), "gone with a worker: '%s'" % c.rock_way())
+
+## Lane small-10: the crew is free but nobody on it may work in a mine. The line left that out: it was too long.
+func test_b1_an_outposts_empty_mine_says_what_it_needs(t) -> void:
+	var was := [Sim.citizens_new_worlds, HostColony.jobs_new_worlds]
+	Sim.citizens_new_worlds = true
+	HostColony.jobs_new_worlds = true
+	var w := CW._town(t, 500)
+	Sim.citizens_new_worlds = was[0]
+	HostColony.jobs_new_worlds = was[1]
+	var s = w.s
+	var c = w.c
+	CW._show(s, c.OUT_R)
+	CW._day(t, s)
+	var n := CW._note(c)
+	var far: Array = CW._coal(c, c.OUT_R).filter(func(d): return int(d.cx) == int(n.get("ox", -1)) and int(d.cy) == int(n.get("oy", -1)))
+	t.check(far.size() == 1 and c.cit_jobs, "coal seen farther out, a town with jobs: %s" % [n])
+	if far.is_empty():
+		return
+	CW._outpost(t, s, far[0])
+	var mine := CW._mine(t, c, far[0])
+	_no_miners(s)
+	t.check(CP.new()._crew(s, 3).size() == 3, "three crew")
+	CW._steps(s, 800)
+	CW._end(t, s)
+	_no_miners(s)
+	for b in c.buildings:                          # everybody leaves the other jobs (the mine at home has some)
+		if b.done and int(b.id) != int(mine.id) and int(b.get("own", 0)) == 0 and Levels.crew_max(b) > 0:
+			c.set_workers(int(b.id), 0)
+			c.cit_host.held[int(b.id)] = 0          # and stays away (the next hour would put them back)
+	t.check(Array(c.cit.crew_ids()).any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))), "somebody on the crew is free: %s" % [c.cit.crew_ids()])
+	var said: String = c.cit_host.pub_staff_why(int(mine.id))
+	t.check(int(mine.workers) == 0 and said.begins_with("Mine needs Gathering 40 or School credentials."), "the panel's reason: '%s'" % said)
+	var want := IDLE_MINE + "it needs Gathering 40 or School"
+	t.check(c.way_out(R.COAL) == want and want.length() <= 75, "said: '%s'" % c.way_out(R.COAL))
+	t.check(c.way_card(R.COAL) == CW._cap(want) + ".", "the card: '%s'" % c.way_card(R.COAL))
+	n = CW._note(c)
+	n.erase("told")                                # the town's news says it too, and neither the save nor the hash keeps the words
+	s.events.clear()
+	CW._day(t, s)
+	t.check(CW._count(s, CW._cap(want) + ".") == 1, "the news: %s" % CW._said(s))
+	t.check(CW._count(s, CW._cap(IDLE_MINE).trim_suffix(": ")) == 1, "the news speaks of the mine: %s" % CW._said(s))
+	var saved := JSON.stringify(s.to_dict())
+	print("S10 TOWN tick=%d hash=%s saved=%s bytes=%d" % [s.tick, s.state_hash(), saved.sha256_text(), saved.length()])
+	t.check(not saved.contains("has no workers") and not saved.contains("it needs Gathering"), "the words are not saved")
+	t.check(CW._loaded(s).state_hash() == s.state_hash(), "the same after loading")
+
+## Nobody in town may work in a mine.
+func _no_miners(s) -> void:
+	var sk = s.colony.cit.sk
+	for aid in CP.new()._adults(s):
+		sk.set_level(aid, DC.SK_GATHER, 10, s.tick / Defs.DAY_TICKS)
+		sk.cred[aid] = 0
 
 # --- B2: a direction to explore in ---
 
