@@ -86,6 +86,7 @@ var dt_lo := 5                   # --bench-levels=lo-hi (towers-t3): the downtow
 var dt_hi := 7
 var _dt: Array = []              # downtown building ids
 var _dt_center := Vector2i.ZERO
+var _sprites = null              # --bench-sprites: game/sprite_probe.gd
 var _dt_warm := false
 var _dt_holes := false
 var sun := false                 # --bench-sun
@@ -246,7 +247,15 @@ func _ready() -> void:
 		_s3_setup(sim)
 	if downtown > 0:
 		_downtown_setup(sim, c)
+	var crowd := _flag("bench-crowd").to_int()        # lane sprite-spikes: --bench-crowd=N, this many colonists in all
+	if crowd > 0:
+		c.add_colonists(maxi(0, crowd - c.population()))
+		print("BENCH crowd: %d colonists" % c.population())
 	_sky_setup(sim, h)
+	if _flag("bench-sprites") != "" and main.colony_view != null:   # --bench-sprites: the pieces of prof "sprites"
+		_sprites = load("res://game/sprite_probe.gd").new()
+		main.colony_view.probe = _sprites
+		main.colony_view.levels_view.probe = _sprites
 	print("BENCH start: %.0f s, renderer %s, colony %s at home %s" % [seconds, main.renderer_name(), _ids.keys(), h])
 
 ## The sun / weather flags (header). Off = nothing here touches the sim.
@@ -732,6 +741,8 @@ func _t_meas() -> float:
 func _process(delta: float) -> void:
 	_t += delta
 	if _t > WARMUP:
+		if _sprites != null:
+			_sprites.on = true
 		_deltas.append(delta)
 		if ab == "hudcache" or ab == "terrainbuf" or ab == "farcache":   # A/B of a perf path: shown = on, hidden = off
 			var on: bool = main.hud_colony.cache_on if ab == "hudcache" else (main.chunks.far if ab == "farcache" else main.chunks.offscreen)
@@ -1111,6 +1122,8 @@ func _print_spikes() -> void:
 
 func _finish() -> void:
 	_print_spikes()
+	if _sprites != null:
+		_sprites.report()
 	if downtown > 0:
 		var lvv = main.colony_view.levels_view if main.colony_view != null else null
 		if lvv != null:

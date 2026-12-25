@@ -775,10 +775,15 @@ func _process(delta: float) -> void:
 	if _sent_move != Vector2i.ZERO:
 		colony_view.hero_face = Vector2(_sent_move).normalized()
 	if world_on:
+		var _probe = colony_view.probe       # bench only (--bench-sprites)
+		if _probe != null:
+			_probe.start(colony_view)
 		var _p_sprites := Time.get_ticks_usec()
 		_fade_selection()
 		colony_view.update_sprites(delta)
 		prof["sprites"] = prof.get("sprites", 0) + Time.get_ticks_usec() - _p_sprites
+		if _probe != null:
+			_probe.stop(colony_view)
 	_update_ghost()
 	_hold_place()
 	_update_gather()

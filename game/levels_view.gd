@@ -109,19 +109,29 @@ func reset() -> void:
 	_ahead_kinds.clear()
 	_hint_sim = null
 
+var probe = null   # bench only (--bench-sprites): see game/colony_view.gd
+
 ## Before the building pass: adopt finished level sprites, start the next build (never blocks).
 func begin() -> void:
 	if atlas != null:
 		_look_ahead()
+		if probe != null:
+			probe.mark("lv_ahead")
 		if atlas.crowded():
 			atlas.near = _nearness()
+		if probe != null:
+			probe.mark("lv_near")
 		atlas.pump()
 
 ## After the building pass: the shadow record (only if something changed), the dust and the fade.
 func end(delta: float) -> void:
 	if shade.dirty:
 		shade.rebuild()
+	if probe != null:
+		probe.mark("lv_shadow")
 	fx.tick(delta)
+	if probe != null:
+		probe.mark("lv_dust")
 	if view != null:
 		_hint_sim = view.get("sim")
 		fade.update(delta, _tall, view)

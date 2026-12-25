@@ -264,6 +264,8 @@ func _building_foot(b: Dictionary) -> Vector2:
 
 # --- Frame -------------------------------------------------------------------------------------------
 
+var probe = null   # bench only (--bench-sprites): game/sprite_probe.gd, times the pieces below
+
 ## Called by main every frame (before queue_redraw): moves/pools every sprite.
 func update_sprites(delta: float) -> void:
 	if sim == null or ysort == null:
@@ -272,7 +274,11 @@ func update_sprites(delta: float) -> void:
 	var mp := MeView.is_mp(sim)
 	_seen.clear()
 	_foot_check()
+	if probe != null:
+		probe.mark("foot")
 	levels_view.begin()
+	if probe != null:
+		probe.mark("lv_pump")
 	var pen_due := _pennants_due(delta)
 	if mp:   # MP: every player's colony (building and agent ids are world-unique, so _bld / _ags keys stay valid)
 		_fog_begin()
@@ -282,6 +288,8 @@ func update_sprites(delta: float) -> void:
 				continue
 			if pen_due:
 				_check_pennants(pc)
+			if probe != null:
+				probe.mark("pennants")
 			_set_age(pid, pc)
 			if pid == _fog_mine:
 				for b in pc.buildings:
@@ -293,12 +301,18 @@ func update_sprites(delta: float) -> void:
 	else:
 		if pen_due:
 			_check_pennants(c)
+		if probe != null:
+			probe.mark("pennants")
 		_set_age(-1, c)
 		for b in c.buildings:
 			_update_building(b)
+	if probe != null:
+		probe.mark("buildings")
 	for id in _bld.keys():
 		if not _seen.has(id):
 			_free_building(id)
+	if probe != null:
+		probe.mark("buildings_sweep")
 	_seen.clear()
 	if mp:
 		for pid in sim.players.size():
@@ -320,23 +334,37 @@ func update_sprites(delta: float) -> void:
 	for id in _ags.keys():
 		if not _seen.has(id):
 			_free_entry(_ags, id)
+	if probe != null:
+		probe.mark("agents")
 	_seen.clear()
 	for cr in sim.creatures.list:
 		_update_creature(cr)
 	for id in _crs.keys():
 		if not _seen.has(id):
 			_free_entry(_crs, id)
+	if probe != null:
+		probe.mark("creatures")
 	if industry != null:
 		industry.update(delta)
+	if probe != null:
+		probe.mark("industry")
 	_update_hero(delta)
 	if mp:
 		_update_others()
 		_update_flags()
 	elif _mp_shown:
 		_hide_mp()                               # back to a one-player world: park the MP extras (kept for reuse)
+	if probe != null:
+		probe.mark("hero")
 	_update_ambient(delta)
+	if probe != null:
+		probe.mark("ambient")
 	_update_canopy_fade()
+	if probe != null:
+		probe.mark("canopy")
 	levels_view.end(delta)
+	if probe != null:
+		probe.mark("lv_fade")
 
 ## Feed the trees' canopy fade: the hero, then (>= 1x zoom) the colonists closest to the hero within
 ## FADE_RANGE px, all as canvas-px foot points (the nodes are placed by their foot).
