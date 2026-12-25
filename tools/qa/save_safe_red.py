@@ -39,6 +39,9 @@ REDS = {
     "p4": (SAFE, "game/server_backup.gd", [("	if not FileAccess.file_exists(world_dir + JOURNAL):", "	if true:")]),
     # 6: the land's frames run on the stand-in plains when the landing cover's time is up
     "p6": ("test_prewarm", "game/prewarm.gd", [("		if _baking():\n			_let_go()", "		if false:\n			_let_go()")]),
+    # 6, second reader's point 6: the cover comes back during play for the land's frames
+    "r6": ("test_prewarm", "game/prewarm.gd", [("func _let_go() -> void:\n	finish()\n	queue_free()\n", "func _let_go() -> void:\n	_draw(true, true)\n	_drop_cover()\n"),
+                                               ("			_draw(true, true)\n			stage = LAND_HERO\n", "			_draw(true, true)\n			if cover == null:\n				_put_cover()\n			stage = LAND_HERO\n")]),
 }
 
 test, path, swaps = REDS[sys.argv[1]]

@@ -307,7 +307,7 @@ func scene_test_prewarm_waits_for_the_planets_land(t) -> void:
 	Bake.reset()
 
 ## Lane save-safe: the landing cover's time cap ends while the land is still being painted. The land's frames used to run on the
-## stand-in plains then, and the process counted as warm for good.
+## stand-in plains then, and the process counted as warm for good. Now they wait for the next world to open.
 func scene_test_prewarm_waits_past_the_covers_time_cap(t) -> void:
 	var cap: int = LandingCover.cap_ms
 	var m = _main(t, "cap")
@@ -316,30 +316,23 @@ func scene_test_prewarm_waits_past_the_covers_time_cap(t) -> void:
 	var z0: float = m.zoom
 	var p = _to_the_cap(t, m)
 	t.check(m.chunks.bake_pending() and m.chunks.planet.gen1, "the cap came before the land")
-	t.check(p.stage == Prewarm.LATE and p.cover == null and is_equal_approx(m.zoom, z0), "the world is shown, the land's frames wait (stage %d, zoom %s)" % [p.stage, m.zoom])
+	t.check(p.cover == null and p.is_queued_for_deletion() and is_equal_approx(m.zoom, z0), "the world is shown (stage %d, zoom %s)" % [p.stage, m.zoom])
 	t.check(p.get("_land_off") == false and p.get("_world_off") == false and not m.build_mode.is_active(), "... all of it, with nothing left open")
-	p._process(0.016)
-	t.check(p.stage == Prewarm.LATE, "and they go on waiting")
+	# he plays now: no cover comes back when the land is in, and a key he presses in those frames is his
 	BioFlash._until_swap(t, m)
-	p._process(0.016)
-	t.check(p.stage == Prewarm.LAND_HERO and p.cover != null and not m.chunks.planet.gen1, "the planet's own land is in: now its frames run (stage %d)" % p.stage)
-	var zooms := [m.zoom]
-	for i in 3:
-		p.step()
-		zooms.append(m.zoom)
-	t.check(zooms[1] >= 1.0 and zooms[1] < 1.5 and zooms[2] < 1.0 and is_equal_approx(zooms[3], z0), "drawn in its three ways, then the zoom is back %s" % [zooms])
-	t.check(p.stage == Prewarm.DONE_STAGE and p.cover == null and Prewarm.done and Prewarm.ground_done, "all is warm")
-	p.queue_free()
-	# he opened Build before the land came: his screen is left alone, and the next world warms only the land
-	Bake.reset()
-	m.start_new_game(424242, 0, -1, 2)
-	p = _to_the_cap(t, m)
-	m.build_mode.enter()
-	BioFlash._until_swap(t, m)
-	p._process(0.016)
-	t.check(p.cover == null and p.is_queued_for_deletion() and m.build_mode.is_active(), "the player's Build stays")
+	var up := 0
+	for i in 5:
+		if is_instance_valid(p):
+			p._process(0.016)
+			up += int(p.cover != null)
+	t.check(not m.chunks.planet.gen1 and up == 0 and is_equal_approx(m.zoom, z0), "the land comes in under his eyes, without a cover (%d frames with one)" % up)
+	m._held.clear()
+	t.root.push_input(_key(KEY_W, true))
+	t.check(m._held.has(KEY_W), "W pressed then walks")
+	t.root.push_input(_key(KEY_W, false))
 	t.check(Prewarm.done and not Prewarm.ground_done, "Build is warm, the land is not")
-	m.build_mode.leave(true)
+	if is_instance_valid(p):
+		p.queue_free()
 	Bake.reset()
 	m.start_new_game(77, 0, -1, 2)
 	Prewarm.force = true

@@ -29,9 +29,9 @@ extends Node
 ## drawn (compiling it costs seconds and nobody sees it), and all the rest is warmed while the bake is out: doing it
 ## afterwards too makes the loading longer. At the end the landing cover takes over once more for its fade.
 ## Lane save-safe: the landing cover's time cap can end while the land is still being painted. Then this node's cover goes too
-## (the player gets the world he waited for) and the land's three frames wait in LATE until the land is in: under a still of
-## the frame the player saw last, and only when no Build, Command or map is open then. Done is kept twice: a land that got no
-## warm-up (left before it was in, or the player was busy) has it at the next world, without Build's part.
+## (the player gets the world he waited for) and it does not come back: a cover during play would swallow a key he presses
+## then (W held: the hero stands until it is pressed again). So done is kept twice: a land that got no warm-up has it when
+## the next world opens, without Build's part.
 ## While Build is on under the cover its _input is off (keys and clicks reach nothing hidden); the cover eats clicks.
 ## View only: no sim state, no commands (Build's enter/leave send none; the menu registry reads build_mode.is_active),
 ## so replay and hashes cannot move. The camera zoom is not
@@ -83,7 +83,6 @@ const WAIT := 10                  # all but the land is warm, the planet's land 
 const LAND_HERO := 11             # the planet's land: through the offscreen buffer,
 const LAND_MID := 12              # ... straight to the screen,
 const LAND_FAR := 13              # ... and mipmapped
-const LATE := 14                  # the landing cover hit its time cap: the world is shown, the land is still not in
 var map_frames := 0
 var cover: CanvasLayer = null
 var _f0 := 0                      # Engine.get_frames_drawn() when the current stage was set up
@@ -97,7 +96,6 @@ var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
 var bar: ProgressBar = null       # ... with the landing bake's progress, as on the landing cover
 var _waited := false              # there was a landing to wait for
-var _late := false                # ... which took longer than the landing cover's time cap
 var _land_ok := false             # the land was drawn in its three ways
 var _land_off := false            # the renderer skips the ground (its node stays as it is)
 var _world_off := false           # ... and everything else in the world
@@ -156,21 +154,11 @@ func _baking() -> bool:
 	var r = main.get("chunks")
 	return r != null and is_instance_valid(r) and r.has_method("bake_pending") and r.bake_pending()
 
-## The cover goes and the world is shown as it is; the land's stages wait for the land.
+## The landing cover's time is up and the land is not in: the world is shown as it is, and he plays. (finish() leaves
+## ground_done false: the land's stages run when the next world opens.)
 func _let_go() -> void:
-	_late = true
-	stage = LATE
-	_draw(true, true)
-	_drop_cover()
-
-## The land came in after all. False = the player has Build, Command or the map open: his own.
-func _late_land() -> bool:
-	if _steering() or main.get("map_view") != null and main.map_view.visible:
-		return false
-	_put_cover()
-	stage = LAND_HERO
-	_f0 = Engine.get_frames_drawn()
-	return true
+	finish()
+	queue_free()
 
 ## Skip the ground, or the whole world, in the renderer only: no node changes, so main and the views under it notice
 ## nothing. (The ground is drawn in viewports of its own at the hero and the far zoom: it has its own switch.)
@@ -276,7 +264,7 @@ func _input(e: InputEvent) -> void:
 func _process(_d: float) -> void:
 	if stage == -1 or stage == DONE_STAGE:
 		return
-	if label == null and cover != null and not _late and Time.get_ticks_msec() - _t0 >= LABEL_MS:
+	if label == null and cover != null and Time.get_ticks_msec() - _t0 >= LABEL_MS:
 		_put_label()
 	if _waited:
 		if main.get("playing") == false:
@@ -297,11 +285,6 @@ func _process(_d: float) -> void:
 			_draw(true, true)
 			stage = LAND_HERO
 			_f0 = Engine.get_frames_drawn()
-		return
-	if stage == LATE:
-		if not _landing() and not _baking() and not _late_land():
-			finish()
-			queue_free()
 		return
 	if Engine.get_frames_drawn() <= _f0:
 		return                       # the current stage has not been drawn yet
@@ -341,7 +324,7 @@ func step() -> void:
 					stage = WAIT
 				else:
 					_end()
-		WAIT, LATE:
+		WAIT:
 			pass
 		LAND_HERO:
 			_zoom_to(MID_ZOOM)
@@ -357,7 +340,7 @@ func step() -> void:
 
 func _end() -> void:
 	finish()
-	if _waited and not _late and main.get("chunks") != null and is_instance_valid(main.chunks):
+	if _waited and main.get("chunks") != null and is_instance_valid(main.chunks):
 		main.chunks.cover_landing()   # the same loading screen again, for its fade
 
 func _steering() -> bool:
