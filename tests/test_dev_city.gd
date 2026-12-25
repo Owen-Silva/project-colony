@@ -326,3 +326,65 @@ func test_dev_city_pad_power_with_charter_reserves(t) -> void:
 	print("dev_city: control, coal %d" % int(c.stock[Defs.Res.COAL]))
 	var on := int(_pad_power(s, pads[0], 1500).on)
 	t.check(on >= 0, "the pad has power within 50 seconds (%d)" % on)
+
+## Lane space-test-5: a city with full stores works. Each kind takes its goods in and uses them while the store holds them
+## (the store's own stock of what it makes is taken out first: a public workshop rests while there is plenty of that).
+func test_dev_city_workshops_work(t) -> void:
+	var got := _city(SEED + 2)
+	var s = got[0]
+	var c = s.colony
+	var h: Vector2i = c.home
+	for kind in ["weaver", "mill", "bakery"]:      # the city's own belong to families; these are the town's, as a player builds them
+		t.check(DevCity._raise(s, got[1], kind, h, 1) != 0, "setup: room for a %s" % kind)
+	var want: Array = (got[1].want as Array).duplicate()
+	for r in [Defs.Res.IRON, Defs.Res.CLOTH, Defs.Res.BREAD]:
+		want[r] = 0
+	want[Defs.Res.FLOUR] = 150                     # the mill makes it, the bakery takes it
+	DevCity._stock_to(s, want, false)
+	var shops: Array = []
+	for b in c.buildings:
+		if int(b.get("own", 0)) == 0 and b.done and ["weaver", "mill", "bakery", "smelter"].has(String(b.kind)):
+			shops.append({"b": b, "ins": _ins(String(b.kind)), "used": 0, "was": 0})
+	t.check(shops.size() >= 4, "setup: %d of the town's own workshops" % shops.size())
+	for i in 6000:
+		s.step()
+		for w in shops:
+			var now := int(w.b.inp[int(w.ins[0])])
+			w.used += maxi(0, int(w.was) - now)
+			w.was = now
+	for w in shops:
+		var says: Array = w.ins.map(func(r): return "%s: store %d, reserve %d, free %d" % [Defs.RES_NAMES[r], int(c.stock[r]),
+			int(c.econ.gov.reserve[r]), c.cit_host.avail_for(w.b, r)])
+		print("dev_city: %s used %d; %s" % [w.b.kind, int(w.used), says])
+		t.check(int(w.used) > 0, "the %s works with a full store (used %d; %s)" % [w.b.kind, int(w.used), says])
+	# the pad's goods and those of the plants a player builds next
+	var pad: Array = c.buildings.filter(func(b): return String(b.kind) == "launch_pad" and b.done)
+	t.check(not pad.is_empty(), "setup: the launch pad stands")
+	if pad.is_empty():
+		return
+	for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.FOOD, Defs.Res.PLANKS, Defs.Res.WHEAT, Defs.Res.WOOL, Defs.Res.COAL, Defs.Res.IRON_ORE,
+			Defs.Res.PARTS, Defs.Res.SALTPETER, Defs.Res.STEEL, Defs.Res.OIL, Defs.Res.FUEL, Defs.Res.GUNPOWDER, Defs.Res.ENGINE,
+			Defs.Res.GLASS, Defs.Res.ELECTRONICS, Defs.Res.ALLOY]:
+		var free: int = c.cit_host.avail_for(pad[0], r)
+		print("dev_city: %s: store %d, reserve %d, free for a workshop %d" % [Defs.RES_NAMES[r], int(c.stock[r]), int(c.econ.gov.reserve[r]), free])
+		t.check(int(c.stock[r]) <= 0 or free > 0, "a workshop gets %s (store %d, free %d)" % [Defs.RES_NAMES[r], int(c.stock[r]), free])
+
+static func _ins(kind: String) -> Array:
+	var d: Dictionary = Defs.bdef(kind)
+	return [int(d.recipe["in"])] if d.has("recipe") else d.craft.ins.map(func(e): return int(e[0]))
+
+## And one day later the store still has some of every good it landed with.
+func test_dev_city_store_lasts_a_day(t) -> void:
+	var got := _city(SEED + 2)
+	var s = got[0]
+	var c = s.colony
+	var was: Array = Array(c.stock).duplicate()
+	for i in Defs.DAY_TICKS:
+		s.step()
+	var dry: Array = []
+	for r in Defs.RES_COUNT:
+		if int(was[r]) > 0:
+			print("dev_city: a day later %s: %d -> %d (reserve %d)" % [Defs.RES_NAMES[r], int(was[r]), int(c.stock[r]), int(c.econ.gov.reserve[r])])
+			if int(c.stock[r]) <= 0:
+				dry.append(String(Defs.RES_NAMES[r]))
+	t.check(dry.is_empty(), "nothing runs dry within a day (dry: %s)" % [dry])
