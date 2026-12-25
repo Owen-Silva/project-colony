@@ -137,18 +137,18 @@ func test_savefix_wrong_version_latest_is_kept(t) -> void:
 	WorldStore._remove_tree(ROOT)
 
 func test_savefix_missing_latest_with_unfinished_save(t) -> void:
-	# A save whose swap failed after world.json -> world.prev.json: no world.json, the newer save left as world.tmp.json.
+	# A save cut off between its two renames: no world.json, and the whole newer save waits as world.tmp.json. It is the
+	# world (it used to be set aside as world.unsaved-, and the player got the save before it).
 	var st = _fresh(ROOT)
 	var r := _two_saves(st, "Swap")
 	var dir: String = st.world_dir(r[0])
 	DirAccess.rename_absolute(dir + "world.json", dir + "world.tmp.json")
 	var s = Sim.new()
-	t.check(st.load_sim(r[0], s) == "" and s.state_hash() == r[1], "missing world.json did not fall back to world.prev.json")
-	t.check(st.load_note.contains("Latest save missing"), "missing world.json not reported: '%s'" % st.load_note)
-	var kept := _files_like(dir, "world.unsaved-")
-	t.check(kept.size() == 1 and _tick_of(dir + String(kept[0])) == 25, "the unfinished newer save was not kept: %s" % [kept])
-	t.check(st.load_note.contains("An unfinished newer save kept as world.unsaved-"), "note does not name the kept save: '%s'" % st.load_note)
-	t.check(st.save_sim(r[0], s, 1) == "" and kept.size() == 1 and _tick_of(dir + String(kept[0])) == 25, "the next save wrote over the kept newer save")
+	t.check(st.load_sim(r[0], s) == "" and s.state_hash() == r[2], "the newer save did not load (tick %d, want 25)" % s.tick)
+	t.check(st.load_note.contains("The last save was cut off"), "the player is not told: '%s'" % st.load_note)
+	t.check(_tick_of(dir + "world.json") == 25 and _tick_of(dir + "world.prev.json") == 5, "not in place, or the save before it is gone")
+	t.check(_files_like(dir, "world.unsaved-").is_empty() and not FileAccess.file_exists(dir + "world.tmp.json"), "a part file stayed")
+	t.check(st.save_sim(r[0], s, 1) == "" and _tick_of(dir + "world.prev.json") == 25, "the next save")
 	WorldStore._remove_tree(ROOT)
 
 func test_savefix_leftover_tmp_newer_than_latest(t) -> void:
