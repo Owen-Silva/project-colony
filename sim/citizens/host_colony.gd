@@ -2662,9 +2662,9 @@ static func _surplus(e) -> Array:
 
 ## The steps up a family's home can take today, and what the store can spare for them:
 ## [{level now: [price at the town's store, [[good, n] ...]]}, {good: n}]. Spare = the public store past what open public
-## sites and level ups still wait for, what company sites still wait for, what counts of the state's reserve (_state_keep:
-## the player's in full, the charter's as at most one building's worth) and OWN_USE_DAYS of what the town's own workshops
-## use.
+## sites and level ups still wait for, what company sites still wait for and the state office could sell them, what counts
+## of the state's reserve (_state_keep: the player's in full, the charter's as at most one building's worth) and
+## OWN_USE_DAYS of what the town's own workshops use.
 const OWN_USE_DAYS := 2
 
 func cit_growth_offer() -> Array:
@@ -2707,14 +2707,19 @@ func cit_growth_offer() -> Array:
 				break
 	return [steps, spare]
 
+## Lane home-planks: companies buy on the market only, and of the public store the office sells just what lies above its own
+## number (Government.office_above). Before, all they waited for was held back, 1,300 to 4,500 planks beside a store of 250.
 func _less_company_sites(e, spare: Dictionary) -> void:
+	var waits := {}
 	for p in e.construction.projects:
 		if String(p.state) != "queued" and String(p.state) != "active":
 			continue
 		for m in p.mats:
 			var r: int = DE.res_of(int(m[0]))
 			if spare.has(r):
-				spare[r] = int(spare[r]) - maxi(0, int(m[1]) - int(m[2]))
+				waits[r] = int(waits.get(r, 0)) + maxi(0, int(m[1]) - int(m[2]))
+	for r in waits:                                  # (each good by itself: the order changes nothing)
+		spare[r] = int(spare[r]) - mini(int(waits[r]), int(e.gov.office_above(e, c, r)))
 
 func _less_own_use(spare: Dictionary) -> void:
 	for b in c.buildings:

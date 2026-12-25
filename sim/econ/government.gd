@@ -1139,10 +1139,9 @@ func _state_office(e, hst, r: int) -> void:
 	# here; before, it sold a stored meal as one market meal, of which a family's purchase landed a third.
 	var div := host_div(e, g)
 	var stock: int = hst.econ_stock(r) * div
-	var tgt: int = reserve[r] * div
 	var want: int = _build_want(e, hst, r)
 	var buy: int = maxi(reserve_kept(e, hst, r) * div, want)
-	tgt = maxi(tgt, want)
+	var tgt: int = _sells_to(r, div, want)
 	if stock < tgt:
 		var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
 		if back > 0:
@@ -1207,6 +1206,19 @@ func host_div(e, g: int) -> int:
 	if r < 0 or int(DE.Defs.MEAL_VALUE[r]) <= 0:
 		return 1
 	return maxi(1, int(e.households._meal_div(e)))
+
+## The stock, in market units, the state office sells good r down to: the whole reserve or what the public works want.
+func _sells_to(r: int, div: int, want: int) -> int:
+	return maxi(reserve[r] * div, want)
+
+## Lane home-planks: units of the public store past that number, all that companies can ever be sold of it. What companies
+## wait for beyond that comes from the market, so nobody has to leave it in the store for them.
+func office_above(e, hst, r: int) -> int:
+	var g: int = DE.good_of_res(r)
+	if g < 0:
+		return 0
+	var div := host_div(e, g)
+	return maxi(0, int(hst.econ_stock(r)) * div - _sells_to(r, div, _build_want(e, hst, r))) / div
 
 ## Lane fs-fix-econ #1 (R7): what the public works want on hand of building material r (host econ_build_want: one
 ## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
