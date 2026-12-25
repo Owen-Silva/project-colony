@@ -22,7 +22,7 @@ It takes about 10 minutes to set up.
 
 ## Set up (once)
 
-1. Open the game, make the world, save, and close the game. (World already made on another PC? See "Move" below.)
+1. Open the game, click Multiplayer, make the world with **+ New world**, save, and close the game. (World already made on another PC? See "Move" below.)
    Do not pick the difficulty Hard for it: a friend who joins later starts from nothing and may not last.
 2. Double-click **Start Server.cmd**. The first time it asks for the game file (drag `ProjectColony.exe` onto the
    window), which world to run, and the address friends join through: the public hostname of your tunnel, like
@@ -82,9 +82,10 @@ Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pa
 or pulling the plug also ends it, but without saving: up to 3 minutes are lost. Double-click **Start Server.cmd** and it
 goes on from the last save.
 
-A world you make in the game has the real sun and live weather from the start. A world from before v0.3.3 has both off. To
-turn them on: stop the server, open the world in the game, type `/sun on` and `/weather on` in the chat, save, and close the
-game. It can not be undone.
+A hosted world starts with the plain sky: one clock for everyone and storms over the whole world, as before v0.3.3. To turn
+the real sun or live weather on: stop the server, open the world in the game (there you are the admin), type `/sun on` or
+`/weather on` in the chat, save, close the game, and host it again. It can not be undone. A world you made under
+Singleplayer has both on from the start and keeps them when you host it.
 
 ## Go back to a backup
 
