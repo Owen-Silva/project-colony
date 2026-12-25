@@ -246,7 +246,7 @@ static func _space_orders(pad: int, ships: Array, to: int) -> Array:
 	]
 	for id in ships + [99999]:           # not his, or not there
 		for cmd in [Commands.orbit_go(0, id, to), Commands.orbit_task(0, [id], 1, 1), Commands.orbit_drop(0, id, 5, 5),
-				Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0)]:
+				Commands.orbit_fire(0, id, 5, 5), Commands.orbit_lift(0, id, 0, 0)]:
 			out.append([cmd, Orbit.E_NOT_YOURS if id in ships else Ships.E_NO_SHIP])
 	out.append([Commands.orbit_up(0, pad, to), Flights.E_NOBODY])
 	for ty in ["orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]:

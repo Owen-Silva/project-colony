@@ -129,7 +129,7 @@ static func _good(x: int, y: int, at: Dictionary) -> Array:
 		{"type": "space_land", "ship": 1, "x": x, "y": y}, {"type": "space_name", "ship": 1, "name": "Star of the East"},
 		{"type": "orbit_go", "ship": 1, "to": 0}, {"type": "orbit_go", "pad": bid, "to": 0},
 		{"type": "orbit_task", "ships": [1, 2], "task": 1, "foe": 1, "aim": 0}, {"type": "orbit_drop", "ship": 1, "x": x, "y": y},
-		{"type": "orbit_fire", "ship": 1, "x": x, "y": y}, {"type": "orbit_lift", "ship": 1, "row": 0},
+		{"type": "orbit_fire", "ship": 1, "x": x, "y": y}, {"type": "orbit_lift", "ship": 1, "x": x, "y": y},
 		{"type": "space_route", "ship": 0, "pad": bid, "route": {"a": bid, "b": 0, "out": [[1, 40, 10]], "back": [[2, 5, 0]], "days": 0, "on": 1}}]
 	for ty in ["road", "road_remove", "trap", "trap_remove", "wall", "wall_remove"]:
 		var d := box.duplicate()

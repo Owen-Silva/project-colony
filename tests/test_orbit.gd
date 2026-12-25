@@ -1149,9 +1149,9 @@ func test_orbit_join_pickup(t) -> void:
 	var to: int = g[1]
 	var s = u.bodies[to]
 	var ship := Away._ship(u, 1, to, TRANSPORT)
-	var lift := Commands.orbit_lift(0, int(ship.id), 0)
-	t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "nobody is down yet")
 	var spot := NC._land(s, u.home.colony.home, 60)
+	var lift := Commands.orbit_lift(0, int(ship.id), spot.x, spot.y)
+	t.check(u.orbit_why(1, lift) == Orbit.E_NONE_DOWN, "nobody is down yet")
 	var no := Drops.land(s, 1, 0, [Away._squad(2)], spot, {"name": "Sam", "civ": "", "color": 1})
 	t.check(no == "" and s.drops.rows.size() == 1 and s.drops.rows[0].men.size() == 2, "two are down: '%s'" % no)
 	ship.load = {"squads": [Away._squad(Manifest.MAX_SOLDIERS)]}
@@ -1161,9 +1161,32 @@ func test_orbit_join_pickup(t) -> void:
 	no = _direct(u, 1, lift.duplicate())
 	t.check(no == "" and Manifest.soldiers_in(ship.load) == Manifest.MAX_SOLDIERS and s.drops.rows[0].men.size() == 1, "room for one: one comes, one stays: '%s', %d aboard" % [no, Manifest.soldiers_in(ship.load)])
 	var next := Away._ship(u, 1, to, TRANSPORT)
-	no = _direct(u, 1, Commands.orbit_lift(0, int(next.id), 0))
+	no = _direct(u, 1, Commands.orbit_lift(0, int(next.id), spot.x, spot.y))
 	t.check(no == "" and Manifest.soldiers_in(next.load) == 1 and s.drops.is_empty(), "the next ship takes the other: '%s'" % no)
-	t.check(_direct(u, 1, Commands.orbit_lift(0, int(next.id), 0)) == Orbit.E_NONE_DOWN, "then nobody is down there")
+	t.check(_direct(u, 1, Commands.orbit_lift(0, int(next.id), spot.x, spot.y)) == Orbit.E_NONE_DOWN, "then nobody is down there")
+
+## The last man of his first landing falls in the turn his order is on its way. The men of his second landing stay where they
+## are: he did not send for them.
+func test_orbit_picks_up_whom_he_named(t) -> void:
+	for falls in [false, true]:
+		var g := Away._war(true)
+		var u = g[0]
+		var s = u.bodies[g[1]]
+		var ship := Away._ship(u, 1, g[1], TRANSPORT)
+		var spots := [NC._land(s, u.home.colony.home, 60), NC._land(s, u.home.colony.home, 110)]
+		for at: Vector2i in spots:
+			t.check(Drops.land(s, 1, 0, [Away._squad(1)], at, {"name": "Sam", "civ": "", "color": 1}) == "", "one is down at %s" % at)
+		var lift := Commands.orbit_lift(0, int(ship.id), spots[0].x, spots[0].y)
+		t.check(s.drops.rows.size() == 2 and u.orbit_why(1, lift) == "", "he may call the first one: '%s'" % u.orbit_why(1, lift))
+		if falls:
+			s.army.kill(s.drops.rows[0].men.keys()[0])
+			for i in 90:
+				if s.drops.rows.size() == 2:
+					s.step()
+			t.check(s.drops.rows.size() == 1, "the first landing is gone: %s" % [s.drops.rows])
+		var no := _direct(u, 1, lift.duplicate())
+		t.check(no == (Orbit.E_NONE_DOWN if falls else "") and Manifest.soldiers_in(ship.load) == int(not falls), "%s: '%s', %d aboard" % [falls, no, Manifest.soldiers_in(ship.load)])
+		t.check(s.drops.rows.size() == 1 and int(s.drops.rows[0].x) == posmod(spots[1].x, Defs.WORLD_W) and s.drops.rows[0].men.size() == 1, "the second one's man stays: %s" % [s.drops.rows])
 
 func test_orbit_lists_stay_in_order(t) -> void:
 	var list: Array = []

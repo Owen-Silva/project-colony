@@ -522,9 +522,9 @@ static func orbit_drop(tick: int, ship: int, x: int, y: int) -> Dictionary:
 static func orbit_fire(tick: int, ship: int, x: int, y: int) -> Dictionary:
 	return {"type": "orbit_fire", "tick": tick, "ship": ship, "x": x, "y": y}
 
-## row = which landing, as sim.drops lists them.
-static func orbit_lift(tick: int, ship: int, row: int) -> Dictionary:
-	return {"type": "orbit_lift", "tick": tick, "ship": ship, "row": row}
+## x, y = where they came down (sim.drops), never the number of their row: that shifts when others are gone before the order comes.
+static func orbit_lift(tick: int, ship: int, x: int, y: int) -> Dictionary:
+	return {"type": "orbit_lift", "tick": tick, "ship": ship, "x": x, "y": y}
 
 ## A ship that keeps flying the same trip (sim/space/routes.gd). `ship` = its id, or 0 and `pad` = the home pad its rocket
 ## stands on. route = {a, b: pads (b 0 = any place), out, back: [[res, n, keep], ...], days, on}, {} = no route any more.

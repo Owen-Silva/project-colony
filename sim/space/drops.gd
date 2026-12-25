@@ -182,6 +182,15 @@ static func pick(sim, pid: int, x: int, y: int, room: int) -> Array:
 	out.sort()
 	return out.slice(0, maxi(0, room))
 
+## The row of player `pid` whose soldiers came down at tile (x, y), -1 = none. Two of his at one place are one to pick().
+static func row_at(sim, pid: int, x: int, y: int) -> int:
+	if sim != null and sim.drops != null:
+		for i in sim.drops.rows.size():
+			var r: Dictionary = sim.drops.rows[i]
+			if int(r.pid) == pid and int(r.x) == posmod(x, Defs.WORLD_W) and int(r.y) == y:
+				return i
+	return -1
+
 ## Whom a ship that holds `load_` would take from the place where row `row` came down.
 static func _picked(sim, pid: int, row: int, load_: Dictionary) -> Array:
 	var r: Dictionary = sim.drops.rows[row]

@@ -372,7 +372,7 @@ func _orders() -> void:
 	_order("Transports first", Commands.orbit_task(0, both, Orbit.Task.ATTACK, 1, 1))
 	await _press("AimFighters")
 	await _press("OrbitLift")
-	_order("Pick up", Commands.orbit_lift(0, a, 0))
+	_order("Pick up", Commands.orbit_lift(0, a, 0, 0))
 	await _press("OrbitSend")
 	_order("Send to another planet", Commands.orbit_go(0, a, uni.HOME))
 	await _press("OrbitTick1")

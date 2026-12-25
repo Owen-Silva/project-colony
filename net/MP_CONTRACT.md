@@ -1101,7 +1101,7 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
   `test_space_apart.gd`; `tools/space_findings.py` puts each old mistake back and wants its test to fail.
 - **Orbit** (PROTO 23, `sim/space/orbit.gd`, `sim/space/drops.gd`): `space_rocket` may carry `kind` (0 = a transport, 1 = a space
   fighter, 2 = a platform; none = a transport). The orders for ships that are up: `orbit_go` {ship, or pad for one still on the
-  ground; to}, `orbit_task` {ships, task, foe, aim}, `orbit_drop` and `orbit_fire` {ship, x, y}, `orbit_lift` {ship, row}. They
+  ground; to}, `orbit_task` {ships, task, foe, aim}, `orbit_drop` and `orbit_fire` {ship, x, y}, `orbit_lift` {ship, x, y: where they came down}. They
   work from any planet, as every order of a town. A ship that is up gives its own planet; only `orbit_go` with a pad takes `body`.
 - **Saved and hashed for orbit**, each only while there is some: `orbit` in `space`, `drops` in a planet (soldiers down from a ship),
   `came` in its relations. Save version 11 = a ship in orbit, a fighter or a platform (built or being built), or soldiers down;

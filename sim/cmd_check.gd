@@ -81,7 +81,7 @@ const FIELDS := {
 	"space_rocket": "pad:I on:F kind:I", "space_load": "pad:I want:D", "space_unload": "pad:I", "space_launch": "pad:I to:I x:X y:X",
 	"space_land": "ship:I x:X y:X", "space_name": "ship:I name:T", "space_route": "ship:I pad:I route:D",
 	"orbit_go": "ship:I pad:I to:I", "orbit_task": "ships:L task:I foe:I aim:I",   # (their shape: _orbit_ok)
-	"orbit_drop": "ship:I x:X y:X", "orbit_fire": "ship:I x:X y:X", "orbit_lift": "ship:I row:I",
+	"orbit_drop": "ship:I x:X y:X", "orbit_fire": "ship:I x:X y:X", "orbit_lift": "ship:I x:X y:X",
 }
 static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once
 
@@ -298,10 +298,8 @@ static func _orbit_ok(cmd: Dictionary) -> bool:
 			for e in l:
 				seen[int(e)] = true
 			return seen.size() == l.size() and whole(cmd.get("task"), 0, 3) and whole(cmd.get("foe"), -1, Rel.PLAYERS - 1) and whole(cmd.get("aim"), 0, 1)
-		"orbit_drop", "orbit_fire":
+		"orbit_drop", "orbit_fire", "orbit_lift":
 			return ship and whole(cmd.get("x"), -MAX_X, MAX_X) and whole(cmd.get("y"), 0, Defs.WORLD_H - 1)
-		"orbit_lift":
-			return ship and whole(cmd.get("row"), 0, MAX_ID)
 	return false
 
 ## A whole number in lo..hi: an int, or the double JSON makes of one.

@@ -912,9 +912,8 @@ static func _why_lift(u, pid: int, cmd: Dictionary) -> String:
 		return no
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	var s = u.bodies.get(int(r.to))
-	if s == null or s.drops == null or int(cmd.row) >= s.drops.rows.size() or int(s.drops.rows[int(cmd.row)].pid) != pid:
-		return E_NONE_DOWN
-	return Drops.up_error(s, pid, int(cmd.row), r.load)      # whom it would take, by the room there is
+	var row := Drops.row_at(s, pid, int(cmd.x), int(cmd.y))
+	return Drops.up_error(s, pid, row, r.load) if row >= 0 else E_NONE_DOWN      # whom it would take, by the room there is
 
 ## The whole answer to an order, its shape first: a broken one never reaches why().
 static func refusal(u, pid: int, cmd: Dictionary) -> String:
@@ -948,7 +947,8 @@ static func order(u, cmd: Dictionary) -> void:
 			_add(u.orbit.marks, _shot(u, r, cmd), ["body", "t", "by", "x", "y"])
 		"orbit_lift":
 			var r: Dictionary = u.fleet.ship(int(cmd.ship))
-			var left := Drops.lift(u.bodies[int(r.to)], pid, int(cmd.row), r.load)       # all or nothing
+			var s = u.bodies[int(r.to)]
+			var left := Drops.lift(s, pid, Drops.row_at(s, pid, int(cmd.x), int(cmd.y)), r.load)       # all or nothing
 			if left != "":
 				Flights.tell(u, pid, int(r.to), left)
 

@@ -251,7 +251,8 @@ func _orders(gone: int) -> void:
 		else:
 			what = "lift"
 			r = _pick(mine, r, func(q): return int(q.kind) == Ships.Kind.TRANSPORT and _down(u, int(q.to), pid))
-			cmd = Commands.orbit_lift(0, int(r.id), _row(u, int(r.to), pid))
+			var from := _row(u, int(r.to), pid)
+			cmd = Commands.orbit_lift(0, int(r.id), from.x, from.y)
 		var no: String = u.orbit_why(pid, cmd.duplicate(true))
 		if no != "":
 			nos["%s: %s" % [what, no]] = int(nos.get("%s: %s" % [what, no], 0)) + 1
@@ -319,14 +320,14 @@ func _spot(u, id: int, pid: int) -> Vector2i:
 			return at
 	return Vector2i(5, 5)
 
-## His soldiers on planet `id`: their row.
-func _row(u, id: int, pid: int) -> int:
+## His soldiers on planet `id`: where they came down.
+func _row(u, id: int, pid: int) -> Vector2i:
 	var s = u.bodies.get(id)
 	if s != null and s.drops != null:
 		for i in s.drops.rows.size():
 			if int(s.drops.rows[i].pid) == pid:
-				return i
-	return 0
+				return Vector2i(int(s.drops.rows[i].x), int(s.drops.rows[i].y))
+	return Vector2i.ZERO
 
 var _ids := {}
 var _fights := {}

@@ -344,7 +344,7 @@ func test_orbit_play_whole(tt) -> void:
 
 	# Up again, and home.
 	n.order(0, to, Commands.army_order(0, [down], "move", spot.x, spot.y))
-	var lift := Commands.orbit_lift(0, tid, 0)
+	var lift := Commands.orbit_lift(0, tid, spot.x, spot.y)
 	var near := func(w) -> Array:                      # whom the ship can take
 		var r: Dictionary = w.bodies[to].drops.rows[0]
 		return Drops.pick(w.bodies[to], 0, int(r.x), int(r.y), 99)

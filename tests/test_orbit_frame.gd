@@ -190,7 +190,7 @@ func test_orbit_landed_soldiers_are_checked(t) -> void:
 
 func test_orbit_order_shapes(t) -> void:
 	var good := [Commands.orbit_go(0, 1, 7), Commands.orbit_up(0, 4, 7), Commands.orbit_up(0, -4, 7), Commands.orbit_task(0, [1], 0),
-		Commands.orbit_task(0, [1, 2, 3, 4, 5, 6, 7, 8], 3, 5, 1), Commands.orbit_drop(0, 1, -5, 20), Commands.orbit_fire(0, 1, 5, 0), Commands.orbit_lift(0, 1, 0)]
+		Commands.orbit_task(0, [1, 2, 3, 4, 5, 6, 7, 8], 3, 5, 1), Commands.orbit_drop(0, 1, -5, 20), Commands.orbit_fire(0, 1, 5, 0), Commands.orbit_lift(0, 1, -5, 0)]
 	for c: Dictionary in good:
 		t.check(CmdCheck.refusal(c) == "" and CmdCheck.refusal(JSON.parse_string(JSON.stringify(c))) == "", "fine, off the wire too: %s" % [c])
 		t.check(Commands.SCOPE.get(c.type) == Commands.PLAYER and OrderTable.of(c.type) == OrderTable.TOWN, "%s is a town's order" % c.type)
@@ -207,7 +207,7 @@ func test_orbit_order_shapes(t) -> void:
 	for c: Dictionary in [{"type": "orbit_go", "ship": 1, "pad": 2, "to": 7}, Commands.orbit_up(0, 0, 7), Commands.orbit_go(0, 0, 7), Commands.orbit_go(0, 1, -1),
 			Commands.orbit_task(0, [], 0), Commands.orbit_task(0, [1, 1], 0), Commands.orbit_task(0, [1, 2, 3, 4, 5, 6, 7, 8, 9], 0),
 			Commands.orbit_task(0, [1], 4), Commands.orbit_task(0, [1], 0, 6), Commands.orbit_task(0, [1], 0, -2), Commands.orbit_task(0, [1], 0, 0, 2),
-			Commands.orbit_drop(0, 1, 5, -1), Commands.orbit_fire(0, 1, 5, Defs.WORLD_H), Commands.orbit_lift(0, 1, -1)]:
+			Commands.orbit_drop(0, 1, 5, -1), Commands.orbit_fire(0, 1, 5, Defs.WORLD_H), Commands.orbit_lift(0, 1, 5, -1)]:
 		t.check(CmdCheck.refusal(c) == Orbit.Flights.E_BAD, "refused: %s" % [c])
 
 ## Every order comes to orbit.gd; one that can't be done is refused there with one sentence, and changes nothing.
@@ -218,7 +218,7 @@ func test_orbit_orders_are_refused_with_one_line(t) -> void:
 	var id := int(_up(u, 0, to).id)
 	var was := F._hash(u)
 	for e: Array in [[Commands.orbit_go(0, id, to), Ships.E_SAME], [Commands.orbit_up(0, 4, to), Orbit.Flights.E_PAD_GONE], [Commands.orbit_task(0, [id], 1, 1), Orbit.E_NO_FIGHTER],
-			[Commands.orbit_drop(0, id, 5, 5), Orbit.E_NO_MEN], [Commands.orbit_fire(0, id, 5, 5), Orbit.E_WRONG], [Commands.orbit_lift(0, id, 0), Orbit.E_NONE_DOWN]]:
+			[Commands.orbit_drop(0, id, 5, 5), Orbit.E_NO_MEN], [Commands.orbit_fire(0, id, 5, 5), Orbit.E_WRONG], [Commands.orbit_lift(0, id, 0, 0), Orbit.E_NONE_DOWN]]:
 		var c: Dictionary = e[0]
 		t.check(u.orbit_why(0, c) == e[1], "the screen shows why: %s '%s'" % [c.type, u.orbit_why(0, c)])
 		for s in u.bodies.values():

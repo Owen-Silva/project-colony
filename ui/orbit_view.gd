@@ -920,7 +920,8 @@ func _plan(n: String) -> Dictionary:
 			return _one(func(id): return Commands.orbit_fire(now, id, PROBE.x, PROBE.y),
 				"%s shoots at one place near your soldiers. You pick the place.", true)
 		"OrbitLift":
-			return _with_lost(_one(func(id): return Commands.orbit_lift(now, id, _drop_row()), "Your soldiers on the ground come back aboard %s."))
+			var at := _drop_place()
+			return _with_lost(_one(func(id): return Commands.orbit_lift(now, id, at.x, at.y), "Your soldiers on the ground come back aboard %s."))
 		"OrbitLand":
 			return _one(func(id): return Commands.orbit_task(now, [id], Orbit.Task.STAND), "%s lands on " + planet + ". You pick the place.", false, _no_landing)
 	var to: int = uni.target() if body == HOME else HOME
@@ -942,20 +943,21 @@ func _no_landing(r: Dictionary) -> String:
 func _with_lost(p: Dictionary) -> Dictionary:
 	var s = uni.bodies.get(body)
 	if p.get("why", "-") == "" and s != null and s.get("drops") != null:
-		var n := Drops.left_behind(s, me, _drop_row(), uni.fleet.ship(int(p.ship.id)).get("load", {}))
+		var at := _drop_place()
+		var n := Drops.left_behind(s, me, Drops.row_at(s, me, at.x, at.y), uni.fleet.ship(int(p.ship.id)).get("load", {}))
 		if n > 0:
 			p.tip += " " + Drops.LEAVES % n
 	return p
 
-## Which landing of soldiers on this planet is mine.
-func _drop_row() -> int:
+## Where my soldiers on this planet came down; (0, 0) = none are there, and the order says so.
+func _drop_place() -> Vector2i:
 	var s = uni.bodies.get(body)
 	var d = s.get("drops") if s != null else null
 	if d != null:
 		for i in d.rows.size():
 			if int(d.rows[i].pid) == me:
-				return i
-	return 0
+				return Vector2i(int(d.rows[i].x), int(d.rows[i].y))
+	return Vector2i.ZERO
 
 func _fill_buttons() -> void:
 	_btn_row.visible = not _v.ships.is_empty()

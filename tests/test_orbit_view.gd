@@ -179,7 +179,7 @@ func scene_test_orbit_view_orders(t) -> void:
 		g.m.mp_confirm.yes_btn.pressed.emit()
 		_same(t_, g.sent, Commands.orbit_task(0, both, Orbit.Task.ATTACK, 1, 1), "Transports first")
 		_press(t_, o, "OrbitLift")
-		_same(t_, g.sent, Commands.orbit_lift(0, g.ship, 0), "Pick up")
+		_same(t_, g.sent, Commands.orbit_lift(0, g.ship, 0, 0), "Pick up")
 		_press(t_, o, "OrbitSend")
 		_same(t_, g.sent, Commands.orbit_go(0, g.ship, 0), "Send to another planet")
 		_press(t_, o, "OrbitTick1")
