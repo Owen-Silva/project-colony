@@ -157,6 +157,16 @@ func _view(view: String) -> void:
 			await _pix(view, "close")
 	s.paused = true
 
+## The pictures at the end of every glide once more, in another light (the last view's town).
+func _look(what: String, set_up: Callable) -> void:
+	main.sim.paused = true
+	set_up.call()
+	await _wait(4.0)
+	for step: Array in [["open", _key.bind(KEY_1)], ["wheelout", _wheel.bind(false)], ["wheelin", _wheel.bind(true)], ["close", _key.bind(KEY_1)]]:
+		step[1].call()
+		await _wait(1.5)
+		await _pix(what, step[0])
+
 func _grab() -> Image:
 	await RenderingServer.frame_post_draw
 	return root.get_texture().get_image()
@@ -182,6 +192,8 @@ func _pix(view: String, what: String) -> void:
 	print("GLIDE PIX %s %s differ=%d most=%d | two frames of the same: differ=%d most=%d | far=%s z=%.3f" % [view, what, d[0], d[1], f[0], f[1], ch.far, main.zoom])
 	if out != "":
 		a.save_png(out.path_join("pix_%s_%s.png" % [view, what]))
+		if d[0] > 0:
+			b.save_png(out.path_join("pix_%s_%s_fresh.png" % [view, what]))
 
 static func _diff(a: Image, b: Image) -> Array:
 	var x := a.duplicate() as Image
@@ -230,5 +242,11 @@ func _run() -> void:
 		await _wait(3.0)
 		print("GLIDE VIEW %s houses=%d buildings=%d people=%d" % [v, houses, s.colony.buildings.size(), s.colony.population()])
 		await _view(v)
+	if not views.is_empty():
+		await _look("night", func(): s.day_time = Defs.NIGHT_START + 900)
+		await _look("rain", func():
+			s.day_time = Defs.NIGHT_START / 2
+			s.storm_t = 1000000
+			load("res://game/weather_view.gd").set("force", "rain"))
 	print("GLIDE END errors=%d %s" % [cap.n, cap.first])
 	quit(0)
