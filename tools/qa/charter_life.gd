@@ -4,6 +4,8 @@ extends SceneTree
 ## --days=N more. Every day one "CL DAY" line (people, weddings, homes grown, births, public places filled) and the town
 ## log's lines on weddings and homes; on day 3 a new public farm is finished with nobody in it, and "CL NEW" says each
 ## day who works there. Pictures: overview, People and town. Ends with "CL SUMMARY ... errors=N".
+## --fair=1: as a real new game lands (wage jobs on), with 12 single people, four empty public homes, three warehouses
+## instead of a store 60 times too full, and the public food filled up to FED meals every day by this script.
 ##   godot --path . --resolution 1280x720 -s tools/qa/charter_life.gd --no-title --seed=424242 -- --out=shots --days=16
 
 const Defs = preload("res://sim/defs.gd")
@@ -11,8 +13,13 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const Charter = preload("res://sim/charter.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
+const Levels = preload("res://sim/levels.gd")
+const HostColony = preload("res://sim/citizens/host_colony.gd")
 const PRE := 8 * Defs.DAY_TICKS
 const CHUNK := 600
+const FED := 1500
+const KEEP := 60                   # of every other good at the start of the fair town
+const KEEP_HOME := 400             # of the goods a home grows with
 
 class Errs extends Logger:
 	var count := 0
@@ -27,6 +34,7 @@ var s
 var out := "shots"
 var days := 16
 var wall := 1500.0
+var fair := false
 var shots := 0
 var fresh := 0                      # the new public farm
 var seen := {}                      # town log lines already printed
@@ -39,6 +47,8 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--days="):
 			days = int(a.substr(7))
+		elif a == "--fair=1":
+			fair = true
 		elif a.begins_with("--wall="):
 			wall = float(a.substr(7))
 	DirAccess.make_dir_recursive_absolute(out)
@@ -90,10 +100,10 @@ func _day(what: String) -> void:
 		want += int(r.want)
 		if int(r.staff) < int(r.want):
 			empty.append("%s#%d %d/%d (%s)" % [r.kind, r.id, r.staff, r.want, String(r.why).left(90)])
-	print("CL DAY %s day=%.2f chartered=%s people=%d idle=%d weddings=%d moved=%d homes_grown=%d births=%d expecting=%d public=%d/%d stopped=%s" % [
+	print("CL DAY %s day=%.2f chartered=%s people=%d idle=%d weddings=%d moved=%d homes_grown=%d births=%d expecting=%d public=%d/%d stopped=%s crew=%d/%d pubfood=%d hunger=%d" % [
 		what, float(s.tick) / Defs.DAY_TICKS, Charter.chartered(c), c.population(), c.idle_count(), int(st.get("weddings", 0)),
 		int(st.get("moved_out", 0)), int(st.get("homes_grown", 0)), int(c.families.births_total), c.families.pending_births(),
-		staff, want, c.families.couples_stopped(c)])
+		staff, want, c.families.couples_stopped(c), c.cit.crew_ids().size(), c.cit.crew_places(), int(c.cit.pub[Defs.Res.FOOD]), int(c.hunger)])
 	for e in empty.slice(0, 8):
 		print("CL EMPTY %s" % e)
 	if fresh != 0:
@@ -111,9 +121,47 @@ func _screens(tag: String) -> void:
 	main.close_menus() if main.has_method("close_menus") else main.press_menu(4)
 	await _wait(0.5)
 
+func _fair_town() -> void:
+	var c = s.colony
+	for i in 12:
+		var a: Dictionary = c._new_agent(c.home)
+		c.agents.append(a)
+		c.cit_host.added(a, 0, true)
+	for kind in ["warehouse", "warehouse", "warehouse", "shelter", "shelter", "shelter", "shelter"]:
+		var at: Vector2i = Sandbox._spot(s, kind, c.home)
+		var id: int = c.place_checked(kind, at.x, at.y)
+		if id != 0:
+			c.debug_complete(id)
+		else:
+			print("CL NOTE no place for a %s" % kind)
+	var homes := {}
+	for at in Levels.max_level("shelter"):
+		for g in Levels.step_cost(Levels.place_as("shelter", at)[0], at + 1):
+			homes[int(g[0])] = true
+	for r in Defs.RES_COUNT:
+		if not Defs.FOOD_EAT_ORDER.has(r):
+			c.stock_take(r, mini(int(c.cit.pub[r]), int(c.stock[r]) - (KEEP_HOME if homes.has(r) else KEEP)))
+	_feed()
+	print("CL FAIR jobs=%s people=%d places=%d crew=%d" % [c.cit.jobs_on, c.population(), c.cit.crew_places(), c.cit.crew_ids().size()])
+
+## The fair town never runs out of public food: this scene asks about weddings and hiring, not about farming.
+func _feed() -> void:
+	if not fair:
+		return
+	var c = s.colony
+	var r: int = Defs.Res.FOOD
+	var more: int = FED - int(c.cit.pub[r])
+	if more > 0:
+		if c.deposit(r, more) < more:
+			print("CL NOTE the storage is too full for the food")
+
 func _go() -> void:
 	await _wait(4.0)
+	HostColony.jobs_new_worlds = fair
 	s = T._town(T.SEED)
+	HostColony.jobs_new_worlds = false
+	if fair:
+		_fair_town()
 	var c = s.colony
 	if not Charter.hall_done(c):
 		c.tech.unlock("civics")
@@ -126,6 +174,10 @@ func _go() -> void:
 		main.title.visible = false
 	main._set_zoom(1.0)
 	main.mouse_override = Vector2(1270, 640)
+	if fair:
+		for k in range(1, 8):
+			await _step_to(k * Defs.DAY_TICKS)
+			_feed()
 	await _step_to(PRE, true)
 	_day("before")
 	var cmd: Dictionary = CE.charter(s.tick)
@@ -139,6 +191,7 @@ func _go() -> void:
 	var d := 0
 	while d < days and Time.get_ticks_msec() < wall * 1000.0:
 		d += 1
+		_feed()
 		await _step_to(PRE + d * Defs.DAY_TICKS)
 		_day("after%d" % d)
 		if d == 3:

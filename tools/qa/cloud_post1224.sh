@@ -34,7 +34,7 @@ trade)
 	one clicks 1500 "^CLICKQA (TOTAL|SUMMARY|MISS|note|error)" tools/qa/click_qa.gd -- --out=$O/clicks --only=hold,econ ;;
 life)
 	"$G" --headless --path . --check-only -s tools/qa/charter_life.gd 2>&1 | grep -aE "Parse Error|SCRIPT ERROR" -A3 && { echo "PARSE BAD, nothing played"; exit 1; }
-	one life 1700 "^CL (DAY|EMPTY|NEW|LOG|SIGNED|SUMMARY|error)" tools/qa/charter_life.gd --no-title --seed=424242 -- --out=$O/life --days=${DAYS:-16} ;;
+	one life 1700 "^CL (DAY|EMPTY|NEW|LOG|SIGNED|SUMMARY|FAIR|NOTE|error)" tools/qa/charter_life.gd --no-title --seed=424242 -- --out=$O/life --days=${DAYS:-16} --fair=${FAIR:-0} ;;
 windows)
 	for R in 1280x720 1024x768 393x852; do
 		one gov$R 600 "^GPHONE (STRIP|CLOSE|note|SAY|SUMMARY)" tools/qa/gov_phone_qa.gd --no-title -- --out=$O/gov$R --tag=$R --pre=new
