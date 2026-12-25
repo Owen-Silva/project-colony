@@ -127,7 +127,8 @@ RULES = [
     ("a fallen colony still deals", [("ui/diplo_screen.gd", "not sim.relations.men_between(me, p))", "not sim.relations.may_deal(me, p))", 1)], "test_diplo_screen", ["they_leave_mid_thread"]),
     ("the desk says no colony", [("ui/diplo_screen.gd", "not LettersView.has_colony(sim, p) and v.is_empty():", "not LettersView.has_colony(sim, p):", 1)], "test_diplo_screen", ["peace_without_a_town"]),
     ("a peace made there is not seen", [(ORBIT, "\tif _peace(u, by, foe):\n", "\tif false:\n", 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a peace made there does not stop harm", [(ORBIT, " and not _peace(u, a, b)", "", 1)], J, ["joined_a_peace_made_there_counts"]),
+    # Two players with a town at home are answered by the home's can_damage, which knows their pact; this line decides for the others.
+    ("a peace made there does not stop harm", [(ORBIT, " and not _peace(u, a, b)", "", 1)], O, ["orbit_no_home_town_same_rules"]),
     ("a peace made there does not stop orders", [(ORBIT, "\tif not may_fight(u, pid, foe):\n", "\tif false:\n", 1)], J, ["joined_a_peace_made_there_counts"]),
     ("a planet falls asleep and forgets its peace", [(REST, "\t\tu.naps[id][\"pact\"] = kept\n", "\t\tpass\n", 1)], "test_one_peace", ["one_peace_over_while_it_slept"]),
     ("a save forgets a sleeping planet's peace", [(REST, "\t\tif e[1].has(\"pact\"):\n", "\t\tif false:\n", 1)], "test_one_peace", ["one_peace_over_while_it_slept"]),
