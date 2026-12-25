@@ -340,11 +340,7 @@ func day(_d: int) -> void:
 				it.paid = int(it.paid) + int(e.gov.pay_bill(_payee(e, it), x, DE.Tag.CONTRACT_PAY, DE.Cause.CONTRACT))
 	for it in items:
 		if it.state == "awarded" and _complete(it) and int(it.paid) >= int(it.price):
-			it.state = "done"
-			it.end_d = today
-			if not bool(it.late):
-				_rep_add(it, REP_ON_TIME)
-			e.news.log(DE.NewsKind.CONTRACT_DONE, int(it.cid), DE.Cause.CONTRACT, 0, int(it.fid), int(it.paid))
+			_close(e, it, today)
 	for i in items.size():
 		var it: Dictionary = items[i]
 		if it.state != "open":
@@ -406,16 +402,9 @@ func _work(e, it: Dictionary, today: int) -> void:
 				e.gov.receive(DE.good(String(it.spec.good)), got)
 				_bl_dirty = true
 	else:
-		var ps: Dictionary = e.construction.status(int(it.pid))
-		if ps.is_empty() or String(ps.get("state", "")) in ["cancelled", "failed"]:
+		if not _look(e, it):
 			_fail(e, it, today, DE.Cause.CONTRACT)
 			return
-		var wh := maxi(1, int(ps.get("work_h", 1)))
-		it["work_h"] = wh
-		if String(ps.get("state", "")) == "done":
-			it.delivered = wh
-		else:
-			it.delivered = mini(int(ps.get("done_mh", 0)) / 1000, wh - 1)
 	if _complete(it) or today <= int(it.due_d):
 		return
 	if not bool(it.late):
@@ -428,9 +417,31 @@ func _work(e, it: Dictionary, today: int) -> void:
 	if today - int(it.due_d) >= FAIL_AFTER_DAYS:
 		_fail(e, it, today, _why_firm(e, fid))
 
+## What is built of build contract it, read from its site. False: that site is given up.
+func _look(e, it: Dictionary) -> bool:
+	var ps: Dictionary = e.construction.status(int(it.pid))
+	if ps.is_empty() or String(ps.get("state", "")) in ["cancelled", "failed"]:
+		return false
+	var wh := maxi(1, int(ps.get("work_h", 1)))
+	it["work_h"] = wh
+	if String(ps.get("state", "")) == "done":
+		it.delivered = wh
+	else:
+		it.delivered = mini(int(ps.get("done_mh", 0)) / 1000, wh - 1)
+	return true
+
+## Contract it is fulfilled.
+func _close(e, it: Dictionary, today: int) -> void:
+	it.state = "done"
+	it.end_d = today
+	if not bool(it.late):
+		_rep_add(it, REP_ON_TIME)
+	e.news.log(DE.NewsKind.CONTRACT_DONE, int(it.cid), DE.Cause.CONTRACT, 0, int(it.fid), int(it.paid))
+
 ## Company fid went bankrupt (firms._bankrupt): what it had signed fails now, not at the contract's next hour of the day,
 ## and what the state still owes it is paid while the account is its own. Its offers end too: an offer names a number,
-## and the next company with that number never made it.
+## and the next company with that number never made it. Its sites are looked at first: work done since the contract's last
+## hour counts, and one that is finished is fulfilled, not failed.
 func firm_gone(fid: int) -> void:
 	var e = econ()
 	var sr := int(e.firms.serial_of(fid))
@@ -439,11 +450,17 @@ func firm_gone(fid: int) -> void:
 		if it.state == "open":
 			it.bids = it.bids.filter(func(b): return int(b.fid) != fid)
 		elif it.state == "awarded" and int(it.fid) == fid and (int(it.serial) == -1 or int(it.serial) == sr):
-			_fail(e, it, _today(), DE.Cause.BANKRUPTCY)
+			if int(it.kind) == 1:
+				_look(e, it)
+			var full := _complete(it)
+			if not full:
+				_fail(e, it, _today(), DE.Cause.BANKRUPTCY)
 			var x := _earned(it) - int(it.paid)
 			if x > 0:
 				e.gov.ensure_cash(x, DE.Cause.CONTRACT)
 				it.paid = int(it.paid) + int(e.gov.pay_bill(DE.ACC_FIRM + fid, x, DE.Tag.CONTRACT_PAY, DE.Cause.CONTRACT))
+			if full:                             # (what the treasury could not pay stays owed: _payee)
+				_close(e, it, _today())
 
 ## Whom the state pays for contract it: its company, or the owners' purse once that one's number is free or another's.
 func _payee(e, it: Dictionary) -> int:

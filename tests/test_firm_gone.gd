@@ -149,6 +149,44 @@ func test_firmgone_offer_ends(t) -> void:
 			t.check(ct.award(a[3], fid) != "", "the tavern cannot be given the job")
 		t.check(int(it.fid) != fid, "auto %s: the tavern does not build a sawmill (%s)" % [auto, it.state])
 
+## The public building was finished (slot 4) and its builder closes (slot 5) before the contract looked: fulfilled, paid.
+func test_firmgone_finished_job_is_paid(t) -> void:
+	var a := _signed(t)
+	var e = a[0]
+	var it: Dictionary = a[3]
+	var p: Dictionary = e.construction._by_pid[a[4]]
+	var n: int = e.contracts.items.size()
+	var rep: int = e.contracts.rep_of(a[2])
+	var key: String = e.contracts._rep_key(a[2], int(it.serial))
+	for mt in p.mats:
+		mt[2] = mt[1]
+	p.materials_bp = e.construction._mat_calc(p)
+	e.construction._set_done(p, int(p.work_h) * 1000)
+	e.construction._finish(e, p, e.h)
+	var own: int = e.ledger.bal(OWNERS)
+	var cash: int = e.ledger.bal(DE.ACC_FIRM + int(a[2]))
+	t.check(String(p.state) == "done" and int(it.delivered) == 0, "setup: built, and the contract has not looked yet")
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
+	t.check(String(it.state) == "done" and e.contracts.items.size() == n, "the contract is fulfilled (%s), nothing is tendered again (%d of %d)" % [it.state, e.contracts.items.size(), n])
+	t.check(int(it.paid) == int(it.price) and int(e.ledger.bal(OWNERS)) - own == cash + int(it.price), "paid in full: %d of %d" % [it.paid, it.price])
+	t.check(int(e.contracts.rep.get(key, 0)) > rep, "a job done in time counts for it: %d after %d" % [e.contracts.rep.get(key, 0), rep])
+	e.contracts.day(0)
+	t.check(int(it.paid) == int(it.price) and e.ledger.check().is_empty(), "and only once; the books balance")
+
+## Not finished, but further than the contract last saw: that work is paid too.
+func test_firmgone_work_since_the_last_look(t) -> void:
+	var a := _signed(t)
+	var e = a[0]
+	var it: Dictionary = a[3]
+	var p: Dictionary = e.construction._by_pid[a[4]]
+	var half: int = int(p.work_h) / 2
+	e.construction._set_done(p, half * 1000)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
+	var ct = e.contracts
+	var adv: int = ct._bp(int(it.price), ct.ADVANCE_BP)
+	t.check(String(it.state) == "failed" and int(it.delivered) == half and half > 0, "half built, then it failed: %s, %d of %d hours" % [it.state, it.delivered, p.work_h])
+	t.check(int(it.paid) == ct._earned(it) and int(it.paid) > adv, "the advance and the half are paid: %d, advance %d" % [it.paid, adv])
+
 # --- Goods it had paid for (B) -------------------------------------------------------------------------------------
 
 ## A founding site whose 30 planks are bought (slot 2) and which is called off before they are delivered (slot 4):

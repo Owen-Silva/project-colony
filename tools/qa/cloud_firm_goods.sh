@@ -55,6 +55,8 @@ CASES = [
     ("C_band", "sim/econ/government.gd", "/ div if _past_band(stock, tgt) else 0", "/ div if stock > tgt else 0", "test_home_planks", ["test_homepl_claim", "test_homepl_band", "test_homepl_home_grows"]),
     ("E_turn", K, "if late >= 0 and late % DE.HOURS_PER_DAY == 0:", "if late >= 0:", W, w("stall_turn", "stall_same_after_load")),
     ("F_offer", "sim/econ/contracts.gd", "it.bids = it.bids.filter(func(b): return int(b.fid) != fid)", "pass", W, w("offer_ends")),
+    ("G_look", "sim/econ/contracts.gd", "\t\t\tif int(it.kind) == 1:\n\t\t\t\t_look(e, it)\n", "", W, w("finished_job_is_paid", "work_since_the_last_look")),
+    ("G_full", "sim/econ/contracts.gd", "\t\t\tif not full:\n", "\t\t\tif true:\n", W, w("finished_job_is_paid")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
