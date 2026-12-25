@@ -7,6 +7,8 @@ const Sandbox = preload("res://sim/sandbox.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
 const UL = preload("res://tests/test_ui_left.gd")
 const EconFake = preload("res://tools/econ_ui_fake.gd")
+const EconScreenT = preload("res://ui/econ/econ_screen.gd")
+const GameHud = preload("res://ui/hud.gd")
 
 const SMALL := [Vector2i(320, 568), Vector2i(393, 852), Vector2i(568, 320)]
 const WIDE := [Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]
@@ -386,3 +388,94 @@ static func _seen_of(c: Control, top: Control) -> Rect2:
 			r = r.intersection(p.get_global_rect())
 		p = p.get_parent()
 	return r
+
+## small-9: the look for a free place for the card runs inside a frame. The place it finds is the one a look at every row
+## finds, and its time on the fullest pages is told ("SAY small9 time", in ms; the aim is 4 ms for all of it).
+func test_small9_free_place_is_the_highest_and_cheapest(t) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9
+	for round in 60:
+		var hold: Array = []
+		var words: Array = []
+		for i in rng.randi_range(0, 60):
+			(hold if i % 3 == 0 else words).append(Rect2(rng.randi_range(-20, 300), rng.randi_range(-20, 560), rng.randi_range(1, 120), rng.randi_range(1, 60)))
+		var sz := Vector2(rng.randi_range(40, 300), rng.randi_range(10, 60))
+		var best := Vector2(2, INF)
+		for y in range(2, 569 - int(sz.y)):
+			var cost: int = GameHud._bar_costs(Rect2(Vector2(10, y), sz), hold, words, 1 << 30)
+			if cost < best.y:
+				best = Vector2(y, cost)
+		var got: Vector2 = GameHud._bar_row(10.0, sz, 2.0, 568.0 - sz.y, hold, words)
+		t.check(got == best, "round %d: the place (row, cost) %s, by looking at every row %s" % [round, got, best])
+
+## Every button and field in sight above `low`, found by looking at every node there is.
+static func _all_holds(n: Node, on: int, low: int, cut: Rect2, skip: Node, out: Array) -> void:
+	for c in n.get_children():
+		if c == skip or c is Window or ((c is CanvasItem or c is CanvasLayer) and not c.visible):
+			continue
+		var lay: int = c.layer if c is CanvasLayer else on
+		var see := cut
+		if c is Control and lay >= low:
+			see = cut.intersection(c.get_global_rect())
+			if (c is BaseButton or c is LineEdit or c is TextEdit) and see.has_area():
+				out.append([see, c.name])
+			if not (c.clip_contents or c is ScrollContainer):
+				see = cut
+		_all_holds(c, lay, low, see, skip, out)
+
+func scene_test_small9_free_place_time(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var worst := 0.0
+	for vp: Vector2i in [Vector2i(1920, 1080), Vector2i(320, 568)]:
+		var m = _game(t, vp)
+		var box := _army_up(m)
+		_army_calm(m, box)
+		var pages: Array = _pages(m).filter(func(p): return p[0] in ["People", "Research"])
+		for id: Array in EconScreenT.PAGES:
+			pages.append(["Economy " + String(id[0]), m.econ_screen, func():
+				m.econ_screen.use_fake(EconFake.make("big"))
+				m.econ_screen.open(m.sim)
+				m.econ_screen.show_page(id[0])])
+		for pg: Array in pages:
+			(pg[2] as Callable).call()
+			_page_calm(m, pg[1])
+			_army_calm(m, box, [pg[1].root])
+			var low := 99
+			for c in m.hud.open_windows():
+				low = mini(low, m.hud._layer_of(c.panel))
+			var view := Rect2(Vector2.ZERO, m.hud._view())
+			var sz: Vector2 = box.get_combined_minimum_size()
+			var walk: Array = []
+			var look: Array = []
+			var whole: Array = []
+			var hold: Array = []
+			var words: Array = []
+			for i in 5:
+				hold = []
+				words = []
+				var t0 := Time.get_ticks_usec()
+				GameHud._under_bar(m, 0, low, view, box, hold, words)
+				var t1 := Time.get_ticks_usec()
+				for x: float in [4.0, view.size.x * 0.3, view.size.x - sz.x - 4.0]:
+					GameHud._bar_row(x, sz, 4.0, view.size.y - sz.y, hold, words)
+				var t2 := Time.get_ticks_usec()
+				m.hud._bar_key = []
+				m.hud._bar_spot(box, sz, [i], float(GameTheme.ui_scale))
+				walk.append(t1 - t0)
+				look.append(t2 - t1)
+				whole.append(Time.get_ticks_usec() - t2)
+			for a: Array in [walk, look, whole]:
+				a.sort()
+			worst = maxf(worst, whole[2] / 1000.0)
+			print("SAY small9 time %s %s: %d buttons, %d texts, walk %.2f, search %.2f, both %.2f (slowest of 5: %.2f)" % [vp, pg[0], hold.size(),
+				words.size(), walk[2] / 1000.0, look[2] / 1000.0, whole[2] / 1000.0, whole[4] / 1000.0])
+			var all: Array = []
+			_all_holds(m, 0, low, view, box, all)
+			var lost := all.filter(func(a): return not hold.any(func(h: Rect2): return h.encloses(a[0])))
+			t.check(not all.is_empty() and lost.is_empty(), "%s %s: %d buttons in sight, not seen by the card: %s" % [vp, pg[0], all.size(), lost.slice(0, 4)])
+			m.hud._bar_key = []
+			pg[1].close()
+			_army_calm(m, box)
+		m.get_parent().queue_free()
+	print("SAY small9 time worst %.2f ms" % worst)
+	GameTheme.ui_scale = keep

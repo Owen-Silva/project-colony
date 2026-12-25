@@ -1725,15 +1725,44 @@ func _bar_spot(box: Control, sz: Vector2, key: Array, k: float) -> Vector2:
 	if same and _bar_costs(Rect2(_bar_at, sz), hold, words, _bar_cost + 1) <= _bar_cost:
 		return _bar_at
 	_bar_cost = 1 << 30
-	var y := 2.0 * k
-	while y + sz.y <= _view().y and _bar_cost > 0:
-		for x: float in [floorf((_view().x - sz.x) * 0.5), 2.0 * k, _view().x - sz.x - 2.0 * k]:
-			var cost := _bar_costs(Rect2(Vector2(x, y), sz), hold, words, _bar_cost)
-			if cost < _bar_cost:
-				_bar_cost = cost
-				_bar_at = Vector2(x, y)
-		y += 4.0 * k
+	for x: float in [floorf((_view().x - sz.x) * 0.5), 2.0 * k, _view().x - sz.x - 2.0 * k]:
+		var got := _bar_row(x, sz, 2.0 * k, _view().y - sz.y, hold, words)
+		if int(got.y) < _bar_cost or int(got.y) == _bar_cost and got.x < _bar_at.y:
+			_bar_cost = int(got.y)
+			_bar_at = Vector2(x, got.x)
 	return _bar_at
+
+## The highest place in this column, as (y, cost). Going down, a bar gets free only where a button or a text ends, so those
+## rows are all it can be; one walk over the sorted edges counts them (every row by itself took too long on a full page).
+static func _bar_row(x: float, sz: Vector2, y0: float, y1: float, hold: Array, words: Array) -> Vector2:
+	var tops := PackedVector2Array()        # (edge, cost)
+	var ends := PackedVector2Array()
+	for part: Array in [[hold, 1000.0], [words, 1.0]]:
+		var cost: float = part[1]
+		for o: Rect2 in part[0]:
+			if o.position.x < x + sz.x and o.end.x > x and o.end.y > y0:
+				tops.append(Vector2(o.position.y, cost))
+				ends.append(Vector2(o.end.y, cost))
+	tops.sort()
+	ends.sort()
+	var best := Vector2(y0, INF)
+	var n := 0.0
+	var i := 0
+	var j := 0
+	var y := y0
+	while true:
+		while i < tops.size() and tops[i].x < y + sz.y:
+			n += tops[i].y
+			i += 1
+		while j < ends.size() and ends[j].x <= y:
+			n -= ends[j].y
+			j += 1
+		if n < best.y:
+			best = Vector2(y, n)
+		if n <= 0.0 or j >= ends.size() or ceilf(ends[j].x) > y1:
+			return best
+		y = ceilf(ends[j].x)
+	return best
 
 ## What a bar at `r` covers: 1 for each text, 1000 for each button. Stops counting at `most`.
 static func _bar_costs(r: Rect2, hold: Array, words: Array, most: int) -> int:
@@ -1751,23 +1780,32 @@ static func _bar_costs(r: Rect2, hold: Array, words: Array, most: int) -> int:
 	return n
 
 ## The buttons, fields and texts shown on layers from `low` up (what lies lower is behind the window and takes no click).
+## Not looked into: the world, what lies on a lower layer, a button's own parts, and lists scrolled out of sight.
 static func _under_bar(n: Node, on: int, low: int, cut: Rect2, skip: Node, hold: Array, words: Array) -> void:
 	for c in n.get_children():
-		if c == skip or c is Window or ((c is CanvasItem or c is CanvasLayer) and not c.visible):
+		if c == skip or c is Window or c is Node2D or ((c is CanvasItem or c is CanvasLayer) and not c.visible):
 			continue
 		var lay: int = c.layer if c is CanvasLayer else on
 		var see := cut
-		if c is Control and lay >= low:
+		if c is Control:
+			if lay < low:
+				continue
 			see = cut.intersection(c.get_global_rect())
+			if c is Container and not see.has_area():
+				continue
 			if c is BaseButton or c is LineEdit or c is TextEdit or c is Range and c.mouse_filter != Control.MOUSE_FILTER_IGNORE \
-					or c.gui_input.get_connections().size() > 0 and c.mouse_filter == Control.MOUSE_FILTER_STOP and c.get_child_count() == 0:
+					or c.mouse_filter == Control.MOUSE_FILTER_STOP and c.get_child_count() == 0 and c.gui_input.get_connections().size() > 0:
 				if see.has_area():
 					hold.append(see)
-			elif (c is Label or c is RichTextLabel) and c.text != "" and see.has_area():
+				continue
+			if (c is Label or c is RichTextLabel) and c.text != "" and see.has_area():
 				words.append(see)
 			if not (c.clip_contents or c is ScrollContainer):
 				see = cut
-		_under_bar(c, lay, low, see, skip, hold, words)
+			elif not see.has_area():
+				continue
+		if c.get_child_count() > 0:
+			_under_bar(c, lay, low, see, skip, hold, words)
 
 ## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
 ## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.

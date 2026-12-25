@@ -27,6 +27,7 @@ echo "${1:-}" | tr ',' '\n' | grep . | xargs -r -P 3 -I{} bash -c 'test1 {}' | g
 want=$(echo "${1:-}" | tr ',' '\n' | grep -c .)
 good=$(grep -cE "^== .*[1-9][0-9]* passed, 0 failed.* errors=0 " "$L/all.txt")
 echo "S9 TESTS files=$(grep -cE '^== .* passed' "$L/all.txt") of $want bad=$((want - good))"
+cat "$RUNNER_TEMP"/*.log | grep -a "^SAY small9 time" | cut -c1-200
 [ "${RED:-0}" = 1 ] || exit 0
 
 # <file>|<sed>|<test file>|<test>: what the line did, taken out
