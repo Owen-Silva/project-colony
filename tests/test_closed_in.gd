@@ -197,6 +197,9 @@ func test_closed_in_saved_on_the_way(t) -> void:
 		s2.step()
 	t.check(s.state_hash() == s2.state_hash(), "200 ticks later both games are equal")
 	t.check(on and _home_way(c, a), "and he is out")
+	for b in s2.colony.agents:
+		if int(b.id) == int(a.id):
+			t.check(_home_way(s2.colony, b), "in the loaded game too")
 
 func test_closed_in_two_in_one_gap(t) -> void:
 	var f := _field()
@@ -325,6 +328,62 @@ func test_closed_in_not_over_strangers(t) -> void:
 		for d: Vector2i in N4:
 			var p := _to(g, d)
 			s.world.blocked[Defs.tkey(p.x, p.y)] = 999999)
+
+## A shared world, shut in half by his own town's poles and half by a friend's: only over his own town's.
+func _friend(t) -> Array:
+	var f := _field()
+	var c2 = null
+	if f[0].add_player("Ada", "Ada's folk", 1) != null:
+		c2 = f[0].players[1].colony
+	t.check(c2 != null and c2 != f[1], "a second town in the world")
+	return [f[0], f[1], f[2], c2]
+
+func test_closed_in_half_by_a_friend(t) -> void:
+	var f := _friend(t)
+	var s = f[0]
+	var c = f[1]
+	var g: Vector2i = f[2]
+	if f[3] == null:
+		return
+	var a = _stand(c, g)
+	_poles(f[3], g, [N4[1], N4[3]], 2)      # the friend's: west and north, the way to the crate
+	_poles(c, g, [N4[0], N4[2]], 2)
+	t.check(_closed(c, a), "shut in, half by a friend")
+	var over := false
+	var n := -1
+	for i in HOUR:
+		s.step()
+		var p := _tile(c, a)
+		var k := int(s.world.blocked.get(Defs.tkey(p.x, p.y), 0))
+		over = over or (k != 0 and c.building(k) == null)
+		if a.path.is_empty() and _home_way(c, a):
+			n = i + 1
+			break
+	t.check(n > 0, "out within one game hour (task %s, wait %d)" % [a.task, int(a.wait)])
+	t.check(not over, "never over the friend's buildings")
+
+## His own pole leads only to the friend's: no way out. He stays and asks seldom.
+func test_closed_in_by_a_friend_for_good(t) -> void:
+	var f := _friend(t)
+	var s = f[0]
+	var c = f[1]
+	var g: Vector2i = f[2]
+	if f[3] == null:
+		return
+	var a = _stand(c, g)
+	_poles(f[3], g, [N4[1], N4[2], N4[3]], 3)
+	_poles(c, g, [N4[0]], 1)
+	_poles(f[3], _to(g, N4[0]), [N4[0], N4[2], N4[3]], 3)
+	var asks := 0
+	var w := int(a.wait)
+	var moved := false
+	for i in 4 * HOUR:
+		s.step()
+		asks += 1 if int(a.wait) > w else 0
+		w = int(a.wait)
+		moved = moved or _tile(c, a) != g
+	t.check(not moved, "he stays in the gap (stands on %s)" % _tile(c, a))
+	t.check(asks <= 4 * HOUR / 600 + 2, "he looks at most every 600 ticks (%d looks in %d)" % [asks, 4 * HOUR])
 
 ## Six building tiles are climbed, seven are not (every tile round the gap stands for one pole).
 func test_closed_in_six_tiles(t) -> void:
