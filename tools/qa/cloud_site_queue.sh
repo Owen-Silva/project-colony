@@ -52,6 +52,7 @@ CASES = [
     ("input_in_line", K, "if cats[j] != DE.CAT_CONSTRUCTION:\n\t\t\tother[buyers[j]] = true", "pass", Q, q("own_need_beside_a_site")),
     ("not_told", K, "_bidders.append(int(line[i][3]) * PY_SPAN + py)", "pass", Q, q("sawmill_first")),
     ("wants_more", K, "q.insert(at, 0)", "q.insert(at, int(won[py]))", Q, q("sawmill_first")),
+    ("not_rebuilt", K, "if out:\n\t\t\t\tbids.append", "if false:\n\t\t\t\tbids.append", Q, q("save_load")),
     ("plant_think", I, "if not d.has(\"craft\"):   # lane", "if false:   # lane", L, ["test_lvb2_plant_without_fuel_keeps_its_workers"]),
 ]
 if os.environ.get("RED") == "0":
