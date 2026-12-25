@@ -198,6 +198,9 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 # (Compat: the acting player's hero.pack; _flush_hero stores this Dictionary object there.)
 var pack := {}
 
+var ahead_tick := -1     # way-cheap: the tick a piece of a way was worked out ahead in (Colony._ahead_turn); not saved or hashed
+var ahead_kind := 0      # way-cheap: what that piece was (0 a question, 1 a search); not saved or hashed
+var ahead_want := PackedInt32Array([-9, -9])   # way-cheap: the last tick each kind was refused in; not saved or hashed
 var look_tick := -1       # stone-dry: the tick a town's look for rock did its dear step on (Colony._tick_look); not saved or hashed
 var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
@@ -1669,6 +1672,9 @@ func step() -> void:
 ## the save (a friend who joins) they do not: the same order would read two different answers.
 func _forget_tick() -> void:
 	look_tick = -1
+	ahead_tick = -1
+	ahead_kind = 0
+	ahead_want = PackedInt32Array([-9, -9])
 	for p in players:
 		if p.colony != null:
 			p.colony.forget_tick()

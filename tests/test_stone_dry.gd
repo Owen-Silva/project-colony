@@ -17,8 +17,8 @@ const T := Defs.Terrain
 const R := Defs.Res
 
 const HOUR := 750
-const LOOK := 600                       # ticks the looks near home and farther out may take (one block a tick, and the
-                                        # way to a place farther out is made ready over 240 ticks before it is asked)
+const LOOK := 1500                      # ticks the looks near home and farther out may take: one block a tick, 240 ticks for
+                                        # the way to a place, up to three places, then the look for land nobody has seen
 const NEAR := Defs.COLONY_RADIUS + 14    # past the last tile a quarry on home land reaches
 
 # --- Helpers ---
@@ -321,7 +321,7 @@ func test_nearest_rock_farther_out_is_asked_for_first(t) -> void:
 		if c.rock.has("out"):
 			break
 		s.step()
-		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
+		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2 and not c.rock.has("best"))   # until the first good place
 	t.check(int(c.rock.get("out", -1)) == 1, "the good place is found: %s" % [c.rock])
 	t.check(n > 240 and n < 480, "after one wait, not two: %d ticks" % n)
 
@@ -558,7 +558,7 @@ func test_a_refused_place_leaves_the_rest_of_its_block(t) -> void:
 		if c.rock.has("out"):
 			break
 		s.step()
-		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2)
+		n += int(c.rock.has("look") and int(c.rock.look[0]) == 2 and not c.rock.has("best"))   # until the first good place
 	t.check(int(c.rock.get("out", -1)) == 1 and int(c.rock.get("oy", 0)) > b.y + 6, "the good place is found: %s, block %s" % [c.rock, b])
 	t.check(n > 240 and n < 400, "after one wait and a short one: %d ticks" % n)
 
@@ -807,7 +807,7 @@ func test_two_towns_look_in_turns(t) -> void:
 		var was: Array = []
 		for c in towns:
 			var l: Array = c.rock.get("look", [])
-			was.append("" if l.is_empty() or (int(l[0]) == c.LOOK_OUT and int(l[3]) > 1) else str(l))
+			was.append("" if l.is_empty() or (int(l[0]) >= c.LOOK_OUT and int(l[3]) > 1) else str(l))
 		if not towns[0].rock.has("look") and not towns[1].rock.has("look"):
 			break
 		s.step()
