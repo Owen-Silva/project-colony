@@ -3777,7 +3777,7 @@ func _way_all(r: int, n: Dictionary, e: int, l: Array) -> void:
 	for k in ["all", "buy", "ex", "ey"]:
 		n.erase(k)
 	if e == 3:
-		var at := _edge_at(int(l[2]))
+		var at := _edge_dark(int(l[2]))
 		n["ex"] = at.x
 		n["ey"] = at.y
 	if e == 2:
@@ -3792,6 +3792,14 @@ func _edge_at(at: int) -> Vector2i:
 	return Vector2i(posmod(home.x / b * b - OUT_R + bi % nb * b + at % 4 * 4 + 1, Defs.WORLD_W),
 			home.y / b * b - OUT_R + bi / nb * b + (at & 15) / 4 * 4 + 1)
 
+## The land nobody has seen beside that tile, OUT_R tiles from home at most; (-1, -1) if there is none.
+func _edge_dark(at: int) -> Vector2i:
+	for o: Vector2i in [Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
+		var e := _edge_at(at) + o
+		if e.y >= 0 and e.y < Defs.WORLD_H and Defs.tile_dist(e, home) <= OUT_R and not _explore().is_explored(e.x, e.y):
+			return Vector2i(posmod(e.x, Defs.WORLD_W), e.y)
+	return Vector2i(-1, -1)
+
 ## One tick of the look for seen ground the town's people get to with land beside it that nobody has seen, OUT_R tiles from
 ## home at most: 0 = it goes on, 3 = there is some, at the look's cell, 1 = the look gives up, 2 = all of it is seen.
 ## look = [LOOK_EDGE or WAY_EDGE, 0, cell, ticks until the way there is asked for, blocks asked for].
@@ -3805,7 +3813,8 @@ func _edge_tick(l: Array) -> int:
 		if int(l[3]) > 0:
 			_warm_way(p, Vector2i.ONE)
 			return 0
-		if not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():
+		var dark := _edge_dark(int(l[2])).x >= 0     # somebody may have seen it meanwhile
+		if dark and (not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty()):
 			return 3
 		l[2] = int(l[2]) + 1
 	var blocks := EDGE_BLOCKS
@@ -3820,16 +3829,14 @@ func _edge_tick(l: Array) -> int:
 				var p := _edge_at((at >> 4 << 4) + i)
 				if not ex.is_explored(p.x, p.y) or not world.passable(p.x, p.y):
 					continue
-				for o: Vector2i in [Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)]:
-					var e := p + o
-					if e.y >= 0 and e.y < Defs.WORLD_H and Defs.tile_dist(e, home) <= OUT_R and not ex.is_explored(e.x, e.y):
-						l[2] = (at >> 4 << 4) + i
-						l[3] = 1                 # the block's other cells: the way there is ready
-						if at & 15 == 0:
-							l[3] = OUT_WARM if int(l[4]) == 0 else OUT_WARM / 4
-							l[4] = int(l[4]) + 1
-							return int(int(l[4]) > EDGE_TRIES)
-						return 0
+				if _edge_dark((at >> 4 << 4) + i).x >= 0:
+					l[2] = (at >> 4 << 4) + i
+					l[3] = 1                         # the block's other cells: the way there is ready
+					if at & 15 == 0:
+						l[3] = OUT_WARM if int(l[4]) == 0 else OUT_WARM / 4
+						l[4] = int(l[4]) + 1
+						return int(int(l[4]) > EDGE_TRIES)
+					return 0
 		l[2] = ((at >> 4) + 1) << 4
 	return 2
 
@@ -3909,8 +3916,8 @@ func _way_op(m: Vector2i, i: int) -> Vector2i:
 	var bi := _out_blocks()[i]
 	return Vector2i(posmod(m.x + (bi % nb * 2 + 1 - nb) * 3 - 1, Defs.WORLD_W), m.y + (bi / nb * 2 + 1 - nb) * 3 - 1)
 
-## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit, the
-## town's own land holds it, or nothing can stand there.
+## A place for a mine on deposit d farther out, by the ground alone; (-1, -1) if the player hasn't seen the deposit or no
+## such place on it, the town's own land holds it, or nothing can stand there.
 func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 	var none := Vector2i(-1, -1)
 	var at := Vector2i(int(d.cx), int(d.cy))
@@ -3924,7 +3931,7 @@ func _way_spot(r: int, d: Dictionary, ex) -> Vector2i:
 		for oy in size.y:
 			for ox in size.x:
 				free = free and world.passable(p.x + ox, p.y + oy) and not world.decks.has(Defs.tkey(p.x + ox, p.y + oy))
-		if free and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
+		if free and _way_seen_at(p, size) and not _enclosed(p.x, p.y, size) and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
 			return p
 	return none
 
