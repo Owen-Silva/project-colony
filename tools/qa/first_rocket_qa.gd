@@ -19,7 +19,7 @@ const LandingCover = preload("res://game/landing_cover.gd")
 
 const NODES := ["electronics", "space_alloys", "rocketry", "space_flight"]
 const GEN := "coal_generator"
-const STUCK := 3600                    # ticks without any progress on the rocket: say why and stop
+const STUCK := 10800                   # ticks without any progress on the rocket (longer than a night, when the crew sleeps)
 const PACE := 1800                     # ticks between two lines about the rocket
 
 var main
@@ -225,6 +225,9 @@ func _open(id: int) -> bool:
 		await qa.click(Vector2(root.size) * 0.5, MOUSE_BUTTON_RIGHT)
 		await qa.wait(0.3)
 		check("a right click empties the hand", main.build_kind == "", "'%s'" % main.build_kind)
+	if main.selected_id != 0:              # another panel may lie over this building
+		await qa.tap(KEY_ESCAPE)
+		await qa.wait(0.3)
 	var b := _building(id)
 	var at: Vector2i = Vector2i(int(b.x), int(b.y)) + Defs.bdef(String(b.kind)).size / 2
 	await _pan_to(at)
@@ -395,7 +398,11 @@ func _rocket(id: int) -> bool:
 			for g in main.sim.colony.buildings:
 				if String(g.kind) == GEN:
 					gens.append(str(int(g.workers)))
-			note("tick %d: step %d bundle %d, workers %d, power %d, stokers %s, why '%s'" % [tick, int(b.rk.s), int(b.rk.n), int(b.workers), int(b.get("pw", 0)), ",".join(gens), Pad.why(main.sim, b)])
+			var top := PackedStringArray()
+			for n in main.hud.find_children("*", "Label", true, false):
+				if n.is_visible_in_tree() and (n.text.contains("asleep") or n.text.begins_with("Day ") or n.text.contains("Health")):
+					top.append(n.text.replace("\n", " / "))
+			note("tick %d (%s): step %d bundle %d, workers %d, power %d, stokers %s, why '%s'" % [tick, "; ".join(top), int(b.rk.s), int(b.rk.n), int(b.workers), int(b.get("pw", 0)), ",".join(gens), Pad.why(main.sim, b)])
 		if not shot and int(b.rk.s) >= 2:
 			shot = true
 			await qa.shot("06-rocket-half")
