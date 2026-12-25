@@ -23,6 +23,7 @@ const Flights = preload("res://sim/space/flights.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
 const Drops = preload("res://sim/space/drops.gd")
 const Routes = preload("res://sim/space/routes.gd")
+const Relations = preload("res://sim/army/relations.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const OrderTable = preload("res://sim/space/order_table.gd")
 const CourierRoute = preload("res://sim/courier_route.gd")
@@ -387,6 +388,13 @@ static func _new_towns(u, s) -> Array:
 		return []
 	return range(u.home.players.size()).filter(func(pid: int) -> bool: return _town(s, pid) != null and s.relations.protected(pid, s.tick))
 
+## Who shot over the planet while it slept is not in that list any more (orbit.gd _gives_up): awake, his town is new no longer.
+static func _old_towns(u, s, fresh: Array) -> void:
+	for pid: int in _new_towns(u, s):
+		if not pid in fresh:
+			s.relations.pvp_seen = true
+			s.relations.cols[pid * Relations.K_N + Relations.K_PROT_UNTIL] = s.tick
+
 ## Planet `id` is back, `now - since` ticks older, with home's rules and players. "" or why it can't be read (its save was
 ## checked when it was loaded, so that never happens to a sound game).
 static func wake(u, id: int) -> String:
@@ -406,6 +414,7 @@ static func wake(u, id: int) -> String:
 	u.naps.erase(id)
 	u.add_body(id, got.sim)
 	u.join_in(id, int(n.since))
+	_old_towns(u, got.sim, n["new"])
 	_calm(got.sim, n.get("pact", []))
 	Orbit.grounds(u, id)
 	for pid: int in n.home:

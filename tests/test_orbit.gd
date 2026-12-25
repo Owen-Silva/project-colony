@@ -480,6 +480,73 @@ func test_orbit_who_shoots_first_is_safe_no_more(t) -> void:
 	_ticks(u, Orbit.ROUND)
 	t.check(_hp(u, g[3]) < 2400, "and Kim shoots back")
 
+## The same with his town on the planet they fight over, by that planet's clock: his ships, a shot from orbit, or his soldiers
+## who land there. A warning alone changes nothing.
+func test_orbit_who_shoots_first_loses_the_new_town(t) -> void:
+	for how in ["ships", "a shot", "a landing"]:
+		var g := _with_kim(true)
+		var u = g[0]
+		var to: int = g[1]
+		var s = u.bodies[to]
+		Away._open(u.home)
+		Away._open(s)
+		s.relations.cols[2 * Away.Relations.K_N + Away.Relations.K_PROT_UNTIL] = s.tick + 1000000
+		t.check(_task(u, 1, [g[3]], ATTACK, 2) == Orbit.E_NEW, "%s: Kim's town there is new, nobody may attack Kim" % how)
+		if how == "ships":
+			t.check(_task(u, 2, [g[2]], ATTACK, 1) == "", "%s: Kim may attack" % how)
+			_ticks(u, Orbit.WARN)
+		else:
+			u.fleet.rows.erase(g[3])                # nobody is up there to be shot at
+			g[2].merge({"task": ATTACK, "foe": 1}, true)
+			Away._attack(u, to, 2, 1)
+			_ticks(u, Orbit.ROUND)
+			var at := NC._land(s, u.home.colony.home, 60)
+			if how == "a shot":
+				u.orbit.marks.append({"body": to, "by": 2, "foe": 1, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.MARK})
+				_ticks(u, Orbit.MARK - 1)
+			else:
+				var r := Away._laden(Away._ship(u, 2, to, TRANSPORT, ATTACK, 1))
+				u.orbit.falls.append({"ship": int(r.id), "body": to, "x": posmod(at.x, Defs.WORLD_W), "y": at.y, "t": u.tick + Orbit.FALL})
+				_ticks(u, Orbit.FALL - 1)
+		t.check(s.relations.protected(2, s.tick) and Orbit._new_there(u, to, 2), "%s: until then it is safe" % how)
+		_ticks(u, Orbit.ROUND if how == "ships" else 1)
+		if how == "ships":
+			t.check(_hp(u, g[3]) < 2400 and _hp(u, g[2]) == 2400, "one round: Sam %d, Kim %d" % [_hp(u, g[3]), _hp(u, g[2])])
+		else:
+			t.check(u.orbit.marks.is_empty() and u.orbit.falls.is_empty() and (how == "a shot" or s.drops.rows.size() == 1), "%s: it is down" % how)
+		t.check(not s.relations.protected(2, s.tick) and Orbit.may_hurt(u, to, 1, 2), "%s: Kim's town there is safe no more" % how)
+		var v = F._copy(u)
+		t.check(F._hash(v) == F._hash(u) and not v.bodies[to].relations.protected(2, v.bodies[to].tick), "%s: the save knows it" % how)
+		if how == "ships":
+			_ticks(u, Orbit.ROUND)
+			t.check(_hp(u, g[2]) < 2400, "and Sam shoots back: %d" % _hp(u, g[2]))
+
+## A blockade shoots over a planet that sleeps: nobody wakes it, its row says that the town there is new no longer, and so it
+## is when it wakes. The same from a save in between.
+func test_orbit_a_blockade_over_a_sleeping_new_town(t) -> void:
+	var g := Away._war(false)
+	var u = g[0]
+	var to: int = g[1]
+	u.bodies[to].relations.cols[Away.Relations.K_PROT_UNTIL] = u.bodies[to].tick + 1000000
+	Away._sleep(u, to)
+	_even(u)
+	t.check(u.asleep(to) and Orbit._new_there(u, to, 0), "it sleeps, and my town there is new")
+	Away._ship(u, 0, to, FIGHTER, BLOCK, 1)
+	u.orbit.rows.append(Frame._row(to, 0, 1))
+	var r := _waits(u, to)
+	r.pid = 1
+	_ticks(u, 2 * Orbit.ROUND)
+	t.check(Orbit._new_there(u, to, 0), "who only stands in the way stays safe")
+	t.check(_task(u, 1, [r], RUN) == "", "Sam's ship runs through")
+	_ticks(u, 2 * Orbit.ROUND)
+	t.check(_hp(u, r) < 5000 and u.asleep(to) and not Orbit._new_there(u, to, 0), "shot at: %d, and my town is safe no more" % _hp(u, r))
+	var v = F._copy(u)
+	t.check(v.space_hash() == u.space_hash(), "the save knows it")
+	for w in [u, v]:
+		var s = w.open_body(to)
+		t.check(s != null and not s.relations.protected(0, s.tick) and Orbit.may_hurt(w, to, 1, 0), "awake it is the same")
+	t.check(F._hash(v) == F._hash(u), "and both are the same game")
+
 ## The lead's rule: a platform may help, and go on alone when the last fighter is lost, but it starts nothing.
 func test_orbit_a_fighter_must_be_there(t) -> void:
 	for task in [ATTACK, BLOCK]:

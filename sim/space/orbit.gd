@@ -211,6 +211,8 @@ static func _falls_due(u) -> void:
 		var men: Array = r.load.squads
 		r.load.erase("squads")
 		var no := Drops.land(s, int(r.pid), int(r.foe), men, Vector2i(int(f.x), int(f.y)))
+		if no == "" and not u.orbit.strikes(int(f.body), int(r.foe), int(r.pid)):
+			_gives_up(u, int(f.body), int(r.pid), int(r.foe))
 		if no != "":
 			r.load["squads"] = men
 			Flights.tell(u, int(r.pid), int(f.body), no)
@@ -232,6 +234,8 @@ static func _marks_due(u) -> void:
 		u.orbit.marks.erase(m)
 		var s = u.bodies.get(int(m.body))
 		if s != null and s.army != null and may_hurt(u, int(m.body), by, foe):
+			if not u.orbit.strikes(int(m.body), foe, by):
+				_gives_up(u, int(m.body), by, foe)
 			s.army.shell_from_above(AD.player_faction(by), int(m.x) * Defs.SUB + Defs.SUB / 2,
 				int(m.y) * Defs.SUB + Defs.SUB / 2, s.tick, SHELL_DMG * 1000, foe)
 
@@ -577,7 +581,7 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 	var pairs := hits.keys()
 	pairs.sort()
 	for p: int in pairs:
-		_hit(u, p / 8, p % 8, hunted.has(_pair(p % 8, p / 8)))
+		_hit(u, id, p / 8, p % 8, hunted.has(_pair(p % 8, p / 8)))
 	var ids := hurt.keys()
 	ids.sort()
 	for i: int in ids:
@@ -586,15 +590,23 @@ static func _shoot(u, id: int, fights: Array, ix: Dictionary) -> void:
 static func _pair(a: int, b: int) -> int:
 	return a * 8 + b
 
-## Ships of `a` hit one of `b`. The home world writes it down; with no town there of the one or the other it can't, and all
-## that is left to do is what it does to `a`: who shoots first gives up the protection of his own new town.
-static func _hit(u, a: int, b: int, back: bool) -> void:
+## Ships of `a` hit one of `b` over planet `id`. The home world writes it down, if both have a town there.
+static func _hit(u, id: int, a: int, b: int, back: bool) -> void:
 	var rel = u.home.relations
 	if rel.live(a) and rel.live(b):
 		rel.pvp_hit(a, b, u.tick)
-	elif not back and rel.protected(a, u.tick):
-		rel.pvp_seen = true                         # (from here on the save and the hash hold it)
-		rel.cols[a * Relations.K_N + Relations.K_PROT_UNTIL] = u.tick
+	if not back:
+		_gives_up(u, id, a, b)
+
+## Who shoots first gives up the protection of his own new towns: the one at home, and the one on the planet he attacks `b` over
+## or on, else he would shoot from under it and nobody could shoot back. Each goes by its own planet's clock.
+static func _gives_up(u, id: int, a: int, b: int) -> void:
+	for s in [u.home, u.bodies.get(id)]:
+		if s != null and s.relations.protected(a, s.tick) and not s.relations.retaliating(a, b, s.tick):
+			s.relations.pvp_seen = true             # (from here on the save and the hash hold it)
+			s.relations.cols[a * Relations.K_N + Relations.K_PROT_UNTIL] = s.tick
+	if u.asleep(id) and a in u.naps[id]["new"]:     # it sleeps on: its row says it, and it holds as it wakes (rest.gd wake)
+		u.naps[id]["new"] = u.naps[id]["new"].filter(func(pid): return int(pid) != a)
 
 ## Sky launchers on the ground shoot at the ships that attack their owner, at transports first: those carry soldiers.
 static func _launchers(u, id: int, against: Dictionary, hurt: Dictionary, ship: Dictionary, hits: Dictionary) -> void:
