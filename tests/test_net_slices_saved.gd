@@ -99,6 +99,7 @@ static func _rich(t) -> TLS.Loop:
 	s.diplo.decl[civ * 8 + 1] = s.tick + 900
 	s.relations.pvp_seen = true
 	s.relations.bdmg[1] = 5
+	s.relations.came |= s.relations._came_bit(1, 0)  # his soldiers stand here against player 0
 	s.defences.r_kind[0] = s.defences.TRAP_MINE
 	s.defences.g_u = PackedInt32Array([0])
 	s.defences.g_key = PackedInt32Array([Defs.tkey(5, 5)])

@@ -565,14 +565,18 @@ func test_net_slices_all_found_and_repaired_seat(t) -> void:
 	# SPACE: the full hash holds all three as well (Sim.player_state, HostColony.canonical), the open jobs in their order.
 	for s in [L.host.sim, L.cl.sim]:
 		s.players[1].hero.dig = Defs.tkey(5, 5)
-		s.players[1].founded = 3      # (as a town a ship founded has it; in the save, and not in the full hash)
 		s.players[1].colony.cit_host.posts = {900: 2, 901: 1}     # (no such buildings: nobody takes them)
 		s.players[1].colony.cit_host.skip_commons(Defs.tkey(6, 6), s.tick + 1000000)
 	var words: String = L.host.part_name("p1")
 	_heal(t, L, "a dig", "p1", words, func(s): s.players[1].hero.dig += 1)
-	_heal(t, L, "when his town began", "p1", words, func(s): s.players[1].founded += 1)
 	_heal(t, L, "a job left open", "p1", words, func(s): s.players[1].colony.cit_host.posts[900] = 1)
 	_heal(t, L, "a plant left alone", "p1", words, func(s): s.players[1].colony.cit_host._commons_skip[0][1] += 1)
+	L.dispose()
+	L = _loop()                   # (a new game: the host heals one player three times in five minutes, RESYNC_MAX)
+	_level(L)
+	for s in [L.host.sim, L.cl.sim]:
+		s.players[1].founded = 3      # (as a town a ship founded has it; in the save, and not in the full hash)
+	_heal(t, L, "when his town began", "p1", L.host.part_name("p1"), func(s): s.players[1].founded += 1)
 	L.dispose()
 
 ## A chartered town's economy took 1.6 ms in its one turn: it comes in pieces. Together they are the save's words, each
