@@ -11,6 +11,10 @@ extends SceneTree
 const HC = preload("res://tools/qa/home_check.gd")
 
 class Town25 extends HC.Town:
+	const Commands = preload("res://sim/commands.gd")   # the names of a parent's file do not reach a child here
+	const R = preload("res://sim/defs.gd").Res
+	const MIN := 1800
+	const DAY := 18000
 	const G := [R.LOGS, R.STONE, R.PLANKS, R.CUT_STONE, R.IRON, R.PARTS, R.BRICKS, R.STEEL, R.CONCRETE, R.GLASS, R.ELECTRONICS]
 	var made := 0                # electronics the public plant made
 	var market := 0              # electronics that reached the market
