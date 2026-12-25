@@ -35,7 +35,7 @@ one() {   # log tree args...
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH|BARE)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done

@@ -604,6 +604,15 @@ class Watch:
 				kinds[jobs[k][0]] = int(kinds.get(jobs[k][0], 0)) + 1
 			print("HC COMPANY %s sites %s by_kind=%s planks to_sites=%d %s" % [tag, str(company()).replace(" ", ""), str(kinds).replace(" ", ""), sites_got, str(moved).replace(" ", "")])
 		print("HC HASH %s tick=%d hash=%d" % [tag, s.tick, s.state_hash()])
+		# the same state without the colony's notes on rock and coal: equal here but not above = only the notes differ
+		var notes := {}
+		for k in ["rock", "ways"]:
+			if k in c:
+				notes[k] = c.get(k)
+				c.set(k, {})
+		print("HC BARE %s tick=%d hash=%d notes=%s" % [tag, s.tick, s.state_hash(), JSON.stringify(notes, "", true)])
+		for k in notes:
+			c.set(k, notes[k])
 
 ## bricks_town.gd's scripted player with the watch around every step.
 class Town extends BT.TownPlayer:
