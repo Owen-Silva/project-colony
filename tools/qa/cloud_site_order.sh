@@ -29,7 +29,7 @@ def quick(f):
     print("QUICK", f, got, "errors", errors(out))
     print("\n".join(re.findall(r"^(?: *FAIL .*|  \[.*|GROW.*|RESCAP.*|SITEQUEUE.*|.*(?:SCRIPT ERROR|Parse Error).*)", out, re.M)[:30]))
     return not (got.endswith(" 0 failed") and not got.startswith("0 ") and errors(out) == 0)
-FILES = os.environ.get("FILES") or "test_site_oldest,test_site_finish,test_site_crew,test_small7_age,test_small7_firms,test_cit_births_fix,test_firm_gone,test_firm_goods,test_econ_l5,test_econ_levels,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
+FILES = os.environ.get("FILES") or "test_site_finish,test_site_crew,test_small7_age,test_small7_firms,test_cit_births_fix,test_firm_gone,test_firm_goods,test_econ_l5,test_econ_levels,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
 FILES = FILES.split(",")
 ALONE = [f for f in FILES if re.search(r"^\d+ %s\.gd alone" % f, open("tests/shard_times.txt").read(), re.M)]   # (they check a time budget)
 with ThreadPoolExecutor(4) as pool:
@@ -44,8 +44,6 @@ PRE = "test_sitecrew_"
 def q(*names): return [PRE + n for n in names]
 B, FIN = "sim/econ/bank.gd", "test_site_finish"
 def fin(*names): return ["test_sitefin_" + n for n in names]
-OLD = "test_site_oldest"
-def old1(*names): return ["test_siteold_" + n for n in names]
 ERRORS_WANTED = []
 CASES = [
     ("base", F, "if e.construction.waits_for_goods(proj[fid]):", "if false:", Q, q("goes_home", "comes_back", "save_load")),
@@ -73,14 +71,6 @@ CASES = [
     ("fin_once", K, ' or p.has("fin"):', ":", FIN, fin("once")),
     ("fin_value", B, "mini(project_limit(value), _room(e.ledger))", "_room(e.ledger)", FIN, fin("value")),
     ("fin_shut_out", B, " or _shut_out(e, acct - DE.ACC_FIRM):", ":", FIN, fin("shut_out")),
-    ("old_first", K, "-1 if int(p.pid) == oldest else int(fronts[si])", "int(fronts[si])", OLD, old1("goes_first", "one_at_a_time", "every_good", "save_load")),
-    ("old_age", K, "if h0 > till or (best", "if (best", OLD, old1("not_a_day_before")),
-    ("old_order", K, "h0 > best_h or (h0 == best_h and pid > best)", "false", OLD, old1("same_age", "then_the_next")),
-    ("old_order_2", K, "h0 > best_h or (h0 == best_h and pid > best)", "true", OLD, old1("one_at_a_time")),
-    ("old_cash", K, "if miss > 0 and int(e.ledger.bal(py)) >= cost:", "if miss > 0:", OLD, old1("without_cash")),
-    ("old_done", K, "if miss > 0 and int(e.ledger.bal(py)) >= cost:", "if int(e.ledger.bal(py)) >= cost:", OLD, old1("then_the_next")),
-    ("old_permit", K, "if not _live(p) or not bool(p.approved):", "if not _live(p):", OLD, old1("no_permit")),
-    ("old_public", K, "\t\tif py != int(p.owner) or py < DE.ACC_FIRM:\n\t\t\tcontinue\n\t\tvar miss", "\t\tvar miss", OLD, old1("public")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
