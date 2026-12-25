@@ -330,8 +330,9 @@ func scene_test_small9_loading_words_go_first(t) -> void:
 
 # --- the Build page's hover card -------------------------------------------------------------------------------------
 
-## Every tile of the Build page at the five sizes, most of them locked, before the charter and after it (the card has one
-## more line then): the card is wholly on the screen, beside its tile, with all its words and no empty room under them.
+## Every tile of the Build page at the five sizes: in a new town, after the charter (one more line), with the old research
+## done (the first modern works show, locked) and with all of it done (the town's own works still wait for power). The card
+## is wholly on the screen, beside its tile, with all its words and no empty room under them.
 func scene_test_small9_hover_card_of_every_tile(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var hud = HUD.new()
@@ -340,9 +341,19 @@ func scene_test_small9_hover_card_of_every_tile(t) -> void:
 		hud._settle(m)
 		var inv = m.inventory
 		var view := Rect2(Vector2.ZERO, Vector2(vp))
-		for charter: bool in [false, true]:
-			if charter:
+		var all := {}
+		var why := {}
+		for step: String in ["new", "charter", "old research", "all research"]:
+			var tech = m.sim.colony.tech
+			if step == "charter":
 				t.check(Sandbox.charter(m.sim) == "", "%s: chartered" % vp)
+			elif step == "old research":
+				tech.unlock_all()
+			elif step == "all research":
+				tech.levels_switch_on()
+				tech.unlock_all(true)
+				for node: String in ["brickmaking", "cement", "glassmaking"]:
+					tech.done[node] = true
 			inv.open(m.sim)
 			for i in 3:
 				HUD._sort(inv.root)
@@ -364,7 +375,10 @@ func scene_test_small9_hover_card_of_every_tile(t) -> void:
 					HUD._sort(inv.tip)
 				var r: Rect2 = inv.tip.get_global_rect()
 				seen += 1
-				locked += int(inv._tip_lock.visible)
+				all[id] = true
+				if inv._tip_lock.visible:
+					locked += 1
+					why[id] = inv._tip_lock.text
 				if r.size.y > big.size.y:
 					big = r
 				if not view.encloses(r):
@@ -384,13 +398,17 @@ func scene_test_small9_hover_card_of_every_tile(t) -> void:
 				var want: float = inv.tip.get_combined_minimum_size().y
 				if r.size.y > want + 0.5 or r.end.y - last > GameTheme.px(12):
 					empty.append("%s %d high, needs %d, last word ends %d before its edge" % [id, r.size.y, want, r.end.y - last])
-			print("SAY small9 hover %s %s: %d tiles, %d locked, highest card %s, off %s, on its tile %s, cut %s, empty %s" % [vp, "charter" if charter else "plain",
+			print("SAY small9 hover %s %s: %d tiles, %d locked, highest card %s, off %s, on its tile %s, cut %s, empty %s" % [vp, step,
 				seen, locked, big, off.slice(0, 3), over.slice(0, 3), cut.slice(0, 3), empty.slice(0, 3)])
-			t.check(seen > 60 and (charter or locked > 30), "%s: %d tiles looked at, %d locked" % [vp, seen, locked])
 			t.check(off.is_empty(), "%s: %d hover cards run off the screen: %s" % [vp, off.size(), off.slice(0, 4)])
 			t.check(over.is_empty(), "%s: %d hover cards lie on their own tile: %s" % [vp, over.size(), over.slice(0, 4)])
 			t.check(cut.is_empty(), "%s: %d texts cut: %s" % [vp, cut.size(), cut.slice(0, 4)])
 			t.check(empty.is_empty(), "%s: %d hover cards with empty room: %s" % [vp, empty.size(), empty.slice(0, 4)])
 			inv.close()
+		var never: Array = inv.tiles.keys().filter(func(id): return not all.has(id))
+		t.check(never.is_empty(), "%s: tiles never looked at: %s" % [vp, never])
+		for id: String in ["glassworks", "cement_works", "kiln"]:      # these had the longest lines
+			t.check(why.has(id), "%s: %s was looked at locked" % [vp, id])
+		print("SAY small9 hover %s: %d tiles, %d of them locked, the longest line %d letters" % [vp, all.size(), why.size(), why.values().map(func(w): return w.length()).max()])
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
