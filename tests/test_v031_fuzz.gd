@@ -123,7 +123,7 @@ static func _good(x: int, y: int, at: Dictionary) -> Array:
 		{"type": "econ_set_freight_cap", "n": 100}, {"type": "econ_freight_cover", "on": true},
 		{"type": "econ_freight_nationalize", "co": 1}, {"type": "econ_freight_privatize", "line": 1},
 		{"type": "discharge", "ids": [unit], "squad": -1}, {"type": "deconstruct", "id": bid},
-		{"type": "held_town", "op": "tax", "sid": 5, "v": 1}, {"type": "space_rocket", "pad": bid, "on": true},
+		{"type": "held_town", "op": "tax", "sid": 5, "v": 1}, {"type": "space_rocket", "pad": bid, "on": true, "kind": 1},
 		{"type": "space_load", "pad": bid, "want": {"hero": true, "people": [aid], "squads": [sq], "goods": [[1, 5]]}},
 		{"type": "space_unload", "pad": bid}, {"type": "space_launch", "pad": bid, "to": 3, "x": x, "y": y},
 		{"type": "space_land", "ship": 1, "x": x, "y": y}, {"type": "space_name", "ship": 1, "name": "Star of the East"},
