@@ -70,6 +70,11 @@ if [[ " $WHAT " == *" range "* ]]; then
 				echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim)"
 				x+="_sellkept"; continue
 			fi
+			if [ "$f" = sales ]; then     # base!sales = it prints what the state sells on the market, units and mills (lane firm-goods)
+				sed -i 's/^\t\trecv\[j\] = out\[j\] \* p$/&\n\t\tif a[j] == DE.ACC_GOV and out[j] > 0:\n\t\t\tprint("HC SOLD good=%d units=%d mills=%d" % [g, out[j], recv[j]])/' "$d/sim/econ/market.gd"
+				[ "$(grep -c "HC SOLD" "$d/sim/econ/market.gd")" = 1 ] || { echo "TREE BAD $x!sales"; bad=$((bad + 1)); }
+				x+="_sales"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
@@ -112,6 +117,7 @@ for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
 	grep -aE "^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
+	[[ "$f" == *_sales* ]] && awk -F'[ =]' -v n="${f##*/}" '/^HC SOLD/{u[$4]+=$6;m[$4]+=$8;U+=$6;M+=$8} END{o="HC SOLDSUM " n " units=" U+0 " mills=" M+0 " by_good=";for(g in u)o=o g ":" u[g] "u," m[g] "m;";print o}' "$f"
 	[[ "$f" == *_left* ]] && python3 - "$f" <<'PY'
 import re, sys
 from collections import Counter
