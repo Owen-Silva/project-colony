@@ -401,7 +401,7 @@ class ChainPlayer extends S3.S3Player:
 				huts += 1
 				men += int(b.workers)
 				places += Levels.crew_max(b)
-				if goods == "":
+				if huts == 1:
 					for r in [R.PLANKS, R.CLOTH]:
 						goods += " %s[held=%d kept=%d sites=%d share=%d inside=%d]" % [Defs.RES_NAMES[r], c.cit.held(0, r),
 							c.cit_host._state_keep(r), c.cit_host._site_need(0, r), c.cit_host.avail_for(b, r), int(b.inp[r])]
@@ -423,7 +423,7 @@ class ChainPlayer extends S3.S3Player:
 			did.strip_edges(), goods])
 		if _have(R.STONE) <= 0 or c.rock.has("none") or c.rock.has("low"):
 			say("K seed=%d %s stone=%d rock_known_near=%s outposts=%d way: %s" % [seed_v, clock4(s.tick), _have(R.STONE),
-				not c.rock.has("none"), c.op_count(), str(c.rock_way()).left(200)])
+				not c.rock.has("none"), c.op_count(), str(c.rock_way()).left(200) if c.rock.has("none") else "-"])
 		hut_pts = pts
 		hut_why.clear()
 		hut_left = 0
