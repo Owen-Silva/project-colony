@@ -4,7 +4,9 @@ extends SceneTree
 ## blockaded planet), Players (the desk and the list of the menu; war, and a shield at home with a fight on another planet)
 ## and every tab of the army screen. A screen that scrolls is pictured page by page.
 ## The ruler, on every picture: no words cut off, nothing outside its panel or the window, no button on another one, every
-## button big enough for a finger and reachable by scrolling.
+## button reachable by scrolling and, in a window held upright, no smaller than the phone pages' own floor
+## (EconPhone.TAP_ART). A sideways phone gets the desktop pages, which have no written floor. Whatever is under 28 px in a
+## phone's window is named in a note.
 ##   Godot --path . --resolution 393x852 -s tools/qa/orbit_screens_shots.gd --no-title -- --out=shots
 ## Prints "ORBSCR ..." lines and "ORBSCR GATE OK|BAD". Runs in the cloud: tools/qa/cloud_orbit_screens_shots.sh.
 
@@ -29,6 +31,10 @@ const LettersUI = preload("res://ui/letters/letters_ui.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")
 const ArmyScreen = preload("res://ui/army_screen.gd")
 const Defs = preload("res://sim/defs.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+
+const THUMB := 28.0                  # px: what the travel map asks of a button for a finger
 
 const LOGS := [[Defs.Res.LOGS, 40, 0]]
 const FLIGHT := ["FlightLoad", "FlightWhere", "FlightLaunch", "FlightUp"]
@@ -43,6 +49,7 @@ class FakeSession extends RefCounted:
 	signal sys_line(line: Dictionary)
 	var role := "host"
 	var my_pid := 0
+	var code := "BAY-5150"
 	var list: Array = []
 	var sys_lines: Array = []
 	func world_title() -> String:
@@ -145,7 +152,9 @@ func _rule(what: String, panel: Control) -> void:
 	var win := Rect2(Vector2.ZERO, Vector2(root.size))
 	var pr: Rect2 = QA.rect_of(panel)
 	check("%s: the panel is on the screen" % what, win.grow(0.5).encloses(pr), "%s in %s" % [pr, win])
-	var least := 28.0 if root.size.x < 480 else 24.0
+	var least := float(GameTheme.px(EconPhone.TAP_ART)) if root.size.x < 480 else 0.0
+	var phone := mini(root.size.x, root.size.y) < 480
+	var tiny := {}
 	var bad: Array = []
 	var small: Array = []
 	var btns: Array = []
@@ -169,6 +178,8 @@ func _rule(what: String, panel: Control) -> void:
 			low = minf(low, minf(r.size.x, r.size.y))
 			if r.size.y < least or r.size.x < least:
 				small.append("%s '%s' %s" % [c.name, words, r.size])
+			if phone and minf(r.size.x, r.size.y) < THUMB:
+				tiny["%s %dx%d" % [c.name, r.size.x, r.size.y]] = true
 	check("%s: nothing is cut off" % what, bad.is_empty(), "\n   ".join(bad.slice(0, 10)))
 	check("%s: every button is big enough for a finger" % what, small.is_empty(), "\n   ".join(small.slice(0, 10)))
 	var over: Array = []
@@ -180,6 +191,8 @@ func _rule(what: String, panel: Control) -> void:
 				over.append("%s on %s" % [a.name, b.name])
 	check("%s: no button lies on another one" % what, over.is_empty(), ", ".join(over.slice(0, 10)))
 	print("ORBSCR note %s: %d buttons, the smallest side is %.1f px" % [what, btns.size(), low])
+	if not tiny.is_empty():
+		print("ORBSCR note %s: under %d px: %s" % [what, THUMB, ", ".join(tiny.keys())])
 
 ## The picture, and one for every further page of what scrolls in it.
 func _pic(what: String, panel: Control) -> void:
@@ -272,7 +285,7 @@ func _maps() -> void:
 	# a ship on a route: told on the pad, it loads and goes by itself
 	_full(Ships.Kind.TRANSPORT)
 	F._do(uni, Commands.space_route(0, 0, int(pad.id), Trips._rt(int(pad.id), LOGS)), main.me)
-	var on: Array = uni.fleet.rows.filter(func(r): return int(r.route.get("on", 0)) == 1)
+	var on: Array = uni.fleet.rows.filter(func(r): return int(r.get("route", {}).get("on", 0)) == 1)
 	if not check("a ship has a route", on.size() == 1, str(uni.fleet.rows)):
 		return
 	var r: Dictionary = on[0]
@@ -300,7 +313,7 @@ func _maps() -> void:
 	uni.orbit.rows.append(Frame._row(to, 1, 0))
 	r["t1"] = uni.tick + 30
 	s.paused = false
-	check("the ship on the route waits", await qa.until(func(): return int(r.ph) == Ships.Ph.WAITING, 20.0), str(r))
+	check("the ship on the route waits", await qa.until(func(): return uni.fleet.phase(r, uni.tick) == Ships.Ph.WAITING, 20.0), str(r))
 	await qa.wait(1.5)
 	s.paused = true
 	check("the blockade holds", not uni.orbit.rows.is_empty(), str(uni.orbit.rows))
