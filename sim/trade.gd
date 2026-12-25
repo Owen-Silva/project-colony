@@ -935,6 +935,9 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 		"sail":
 			if not _port_ok(sim, cv):
 				_lost(sim, cv, end)
+			elif _way_shut(sim, cv):                      # closed while they sailed: home with what they brought
+				_way_shut_home(sim, cv, end)
+				cv.t1 += _voyage_ticks(cv.sea, int(cv.mode))   # (the way back by sea)
 			else:
 				_approach(sim, cv)
 				cv.leg = "in"
