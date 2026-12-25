@@ -399,15 +399,15 @@ func test_rescap_auto_told_once(t) -> void:
 	var s = BrickT._asking()
 	var gov = s.colony.econ.gov
 	FirstT._hold(s.colony, R.PLANKS, 40)           # the rule asks for what the store holds: some
-	gov.auto_reserve(R.PLANKS)
+	_player(t, s.colony, R.PLANKS, -1)             # by the order, as in play: it tells the economy whose town it is
 	var rule: int = gov.reserve[R.PLANKS]
-	gov.set_reserve(R.PLANKS, rule + 7)
-	gov.set_reserve(R.PLANKS, rule)
+	_player(t, s.colony, R.PLANKS, rule + 7)
+	_player(t, s.colony, R.PLANKS, rule)
 	t.check(gov.reserve_own.has(int(R.PLANKS)) and rule > 0, "setup: %d is his now" % rule)
 	var was := _plank_lines(s).size()
-	gov.auto_reserve(R.PLANKS)
+	_player(t, s.colony, R.PLANKS, -1)
 	t.check(int(gov.reserve[R.PLANKS]) == rule and _plank_lines(s).size() == was + 1 and _plank_lines(s).back()[0] == News.POL_RESERVE_AUTO, "the same number, but the town's: %s" % str(_plank_lines(s)))
-	gov.auto_reserve(R.PLANKS)
+	_player(t, s.colony, R.PLANKS, -1)
 	t.check(_plank_lines(s).size() == was + 1, "nothing changed, nothing told: %s" % str(_plank_lines(s)))
 
 ## A save that does not say whose a reserve is (v0.3.0 to v0.3.2) is told by its news as before; the new line never makes a number his.
@@ -437,12 +437,12 @@ func test_rescap_auto_news_is_never_guessed_his(t) -> void:
 	t.check(gov._own_by_news() == [int(R.PLANKS)], "set by him again, it is his again: %s" % str(gov._own_by_news()))
 	# his number can be the very one the rules ask for: only the line of Auto tells that it is his no more
 	FirstT._hold(s.colony, R.PLANKS, 40)
-	gov.auto_reserve(R.PLANKS)
+	_player(t, s.colony, R.PLANKS, -1)
 	var rule: int = gov.reserve[R.PLANKS]
-	gov.set_reserve(R.PLANKS, rule + 7)
-	gov.set_reserve(R.PLANKS, rule)
+	_player(t, s.colony, R.PLANKS, rule + 7)
+	_player(t, s.colony, R.PLANKS, rule)
 	t.check(rule > 0 and gov._own_by_news() == [int(R.PLANKS)], "%d, set by him: his" % rule)
-	gov.auto_reserve(R.PLANKS)
+	_player(t, s.colony, R.PLANKS, -1)
 	t.check(int(gov.reserve[R.PLANKS]) == rule and gov._own_by_news() == [], "%d by the rules: not his: %s" % [rule, str(gov._own_by_news())])
 	d = JSON.parse_string(JSON.stringify(s.to_dict()))
 	t.check(_find_gov(d).get("reserve_own") == [], "the save says that nothing is his")

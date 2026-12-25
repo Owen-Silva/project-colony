@@ -8,7 +8,8 @@ bash tools/qa/cloud_left_parse.sh all 2>&1 | tail -15 | tee parse_tail.txt
 grep -qE "PARSE CHECK files=[0-9]+ ok=[0-9]+ bad=0" parse_tail.txt || { echo "S6 RED BAD parse"; exit 1; }
 [ -z "${1:-}" ] || bash tools/qa/cloud_space_tests.sh "$1"
 red=0
-line() { # <file> <sed> <test file> <test>
+line() { # <file> <sed> <test file> <test>; a test that falls on the whole tree too proves nothing
+	grep -qE "^PASS [a-z0-9_.]*:$4( |\$)" "shots/tests/$3.log" || { echo "NO PROOF $1 -> $4: it does not pass on the whole tree"; return; }
 	sed -i "$2" "$1"
 	git diff --quiet -- "$1" && echo "S6 the line is not in $1"
 	XDG_DATA_HOME="$PWD/home_line_$4" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$3 timeout 900 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 >line.log
