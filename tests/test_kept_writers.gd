@@ -37,6 +37,7 @@ const OTHER := [
 	"sim/colony_army.gd b.x=", "sim/colony_army.gd b.y=",
 	"sim/orders.gd ar.prio=", "sim/orders.gd ar.kind=", "sim/orders.gd ar[\"kind\"]=", "sim/orders.gd ar[\"prio\"]=",
 	"sim/orders.gd o[\"done\"]=",
+	"sim/commands.gd cmd[\"kind\"]=", "game/space_ui.gd f[\"kind\"]=", "game/art/biome_bake.gd p.done=",   # a ship order, its panel, a baked picture
 	"sim/citizens/gov.gd b.done=", "sim/citizens/host_stub.gd b[\"done\"]=",
 	"sim/citizens/ui_api.gd out.buildings.append(", "sim/citizens/ui_api.gd out.buildings.sort_custom(",
 	"sim/econ/construction.gd p[\"lv\"]=", "sim/econ/host_stub.gd colony.buildings.append(",
