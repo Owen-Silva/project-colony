@@ -489,14 +489,19 @@ func scene_test_one_peace_protected_at_home_only(t) -> void:
 		p.open(UI._session(s, me))
 		ps.append(p)
 	t.check(_foes(s) and UI._line(ps[0], 1) == "At war", "there they fight: '%s'" % UI._line(ps[0], 1))
-	t.check(PlayersPanel.pact_view(u.home, 0, 1).get("text") == "Protected", "at home it stays: %s" % [PlayersPanel.pact_view(u.home, 0, 1)])
+	t.check(PlayersPanel.pact_view(u.home, 0, 1).get("text") == "At war on another planet", "at home it says where they fight, not only 'Protected': %s" % [PlayersPanel.pact_view(u.home, 0, 1)])
 	_press(t, u, ps, 0, "pact_offer_1_1", "Offer peace")
 	_press(t, u, ps, 1, "pact_accept_0", "Accept")
 	t.check(UI._line(ps[0], 1) == "Peace" and not _foes(s), "peace: '%s'" % UI._line(ps[0], 1))
 	s.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = s.tick + 5000
 	u.home.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = 0
 	u.home.relations.clear_pacts(1)
-	t.check(PlayersPanel.pact_view(s, 0, 1).get("text") == "Protected", "protected there: %s" % [PlayersPanel.pact_view(s, 0, 1)])
+	var v: Dictionary = PlayersPanel.pact_view(s, 0, 1)      # protected there, and now they fight at home
+	t.check(v.get("text") == "At war on another planet" and (v.buttons as Array).any(func(b): return b[0] == "Offer peace"), "the other way round: %s" % [v])
+	u.home.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = u.home.tick + 5000
+	u.step()
+	v = PlayersPanel.pact_view(s, 0, 1)
+	t.check(v.get("text") == "Protected" and not (v.buttons as Array).any(func(b): return b[0] == "Offer peace"), "protected on both: %s" % [v])
 	for p in ps:
 		p.queue_free()
 
@@ -514,7 +519,7 @@ func scene_test_one_peace_offered_at_home_too(t) -> void:
 		t.root.add_child(p)
 		p.open(UI._session(u.home, me))
 		ps.append(p)
-	t.check(_foes(s) and UI._line(ps[0], 1) == "Protected", "at war there %s, at home '%s'" % [_foes(s), UI._line(ps[0], 1)])
+	t.check(_foes(s) and UI._line(ps[0], 1) == "At war on another planet", "at war there %s, at home '%s'" % [_foes(s), UI._line(ps[0], 1)])
 	for me in 2:
 		t.check(UI._btns(ps[me], 1 - me) == ["Offer peace", "Offer alliance"], "at home player %d is offered %s" % [me, UI._btns(ps[me], 1 - me)])
 	var w = Apart._again(t, u, "at war on the planet only")
