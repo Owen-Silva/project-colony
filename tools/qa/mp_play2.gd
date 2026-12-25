@@ -61,6 +61,7 @@ func _p2_host() -> void:
 	await _host_picker()
 	await wait_flag("late_done", 1500.0)
 	await _host_deal_end(int(lp))
+	await _host_pact(int(lp))
 	await shot("p2_host_end")
 	flag("end", "done")
 
@@ -244,6 +245,8 @@ func _p2_late() -> void:
 		await clear_ui()
 	await _late_deal()
 	flag("late_done", "ok" if got else "not delivered")
+	await _late_pact()
+	await _late_neighbour()
 	await wait_flag("end", 600.0)
 
 # --- civs-b2: one deal between two real games, all of it on the Diplomacy desk -------------------------------------
@@ -345,3 +348,117 @@ func _host_deal_end(to_pid: int) -> void:
 	if await _desk_at(to_pid) != null:
 		await _deal_same("the host's card says what the sim says (answered)", 1)
 		await shot("p2_host_deal")
+
+# --- play-1222: an alliance between two real games, and its break, all on the Diplomacy desk ------------------------
+
+const RelS = preload("res://sim/army/relations.gd")
+
+func _pact_now(other: int) -> int:
+	return int(main.sim.relations.pact_of(my_pid(), other))
+
+## The desk's state line for that player, noted and shot.
+func _pact_page(other: int, name: String) -> bool:
+	if await _desk_at(other) == null:
+		check("the desk shows the other player (%s)" % name, "a page", "no", false)
+		return false
+	var row := []
+	for b in main.letters_ui.desk.pact_box.get_children():
+		if b is Button:
+			row.append("%s%s" % [b.text, " (off)" if b.disabled else ""])
+	note("%s: state '%s', buttons %s, note '%s'" % [name, main.letters_ui.desk.head_state.text, row, main.letters_ui.desk.why.text])
+	await shot(name)
+	return true
+
+func _pact_press(op: String, kind: int) -> bool:
+	var b = _d("Pact_%s_%d" % [op, kind], main.letters_ui.desk.pact_box)
+	var on: bool = b != null and b.is_visible_in_tree() and not b.disabled
+	check("the %s button is on" % op, "enabled", "none" if b == null else str(on), on)
+	if on:
+		await qa.click(b)
+		await qa.frames(6)
+	return on
+
+func _host_pact(to_pid: int) -> void:
+	const ALLY := RelS.PACT_ALLY
+	await _pact_page(to_pid, "p2_host_pact_before")
+	if not await _pact_press("offer", ALLY):
+		flag("pact_sent", "no")
+		return
+	await until(func(): return int(main.sim.relations.offer_of(my_pid(), to_pid)) == ALLY, 10.0)
+	check("the alliance offer is in the sim", str(ALLY), str(main.sim.relations.offer_of(my_pid(), to_pid)),
+		int(main.sim.relations.offer_of(my_pid(), to_pid)) == ALLY)
+	await _pact_page(to_pid, "p2_host_pact_offered")
+	await clear_ui()
+	flag("pact_sent", "yes")
+	await wait_flag("pact_answered", 300.0)
+	await until(func(): return _pact_now(to_pid) == ALLY, 20.0)
+	check("the host's game says allies", str(ALLY), str(_pact_now(to_pid)), _pact_now(to_pid) == ALLY)
+	await shot("p2_host_allied_world")
+	await _pact_page(to_pid, "p2_host_allied")
+	if await _pact_press("break", ALLY):
+		var b = _d("Pact_break_%d" % ALLY, main.letters_ui.desk.pact_box)
+		check("the first press only asks", "Break it?", str(b.text) if b != null else "none", b != null and b.text == "Break it?")
+		check("still allies after one press", "breaker -1", str(main.sim.relations.pact_breaker(my_pid(), to_pid)),
+			int(main.sim.relations.pact_breaker(my_pid(), to_pid)) < 0)
+		await shot("p2_host_break_ask")
+		await _pact_press("break", ALLY)
+		await until(func(): return int(main.sim.relations.pact_breaker(my_pid(), to_pid)) >= 0, 10.0)
+		check("the second press breaks it", "breaker %d" % my_pid(), str(main.sim.relations.pact_breaker(my_pid(), to_pid)),
+			int(main.sim.relations.pact_breaker(my_pid(), to_pid)) == my_pid())
+		await qa.wait(1.0)
+		await _pact_page(to_pid, "p2_host_broken")
+	await clear_ui()
+	flag("pact_broken", "yes")
+	await wait_flag("pact_done", 200.0)
+
+func _late_pact() -> void:
+	if await wait_flag("pact_sent", 400.0) != "yes":
+		return
+	var other := 0 if my_pid() != 0 else 1
+	await until(func(): return int(main.sim.relations.offer_of(other, my_pid())) == RelS.PACT_ALLY, 20.0)
+	await shot("p2_late_pact_toast")
+	await _pact_page(other, "p2_late_pact_offer")
+	await _pact_press("accept", RelS.PACT_ALLY)
+	await until(func(): return _pact_now(other) == RelS.PACT_ALLY, 10.0)
+	check("the late joiner's game says allies", str(RelS.PACT_ALLY), str(_pact_now(other)), _pact_now(other) == RelS.PACT_ALLY)
+	await qa.wait(1.0)
+	await _pact_page(other, "p2_late_allied")
+	await clear_ui()
+	flag("pact_answered", "yes")
+	await wait_flag("pact_broken", 300.0)
+	await until(func(): return int(main.sim.relations.pact_breaker(my_pid(), other)) >= 0, 20.0)
+	await shot("p2_late_broken_toast")
+	await _pact_page(other, "p2_late_broken")
+	await clear_ui()
+	flag("pact_done", "yes")
+
+# --- play-1223: can two friends build next to each other? Read only: where the second friend may put a house ----------
+
+func _late_neighbour() -> void:
+	var me := my_pid()
+	var other := 0 if me != 0 else 1
+	var a: Vector2i = main.sim.players[me].colony.home
+	var b: Vector2i = main.sim.players[other].colony.home
+	note("towns: mine %s, the host's %s, %d tiles apart" % [a, b, Defs.tile_dist(a, b)])
+	for kind in ["house", "outpost"]:
+		var why := {}
+		var near := -1
+		var at := Vector2i(-1, -1)
+		for r in range(4, 100, 3):
+			for i in 16:
+				var t := b + Vector2i(Vector2.from_angle(TAU * i / 16.0) * float(r))
+				t.x = posmod(t.x, Defs.WORLD_W)
+				var e: String = main.sim.placement_error_for(kind, t.x, t.y, me)
+				if e == "":
+					near = r
+					at = t
+					break
+				why[e] = int(why.get(e, 0)) + 1
+			if near >= 0:
+				break
+			await qa.frames(1)
+		note("nearest %s I may place by the host's town: %d tiles at %s; refusals on the way %s" % [kind, near, at, why])
+	await qa.tap(KEY_M)
+	await qa.wait(1.5)
+	await shot("p2_late_map")
+	await clear_ui()

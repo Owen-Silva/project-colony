@@ -34,13 +34,15 @@ OUT="qa_out/play_s${SEED}_${DIFF}"
 mkdir -p "$OUT"
 echo "== import"
 $G --headless --path . --import >"$OUT/import.log" 2>&1
+# lane play-1224: stop here when a script does not load
+if grep -qE "Parse Error|SCRIPT ERROR" "$OUT/import.log"; then echo "IMPORT BAD"; grep -E -A2 "Parse Error|SCRIPT ERROR" "$OUT/import.log" | head -20; exit 1; fi
 echo "== play seed=$SEED diff=$DIFF world=$WORLD tour=$TOUR minutes=$MINUTES real=$REAL stop=$STOP speed=$SPEED res=$RES ff=$FF"
 # The driver caps itself at REAL minutes; the outer timeout is a backstop (+4 min).
 timeout $(( (REAL + 4) * 60 )) $G --path . --rendering-driver opengl3 --resolution "$RES" -s tools/qa/play_driver.gd -- \
 	--seed="$SEED" --diff="$DIFF" --minutes="$MINUTES" --real="$REAL" --stop="$STOP" --speed="$SPEED" --ff="$FF" \
 	--world="$WORLD" --tour="$TOUR" --citizens="$CIT" --sbstart="$SBSTART" --out="$OUT" $EXTRA >"$OUT/godot.log" 2>&1
 echo "godot exit: $?"
-grep -E "^(MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|EXTRA|PLAY END|V2|CTL|KO)|SCRIPT ERROR|^ERROR|Parse Error" "$OUT/godot.log" | cut -c1-500 | head -320
+grep -E "^(FRAMES|PAUSE|MILESTONE|ANOMALY|TOUR|ASSIST|FF|STATE|CURSOR|ACT|EXTRA|PLAY END|V2|V3|CTL|KO)|SCRIPT ERROR|^ERROR|Parse Error" "$OUT/godot.log" | cut -c1-500 | head -320
 echo "== status rows (every 5 game min)"
 grep -E "^STATUS" "$OUT/godot.log" | cut -c1-420 | head -60
 ERRS=$(grep -c "SCRIPT ERROR" "$OUT/godot.log")
