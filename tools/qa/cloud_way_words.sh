@@ -17,7 +17,7 @@ bad=0; [ -s /tmp/parse.log ] && bad=1
 echo "PARSE OK, $(wc -l </tmp/files) files"
 if want base "$P"; then
 	rm -rf /tmp/base && git worktree add -f /tmp/base "$BASE" >/dev/null 2>&1
-	cp tests/test_way_words.gd /tmp/base/tests/
+	cp tests/test_way_words.gd tests/test_coal_way.gd tests/test_stone_dry.gd /tmp/base/tests/
 	mkdir -p shots/tests
 	(cd /tmp/base && bash tools/godot_import.sh "$G" . >/dev/null 2>&1
 	. tools/qa/cloud_capped.sh
@@ -32,7 +32,7 @@ if want red "$P"; then
 		rows=$(echo $ROWS | tr ' ' '\n' | awk "NR % 4 == $i" | tr '\n' ' ')
 		[ -n "$rows" ] || continue
 		rm -rf "/tmp/red_$i" && cp -r . "/tmp/red_$i"
-		(cd "/tmp/red_$i" && ROWS="$rows" HOME=/tmp/home_$i XDG_DATA_HOME=/tmp/home_$i/share python3 -u tools/stone_findings.py "$G" test_way_words 2>&1 | stdbuf -oL cut -c1-420) &
+		(cd "/tmp/red_$i" && ROWS="$rows" HOME=/tmp/home_$i XDG_DATA_HOME=/tmp/home_$i/share python3 -u tools/stone_findings.py "$G" 2>&1 | stdbuf -oL cut -c1-420) &
 	done
 	wait
 fi

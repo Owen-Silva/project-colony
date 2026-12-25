@@ -234,7 +234,7 @@ static func _seen(c, dep: Dictionary) -> bool:
 	return dep.tiles.any(func(q): return c._explore().is_explored(q.x, q.y))
 
 func test_b3_coal_nobody_has_seen_is_not_named(t) -> void:
-	var w := CW._town(t, 300, 250)
+	var w := CW._town(t, 300, 250, 1, Defs.Deposit.COAL, false)
 	var s = w.s
 	var c = w.c
 	t.check(not _seen(c, w.free), "the second deposit lies on land nobody has seen")
@@ -250,7 +250,7 @@ func test_b3_coal_nobody_has_seen_is_not_named(t) -> void:
 	t.check(int(CW._note(c).get("dep", -1)) == int(w.free.id) and c.way_out(R.COAL).begins_with("build a mine on the coal "), "and it is told: '%s'" % c.way_out(R.COAL))
 
 func test_b3_the_card_names_only_coal_he_has_seen(t) -> void:
-	var w := CW._town(t, 0, 5000)                    # the mine is empty, the coal nobody has seen is plenty: no note at all
+	var w := CW._town(t, 0, 5000, 1, Defs.Deposit.COAL, false)                    # the mine is empty, the coal nobody has seen is plenty: no note at all
 	var c = w.c
 	t.check(not _seen(c, w.free), "the second deposit lies on land nobody has seen")
 	t.check(c.way_card(R.COAL) == "Explore to find coal near home.", "'%s'" % c.way_card(R.COAL))

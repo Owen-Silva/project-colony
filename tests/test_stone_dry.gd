@@ -109,11 +109,11 @@ func test_empty_quarry_with_no_rock_near_home(t) -> void:
 	var s = d.s
 	_steps(s, HOUR + LOOK)
 	t.check(_count(s, "run out of rock in range, and no rock is left near home for another one") == 1, "no rock left: %s" % _said(s))
-	t.check(_count(s, "Explore to find rock farther out, then build an outpost and a quarry there. Research Logistics first.") == 1, "and the way out: %s" % _said(s))
+	t.check(_count(s, "E" + _go(s.colony).substr(1) + ". Research Logistics first.") == 1, "and the way out: %s" % _said(s))
 	t.check(_count(s, "near rock.") == 0, "never 'another one near rock' when there is no place")
 	_next_day(s)
 	_steps(s, HOUR)
-	t.check(_count(s, "farther out") <= 1, "the way out is said once: %s" % _said(s))
+	t.check(_count(s, "then build an outpost and a quarry there") <= 1, "the way out is said once: %s" % _said(s))
 
 func test_empty_quarry_lets_its_crew_go(t) -> void:
 	for cit in [false, true]:
@@ -185,11 +185,14 @@ func test_store_line_says_the_same(t) -> void:
 	_steps(d.s, HOUR + LOOK)
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
-	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: explore to find rock farther out, then build an outpost and a quarry there."), "'%s'" % SH.short_text(c, R.STONE))
+	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % _go(c)), "'%s'" % SH.short_text(c, R.STONE))
 
 # --- 1b: the next step that is true ---
 
-const GO := "explore to find rock farther out, then build an outpost and a quarry there"
+## The way out "explore", in the direction of the unseen land the note keeps (test_coal_way.gd).
+static func _go(c) -> String:
+	return preload("res://tests/test_coal_way.gd")._go(c, R.STONE)
+
 
 ## The place the town noted, as the lines name it: "the rock 96 tiles south-east" ("?" = it noted none).
 static func _where(c) -> String:
@@ -229,7 +232,7 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	var p := _far(t, s, false)
 	_steps(s, HOUR + LOOK)
 	t.check(int(c.rock.get("out", -1)) == 0, "rock nobody has seen is not told: %s" % [c.rock])
-	t.check(c.rock_way() == GO, "'%s'" % c.rock_way())
+	t.check(c.rock_way() == _go(c), "'%s'" % c.rock_way())
 	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
 	_next_day(s)
 	t.check(int(c.rock.get("out", -1)) == 1, "explored: the answer turns within a day: %s" % [c.rock])
@@ -237,7 +240,7 @@ func test_way_out_says_explore_until_rock_is_seen(t) -> void:
 	c.stock[R.STONE] = 0
 	TW._site(c, "mill", 6)
 	t.check(SH.short_text(c, R.STONE).ends_with("No rock is left near home: %s." % _seen(c)), "the store's line too: '%s'" % SH.short_text(c, R.STONE))
-	t.check(_count(s, "farther out") == 1, "the event is said once: %s" % _said(s))
+	t.check(_count(s, "then build an outpost and a quarry there") == 1, "the event is said once: %s" % _said(s))
 
 ## Rock seen farther out counts from a quarry's worth on (112 stone; a rock tile gives 2, a boulder 3): less is not worth
 ## an outpost, and the words stay "explore".
@@ -255,7 +258,7 @@ func test_poor_rock_farther_out_is_not_told(t) -> void:
 		else:
 			_next_day(s)
 		t.check(int(c.rock.get("out", -1)) == row[2], "%s: %s" % [what, c.rock])
-		t.check(c.rock_way() == (_seen(c) if row[2] == 1 else GO), "%s: '%s'" % [what, c.rock_way()])
+		t.check(c.rock_way() == (_seen(c) if row[2] == 1 else _go(c)), "%s: '%s'" % [what, c.rock_way()])
 
 ## The land beside the rock is explored, the rock itself is not.
 func test_rock_in_the_dark_is_not_told(t) -> void:
@@ -342,7 +345,7 @@ func test_early_warning_says_the_true_step(t) -> void:
 		d.c.produced[R.STONE] = 10
 		_next_day(d.s)
 		var want := "Keep 20 stone for an outpost at %s, and build a quarry there. Research Logistics first." % _where(d.c) if seen \
-			else "Keep 20 stone for an outpost, and explore to find rock farther out for it. Research Logistics first."
+			else "Keep 20 stone for an outpost, and explore %s to find rock for it. Research Logistics first." % _go(d.c).get_slice(" ", 1)
 		t.check(_count(d.s, want) == 1, "seen %s: %s" % [seen, _said(d.s)])
 
 ## As many outposts begun as the town may have: no "explore" and no "build an outpost". One lost: looked at again.
@@ -396,7 +399,7 @@ func test_saved_in_the_middle_of_the_look_farther_out(t) -> void:
 		t.check(s2.state_hash() == s.state_hash(), "seen %s: the same hash after loading" % seen)
 		_steps(s, LOOK)
 		_steps(s2, LOOK)
-		var want := _seen(s.colony) if seen else GO
+		var want := _seen(s.colony) if seen else _go(s.colony)
 		t.check(s.colony.rock_way() == want and s2.colony.rock_way() == want, "seen %s: %s | %s" % [seen, s.colony.rock, s2.colony.rock])
 		t.check(_count(s, "run out of rock") == 1 and _count(s2, "run out of rock") == 1, "seen %s: said in both" % seen)
 		t.check(s2.state_hash() == s.state_hash(), "seen %s: and the same hash" % seen)
@@ -412,7 +415,7 @@ func test_old_save_without_the_answer(t) -> void:
 	s2.colony.rock.erase("ops")
 	t.check(s2.colony.rock_way() == "build an outpost at rock farther away and a quarry there", "'%s'" % s2.colony.rock_way())
 	_steps(s2, HOUR + LOOK)
-	t.check(s2.colony.rock_way() == GO, "'%s'" % s2.colony.rock_way())
+	t.check(s2.colony.rock_way() == _go(s2.colony), "'%s'" % s2.colony.rock_way())
 
 # --- 1c: what the second reader found ---
 
@@ -448,7 +451,7 @@ func test_a_site_given_up_where_there_is_no_place(t) -> void:
 	_steps(s, 120)
 	t.check(int(c.rock.get("none", 0)) == 1, "still none two seconds later: %s" % [c.rock])
 	_steps(s, LOOK)
-	t.check(_count(s, "farther out") == 1 and _count(s, "No place for another quarry") == 0, "nothing said twice (%d lines before): %s" % [said, _said(s)])
+	t.check(_count(s, "then build an outpost and a quarry there") == 1 and _count(s, "No place for another quarry") == 0, "nothing said twice (%d lines before): %s" % [said, _said(s)])
 
 ## A finished outpost at p and a finished quarry in its land: [outpost, quarry].
 static func _op_town(t, s, p: Vector2i) -> Array:
@@ -528,7 +531,7 @@ func test_rock_split_by_a_river_is_not_told(t) -> void:
 			s.step()
 			n += 1
 		t.check(int(c.rock.get("out", -1)) == (0 if river else 1), "river %s: %s after %d ticks" % [river, c.rock, n])
-		t.check(c.rock_way() == (GO if river else _seen(c)), "river %s: '%s'" % [river, c.rock_way()])
+		t.check(c.rock_way() == (_go(c) if river else _seen(c)), "river %s: '%s'" % [river, c.rock_way()])
 
 ## One block of land is seen. Its first places lie in a walled strip nobody gets to; the good ones are farther down.
 func test_a_refused_place_leaves_the_rest_of_its_block(t) -> void:
