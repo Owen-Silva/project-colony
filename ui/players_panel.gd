@@ -855,8 +855,9 @@ static func pact_view(s, me: int, pid: int, banned := false) -> Dictionary:
 		btn = [["Take back", "withdraw", mine]]
 	elif not banned:
 		# Peace is offered where there is a fight to end (at war, or a pact running out), never to somebody who cannot
-		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222).
-		if left > 0 or (k == Rel.PACT_NONE and war and not safe):
+		# be attacked now: "Protected" with "Offer peace" beside it said nothing (playfix-1222). But a fight of theirs on
+		# another planet can be ended from any screen, protected on this one or not.
+		if left > 0 or (k == Rel.PACT_NONE and ((war and not safe) or r.foes_afar(me, pid))):
 			btn.append(["Offer peace", "offer", Rel.PACT_PEACE])
 		if k != Rel.PACT_ALLY or left > 0:
 			btn.append(["Offer alliance", "offer", Rel.PACT_ALLY])

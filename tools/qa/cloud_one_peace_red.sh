@@ -26,5 +26,7 @@ prove "a sleeping war outlives the peace" sim/space/rest.gd '/^static func pact_
 prove "old sleepers have no record" sim/space/universe.gd 's/^\tif old: .*/\tif false:/' test_one_peace_an_old_alliance_asleep
 prove "a day of notice of its own" sim/space/universe.gd 's/^\t\tif s.relations.notice_left(s.tick) != left:/\t\tif false:/' test_one_peace_the_notice_is_homes
 prove "shields at home count there" ui/players_panel.gd 's/^\tif here != s and .*/\tif false:/' test_one_peace_protected_at_home_only
+prove "home does not hear of the fight there" sim/space/universe.gd 's/^\tr.foes_away = .*/\tpass/' test_one_peace_offered_at_home_too
+prove "peace is offered with no fight" ui/players_panel.gd 's/ or r.foes_afar(me, pid)):/ or true):/' test_one_peace_offered_at_home_too
 prove "a ban hides Break" ui/players_panel.gd 's/^\tif banned and k == Rel.PACT_NONE:/\tif banned:/' test_one_peace_a_banned_ally_can_be_left
 echo "REDPROOF $([ $bad = 0 ] && echo OK || echo BAD)"

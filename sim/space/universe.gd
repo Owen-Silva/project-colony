@@ -458,13 +458,19 @@ func _know_towns(act := true) -> void:
 	var there := 0
 	var pairs := 0                       # who is down against whom on the planets awake (Relations.came)
 	var men := 0
+	var foes := 0
 	for id: int in ids:
 		if id != HOME:
+			var here := 0
 			for p in bodies[id].players:
 				if p.colony != null:
-					there |= 1 << p.pid
-			if bodies[id].relations != null:
-				pairs |= bodies[id].relations.came
+					here |= 1 << p.pid
+			there |= here
+			var o = bodies[id].relations
+			if o != null:
+				pairs |= o.came
+				if o.came != 0 or here & (here - 1) != 0:       # two of them are there
+					foes |= o.foes(bodies[id].tick)
 	for id: int in naps:
 		var here := 0
 		for town: Dictionary in naps[id].books.get("towns", []):
@@ -475,6 +481,7 @@ func _know_towns(act := true) -> void:
 		there |= here
 	r.towns_away = there
 	r.came_away = pairs
+	r.foes_away = foes
 	r.men_away = men | r.came_pids(pairs)
 	r.made.clear()
 	r.away_off = 0

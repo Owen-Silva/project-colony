@@ -162,6 +162,7 @@ var told := 0                              # (a planet: home's pact bits its arm
 var towns_away := 0                        # home: bit pid = he has a town on another planet, awake or asleep (derived, universe.gd)
 var men_away := 0                          # home: bit pid = soldiers of his came down from orbit there, or somebody's against him (derived)
 var came_away := 0                         # home: the `came` of the planets awake, together: who may deal (derived)
+var foes_away := 0                         # home: like `came`, who would fight whom on the planets awake now (derived)
 var away_off := 0                          # home: bit pid = one of these is out of the game and has no town at home (derived)
 var made: Array = []                       # home: [a, b] of the pacts made since the planets last heard of it (universe.gd _settle)
 var bdmg := {}                             # H6b: (pid << BLD_SHIFT) | building id -> damage taken; standing buildings only
@@ -719,6 +720,20 @@ func men_between(a: int, b: int) -> bool:
 	if lead != null:
 		return lead.relations.men_between(a, b)
 	return came_pair(a, b) or (came_away != 0 and _ok(a) and _ok(b) and came_away & (_came_bit(a, b) | _came_bit(b, a)) != 0)
+
+## Who would fight whom on this planet at t, as a word like `came` (the lower number first): no pact and no shield here.
+func foes(t: int) -> int:
+	var m := 0
+	for a in PLAYERS:
+		if not protected(a, t):
+			for b in range(a + 1, PLAYERS):
+				if not protected(b, t) and pair_war(a, b, t):
+					m |= _came_bit(a, b)
+	return m
+
+## Home: these two would fight now on another planet, so there is a fight for a peace to end, whatever shields them at home.
+func foes_afar(a: int, b: int) -> bool:
+	return foes_away != 0 and _ok(a) and _ok(b) and foes_away & _came_bit(mini(a, b), maxi(a, b)) != 0
 
 func _offer_set(from: int, to: int, kind: int, until: int) -> void:
 	var o := (from * PLAYERS + to) * S_N
