@@ -19,6 +19,7 @@ const W := 512               # its window (Pathfind's is 320): a place farther o
 const HALF := 256
 const KEEP := 1500           # ticks after its due tick a question nobody asked is dropped
 const JOBS_MAX := 64
+const ASIDE_MOST := 2        # searches that may wait half done for one asked sooner (each keeps its arrays)
 const REWARM := 32           # ticks after which the ground made ready is looked over again (the world drops chunks)
 const LOOK_EVERY := 8        # ticks between two looks over the copies while towns build
 const SHUT := 4              # a terrain nobody walks on (Defs.PASSABLE): stands for a building tile in the copies
@@ -35,6 +36,7 @@ class Job extends RefCounted:
 	var nodes := 0
 	var due := 0             # the tick it is asked, about (the order of work only)
 	var state := OPEN
+	var opened := 0          # nodes its search has opened
 	var ready := -1          # the tick its ground was found ready (Pathfind.warm_area), -1 = not yet
 	var stamp := Vector3i(-1, -1, -1)   # of the ground then
 	var raw := {}            # chunk key -> its terrain as the search read it
@@ -47,7 +49,9 @@ var stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [answered, finis
 
 var pieces := 0              # pieces of work done (debug/bench)
 var warmed := -1             # the tick a chunk was last made ready in: no piece of work in that one
-var _on: Job = null          # the search under way (one at a time: one set of arrays)
+var _on: Job = null          # the search under way: the members from _g to _box are its
+var _aside: Array = []       # half-done searches one asked sooner went before (_kept), at most ASIDE_MOST
+var _spare: Array = []       # sets of arrays nobody uses now
 var _seen := Vector3i(-1, -1, -1)  # _stamp when the copies were last looked over
 var _seen_at := 0
 var _g := PackedInt32Array()      # 0 = not reached, cost + 1, negative = opened
@@ -93,9 +97,55 @@ func want(start: Vector2i, goals: Dictionary, aim: Vector2i, nodes: int, due: in
 	return j
 
 func _drop(k) -> void:
-	if is_same(jobs.get(k), _on):
-		_on = null
+	if jobs.has(k):
+		_leave(jobs[k])
 	jobs.erase(k)
+
+## The search of j is given up; its arrays are free.
+func _leave(j: Job) -> void:
+	if is_same(j, _on):
+		_on = null
+	var i := _aside_at(j)
+	if i >= 0:
+		var a: Array = _aside.pop_at(i)
+		a[0] = null
+		_spare.append(a)
+
+func _aside_at(j: Job) -> int:
+	for i in _aside.size():
+		if is_same(_aside[i][0], j):
+			return i
+	return -1
+
+## The search under way with all that is its own.
+func _kept() -> Array:
+	return [_on, _g, _pas, _bkh, _bkt, _qn, _qx, _shut, _np, _live, _cur, _expanded, _oxm, _oy0, _box]
+
+## Goes on with j's search, or (then _on is null) has arrays for it to begin with. The one under way waits as it is.
+func _turn_to(j: Job) -> void:
+	(_spare if _on == null else _aside).append(_kept())
+	var i := _aside_at(j)
+	var a: Array = [null, PackedInt32Array(), PackedByteArray(), PackedInt32Array(), PackedInt32Array(), PackedInt32Array(),
+			PackedInt32Array(), {}, 1, 0, 0, 0, 0, 0, Rect2i()]
+	if i >= 0:
+		a = _aside.pop_at(i)
+	elif not _spare.is_empty():
+		a = _spare.pop_back()
+	_on = a[0]
+	_g = a[1]
+	_pas = a[2]
+	_bkh = a[3]
+	_bkt = a[4]
+	_qn = a[5]
+	_qx = a[6]
+	_shut = a[7]
+	_np = a[8]
+	_live = a[9]
+	_cur = a[10]
+	_expanded = a[11]
+	_oxm = a[12]
+	_oy0 = a[13]
+	_box = a[14]
 
 ## The ground of j is made ready, a chunk a call (as before this lane); true = it is ready.
 func ready(world, j: Job, goals: Dictionary, tick: int) -> bool:
@@ -139,29 +189,31 @@ func work(world, tick: int) -> void:
 			if not j.raw.is_empty() and not _same(world, j):
 				_again(j)
 		return
-	if _on == null:
-		var best: Job = null
-		for k in jobs:
-			var j: Job = jobs[k]
-			if j.state == OPEN and j.ready >= 0 and (best == null or j.due < best.due):
-				best = j
-		if best == null:
-			return
-		_begin(world, best)
+	var best: Job = _on                      # (of two asked in the same tick the one under way)
+	for k in jobs:
+		var j: Job = jobs[k]
+		if j.state == OPEN and j.ready >= 0 and (best == null or j.due < best.due
+				and (_on == null or _aside.size() < ASIDE_MOST or _aside_at(j) >= 0)):
+			best = j
+	if best == null:
 		return
-	_run(world, _piece(tick))
+	if not is_same(best, _on):
+		_turn_to(best)
+	if _on == null:
+		_begin(world, best)
+	else:
+		_run(world, _piece(tick))
 
-## The nodes of this tick's slice: as many as let every open question be ready when it is asked, the soonest first (the
-## one under way is finished before the others).
+## The nodes of this tick's slice: as many as let every open question be ready when it is asked, the soonest first.
 func _piece(tick: int) -> int:
 	var open := PackedInt64Array()
 	for k in jobs:
 		var j: Job = jobs[k]
-		if j.state == OPEN and not is_same(j, _on):
-			open.append((maxi(1, j.due - tick) << 32) + _guess(j))
+		if j.state == OPEN:                  # (a search longer than guessed: as much again)
+			open.append((maxi(1, j.due - tick) << 32) + mini(maxi(_guess(j) - j.opened, j.opened), j.nodes))
 	open.sort()
-	var sum := mini(maxi(_guess(_on) - _expanded, _expanded), _on.nodes)   # (longer than guessed: as much again)
-	var out := maxi(NODES, sum / maxi(1, _on.due - tick))
+	var sum := 0
+	var out := NODES
 	for e in open:
 		sum += e & 0xffffffff
 		out = maxi(out, sum / (e >> 32))
@@ -174,10 +226,10 @@ static func _guess(j: Job) -> int:
 func _again(j: Job) -> void:
 	stats[4] += 1
 	j.state = OPEN
+	j.opened = 0
 	j.raw = {}
 	j.blk = {}
-	if is_same(j, _on):
-		_on = null
+	_leave(j)
 
 ## 1 = there is a way, 0 = there is none, -1 = not known: the caller's own search must say it. The question is done with.
 func answer(world, start: Vector2i, goals: Dictionary, aim: Vector2i, nodes: int) -> int:
@@ -187,6 +239,8 @@ func answer(world, start: Vector2i, goals: Dictionary, aim: Vector2i, nodes: int
 	if j != null and not j.raw.is_empty() and j.goals == PackedInt64Array(goals.keys()):
 		Pathfind._sync(world)
 		if _same(world, j):
+			if j.state == OPEN and _aside_at(j) >= 0:
+				_turn_to(j)
 			if j.state == OPEN and is_same(j, _on):
 				stats[1] += 1
 				while _on != null:           # the rest of it: never more than the whole search
@@ -263,6 +317,7 @@ func _begin(world, j: Job) -> void:
 	_np = 1
 	_live = 0
 	_expanded = 0
+	j.opened = 0
 	var i0 := HALF * W + HALF
 	if goals.has(Defs.tkey(j.start.x, sy)):
 		_end(YES)
@@ -434,5 +489,6 @@ func _run(world, nodes: int) -> void:
 	_np = np
 	_live = live
 	_expanded = expanded
+	_on.opened = expanded
 	if state != OPEN:
 		_end(state)

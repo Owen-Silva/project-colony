@@ -378,3 +378,72 @@ func test_the_shore_from_sums(t) -> void:
 				no += int(not want)
 				bad += int(Colony._by_water(sums, i % 16, i / 16) != want)
 	t.check(bad == 0 and yes >= 500 and no >= 500, "%d places differ (%d at a shore, %d not)" % [bad, yes, no])
+
+## A long search is under way, others are asked sooner, one after the other: each is there in its time and every answer is
+## the whole search's, also when the ground changes while one waits half done, or that one is asked itself.
+func test_the_one_asked_sooner_goes_first(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	var world = s.world
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var mid := Vector2i(3000, 1992)         # a corner of a room (12 x 12, a door in every wall)
+	_map(world, mid, 2, rng)
+	var from := mid + Vector2i(3, 3)
+	var tos := [mid + Vector2i(111, 75), mid + Vector2i(-69, 51), mid + Vector2i(39, -57)]
+	for at in tos:                       # rooms' middles: nothing of them is a wall
+		SD._fill(s, at.x - 2, at.y - 2, at.x + 3, at.y + 3, T.GRAVEL)
+	var known := [0, 0]
+	for how in ["", "wall", "far wall", "asked"]:
+		var wa = WayAhead.new()
+		var q := func(i: int, due: int, tick: int):
+			var j = wa.want(from, _ring(world, tos[i]), tos[i] + Vector2i.ONE, 24000, due, tick)
+			j.ready = 0
+			return j
+		var js := []
+		var check := func(i: int) -> void:
+			var goals := _ring(world, tos[i])
+			var got: int = wa.answer(world, from, goals, tos[i] + Vector2i.ONE, 24000)
+			var want := int(Pathfind.find(world, from, goals, tos[i] + Vector2i.ONE, 24000, false, false) != null)
+			t.check(got == want, "%s, place %d: %d, the whole search says %d" % [how, i, got, want])
+			known[want] += int(got >= 0)
+			if got >= 0:
+				t.check(js[i].opened == Pathfind.last_expanded, "%s, place %d: %d nodes, the whole search %d" % [how, i, js[i].opened, Pathfind.last_expanded])
+		var a = q.call(0, 5000, 0)
+		for n in 20:
+			wa.work(world, n)
+		var b = q.call(1, 300, 20)
+		for n in range(20, 30):
+			wa.work(world, n)
+		var c = q.call(2, 200, 30)
+		for n in range(30, 34):
+			wa.work(world, n)
+		js.append_array([a, b, c])
+		t.check(a.opened > 0 and b.opened > 0 and c.opened > 0 and a.state + b.state + c.state == 0 and is_same(wa._on, c),
+			"%s: three searches half done, the soonest under way: %s" % [how, [a.opened, b.opened, c.opened, a.state, b.state, c.state]])
+		if how == "wall":                    # the first room is shut: no way from there to anywhere
+			SD._fill(s, mid.x, mid.y, mid.x + 12, mid.y + 12, T.MOUNTAIN)
+			SD._fill(s, mid.x + 1, mid.y + 1, mid.x + 11, mid.y + 11, T.GRAVEL)
+		elif how == "far wall":              # only the longest one gets to this ground
+			SD._fill(s, tos[0].x - 4, tos[0].y - 4, tos[0].x + 5, tos[0].y - 4, T.MOUNTAIN)
+		elif how == "asked":                 # before its time: the one that waits longest
+			check.call(0)
+			t.check(wa.stats[1] == 1, "it was finished there: %s" % [wa.stats])
+		for n in range(34, 200):
+			wa.work(world, n)
+		t.check(c.state != WayAhead.OPEN, "%s: the soonest is there in its time" % how)
+		check.call(2)
+		for n in range(200, 300):
+			wa.work(world, n)
+		t.check(b.state != WayAhead.OPEN, "%s: the second too" % how)
+		check.call(1)
+		if how != "asked":
+			for n in range(300, 1000):
+				wa.work(world, n)
+			t.check(a.state != WayAhead.OPEN, "%s: and the first" % how)
+			check.call(0)
+		t.check(wa.jobs.is_empty() and wa._on == null and wa._aside.is_empty() and wa._spare.size() <= WayAhead.ASIDE_MOST, "%s: nothing is left over" % how)
+		_map(world, mid, 2, rng)
+		for at in tos:
+			SD._fill(s, at.x - 2, at.y - 2, at.x + 3, at.y + 3, T.GRAVEL)
+	t.check(known == [3, 9], "both answers: %s" % [known])

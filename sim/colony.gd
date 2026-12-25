@@ -3688,7 +3688,7 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0:
 		e[2] = 1
 	elif at == 3:                            # the way
 		if not _cut_off(p.x, p.y, s):
-			var got := _ahead_way(p, s, left, false)
+			var got := _ahead_way(p, s, left - (ROCK_READY - 3), false)   # (the steps after it take a tick each)
 			if got == WayAhead.OPEN:
 				_ahead_work()
 				return
@@ -3743,7 +3743,7 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0:
 func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 	var size: Vector2i = def(WAYS[r].kind).size
 	var os: Vector2i = Defs.bdef(Outp.KIND).size
-	var got := _ahead_way(m, size, left, false)
+	var got := _ahead_way(m, size, left / 2, false)   # (the way to the outpost's place comes after it)
 	var ops: Dictionary = world.way_ahead.ops if world.way_ahead != null else {}
 	var e: Array = ops.get([pid, r], [])
 	if e.is_empty() or got != WayAhead.YES or e[0] != m.x or e[1] != m.y:

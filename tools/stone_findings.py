@@ -115,6 +115,9 @@ OLD = [
     ("X12", "way ahead: the ground of a refused place", C, "\t\t\t\te[2] = 12                    # refused without a search\n", "\t\t\t\te[2] = ROCK_READY\n", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
     ("X13", "way ahead: the kept sums are of these very tiles", C, "\tif e != null and e[0] == on and e[1] == near:\n", "\tif e != null:\n", "test_way_cheap", "test_the_rock_goes_while_it_waits"),
     ("X14", "way ahead: a place's own tiles are no shore", C, " > s[b + 2 * v + 2] - s[b + 2 * v] - s[b + 2] + s[b]", " > 0", "test_way_cheap", "test_the_shore_from_sums"),
+    ("X15", "way ahead: the one asked sooner goes first", A, "_aside.size() < ASIDE_MOST or", "", "test_way_cheap", "test_the_one_asked_sooner_goes_first"),
+    ("X16", "way ahead: a search that waits keeps its own arrays", A, "\t_g = a[1]\n", "", "test_way_cheap", "test_the_one_asked_sooner_goes_first"),
+    ("X17", "way ahead: the way is there before the steps after it", C, "left - (ROCK_READY - 3), false)", "left + 60, false)", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
 ]
 
 
