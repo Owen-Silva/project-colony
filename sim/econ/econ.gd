@@ -786,7 +786,7 @@ func _mods_into(d: Dictionary, from: int, to: int) -> void:
 const PIECE_MODS := 3
 
 static func pieces() -> int:
-	return 1 + ceili(float(MOD_KEYS.size()) / PIECE_MODS)
+	return 1 + (MOD_KEYS.size() + PIECE_MODS - 1) / PIECE_MODS
 
 func piece(i: int) -> Dictionary:
 	var d := _clock_dict() if i == 0 else {}
