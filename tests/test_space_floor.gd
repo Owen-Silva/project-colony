@@ -10,11 +10,13 @@ const OpenT = preload("res://tests/test_space_open.gd")
 const R = Defs.Res
 const SPACE_TECH := ["electronics", "space_alloys", "rocketry", "space_flight"]
 ## What the floor counted before this lane.
-const OLD := [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_OUTPOST]
+static func _old() -> Array:
+	return [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_OUTPOST,
+		Defs.transport_rows()]
 
 static func _old_floor(c, r: int) -> int:
 	var most := 0
-	for cat: Dictionary in OLD + [Defs.transport_rows()]:
+	for cat: Dictionary in _old():
 		for kind in cat:
 			var d: Dictionary = Defs.bdef(String(kind))
 			var cost: Array = d.get("cost", [])
