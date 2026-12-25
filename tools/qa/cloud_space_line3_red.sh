@@ -24,7 +24,7 @@ CUTS = {
 	"last": ("a_new_town_starts_its_own_books", RS, "if not Books._town_of(w.last, int(p.pid)).is_empty():", "if false:"),
 	"ids": ("a_new_town_starts_its_own_books", "sim/sim.gd", 'maxi(1, int(d.get("ids", 1)))', "1"),
 	"awake": ("a_ship_that_cant_land_keeps_nobody_awake", RS, "if left <= -SOON and Routes.on(r) and", "if false and"),
-	"ground": ("an_empty_ship_and_no_town", FL, "\t\telif pad == 0:", "\t\telif false:"),
+	"ground": ("an_empty_ship_and_no_town", FL, '\t\tif pad == 0 and (p == null or p.colony == null) and not r.has("down"):', "\t\tif false:"),
 }
 if sys.argv[1] == "names":
 	print(" ".join(CUTS))

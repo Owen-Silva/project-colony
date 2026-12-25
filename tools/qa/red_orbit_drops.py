@@ -9,7 +9,7 @@ SIM, UNI, MAN = "sim/sim.gd", "sim/space/universe.gd", "sim/space/manifest.gd"
 CENSUS, SUP, REST = "sim/space/census.gd", "sim/army/supply.gd", "sim/space/rest.gd"
 SAVE = "sim/save_system.gd"
 SCREEN = "ui/army_screen.gd"
-FLIGHTS, ORBIT = "sim/space/flights.gd", "sim/space/orbit.gd"
+FLIGHTS, ORBIT, ROUTES = "sim/space/flights.gd", "sim/space/orbit.gd", "sim/space/routes.gd"
 J = "test_orbit_joined"
 T = "test_orbit_drops"
 C = "test_orbit_craft"
@@ -34,7 +34,7 @@ RULES = [
     ("a warning is a war", [(ORBIT, "return int(r.rest) == 0 and _ran(r)", "return int(r.rest) == 0 and int(r.end) > 0", 1)], J, ["joined_a_warning_is_no_war"]),
     ("a planet wakes into a war that is over", [(REST, "\tOrbit.grounds(u, id)\n", "", 1)], J, ["joined_over_while_it_sleeps"]),
     ("the view of the orbit asks about ships that are up already", [(UNI, "if not mine.is_empty() and Orbit.blocked(self, {\"pid\": pid, \"to\": body, \"ph\": Ships.Ph.WAY, \"t1\": tick})", "if mine.any(func(r): return Orbit.blocked(self, r))", 1)], J, ["joined_a_blockade_is_seen_from_above"]),
-    ("a platform has no Go up", [("game/space_ui.gd", '\tf["up"] = true\n', '\tf["up"] = bool(f.fly)\n', 1)], J, ["joined_go_up_button"]),
+    ("a platform has no Go up", [("ui/pad_panel.gd", "\tfor b: Button in [load_btn, where_btn, launch_btn]:\n", "\tfor b: Button in [load_btn, where_btn, launch_btn, up_btn]:\n", 1)], J, ["joined_go_up_button"]),
     ("Go up does nothing", [("game/space_ui.gd", "\t\t\t_go_up(pad)\n", "\t\t\tpass\n", 1)], J, ["joined_go_up_button"]),
     ("Go up says nothing of the room up there", [("game/space_ui.gd", 'f["up_why"] = main.uni.orbit_why(main.me, _up(pad))', 'f["up_why"] = ""', 1)], J, ["joined_go_up_button"]),
     ("Send up looks for the ship at home", [("ui/orbit_view.gd", 'up["body"] = body ', "pass ", 1)], J, ["joined_send_up_away_from_home"]),
@@ -121,13 +121,22 @@ RULES = [
     ("an empty ship is gone without a launch", [(SHIP, "\t\t\t\t_left_pad(r, body)\n", "\t\t\t\tpass\n", 1)], S, ["ship_view_an_empty_one_goes_up"]),
     ("the order asks for a town", [(SIM, '\n\t"pact"]  ', "]  ", 1)], T, ["the_pact_order_without_a_town"]),
     ("the players list asks for a town", [("ui/players_panel.gd", "not r.may_deal(me, pid):", "not r.live(me) or not r.live(pid):", 1)], "test_pacts_ui", ["pacts_ui_soldiers_only"]),
-    ("the desk asks for a town", [("ui/diplo_screen.gd", "\tvar gone := _fallen(pid)\n", "\tvar gone := not pid in LettersView.recipients(sim, me)\n", 1)], "test_diplo_screen", ["peace_without_a_town"]),
+    ("the desk asks for a town", [("ui/diplo_screen.gd", "\tvar no_pact := _fallen(pid) and not _pact_afar(pid, v)\n", "\tvar no_pact := not pid in LettersView.recipients(sim, me)\n", 1)], "test_diplo_screen", ["peace_without_a_town"]),
     ("the desk says no colony", [("ui/diplo_screen.gd", "not LettersView.has_colony(sim, p) and v.is_empty():", "not LettersView.has_colony(sim, p):", 1)], "test_diplo_screen", ["peace_without_a_town"]),
-    ("a peace made there is not seen", [(ORBIT, " or _peace_there(u, id, by, foe):", ":", 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a peace made there does not stop harm", [(ORBIT, " and not _peace_there(u, id, a, b)", "", 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a peace made there does not stop orders", [(ORBIT, " or _peace_there(u, id, pid, foe):", ":", 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a planet falls asleep and forgets its peace", [(REST, '"pact": _pacts(u, s)}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
-    ("a save forgets a sleeping planet's peace", [(REST, '"pact": _ints(e[1].get("pact", []))}', '"pact": []}', 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a peace made there is not seen", [(ORBIT, "\tif _peace(u, by, foe):\n", "\tif false:\n", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a peace made there does not stop harm", [(ORBIT, " and not _peace(u, a, b)", "", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a peace made there does not stop orders", [(ORBIT, "\tif not may_fight(u, pid, foe):\n", "\tif false:\n", 1)], J, ["joined_a_peace_made_there_counts"]),
+    ("a planet falls asleep and forgets its peace", [(REST, "\t\tu.naps[id][\"pact\"] = kept\n", "\t\tpass\n", 1)], "test_one_peace", ["one_peace_over_while_it_slept"]),
+    ("a save forgets a sleeping planet's peace", [(REST, "\t\tif e[1].has(\"pact\"):\n", "\t\tif false:\n", 1)], "test_one_peace", ["one_peace_over_while_it_slept"]),
+    ("a fighter flies a cargo route", [(ROUTES, "\t\t\treturn F.E_FIGHTER\n", "\t\t\tpass\n", 1)], J, ["joined_a_route_is_for_ships_that_carry"]),
+    ("a platform flies a cargo route", [(ROUTES, "\t\t\treturn F.E_PLATFORM\n", "\t\t\tpass\n", 1)], J, ["joined_a_route_is_for_ships_that_carry"]),
+    ("a ship on its route goes up into orbit", [(FLIGHTS, "\tif Routes.on(g.r):\n\t\treturn Routes.E_BUSY             # up there", "\tif false:\n\t\treturn Routes.E_BUSY             # up there", 1)], J, ["joined_a_route_and_the_orbit"]),
+    ("a route starts in orbit", [(ROUTES, "if not r.is_empty() and (int(r.ph) == Ships.Ph.ORBIT or r.has(\"stay\")):", "if false:", 1)], J, ["joined_a_route_and_the_orbit"]),
+    ("a ship on its route turns back into orbit", [(ROUTES, "\t\tr.erase(\"down\")", "\t\tpass", 1)], J, ["joined_a_route_and_the_orbit"]),
+    ("a route says nothing of the blockade", [(ROUTES, "\tif u.orbit.blocked(u, r):\n\t\treturn _stuck(", "\tif false:\n\t\treturn _stuck(", 1)], J, ["joined_a_blockade_stops_a_route"]),
+    ("a load wipes the clock of who is away", [(REL, "\t_pact_derive(false) ", "\t_pact_derive() ", 1)], "test_pacts", ["pacts_a_load_keeps_the_clocks"]),
+    ("the treaty ends with the town", [(UNI, "if not r._elsewhere(pid) and not r.came_any(pid):", "if true:", 1)], J, ["joined_a_peace_without_a_town"]),
+    ("the treaty outlives the last man", [(UNI, "\t\t\t\tr.clear_pacts(pid)\n", "\t\t\t\tpass\n", 1)], J, ["joined_a_peace_without_a_town"]),
     ("a shell from orbit hurts everybody he fights", [("sim/army/combat.gd", "if not on or (only >= 0 and AD.is_player(g) and AD.faction_pid(g) != only):", "if not on:", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
     ("the shell forgets whom it was meant for", [("sim/army/combat.gd", "-2 - foe if foe >= 0 else -1, px", "-1, px", 1)], "test_orbit_ground", ["orbit_ground_shell_hurts_who_it_was_meant_for"]),
     ("the ship does not say whom it shoots at", [(ORBIT, "s.tick, SHELL_DMG * 1000, foe)", "s.tick, SHELL_DMG * 1000)", 1)], O, ["orbit_a_shot_belongs_to_its_fight"]),
@@ -143,7 +152,7 @@ RULES = [
     ("no town, no Army screen", [(SCREEN, "_colony() == null and _my_squads().is_empty(), 1, panel", "_colony() == null, 1, panel", 1)], J, ["joined_army_screen_without_a_town"]),
     ("raids are offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: town, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),
     ("men without a town can be discharged", [(SCREEN, "\t\tif c == null:\n\t\t\tpass\n\t\telif _confirm == s:", "\t\tif _confirm == s:", 1)], J, ["joined_army_screen_without_a_town"]),
-    ("a foe without a town is gone", [(SCREEN, "if not rel.live(p) and not rel.may_deal(me, p):", "if not rel.live(p):", 1)], J, ["joined_the_army_screen_names_the_foe"]),
+    ("a foe without a town is gone", [(SCREEN, "if not rel.has_town(p) and not rel.may_deal(me, p):", "if not rel.has_town(p):", 1)], J, ["joined_the_army_screen_names_the_foe"]),
     ("after Drop my eyes stay in the sky", [("game/space_ui.gd", "\talarm.tell(all)\n\t_follow_drop()\n", "\talarm.tell(all)\n", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
     ("my eyes do not wait for the fall", [("game/space_ui.gd", "\t\t\t_paint_ahead(to)\n\t\treturn\n\tvar hero", "\t\t\t_paint_ahead(to)\n\tvar hero", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),
     ("the ground opens and my eyes leave it", [("game/space_ui.gd", "var busy: bool = picker.is_open() or load_screen", "var busy: bool = load_screen", 1)], "test_orbit_view", ["orbit_view_drop_takes_my_eyes"]),

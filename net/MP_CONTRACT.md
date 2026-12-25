@@ -982,7 +982,8 @@ stamps and orders them like every other, and every peer's sim decides the same w
 - **Other planets:** a pact is between two players, so it holds on every planet. Home's table is the only one: the order
   runs at home wherever they stand (`Universe.HOME_ONLY`), on home's clock, and says its one line there. The relations
   of every other planet hold home's Sim (`Relations.lead`) and ask it, so nothing is carried, saved or hashed there. A
-  player whose only town is on another planet may deal (`has_town`); with no town left anywhere his pacts end. A planet
+  player whose only town is on another planet may deal (`has_town`), and so may two of whom one has soldiers down against the other (`came`); with no town left
+  anywhere and nobody down his pacts end. A planet
   that falls asleep keeps the pairs who only have peace through a pact (nap key `pact`, hashed): when the pact is over it
   wakes for their war like for any other.
 - **Older saves with a table on each planet:** `Relations.take_over` once on loading: a pact on any planet counts, the

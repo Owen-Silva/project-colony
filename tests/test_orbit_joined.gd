@@ -366,7 +366,12 @@ func test_joined_over_while_it_sleeps(t) -> void:
 	t.check(R.Rest.wake(u, to) == "", "it wakes")
 	t.check(u.bodies[to].relations.came == 0, "no war is left")
 
-## Peace made on the planet they fight over ends it there, awake or asleep, saved or not, although the home world knows nothing of it.
+## The order as the screen on planet `to` sends it: a peace between player 0 and Sam holds on every planet.
+static func _agree(u, to: int) -> void:
+	F._do(u, Commands.pact(0, 1, "offer", "peace"), 0, to)
+	F._do(u, Commands.pact(0, 0, "accept", "peace"), 1, to)
+
+## Peace made on the planet they fight over ends it there, awake or asleep, saved or not.
 func test_joined_a_peace_made_there_counts(t) -> void:
 	for asleep in [false, true]:
 		for peace in [false, true]:
@@ -376,8 +381,8 @@ func test_joined_a_peace_made_there_counts(t) -> void:
 			var to: int = g[1]
 			var s = g[2]
 			if peace:
-				t.check(not s.relations.pact(0, 1, "offer", 1, s.tick).has("err") and not s.relations.pact(1, 0, "accept", 1, s.tick).has("err"), "%s: they agree" % what)
-				t.check(s.relations.pact_of(0, 1) == 1 and u.home.relations.pact_of(0, 1) == 0, "%s: there, not at home" % what)
+				_agree(u, to)
+				t.check(s.relations.pact_of(0, 1) == 1 and u.home.relations.pact_of(0, 1) == 1, "%s: they agree, there and at home" % what)
 			if asleep:
 				R.Rest.put_to_sleep(u, to)
 				u.orbit.rows[0].end = 0                 # a blockade: it lets the planet sleep
@@ -394,6 +399,116 @@ func test_joined_a_peace_made_there_counts(t) -> void:
 	R.Rest.put_to_sleep(g[0], g[1])
 	for bad in [["x"], [8], [0 * 8 + 6], [-1], "x", [1.5]]:
 		t.check(Away.Frame._broken(g[0], func(sp): sp.naps[0][1]["pact"] = bad) != "", "a save with the pacts %s is refused" % [bad])
+
+## Sam has no town anywhere any more, only two men who came down: he may still agree with who he fights, on both planets the
+## same table answers, and it stands while the planet sleeps. When his last man is gone, so is the peace.
+func test_joined_a_peace_without_a_town(t) -> void:
+	for asleep in [false, true]:
+		var what := "planet %s" % ("asleep" if asleep else "awake")
+		var g := _over(not asleep)
+		var u = g[0]
+		var to: int = g[1]
+		var s = g[2]
+		var no := Drops.land(s, 1, 0, [Away._squad(2)], _open_ground(s, 0))
+		var old = u.home.players[1].colony
+		if old != null:
+			u.home._town_gone(u.home.players[1], old)
+		R._steps(u, 1)
+		var rel = u.home.relations
+		t.check(no == "" and _men(s, 1).size() == 2 and u.population(1, u.HOME) < 0 and u.population(1, to) < 0 and not rel.has_town(1), "%s: setup: two men, no town: '%s'" % [what, no])
+		t.check(rel.may_deal(0, 1) and s.relations.may_deal(1, 0) and rel.pact_of(0, 1) == 0, "%s: they may agree" % what)
+		_agree(u, to)
+		t.check(s.relations.pact_of(0, 1) == 1 and rel.pact_of(0, 1) == 1 and not Orbit.may_hurt(u, to, 1, 0), "%s: they do, there and at home" % what)
+		R._steps(u, 2)
+		t.check(rel.pact_of(0, 1) == 1, "%s: it stands: %d" % [what, rel.pact_of(0, 1)])
+		if asleep:
+			R.Rest.put_to_sleep(u, to)
+			R._steps(u, 1)
+			t.check(rel.pact_of(0, 1) == 1 and rel.may_deal(0, 1), "asleep it stands too: %s" % [u.naps[to].war if u.naps.has(to) else "awake"])
+			if u.asleep(to):
+				t.check(R.Rest.wake(u, to) == "", "it wakes")
+			s = u.bodies[to]
+		var two := R._reload(u)
+		t.check(two[0] == "" and F._hash(two[1]) == F._hash(u) and two[1].home.relations.pact_of(0, 1) == 1, "%s: the same after a load (%s)" % [what, two[0]])
+		for v in [u, two[1]]:
+			for i in _men(v.bodies[to], 1):
+				v.bodies[to].army.kill(i)
+			R._steps(v, 2)
+			t.check(_men(v.bodies[to], 1).is_empty() and v.home.relations.pact_of(0, 1) == 0, "%s: nobody left, no treaty: %d" % [what, v.home.relations.pact_of(0, 1)])
+		t.check(F._hash(two[1]) == F._hash(u), "%s: on both alike" % what)
+
+# --- Cargo routes and the orbit ----------------------------------------------------------------------------------------
+
+const Routes = preload("res://sim/space/routes.gd")
+const Trips = preload("res://tests/test_space_routes.gd")
+const LOGS := [[Defs.Res.LOGS, 40, 0]]
+
+## A cargo route is for ships that carry goods from pad to pad: a fighter and a platform get none.
+func test_joined_a_route_is_for_ships_that_carry(t) -> void:
+	for kind in [TRANSPORT, FIGHTER, PLATFORM]:
+		var g := Trips._two()
+		var u = g[0]
+		var why: String = {TRANSPORT: "", FIGHTER: Flights.E_FIGHTER, PLATFORM: Flights.E_PLATFORM}[kind]
+		if kind != TRANSPORT:
+			u.home.player(0).colony.building(g[1]).rk["k"] = kind
+		F._do(u, Commands.space_route(0, 0, g[1], Trips._rt(g[1], LOGS)))
+		t.check(u.fleet.rows.size() == (1 if why == "" else 0) and (why == "" or Trips._said(u, why) == 1), "kind %d: '%s': %s" % [kind, why, u.home.events.slice(-2)])
+
+## Up in orbit no route goes on: a ship on its route does not go up, and one that is up there or on its way gets none. On its
+## way down it may have one, and then it is no ship of the orbit any more.
+func test_joined_a_route_and_the_orbit(t) -> void:
+	var g := Trips._two()
+	var u = g[0]
+	F._do(u, Commands.space_route(0, 0, g[1], Trips._rt(g[1], LOGS)))
+	t.check(u.fleet.rows.size() == 1, "setup: it has a route")
+	if u.fleet.rows.is_empty():
+		return
+	var id: int = u.fleet.rows[0].id
+	var go := Commands.orbit_go(0, id, 0)
+	var on := Commands.space_route(0, id, 0, Trips._rt(g[1], LOGS))
+	t.check(u.orbit_why(0, go) == Routes.E_BUSY, "on its route: '%s'" % u.orbit_why(0, go))
+	F._do(u, Commands.space_route(0, id, 0, Trips._rt(g[1], LOGS, [], 0, 0)))
+	t.check(u.orbit_why(0, go) == "", "the route off: '%s'" % u.orbit_why(0, go))
+	F._do(u, go)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and r.has("stay"), "on its way up: %s" % [r])
+	F._do(u, on.duplicate(true))
+	t.check(not Routes.on(r) and Trips._said(u, Flights.E_RISING) == 1, "no route on the way up: %s" % [u.home.events.slice(-2)])
+	R._steps(u, Orbit.UP + 1)
+	r = u.fleet.ship(id)
+	F._do(u, on.duplicate(true))
+	t.check(int(r.ph) == Ships.Ph.ORBIT and not Routes.on(r) and Trips._said(u, Routes.E_ORBIT) == 1, "nor up there: %s, %s" % [r, u.home.events.slice(-2)])
+	var at := Manifest.near_town(u.home, 0, Routes.BARE)
+	F._do(u, Commands.space_land(0, id, at.x, at.y))
+	r = u.fleet.ship(id)
+	t.check(int(r.get("ph", -1)) == Ships.Ph.WAY and r.has("down"), "on its way down: %s, %s" % [r, u.home.events.slice(-2)])
+	F._do(u, on.duplicate(true))
+	t.check(Routes.on(r) and not r.has("down"), "now it may: %s, %s" % [r, u.home.events.slice(-2)])
+
+## Sam's fighter closes the planet: a ship on its route waits above it, says why, and lands when the way is free.
+func test_joined_a_blockade_stops_a_route(t) -> void:
+	var g := _war(false)
+	var u = g[0]
+	var to: int = g[1]
+	var pad := F._rocket(u)
+	Trips._stock(u, 0)[Defs.Res.LOGS] = 40
+	F._do(u, Commands.space_route(0, 0, pad, Trips._rt(pad, LOGS)))
+	t.check(u.fleet.rows.size() == 1, "setup: it has a route: %s" % [u.home.events.slice(-2)])
+	if u.fleet.rows.is_empty():
+		return
+	var id: int = u.fleet.rows[0].id
+	Trips._look(u, id)
+	Away._ship(u, 1, to, FIGHTER, Orbit.Task.BLOCK, 0)
+	u.orbit.rows.append(Away.Frame._row(to, 1, 0))
+	Trips._land(u, id)
+	Trips._look(u, id, 3)
+	var r: Dictionary = u.fleet.ship(id)
+	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == to and r.load.goods == [[Defs.Res.LOGS, 40]], "it waits up there: %s" % [r])
+	t.check(Trips._line(u, id) == "Waiting: a blockade keeps it from landing", Trips._line(u, id))
+	u.orbit.rows.clear()
+	Trips._look(u, id, 3)
+	r = u.fleet.ship(id)
+	t.check(r.load.is_empty() and Trips._line(u, id) != "Waiting: a blockade keeps it from landing", "the way is free, it lands: %s, %s" % [Trips._line(u, id), r])
 
 # --- The network -------------------------------------------------------------------------------------------------------
 

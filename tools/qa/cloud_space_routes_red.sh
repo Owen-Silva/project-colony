@@ -61,7 +61,7 @@ CUTS = {
 	"people": ("broken_orders", [(RT, "elif _people(r.load):", "elif false:")]),
 	"whose_ship": ("broken_orders", [(RT, "var no: String = Manifest.ship_error(u.fleet, id, pid, -1)", 'var no := ""')]),
 	"one_on_a_pad": ("says_why_it_waits", [(RT, ' and not b.has("rk") else Vector2i(-1, -1)', " else Vector2i(-1, -1)"),
-		(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass")]),      # two guards for one rule
+		(FL, "\t\t\twhy = for_kind(int(r.kind), Manifest.put_error(s, pid, Routes.BARE, at, sure | Manifest.ROOM))", "\t\t\tpass")]),      # two guards for one rule
 	"pad_kept": ("flying_the_ship_away_frees_the_pad", [("sim/space/pad.gd", '\tif e == "":\n\t\tb.erase("rk")\n', "")]),
 	"near": ("an_empty_ship_without_a_pad", [(RT, "else ground(u, r, s, BARE)", "else at")]),
 	"call": ("a_planet_asleep", [(RT, "_call(u, r, here)", "pass")]),
@@ -100,7 +100,7 @@ CUTS = {
 	"same_pad": ("one_pad_one_route", [(RT, "if int(o.route.a) == int(rt.a):", "if false:")]),
 	"same_pad_there": ("one_pad_one_route", [(RT, "if int(rt.b) > 0 and int(o.route.b) == int(rt.b):", "if false:")]),
 	"chosen_pad": ("passes_by_a_chosen_pad", [(RT, "Manifest.pad_at(s, pid, taken)", "Manifest.pad_at(s, pid)")]),
-	"on_a_house": ("an_empty_ship_on_a_built_place", [(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass")]),
+	"on_a_house": ("an_empty_ship_on_a_built_place", [(FL, "\t\t\twhy = for_kind(int(r.kind), Manifest.put_error(s, pid, Routes.BARE, at, sure | Manifest.ROOM))", "\t\t\tpass")]),
 	"no_wait": ("waits_for_ground", [(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n")]),
 	"wait_stays": ("finds_ground_again", [(RT, '\tr["route"] = rt\n\tr.erase("gnd")\n', '\tr["route"] = rt\n')]),
 	"any_wait": ("finds_ground_again", [("sim/space/ship.gd", 'if r.has("gnd") and not (g is Array', "if false and not (g is Array")]),

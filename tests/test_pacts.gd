@@ -272,6 +272,22 @@ func test_pacts_save_load(t) -> void:
 	s.relations.clear_pacts(1)
 	t.check(s.relations.canonical() == c0 and not s.to_dict().get("relations", {}).has("pacts"), "cleared: nothing hashed or saved")
 
+## Two players agree, a third has no town here and leaves the game. His clock columns are hashed as soon as anybody has fought:
+## a machine that joins now must have them as the one that goes on running, not wiped by the load.
+func test_pacts_a_load_keeps_the_clocks(t) -> void:
+	var r = _rel(2)
+	r.pvp_seen = true
+	r.pact(0, 1, "offer", Rel.PACT_PEACE, T0)
+	r.pact(1, 0, "accept", Rel.PACT_PEACE, T0)
+	r.set_presence(2, false, T0 + 50)
+	t.check(r.pact_of(0, 1) == Rel.PACT_PEACE and r.hashed() and r.cols[2 * Rel.K_N + Rel.K_ONLINE] == 0, "setup: a peace, hashed, the third is away")
+	var q = Rel.new()
+	q.from_dict(r.to_dict())
+	t.check(q.canonical() == r.canonical(), "the same after a load")
+	for x in [r, q]:
+		x.clear_pacts(0)
+	t.check(q.canonical() == r.canonical() and r.pact_of(0, 1) == 0, "and when the peace is over")
+
 func test_pacts_old_save_and_single_player(t) -> void:
 	var s = Sim.new()
 	s.new_game(WB.SEED_B)
