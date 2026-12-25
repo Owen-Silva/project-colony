@@ -174,6 +174,9 @@ the machines compare slices, never the full hash, so a part without one can diff
 traps and who mans a tower; `w:war` = raids, civ wars, town fights; `w:traffic` = letters, transport;
 `w:rules` = players on their way in; colony key `walls`.
 `tests/test_net_slices_all.gd` reads the source of `state_array()` and names a part that was forgotten.
+What the save keeps and the whole-world hash leaves out (the tile to dig, open jobs, skipped plants, the households' books)
+goes into the slice only (`Lockstep._seat_more`), so no pinned hash moves. `tests/test_net_slices_saved.gd` changes every
+saved value alone and names one that no slice shows.
 
 ### 7. What each lane may rely on, and what it owes
 

@@ -393,6 +393,10 @@ func _i64(a) -> PackedInt64Array:
 			out.append(int(v))
 	return out
 
+## small-8: what the save keeps and canonical() does not show, for the live checkpoints alone (net/lockstep.gd _seat_more).
+func rest_words() -> Array:
+	return [_ids, _offer, _want, _value, _tot_off, _tot_want, _budget, _spent, _short, _news]
+
 func canonical() -> Array:
 	var out: Array = [_day, _n, 1 if _busy else 0, _phase, _pass, _r, _steps]
 	out.append_array(Array(_vp))

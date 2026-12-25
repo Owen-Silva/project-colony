@@ -1279,9 +1279,11 @@ static func slice_names(s) -> Array:
 	return out
 
 ## small-8: what a player's save keeps that the whole-world hash does not hold (it must not move): the tile his hero is told
-## to dig out, the jobs the works crew left open, the plants nobody goes to for now. Only while there is any.
+## to dig out, the jobs the works crew left open, the plants nobody goes to for now (each only while there is any), what his
+## look-out counted last, and the households' books that canonical() leaves out.
 static func _seat_more(p) -> Array:
 	var a: Array = []
+	a.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])
 	if p.hero.dig >= 0:
 		a.append(["dig", p.hero.dig])
 	var h = p.colony.cit_host
@@ -1293,6 +1295,7 @@ static func _seat_more(p) -> Array:
 		a.append(["posts", ks.map(func(k): return [k, h.posts[k]])])
 	if not h._commons_skip.is_empty():
 		a.append(["skip", h._commons_skip])
+	a.append(["rest", h.cit.rest_words()])
 	return a
 
 ## slice_names(s)[u % size] without building the list (one name per turn).

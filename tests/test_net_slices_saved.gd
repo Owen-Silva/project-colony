@@ -18,17 +18,17 @@ const TLS = preload("res://tests/test_lockstep.gd")
 ## The optional parts of the world (test_net_slices_all.gd knows how to make each).
 const PARTS := ["c.walls", "defences", "raids", "civ_war", "town_fight", "letters", "transport", "deals", "diplo", "relations",
 	"army", "c.ground", "orders", "p.orders", "trade", "p.trade", "pack", "h.pack", "explore", "p.explore", "p.goals",
-	"sun_on", "weather_on", "h.air", "hero_air", "p.lost_at", "hero_gather", "h.gather"]
+	"sun_on", "weather_on", "h.air", "hero_air", "p.lost_at", "hero_gather", "h.gather", "families", "p.families"]
 
 ## A key (and all below it) no slice shows, and why that is right. "*" = any row or id.
 const EXCEPT := {
 	"seed": "the planet itself: sent once with the world, and nothing changes it afterwards",
 	"gen": "the planet itself",
-	"params": "the planet itself",
-	"biomes": "the planet itself",
 	"players.*.away": "the letter a player reads when he comes back; nothing in the sim reads it to decide anything",
 	"civs": "w:civs is the hash of the save's own words (civs.to_save()), so it holds every one of them",
 	"colony_weather": "worked out again from the clock and the weather in every step",
+	"raids.seed": "the world's seed again (w:clock has it)",
+	"transport.version": "counts changes so that an open panel draws itself anew; nothing in the sim reads it to decide anything",
 }
 
 ## Words that may stand in a key instead of the ones that do (another word there would be no save of this game).
@@ -38,7 +38,16 @@ const OTHER := {
 }
 
 ## Keys of the save's own functions that this world does not have, and why that is enough.
-const ABSENT := {}
+const ABSENT := {
+	"sim.params": "the planet itself: sent once with the world (a made planet only)",
+	"sim.biomes": "the planet itself (a made planet only)",
+	"army.orders": "w:army hashes army.canonical(), which has orders.canonical()",
+	"army.veh": "w:army hashes army.canonical(), which has veh.canonical()",
+	"army.ships": "w:army hashes army.canonical(), which has ships.canonical()",
+}
+
+## Lists saved as one long word (base64): another letter in the middle, so that it still has its length.
+const PACKED := ["wear", "value", "full", "part_k", "part_m", "seen", "src"]
 
 # --- a world with something of everything -----------------------------------------------------------------------------
 
@@ -62,6 +71,28 @@ static func _rich(t) -> TLS.Loop:
 		h.held = {1: 1}
 		h.pins = {3: 1}
 		h.skip_commons(Defs.tkey(5, 5), s.tick + 90)
+		h.cit.chartered = true
+		h.cit._mk_to = PackedInt32Array([1])
+		h.cit._mk_debt = [[1, 2, 3]]
+		p.families.rest_left = 5
+	s.pack = {"logs": 1}
+	s.players[1].hero.pack = {"logs": 1}
+	var civ := int(s.civs.sets.keys()[0])
+	for p in s.players:
+		p.trade.routes[civ] = {"mode": 1, "port": 0, "force": false, "bad": 0, "pts": [Vector2i(5, 5), Vector2i(6, 5)]}
+	s.diplo.truce[civ * 8 + 1] = s.tick + 900
+	s.diplo.decl[civ * 8 + 1] = s.tick + 900
+	s.relations.pvp_seen = true
+	s.relations.bdmg[1] = 5
+	s.defences.r_kind[0] = s.defences.TRAP_MINE
+	s.defences.g_u = PackedInt32Array([0])
+	s.defences.g_key = PackedInt32Array([Defs.tkey(5, 5)])
+	s.defences.g_big = PackedInt32Array([0])
+	s.army.supply.add_turret(Defs.tkey(5, 5), s.tick)
+	s.army.focus_mp = [PackedInt32Array([5, 5])]
+	s.army.hero_frac_mp = PackedInt32Array([50])
+	s.army._rp = PackedInt32Array([s.tick + 9, 0])
+	s.army.air[0] = 3
 	return L
 
 # --- the walk ---------------------------------------------------------------------------------------------------------
@@ -100,6 +131,9 @@ static func _others(v, nm: String) -> Array:
 	match typeof(v):
 		TYPE_BOOL: return [not v]
 		TYPE_INT, TYPE_FLOAT: return [v + 1, v - 1, 0] if v != 0 else [1, 2]
+		TYPE_STRING when nm.get_slice(".", nm.get_slice_count(".") - 1) in PACKED and (v as String).length() > 3:
+			var i: int = (v as String).length() / 2
+			return [v.substr(0, i) + ("B" if v[i] != "B" else "C") + v.substr(i + 1)]
 		TYPE_STRING: return [str((v as String).to_int() + 1)] if (v as String).is_valid_int() else [v + "x"]
 	return [1]   # null
 
@@ -123,18 +157,6 @@ func test_net_slices_saved_every_key(t) -> void:
 	var d: Dictionary = JSON.parse_string(_text(L.host.sim))
 	var b = _load(d)
 	var text := _text(b)
-	for pid in 2:
-		var a0: Array = L.host.sim.player_state(pid, false)
-		var b0: Array = b.player_state(pid, false)
-		for i in maxi(a0.size(), b0.size()):
-			var x := var_to_str(a0[i]) if i < a0.size() else "none"
-			var y := var_to_str(b0[i]) if i < b0.size() else "none"
-			if x != y:
-				var at := 0
-				while at < mini(x.length(), y.length()) and x[at] == y[at]:
-					at += 1
-				print("SEAT %d word %d of %d: %s | %s" % [pid, i, a0.size(), x.substr(maxi(0, at - 60), 160).c_escape(), y.substr(maxi(0, at - 60), 160).c_escape()])
-		print("SEAT %d more: %s | %s" % [pid, Lockstep._seat_more(L.host.sim.players[pid]), Lockstep._seat_more(b.players[pid])])
 	var now := NS._all(b)
 	t.check(NS._changed(NS._all(L.host.sim), now) == [], "the same slices after a load: %s" % [NS._changed(NS._all(L.host.sim), now)])
 	L.dispose()
@@ -208,3 +230,15 @@ func test_net_slices_saved_the_world_has_every_key(t) -> void:
 		for k: String in ks:
 			var nm := "%s.%s" % [String(r[0]).get_file().get_basename(), k]
 			t.check((r[2] as Dictionary).has(k) or ABSENT.has(nm), "%s is saved (%s), but the test's world has none: make it in _rich(), or give the reason on ABSENT" % [nm, r[1]])
+
+## Two towns that lived a while: a machine that loads the world has the slices of the one that ran on (else the next
+## checkpoint after a join would call a healthy world broken).
+func test_net_slices_saved_a_lived_in_town_loads_the_same(t) -> void:
+	var L := NS._loop()
+	L.run(600)
+	var s = L.host.sim
+	var cit = s.colony.cit_host.cit
+	t.check(cit.hh.cap > 1 and cit._tick > 0, "families live there")
+	var b = _load(JSON.parse_string(_text(s)))
+	t.check(NS._changed(NS._all(s), NS._all(b)) == [], "other slices after a load: %s" % [NS._changed(NS._all(s), NS._all(b))])
+	L.dispose()

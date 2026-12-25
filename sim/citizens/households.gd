@@ -319,6 +319,12 @@ func debt_canonical() -> Array:
 			out.append_array([h, debt[h]])
 	return out
 
+## small-8: every column as the save keeps it, for the live checkpoints alone (net/lockstep.gd _seat_more): canonical() goes
+## into the whole-world hash, which may not move, and leaves these out or shows living families only. Packed lists hash fast.
+func rest_words() -> Array:
+	return [cap, alive, crest, home, claims, carry, sat, plan_kind, plan_reason, plan_state, plan_site, approval, fail_kind,
+		fail_until, granted, petition, rations, hungry, founded, members, reasons]
+
 ## Decision state for the replay hash (ascending ids; view-only fields such as reasons are left out).
 func canonical() -> Array:
 	var out: Array = [next_crest]
