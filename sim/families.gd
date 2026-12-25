@@ -598,7 +598,7 @@ func _birth(c, p: Array) -> void:
 	if spot.x < 0:
 		spot = c._agent_tile(parent)
 	var kid: Dictionary = c._new_agent(spot)
-	kid.born = int(c.tick)
+	kid.born = int(c.tick) + rest_left      # (SPACE: born while the planet slept, before its first tick awake)
 	kid.ls = CHILD
 	var room: bool = home != null and c._slots_used(home.id) < int(Levels.row(home).get("beds", 0))
 	if room:

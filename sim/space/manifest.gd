@@ -282,13 +282,17 @@ static func _lift_hero(sim, p) -> Dictionary:
 	sim._flush_hero()
 	return out
 
+## How far everybody's "born" in this town is ahead of the truth: more than 0 only while its player is away (families.gd).
+static func _ahead(c) -> int:
+	return int(c.families.rest_left) if c != null and c.families != null else 0
+
 ## A colonist's row for the trip: read only.
 static func _person(sim, c, a: Dictionary) -> Dictionary:
 	var id := int(a.id)
 	var row := a.duplicate(true)
 	for k in ["id", "x", "y", "px", "py", "b", "path", "task", "work", "wait", "sh", "inside", "born"]:
 		row.erase(k)
-	var out := {"a": row, "age": int(sim.tick) - int(a.get("born", sim.tick)), "fam": 0}
+	var out := {"a": row, "age": int(sim.tick) + _ahead(c) - int(a.get("born", int(sim.tick) + _ahead(c))), "fam": 0}
 	if c.cit_host != null:
 		for k in c.cit_host.AGENT_FIELDS:
 			if k != "hun" and k != "mc":        # how hungry it is goes along; job, home and claims do not
@@ -645,7 +649,7 @@ static func _tiles(c, spot: Vector2i, n: int) -> Array:
 static func _arrive(sim, c, e: Dictionary, tile: Vector2i, fam: Dictionary) -> Dictionary:
 	var a: Dictionary = c._new_agent(tile)
 	a.merge((e.a as Dictionary).duplicate(true), true)
-	a.born = int(sim.tick) - int(e.age)
+	a.born = int(sim.tick) + _ahead(c) - int(e.age)
 	c.agents.append(a)
 	c._beds_tick = -1
 	var id := int(a.id)

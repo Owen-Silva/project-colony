@@ -254,6 +254,8 @@ func _catch_up_rules(s, since := -1) -> void:
 				p.away = {}                 # the card tells of his last absence, never of one before it
 			elif online(pid):
 				AwayBook.finish(p, s.tick)
+			if online(pid) and p.colony.families != null:      # nor did anybody take the town's day of rest back (families.gd
+				p.colony.families.wake(p.colony, s._on_the_road(p.colony))   # rest_left): now, before an order moves people
 			if not online(pid):
 				AwayBook.start(p, s.tick)
 	if s.difficulty != home.difficulty:
