@@ -21,6 +21,15 @@ CUTS = {
  "one_look": ("sim/colony.gd", "\t_out_left -= 1\n", "\t_out_left -= 2\n"),
  "weather_stays": ("game/colony_view.gd", "\tambient.live_weather = sim.weather_on ", "\tpass "),
  "biome_stays": ("game/chunk_renderer.gd", "\telif Ambient.view_biome != 0:\n\t\tAmbient.view_biome = 0\n", ""),
+ # Rows of small7_red.txt (4) and small8_red.txt (1) that cloud_left_red.sh cannot prove here: it puts whole old files back, and
+ # sim/space and the flight pages call names those old files do not have. The same rules, one line out each.
+ "courier_out": ("sim/sim.gd", "out.append(cr.agent)", "pass"),
+ "rest_back": ("sim/families.gd", "_shift(c, out, -rest_left)", "pass"),
+ "rest_shift": ("sim/families.gd", "_shift(c, out, Defs.DAY_TICKS)", "pass"),
+ "rest_saved": ("sim/families.gd", "d[\"rest_left\"] = rest_left", "pass"),
+ "hand_name": ("ui/menu_bar.gd", "e.name if lv < 0 else Contract.held_name(hand, lv)", "e.name"),
+ "off_name": ("ui/menu_bar.gd", "e.name if recent_lv < 0 else Contract.held_name(id, recent_lv)", "e.name"),
+ "placed_name": ("game/main.gd", "(bd.name if build_lv < 0 else Contract.held_name(build_kind, build_lv))", "bd.name"),
 }
 p, a, b = CUTS[sys.argv[1]]
 s = open(p, encoding="utf-8", newline="").read()
@@ -30,7 +39,7 @@ PY
 run() { XDG_DATA_HOME="$PWD/home_$1" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$2 timeout 600 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "red_$1_$2.log"; }
 errors() { grep -aE -A3 "SCRIPT ERROR|Parse Error" "$1" | cut -c1-300 | head -16; }
 mkdir -p shots/red
-for f in test_planets_rules; do
+for f in test_planets_rules test_small7_age test_levels_place; do
 	run whole $f
 	echo "whole tree, $f: $(grep -aE '[0-9]+ passed' red_whole_$f.log | tail -1), $(grep -a '^script errors' red_whole_$f.log | tail -1)"
 	errors red_whole_$f.log
@@ -41,7 +50,7 @@ while read -r c f t; do
 	n=$((n + 1))
 	python3 /tmp/cut.py "$c" || { echo "GREEN $t ($c: the cut did not fit)"; continue; }
 	run "$c" "$f"
-	git checkout -q -- game sim
+	git checkout -q -- game sim ui
 	L=red_${c}_$f.log
 	if grep -aqE "^PASS [a-z0-9_.]*:$t( |\$)" red_whole_$f.log && grep -aqE "^FAIL [a-z0-9_.]*:$t( |\$)" "$L" && grep -aqF ":$t]" "$L" && ! grep -aqE "Parse Error|SCRIPT ERROR" "$L"; then
 		red=$((red + 1)); echo "RED   $c -> $t: $(grep -a -m1 -F ":$t]" "$L" | sed -E 's/^ *\[[^]]*\] *//' | cut -c1-220)"
@@ -61,6 +70,14 @@ online_rested test_planets_rules test_planets_rest_only_when_he_is_offline
 one_look test_planets_rules test_planets_shut_in_people_walk_out
 weather_stays test_planets_rules scene_test_planets_weather_of_the_world_i_see
 biome_stays test_planets_rules scene_test_planets_weather_of_the_world_i_see
+courier_out test_small7_age test_small7_courier_home_the_same_day
+rest_back test_small7_age test_small7_short_absence
+rest_shift test_small7_age test_small7_no_school_while_away
+rest_back test_small7_age test_small7_a_baby_just_before
+rest_saved test_small7_age test_small7_a_baby_just_before
+hand_name test_levels_place scene_test_lvplace_the_hands_level_is_named
+off_name test_levels_place scene_test_lvplace_the_hands_level_is_named
+placed_name test_levels_place scene_test_lvplace_the_hands_level_is_named
 LIST
 for l in red_*.log; do tail -c 200000 "$l" > "shots/red/$l"; done
 echo "PLANETS RED PROOFS red=$red of $n"
