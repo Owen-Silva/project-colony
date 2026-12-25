@@ -302,3 +302,21 @@ func test_small9_windows_answers(t) -> void:
 	WorldLock.stop = false
 	print("SMALL9 windows asked, stopped after %d ms" % (Time.get_ticks_msec() - t0))
 	t.check(said and Time.get_ticks_msec() - t0 < 1000, "a quitting game does not wait")
+
+## 4: "Loading world..." lay over the landing laws' cards while the dark faded.
+func scene_test_small9_loading_words_go_first(t) -> void:
+	var view := Node2D.new()
+	t.root.add_child(view)
+	var c = preload("res://game/landing_cover.gd").new(view)
+	view.add_child(c)
+	c.set_process(false)
+	c._process(0.01)
+	t.check(c.label.is_visible_in_tree() and c.bg.modulate.a == 1.0, "while loading the words stand on the dark")
+	c.fade()
+	c._process(0.05)
+	t.check(c.bg.modulate.a < 1.0 and c.bg.modulate.a > 0.0, "the dark is half gone (%.2f)" % c.bg.modulate.a)
+	for l in c.find_children("*", "Label", true, false) + c.find_children("*", "ProgressBar", true, false):
+		t.check(not l.is_visible_in_tree(), "%s is not drawn over what comes through" % l.name)
+	c.up()
+	t.check(c.label.is_visible_in_tree() and c.bg.modulate.a == 1.0, "a new landing brings the words back")
+	view.free()
