@@ -12,7 +12,7 @@ const CitT = preload("res://tests/test_citizens_charter.gd")
 const R = Defs.Res
 
 ## A chartered town with a coal station and a kiln, nothing waited for, and the player's coal reserve.
-## [colony, station, kiln]
+## [colony, station, kiln, sim] (keep the sim: the colony does not hold on to it)
 static func _town(reserve: int) -> Array:
 	var s = BrickT._asking()
 	var c = s.colony
@@ -22,7 +22,7 @@ static func _town(reserve: int) -> Array:
 	for r in [R.LOGS, R.PLANKS, R.CUT_STONE, R.IRON, R.BRICKS, R.STONE]:
 		FirstT._hold(c, r, FirstT._need(c, r) + 50)
 	c.econ.gov.set_reserve(R.COAL, reserve)       # by the player: counts in full
-	return [c, gen, kiln]
+	return [c, gen, kiln, s]
 
 ## What one worker of b fetches of the coal.
 static func _fetch(c, b: Dictionary) -> int:

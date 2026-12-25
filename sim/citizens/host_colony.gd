@@ -1659,9 +1659,21 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		if not good_waited_for(b):          # v0.3.1: its stone may be drawn, so it must be carried too
-			keep += maxi(_state_keep(r), _makers_keep(b, r))
+		keep += _held_back(b, r)
 	return have - keep
+
+## What the town holds back of input r from its workshop b, past what the open public sites still need. avail_for (what is
+## carried) and input_kept (who stays, and the words) both ask here, so they never differ. Nothing from a kiln, cement
+## works or glassworks whose good is waited for (v0.3.1). Lane power-coal: light for the whole town comes before the
+## reserve, so the town's own coal station burns the reserve's coal too.
+func _held_back(b: Dictionary, r: int) -> int:
+	if good_waited_for(b):
+		return 0
+	return maxi(0 if town_station(b) else _state_keep(r), _makers_keep(b, r))
+
+## The town's own coal power station (no family's, no company's).
+static func town_station(b: Dictionary) -> bool:
+	return b.kind == "coal_generator" and _state_staffs(b)
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
 ## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
@@ -1921,15 +1933,9 @@ func kept_for(b: Dictionary, r: int) -> String:
 func input_kept(b: Dictionary, part: int = 4) -> int:
 	if not cit.chartered:
 		return -1
-	var wanted := good_waited_for(b)
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
-		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
-		if wanted:
-			k = 0
-		else:
-			k = maxi(k, _makers_keep(b, ri))
-		var line: int = k + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
+		var line: int = _held_back(b, ri) + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1
