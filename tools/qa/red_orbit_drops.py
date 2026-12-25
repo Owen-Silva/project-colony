@@ -188,6 +188,7 @@ RULES = [
     ("news stays when the screen opens", [("ui/hud.gd", "\t\t\t_say.push_front(_toast_news)     # it was up when the screen opened\n", "\t\t\tpass\n", 1)], "test_orbit_view", ["orbit_view_news_waits"]),
     ("the PAUSED line lies on the travel map", [("game/space_ui.gd", "for scr in [load_screen, space_map, picker, flight, route_screen, orbit]:\n\t\tvar r: Control", "for scr in [load_screen, picker, flight, route_screen, orbit]:\n\t\tvar r: Control", 1)], "test_orbit_view", ["orbit_view_map_clears_the_hud"]),
     ("the alarm card lies on the travel map", [("ui/hud.gd", "box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not", "box.visible = not", 1)], "test_orbit_view", ["orbit_view_map_clears_the_hud"]),
+    ("news words hang out of their box", [("ui/hud.gd", "\t\t\t_toast_label.update_minimum_size()\n\t\t\t_toast_label.size = Vector2.ZERO        # = as big as its words\n", "\t\t\tpass\n", 1)], "test_ui_left", ["ui_left_short_news_words_in_their_box"]),
     ("a phone says point", [("ui/orbit_view.gd", "\tvar t := TAP if Picker.thumb(root) > 0 else POINT\n", "\tvar t := POINT\n", 1)], "test_orbit_view", ["orbit_view_no_pointing_on_a_phone"]),
     ("tap words: the travel map says click", [("ui/space_map.gd", "if Picker.thumb(root) > 0\n", "if false\n", 1)], "test_orbit_view", ["orbit_view_tap_on_a_phone"]),
     ("tap words: the landing window says click", [("ui/landing_picker.gd", "move the view\" if t > 0 else", "move the view\" if false else", 1)], "test_orbit_view", ["orbit_view_tap_on_a_phone"]),
