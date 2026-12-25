@@ -45,7 +45,7 @@ func _world(t, seed: int, nights: int, after: int) -> void:
 	var mid: int = (Defs.NIGHT_START + Defs.DAY_TICKS) / 2
 	var points := {Defs.NIGHT_START: "dusk", mid: "the middle of the night", Defs.DAY_TICKS - 300: "dawn", 6000: "a storm"}
 	Skies.clock(h, 5000)
-	var ends := h.tick + nights * Defs.DAY_TICKS - 5000 + 3000
+	var ends: int = h.tick + nights * Defs.DAY_TICKS - 5000 + 3000
 	var copies: Array = []            # [sim, name, last tick to compare]
 	var loads := 0
 	var storms := 0
