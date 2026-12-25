@@ -116,6 +116,43 @@ func test_b2_bridge_behind(t) -> void:
 	TR._run_to(w[0], w[1], 2200)
 	t.check(int(w[1].buffer_of(w[3])[R.LOGS]) == 120 and w[1].vessels.is_empty(), "delivered, then gone")
 
+## Cargo ships without a line and a bridge across half of their ways: the same with and without look_ahead, which has
+## their answers ready before the recheck.
+func test_b2_look_ahead_same(t) -> void:
+	var got := []
+	for ahead in [false, true]:
+		var w = World.new(20261213, 2)
+		var rows := B2._rows(w)
+		t.check(rows.size() == 6, "six long rows of deep water (%d)" % rows.size())
+		if rows.size() < 6:
+			return
+		var s = TR._mk(1)
+		s.world = w
+		var tr = _forty(t, s, rows)
+		TR._run_to(s, tr, 2401)
+		for lid in tr.lines.keys():
+			tr.apply_line_del(s, 0, {"line": lid})
+		var n := 0
+		for v in tr.vessels_of(0):
+			n += 1 if tr._adrift(v) else 0
+		t.check(n >= 12, "ships at sea without a line (%d)" % n)
+		for i in 3:
+			w.tile(rows[i][2] - 60, rows[i][0])
+			w.set_tile(rows[i][2] - 60, rows[i][0], Defs.Terrain.GRAVEL)
+		if ahead:
+			B2._run_ahead(s, tr, 2999)
+			var known := 0
+			for v in tr.vessels_of(0):
+				known += 1 if tr._way_known(s, v) else 0
+			t.check(known > 0 and known < n, "the open ways are known before the recheck (%d of %d)" % [known, n])
+		TR._run_to(s, tr, 3001)
+		var back := 0
+		for v in tr.vessels_of(0):
+			back += 1 if int(v.wait) == Lines.R_BLOCKED else 0
+		t.check(back > 0 and back < n, "some turn back, the others sail on (%d of %d)" % [back, n])
+		got.append(tr.canonical())
+	t.check(got[0] == got[1], "the same with and without look_ahead")
+
 # ------------------------------------------------------------------------------------------ b4. a paused save
 
 ## An outpost's port made between two ticks (Instant build does it while paused) and a line on it: saved and loaded there,
