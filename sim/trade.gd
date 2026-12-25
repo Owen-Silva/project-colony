@@ -922,11 +922,7 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 	match String(cv.leg):
 		"out":
 			if _way_shut(sim, cv):                        # built over while they walked to the shore: they turn round
-				_walk_home(cv, end)
-				var txt := "The sea way is closed: a trading ship from %s went home" % civ_name(sim, int(cv.civ))
-				_news(end, int(cv.civ), txt)
-				if met.has(int(cv.civ)):
-					_say(sim, txt + ".")
+				_way_shut_home(sim, cv, end)
 			elif cv.has("mode"):                          # lane E: board at their shore
 				cv.leg = "sail"
 				cv.t0 = end
@@ -959,6 +955,9 @@ func _advance(sim, cv: Dictionary, t: int) -> void:
 			if cv.has("mode"):                            # lane E: sail home (lost if your port is gone)
 				if not _port_ok(sim, cv):
 					_lost(sim, cv, end)
+				elif _way_shut(sim, cv):                  # closed while they traded: home round about, not over the bridge
+					_way_shut_home(sim, cv, end)
+					cv.t1 += _voyage_ticks(cv.sea, int(cv.mode))   # ... and no sooner than by sea
 				else:
 					cv.leg = "sailb"
 					cv.t0 = end
@@ -982,6 +981,14 @@ func _way_shut(sim, cv: Dictionary) -> bool:
 	if tr == null or int(cv.get("mode", 0)) != DT.M_SHIP:
 		return false
 	return _check_water(sim.world, tr.water, int(DT.MODE_VESSEL[DT.M_SHIP]), cv.sea) != Lines.R_OK
+
+## Their sea way is closed: they go home with all they carry, and you are told.
+func _way_shut_home(sim, cv: Dictionary, end: int) -> void:
+	_walk_home(cv, end)
+	var txt := "The sea way is closed: a trading ship from %s went home" % civ_name(sim, int(cv.civ))
+	_news(end, int(cv.civ), txt)
+	if met.has(int(cv.civ)):
+		_say(sim, txt + ".")
 
 ## The last leg of a sea or air trip: from their own shore to their capital.
 func _walk_home(cv: Dictionary, end: int) -> void:

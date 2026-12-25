@@ -404,6 +404,46 @@ func test_b6_closed_way(t) -> void:
 		told = told or String(n.text).find("sea way") >= 0
 	t.check(told, "the news say why")
 
+## One whole trip whose way closes when leg `shut` begins ("" = never): [legs seen, all goods and money at the end, the
+## tick they were home, what they took back, the news about it, was it said].
+static func _trip(t, shut: String) -> Array:
+	var a := _to_the_shore(t)
+	var s = a[0]
+	var tr = s.trade
+	var cv: Dictionary = tr.caravans[0]
+	var legs := {}
+	var back := 0
+	for i in 400:
+		if bool(cv.get("gone", false)) or not tr.caravans.has(cv):
+			break
+		var leg := String(cv.leg)
+		legs[leg] = true
+		if leg == shut:
+			s.transport.water = WaterShut.new()
+		if leg == "back":
+			back = Sea._sum(cv.back)
+		s.tick = maxi(s.tick, tr.next_due)
+		tr.step(s)
+	var c = s.civs.life.civ[a[1]]
+	var told := 0
+	for n in tr.news:
+		told += int(String(n.text).find("The sea way is closed") >= 0)
+	t.check(bool(cv.get("gone", false)), "closed at '%s': the trip ends (%s)" % [shut, legs.keys()])
+	return [legs, [int(c.food), int(c.goods), int(c.wealth), str(s.colony.stock)], int(s.tick), back, told,
+		Sea._events_have(s, "The sea way is closed")]
+
+## v034-join: the way closes while the ship lies at YOUR harbour: it must not sail home over the bridge.
+func test_b6_closed_at_your_harbour(t) -> void:
+	var open := _trip(t, "")
+	t.check(open[0].has("sailb") and open[4] == 0 and not open[5], "an open way: it sails home, no news (%s)" % [open[0].keys()])
+	t.check(open[3] > 0, "with your goods aboard (%d)" % open[3])
+	for leg: String in ["in", "trade", "back"]:
+		var r := _trip(t, leg)
+		t.check(not r[0].has("sailb") and r[0].has("home"), "closed at '%s': it does not sail back (%s)" % [leg, r[0].keys()])
+		t.check(r[1] == open[1], "closed at '%s': nothing lost or doubled (%s, open way %s)" % [leg, r[1], open[1]])
+		t.check(r[2] == open[2], "closed at '%s': home no sooner than by sea (%d, %d)" % [leg, r[2], open[2]])
+		t.check(r[4] == 1 and r[5], "closed at '%s': you are told once (%d, said %s)" % [leg, r[4], r[5]])
+
 # ------------------------------------------------------------------------------------------ b7. numbers above 32 bits
 
 func test_b7_ids_above_32_bits(t) -> void:
