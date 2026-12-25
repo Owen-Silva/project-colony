@@ -305,6 +305,47 @@ func scene_test_pt_economy_wide_again_is_the_desktop_page(t) -> void:
 		t.check(got[0].size() == got[1].size() and off.is_empty(), "%s: as on a desktop (%d and %d): %s" % [id, got[0].size(), got[1].size(), off.slice(0, 4)])
 	GameTheme.ui_scale = was
 
+## Lane v033-join: the Overview's Latest on a phone: a story stands beside its own date, whole, and the next date under it.
+## The window made wide again has the desktop's lines back.
+func scene_test_pt_latest_dates_stand_by_their_stories(t) -> void:
+	var was := GameTheme.ui_scale
+	var said: Array = []
+	for vp: Vector2i in [Vector2i(1280, 720)] + UPRIGHT + [Vector2i(320, 568)]:
+		var pair: Array = _econ(t, vp, "overview")
+		var e = pair[1]
+		var rows: Array = e.pages.overview.news_rows
+		if vp.x == 1280:
+			said = rows.map(func(r): return [r.text.text, r.row.visible])
+			pair[0].free()
+			continue
+		var foot := -1.0
+		var dated := 0
+		var long := 0
+		for r: Dictionary in rows:
+			if r.when.text == "":
+				continue
+			dated += 1
+			var d: Rect2 = r.when.get_global_rect()
+			var x: Rect2 = r.text.get_global_rect()
+			long += int(r.text.get_line_count() > 1)
+			var what := "%s '%s' %s, story %s" % [vp, r.when.text, d, x]
+			t.check(r.row.is_visible_in_tree() and d.end.x <= x.position.x + 0.5 and absf(d.position.y - x.position.y) < 2.0, what + ": side by side")
+			t.check(d.position.y >= foot - 0.5 and x.end.x <= vp.x, what + ": under the one before (%.0f), in the window" % foot)
+			t.check(not r.text.text.contains("\n") and r.text.text == GameTheme.note_text(r.text), what + ": whole, no break by hand")
+			foot = x.end.y
+		t.check(dated >= 2 and long >= 1, "%s: %d dated stories, %d of more than one line" % [vp, dated, long])
+		GP.new()._looks_right(t, e.panel, vp, "%s economy overview" % vp)
+		GameTheme.ui_scale = 2
+		e.root.theme = GameTheme.get_theme(2)
+		GameTheme.rescale_tree(e.root)
+		pair[0].size = Vector2i(1280, 720)
+		e._rescale()
+		Look.lay(e.root)
+		var now: Array = rows.map(func(r): return [r.text.text, r.row.visible])
+		t.check(now == said, "%s, wide again: %s, on a desktop %s" % [vp, now, said])
+		pair[0].free()
+	GameTheme.ui_scale = was
+
 # --- The economy window's charts ----------------------------------------------------------------------------------
 
 ## A daily close for every good on every kept day.

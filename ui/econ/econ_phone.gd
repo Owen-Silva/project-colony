@@ -79,13 +79,14 @@ static func narrow(vp: Vector2, page: float, margin: float = 4.0) -> float:
 ## Lane phone-tables: a table in a window held upright. Its column header goes away and every row becomes a small card:
 ## what the row is about on the first line, then each figure behind its column's name, in columns that stand the same in
 ## every row. `table`: "rows" (the HBox of each row), "caps" (one text per part, above), "head" (the header row, or
-## null), "line" (true: a thin line under each card, for rows without a frame). Run again after every rewrite.
+## null), "line" (true: a thin line under each card, for rows without a frame), "inset" (screen px a frame round the rows
+## takes of `w`). Run again after every rewrite.
 static func cards(table: Dictionary, w: float) -> void:
 	var head: Control = table.get("head")
 	if head != null:
 		_keep(head, "vis", head.visible)
 		head.visible = false
-	var avail := w - 2.0 * GameTheme.px(6)
+	var avail := w - 2.0 * GameTheme.px(6) - float(table.get("inset", 0.0))
 	var made: Array = []
 	var widest := 1.0
 	for row: HBoxContainer in table.rows:
