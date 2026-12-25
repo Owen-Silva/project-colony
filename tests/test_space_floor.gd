@@ -26,6 +26,8 @@ static func _old_floor(c, r: int) -> int:
 static func _town(pad := true) -> Array:
 	var s = PayT._town_signed()
 	OpenT._tree(s.colony.tech)
+	for id in SPACE_TECH:
+		s.colony.tech.done[id] = true
 	s.colony.tech.chartered = true
 	if not pad:
 		return [s, {}]
