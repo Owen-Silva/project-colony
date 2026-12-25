@@ -1,7 +1,7 @@
 extends SceneTree
 ## Lane v033-join: two of the small faults in the running game (main.tscn) at one window size. 1: a building's hover box
 ## is up, then key 1 opens the Build panel under the still mouse. 2: the Economy Overview's Advisor on a mill that its
-## crew does not work yet. Names nothing new, so the base commit runs the same file: those are the "before" pictures.
+## crew does not work yet. 3: the help box of the Reserve lever (lane reserve-cap's words). Names nothing new, so the base commit runs the same file: those are the "before" pictures.
 ## Prints "V33 ..." lines; ends with "V33 DONE <tag> <pre> shots=N". Run: tools/qa/cloud_v033_shots.sh
 
 const Defs = preload("res://sim/defs.gd")
@@ -49,6 +49,7 @@ func _run() -> void:
 	await qa.wait(2.0)
 	await _tip()
 	await _advisor()
+	await _reserve()
 	print("V33 DONE %s %s shots=%d" % [tag, pre, qa.shots.size()])
 	quit(0)
 
@@ -121,3 +122,37 @@ func _advisor() -> void:
 		await qa.wait(0.4)
 	await qa.shot("%s_advisor_%s" % [tag, pre])
 	scr.close()
+
+func _reserve() -> void:
+	main.open_econ()
+	await qa.wait(0.4)
+	var scr = main.econ_screen
+	scr.show_page("levers")
+	await qa.wait(0.6)
+	var pg = scr.pages.levers
+	(pg.pick_buttons[DE.good("planks")] as Button).pressed.emit()
+	await qa.wait(0.3)
+	var row: Control = pg.find_child("Row_reserve", true, false)
+	if row == null:
+		say("reserve: no lever row")
+		return
+	var name_l: Label = row.get_child(0)
+	scr.page_scroll.ensure_control_visible(name_l)
+	await qa.wait(0.4)
+	var at: Vector2 = name_l.get_global_rect().get_center()
+	await qa.point(at + Vector2(3, 0))
+	await qa.point(at)
+	var up: bool = await qa.until(func(): return not _boxes().is_empty(), 4.0)
+	await qa.wait(0.4)
+	var view := Rect2(Vector2.ZERO, root.get_visible_rect().size)
+	say("reserve help up %s boxes %s in the window %s, says '%s'" % [up, _boxes(), _boxes().all(func(b): return view.encloses(b)), name_l.tooltip_text])
+	await qa.shot("%s_reserve_%s" % [tag, pre])
+	scr.close()
+
+## The rectangles of the popups on the screen (a help box is one).
+func _boxes() -> Array:
+	var got := []
+	for w in root.get_embedded_subwindows():
+		if w.visible:
+			got.append(Rect2(w.position, w.size))
+	return got

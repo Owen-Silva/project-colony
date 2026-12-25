@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Lane home-keep, cloud only: parse check, the quick round (each test file in its own process), then the red proof: the
-# rule in cit_growth_offer broken three ways, "base" being the line as it was. Breaks this checkout, puts the file back.
+# rule broken three ways, "base" = the whole reserve counts. The rule moved into Government.reserve_kept with lane
+# reserve-cap (it was a line of cit_growth_offer). Breaks this checkout, puts the file back.
 # Judge by "HOME KEEP quick files=N bad=0" and "HOME KEEP RED PROOFS red=N of N, script errors 0".
 # cloudtest --committed --fetch-depth 0 --timeout 40 --artifacts "keep_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_home_keep.sh"
 set -u
@@ -11,7 +12,7 @@ bash tools/qa/cloud_left_parse.sh "${BASE:-bd015683bab7c3ec5d2c61e90768fa4a5e6ce
 python3 -u - <<'PY'
 import subprocess, os, re, sys
 from concurrent.futures import ThreadPoolExecutor
-P = "sim/citizens/host_colony.gd"
+P = "sim/econ/government.gd"
 WHOLE = open(P, encoding="utf-8", newline="").read()
 def run(name, only):
     home = os.environ["OUT"] + "/home_" + name
@@ -37,9 +38,10 @@ with ThreadPoolExecutor(4) as pool:
 bad += quick("test_cit_births_fix")          # it times a step: nothing may run beside it
 FILES.append("test_cit_births_fix")
 print("HOME KEEP quick files=%d bad=%d" % (len(FILES), bad))
-RULE = "mini(_state_keep(r), _build_floor(r))"
+RULE = "return mini(n, int(hst.econ_build_floor(r))) if _is_bres(r) else n"
 FULL, FLOOR = "test_grow_real_town_signed_full", "test_grow_real_floor"
-CASES = [("base", "_state_keep(r)", [FULL, FLOOR]), ("no_reserve", "_build_floor(r)", [FLOOR]), ("no_floor", "0", [FLOOR])]
+CASES = [("base", "return n", [FULL, FLOOR]), ("no_reserve", "return int(hst.econ_build_floor(r)) if _is_bres(r) else n", [FLOOR]),
+    ("no_floor", "return 0 if _is_bres(r) else n", [FLOOR])]
 assert WHOLE.count(RULE) == 1, WHOLE.count(RULE)
 red = errs = 0
 for name, rule, tests in CASES:
