@@ -194,6 +194,8 @@
 1711 test_farm_levels.gd
 531 test_farzoom.gd
 842 test_fire_safety.gd
+9000 test_firm_gone.gd
+9000 test_firm_goods.gd
 21639 test_firm_grow.gd
 13330 test_first_hour.gd
 11887 test_first_turn.gd
@@ -245,6 +247,7 @@
 57005 test_join_fix13.gd
 4107 test_join_spread.gd
 33892 test_kept_answers.gd
+4000 test_kept_input.gd
 1598 test_kept_writers.gd
 1586 test_key_mask.gd
 6231 test_l17_bench.gd
@@ -375,6 +378,7 @@
 4376 test_phone_hud2.gd
 27884 test_phone_tables.gd
 104 test_ping_list.gd
+4000 test_plant_cards.gd
 7823 test_play_fix.gd
 862 test_play_store.gd
 3506 test_player_id.gd alone
@@ -417,6 +421,7 @@
 299 test_s3view_map.gd
 713 test_s3view_ui.gd
 10382 test_sandbox.gd
+20000 test_save_safe.gd
 5438 test_save_thread.gd
 3969 test_savefix.gd
 2769 test_server_app.gd
@@ -454,6 +459,7 @@
 7645 test_stage3_sim.gd
 6 test_stage3_tech.gd
 305 test_state_firm.gd
+9000 test_state_goods.gd
 16845 test_stone_dry.gd alone
 2042 test_storage_ui.gd
 1572 test_store_fix.gd
