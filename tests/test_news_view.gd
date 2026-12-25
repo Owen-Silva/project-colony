@@ -173,6 +173,63 @@ func scene_test_news_view_a_held_button_stays_in_view(t) -> void:
 	t.check(tried >= 10, "news stood on the page %d times" % tried)
 	GameTheme.ui_scale = keep
 
+## small-5: a page is closed while news stands on it, the news runs out, the page is opened again: it is whole, with
+## nothing scrolled away and no bar, as if there had been no news.
+func scene_test_news_view_closed_with_news_opens_whole(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var tried := 0
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(393, 852), Vector2i(1280, 720)]:
+		var m = ph._game(t, vp)
+		ph.ul._squads(t, m)
+		ph._calm(m)
+		for pg: Array in ph._pages(m):
+			var scr = pg[1]
+			var strip: Control = scr.panel.find_child("NewsRoom", true, false)
+			if strip == null or not strip.has_method(&"take"):
+				continue
+			var who := "%s %s" % [vp, pg[0]]
+			(pg[2] as Callable).call()
+			_quiet(m, scr)
+			var before := _sizes(scr, strip)
+			for quiet_first: bool in [false, true]:
+				m.hud.toast(UL.LONG, [], 600000)
+				_calm(m, scr)
+				if not strip.visible:
+					continue
+				tried += 1
+				for box in strip._holds:
+					box.to(10000.0)
+				UL._sort(scr.root)
+				if quiet_first:               # the news goes in the same breath as the page, before the hud looks again
+					m.hud.clear_news()
+					m.hud.drop_toast(UL.LONG)
+				if scr.is_open():
+					scr.close()
+				ph._calm(m)
+				m.hud.clear_news()
+				m.hud.drop_toast(UL.LONG)
+				ph._calm(m)
+				t.check(not m.hud.toast_box.visible, "%s: setup: the news has run out" % who)
+				(pg[2] as Callable).call()
+				_quiet(m, scr)
+				t.check(not strip.visible, "%s: no strip without news" % who)
+				for box in strip._holds:
+					t.check(box.less == 0.0 and box.down == 0.0 and not box.bar.visible, "%s %s: gives up %d, scrolled %d, bar %s" % [who, box.name, box.less, box.down, box.bar.visible])
+				var after := _sizes(scr, strip)
+				t.check(after == before, "%s: as before the news: %s, was %s" % [who, after, before])
+			if scr.is_open():
+				scr.close()
+		m.get_parent().queue_free()
+	print("SAY news-view closed with news on it: %d times" % tried)
+	t.check(tried >= 10, "a page was closed under its news %d times" % tried)
+	GameTheme.ui_scale = keep
+
+static func _sizes(scr, strip) -> Array:
+	var out := [scr.panel.size]
+	for box in strip._holds:
+		out.append([box.size, box.part.position, box.part.size])
+	return out
+
 const FOOT_VIEWS := [Vector2i(568, 320), Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]
 
 ## A spot in `box` where nothing takes the finger itself, as low or as high as there is one.
