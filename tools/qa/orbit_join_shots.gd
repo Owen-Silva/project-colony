@@ -297,7 +297,9 @@ func _drop() -> void:
 	await qa.until(func(): return not pk.looking(), 12.0)
 	await qa.wait(0.5)
 	var ground = qa.node("Ground")
-	check("the first place is picked and open", not pk.ok_btn.disabled and pk.line_lbl.text.contains("Open ground."), pk.line_lbl.text)
+	# the words of game/drop_search.gd line(): what the ground is, and how far from the town he has seen
+	var words := RegEx.create_from_string("Open ground, \\d+ steps? [a-z-]+ of Kai's town\\.$")
+	check("the first place is picked and open", not pk.ok_btn.disabled and words.search(pk.line_lbl.text) != null, pk.line_lbl.text)
 	for d: Vector2 in [Vector2(0.5, 0.5), Vector2(0.4, 0.5), Vector2(0.6, 0.5), Vector2(0.5, 0.4), Vector2(0.5, 0.6), Vector2(0.3, 0.4), Vector2(0.7, 0.6)]:
 		if not pk.ok_btn.disabled:
 			break
