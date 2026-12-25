@@ -639,6 +639,7 @@ func _page_worlds() -> Control:
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override("separation", 8)
 	sc.add_child(_list)
+	_list.sort_children.connect(_show_selected_row)
 	_empty_label = _label(v, "No worlds yet. Create one and land on your first planet.", 17)
 	_empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_busy_label = _label(v, "", 16)
@@ -696,6 +697,9 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	h.name = "Body"
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mc.add_child(h)
+	var gap := func(): h.add_theme_constant_override("separation", 2 * GameTheme.ui_scale)   # (as the theme's HBoxContainer)
+	gap.call()
+	b.theme_changed.connect(gap)
 	var left := VBoxContainer.new()
 	left.alignment = BoxContainer.ALIGNMENT_CENTER
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -705,7 +709,8 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	right.alignment = BoxContainer.ALIGNMENT_CENTER
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_child(right)
-	var nrow := HBoxContainer.new()
+	var nrow := BoxContainer.new()
+	nrow.name = "NameRow"
 	nrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nrow.add_theme_constant_override("separation", 10)
 	left.add_child(nrow)
@@ -717,6 +722,8 @@ func _world_row(m: Dictionary, group: ButtonGroup) -> Button:
 	_row_label(left, row_detail(m), 15, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
 	_row_label(right, "Last played " + fmt_date(int(m.get("last_played", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT)
 	_row_label(right, "Played " + fmt_duration(int(m.get("play_time", 0))), 14, HORIZONTAL_ALIGNMENT_RIGHT).modulate = Color(1, 1, 1, 0.75)
+	mc.minimum_size_changed.connect(_ask_fit)    # (a wrapped line learns its height from its width)
+	b.resized.connect(_ask_fit)
 	b.pressed.connect(func(): select_world(id))
 	b.focus_entered.connect(func(): select_world(id))
 	b.gui_input.connect(func(e: InputEvent):
@@ -741,6 +748,7 @@ func _sandbox_tag(parent: Node) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN   # (its own width also where the row stands: _fit_row_words)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = GameTheme.AMBER
 	sb.border_color = GameTheme.PAPER
@@ -1343,7 +1351,9 @@ func _fit_ask() -> void:
 ## for the full width everything is exactly as built.
 const FIT_PAGES := {"worlds": 760.0, "create": 620.0, "multiplayer": 0.0}   # (multiplayer: _fit_multiplayer sets it)
 const WORLD_ROW_H := 70.0
-const LIST_H_MIN := 148.0          # two world rows
+const HOST_ROW_H := 58.0
+const LIST_H_MIN := 148.0          # two world rows as built
+var _list_tall := false            # Select World's rows stand (name over dates) in this window
 
 func _ask_fit() -> void:
 	if not _fit_asked:
@@ -1379,7 +1389,15 @@ func _fit_pages() -> void:
 			title.add_theme_font_size_override("font_size", fs)
 		_fit_parts(panel, narrow, avail - 2.0 * pad - panel.get_theme_stylebox(&"panel").get_minimum_size().x)
 		if key == "worlds":
-			_fit_world_list(panel, narrow, vp.y - 8.0 * k)
+			_list_tall = narrow
+			_fit_world_list(panel, narrow or k == 1, narrow, vp.y - 8.0 * k)
+		elif key == "multiplayer":
+			var row_h := HOST_ROW_H              # (all as tall as the tallest: the list scrolls by whole rows)
+			for b: Button in _host_rows.values():
+				row_h = maxf(row_h, _fit_row_words(b, HOST_ROW_H, narrow or k == 1))
+			for b: Button in _host_rows.values():
+				b.custom_minimum_size.y = row_h
+			_fit_multiplayer()
 
 ## The words and rows of one page in `room` px (narrow), or as built.
 func _fit_parts(panel: Control, narrow: bool, room: float) -> void:
@@ -1405,17 +1423,52 @@ func _fit_parts(panel: Control, narrow: bool, room: float) -> void:
 		r.vertical = narrow and w > room - (bar if _more_scroll.is_ancestor_of(r) else 0.0)
 
 ## Select World's rows (narrow: the dates under the name) and the height of their list in a window `tall` px high.
-func _fit_world_list(panel: Control, narrow: bool, tall: float) -> void:
+func _fit_world_list(panel: Control, small: bool, narrow: bool, tall: float) -> void:
 	for b: Button in _rows.values():
 		var body := b.find_child("Body", true, false) as BoxContainer
 		if body.vertical != narrow:
 			body.vertical = narrow
 			for l in body.get_child(1).get_children():
 				l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if narrow else HORIZONTAL_ALIGNMENT_RIGHT
-		b.custom_minimum_size.y = maxf(WORLD_ROW_H, (body.get_parent() as Control).get_combined_minimum_size().y) if narrow else WORLD_ROW_H
+		b.custom_minimum_size.y = _fit_row_words(b, WORLD_ROW_H, small)
 	var base := LIST_H_BUSY if _busy_label.visible else LIST_H
 	var rest := panel.get_combined_minimum_size().y - _list_scroll.get_combined_minimum_size().y
 	_list_scroll.custom_minimum_size.y = clampf(tall - rest, LIST_H_MIN, base)
+
+## A world's row in a small window: its lines wrap instead of ending in dots, its tags stand under a name they leave too
+## little room. Returns the height the row needs (`base`: as built, also where everything has room).
+func _fit_row_words(b: Button, base: float, small: bool) -> float:
+	var mc := b.get_child(0) as MarginContainer
+	for l: Label in mc.find_children("*", "Label", true, false):
+		if l.get_parent() is PanelContainer:     # a tag's word
+			continue
+		if not l.has_meta(&"trim"):
+			l.set_meta(&"trim", l.clip_text)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if small and (l.get_meta(&"trim") or _list_tall) else TextServer.AUTOWRAP_OFF
+		l.clip_text = l.get_meta(&"trim") and not small
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if l.clip_text else TextServer.OVERRUN_NO_TRIMMING
+	var nrow := mc.find_child("NameRow", true, false) as BoxContainer
+	var name_l := nrow.get_child(0) as Label
+	var room := b.size.x - mc.get_theme_constant("margin_left") - mc.get_theme_constant("margin_right")
+	var need := name_l.get_theme_font("font").get_string_size(name_l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, name_l.get_theme_font_size("font_size")).x
+	for i in range(1, nrow.get_child_count()):
+		need += (nrow.get_child(i) as Control).get_combined_minimum_size().x + nrow.get_theme_constant("separation")
+	nrow.vertical = small and nrow.get_child_count() > 1 and need > room
+	if not small:
+		return base
+	return maxf(base, mc.get_combined_minimum_size().y + 8.0)
+
+## The picked world's row stays in view when the rows of a narrow window have found their heights.
+func _show_selected_row() -> void:
+	var r: Button = _rows.get(_selected)
+	if not _list_tall or r == null or not is_instance_valid(r):
+		return
+	var top := r.position.y
+	var view := _list_scroll.size.y
+	if top < _list_scroll.scroll_vertical or r.size.y >= view:
+		_list_scroll.scroll_vertical = int(top)
+	elif top + r.size.y > _list_scroll.scroll_vertical + view:
+		_list_scroll.scroll_vertical = ceili(top + r.size.y - view)
 
 func _page_delete() -> Control:
 	var v := _panel("Delete World", 520)
@@ -1901,7 +1954,8 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	left.alignment = BoxContainer.ALIGNMENT_CENTER
 	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mc.add_child(left)
-	var nrow := HBoxContainer.new()
+	var nrow := BoxContainer.new()
+	nrow.name = "NameRow"
 	nrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	nrow.add_theme_constant_override("separation", 10)
 	left.add_child(nrow)
@@ -1912,6 +1966,8 @@ func _host_row(m: Dictionary, group: ButtonGroup) -> Button:
 	if _running.has(id):
 		_running_tag(nrow).name = "RunningTag"
 	_row_label(left, row_detail(m), 14, HORIZONTAL_ALIGNMENT_LEFT).modulate = Color(1, 0.88, 0.7)
+	mc.minimum_size_changed.connect(_ask_fit)
+	b.resized.connect(_ask_fit)
 	b.pressed.connect(func(): select_host(id))
 	b.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.double_click and e.button_index == MOUSE_BUTTON_LEFT:
