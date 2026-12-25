@@ -372,8 +372,7 @@ func scene_test_ui_words_advisor_names_the_missing_step(t) -> void:
 	t.check(got == head + "the mill is not finished yet.", "a site: '%s'" % got)
 	c.debug_complete(id)
 	mill.workers = 0
-	got = _bread_line(scr, e, pile, 4000)
-	t.check(got == head + "the mill has no workers. Add some.", "0 workers: '%s'" % got)
+	_mill_waits(t, s, scr, e, pile, mill, head)
 	mill.workers = 1
 	mill.inp[r_wheat] = 0
 	mill.inp_inc[r_wheat] = 0
@@ -390,6 +389,40 @@ func scene_test_ui_words_advisor_names_the_missing_step(t) -> void:
 	t.root.remove_child(scr)
 	scr.free()
 
+## Lane v033-join: the Advisor says why the mill has no workers as its row on the Works crew page does (it said "Add
+## some." while the row's + was grey). "Add some." stays for a mill the player stopped himself.
+static func _mill_waits(t, s, scr, e, pile: Dictionary, mill: Dictionary, head: String) -> void:
+	var c = s.colony
+	var host = c.cit_host
+	var id := int(mill.id)
+	host.held[id] = 0
+	var got := _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "the mill has no workers. Add some.", "stopped by the player: '%s'" % got)
+	host.held.erase(id)
+	mill["fire"] = 1
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == "Bread is short, no mill workers: on fire.", "on fire: '%s'" % got)
+	mill["fire"] = 0
+	# a public site is open and one of the crew is free: that one builds first
+	var q: Vector2i = Sandbox._spot(s, "mill", c.home)
+	t.check(c.place_checked("mill", q.x, q.y) != 0, "a second mill site at %s" % q)
+	var ids: Array = Array(c.cit.crew_ids())
+	var was := ids.map(func(a): return c.agent(int(a)).b)
+	for i in ids.size():
+		c.agent(int(ids[i])).b = 0 if i == 0 else int(c.buildings[0].id)
+	var why: String = host.pub_staff_why(id)
+	t.check(ids.size() > 0 and why == "Free crew finish a building first.", "crew %d, the row says '%s'" % [ids.size(), why])
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == "Bread is short, no mill workers: free crew finish a building first.", "a site first: '%s'" % got)
+	for i in ids.size():
+		c.agent(int(ids[i])).b = int(c.buildings[0].id)
+	why = host.pub_staff_why(id)
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(why.begins_with("All crew are busy") and got.begins_with("Bread is short, no mill workers: all crew are busy")
+		and not got.contains("above"), "all busy: '%s', the row says '%s'" % [got, why])
+	for i in ids.size():
+		c.agent(int(ids[i])).b = was[i]
+
 ## Every sentence fits the Advisor's row uncut, with a big number.
 func test_ui_words_bread_lines_fit(t) -> void:
 	var FC = load("res://ui/econ/food_chain.gd")
@@ -397,6 +430,17 @@ func test_ui_words_bread_lines_fit(t) -> void:
 	for why in FC.RANK:
 		for st in FC.STEPS:
 			var l := "Bread is short and 999,999 %s is in store: " % st[1] + String(FC.SAY[why]) % st[0]
+			t.check(l.length() <= Over.ADVICE_MAX and Over.cap_line(l) == l, "fits (%d): %s" % [l.length(), l])
+	var src := FileAccess.get_file_as_string("res://sim/citizens/host_colony.gd")
+	var a := src.find("func pub_staff_why(")
+	var said: Array = RegEx.create_from_string('return "([^"]+)"').search_all(src.substr(a, src.find("\nfunc ", a + 10) - a)) \
+		.map(func(m): return m.get_string(1))
+	t.check(said.size() >= 9, "the row's reasons are read from pub_staff_why (%d)" % said.size())
+	for st in FC.STEPS:
+		for why: String in said + [FC.SOON, load("res://sim/citizens/host_colony.gd").qual_why(st[0])]:
+			if why.contains(" its rock"):
+				continue                  # a quarry's
+			var l: String = FC.crew_line(st[0], why)
 			t.check(l.length() <= Over.ADVICE_MAX and Over.cap_line(l) == l, "fits (%d): %s" % [l.length(), l])
 
 # --- Fix 1: Companies N = the rows of the list ------------------------------------------------------------------

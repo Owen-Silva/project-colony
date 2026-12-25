@@ -80,7 +80,7 @@ const SAY := {
 	"building": "the %s is not finished yet.",
 	"no_route": "no way to carry it to the %s.",
 	"firm_no_crew": "the private %s has no workers.",
-	"no_crew": "the %s has no workers. Add some.",
+	"no_crew": "the %s has no workers. Add some.",      # only while the player can: see _crew_why
 	"no_input": "none of it reaches the %s.",
 }
 
@@ -89,5 +89,33 @@ static func line(sim, s: Dictionary) -> String:
 	var d := missing(sim, s)
 	if d.is_empty():
 		return ""
+	if d.why == "no_crew":
+		var why := _crew_why(Contract.colony(sim), d.kind)
+		if why != "":
+			return crew_line(d.kind, why)
 	return "Bread is short and %s %s %s: " % [preload("res://ui/econ/econ_ui.gd").num(int(d.n)), d.input,
 		"is unsold" if d.sold else "is in store"] + String(SAY[d.why]) % d.kind
+
+const SOON := "Free crew go there soon."
+
+## Lane v033-join: what holds the crew back from the town's empty mill (or bakery), in the words its row on the Works crew
+## page has (host_colony.gd pub_staff_why). The Advisor said "Add some." while that row's + was grey. "" = the player
+## stopped it himself, so + works: "Add some." is right.
+static func _crew_why(c, kind: String) -> String:
+	if not "cit_host" in c or c.cit_host == null:
+		return ""
+	var first := ""
+	for r: Dictionary in c.cit_host.pub_staff_rows():
+		if r.kind != kind or int(r.staff) > 0:
+			continue
+		if int(r.want) <= 0:
+			return ""
+		if first == "":
+			first = String(r.why) if String(r.why) != "" else SOON
+	return first
+
+## That reason as an Advisor line: its first sentence, as the row shows it (load: gov_screen.gd preloads half the UI).
+## The row says "above" of the crew's places; from here they are on the Works crew page.
+static func crew_line(kind: String, why: String) -> String:
+	var face: String = load("res://ui/gov_screen.gd").pub_why_face(why).replace(" above.", " in Works crew.")
+	return "Bread is short, no %s workers: %s" % [kind, face.left(1).to_lower() + face.substr(1)]
