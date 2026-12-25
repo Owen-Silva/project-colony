@@ -13,9 +13,11 @@ const R := Defs.Res
 const IRON := Defs.Deposit.IRON
 
 const LOW := "Iron ore near home is running low: about "
-const GO := "Explore to find iron ore farther out, then build an outpost and a mine there."
 const NO := "No iron ore in the store."
 const HERE := " Build a mine at the iron ore near home."
+
+static func _go(c) -> String:
+	return T._cap(T._go(c, R.IRON_ORE)) + "."
 
 static func _said(s) -> String:
 	return " | ".join(s.events.filter(func(e): return String(e).contains("ron ore") or String(e).contains("deposit")))
@@ -43,14 +45,14 @@ func test_warned_below_200(t) -> void:
 		var w := T._town(t, left, -1, 1, IRON)
 		T._day(t, w.s)
 		T._day(t, w.s)
-		t.check(T._count(w.s, LOW + "199 left. " + GO) == int(left == 199) and T._count(w.s, LOW) == int(left == 199), "%d left: %s" % [left, _said(w.s)])
+		t.check(T._count(w.s, LOW + "199 left. " + _go(w.c)) == int(left == 199) and T._count(w.s, LOW) == int(left == 199), "%d left: %s" % [left, _said(w.s)])
 		t.check(w.c.ways.has("iron ore") == (left == 199), "%d left, the note: %s" % [left, w.c.ways])
 
 func test_the_last_iron_ore_at_home_ends(t) -> void:
 	var w := T._town(t, 0, -1, 1, IRON)
 	w.c.deposit_ended(R.IRON_ORE)
 	T._end(t, w.s)
-	t.check(T._count(w.s, "A deposit of iron ore is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund). " + GO) == 1, "%s" % _said(w.s))
+	t.check(T._count(w.s, "A deposit of iron ore is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund). " + _go(w.c)) == 1, "%s" % _said(w.s))
 	t.check(T._count(w.s, "build on another deposit") == 0, "not the old words: %s" % _said(w.s))
 
 func test_one_look_at_a_time_and_both_are_told(t) -> void:
@@ -92,9 +94,9 @@ func test_a_smelter_without_iron_ore_says_so_first(t) -> void:
 	_store(c, 0, 9)
 	w.sm.inp[R.IRON_ORE] = 0
 	lines = _card(w, w.sm)
-	t.check(c._op_lock().begins_with(" Research ") and lines[0] == NO + " " + GO + c._op_lock(), "with the way out and its research: %s" % [lines])
+	t.check(c._op_lock().begins_with(" Research ") and lines[0] == NO + " " + _go(c) + c._op_lock(), "with the way out and its research: %s" % [lines])
 	c.tech.done[String(Defs.bdef(c.Outp.KIND).tech)] = true
-	t.check(_card(w, w.sm)[0] == NO + " " + GO, "researched: %s" % [_card(w, w.sm)])
+	t.check(_card(w, w.sm)[0] == NO + " " + _go(c), "researched: %s" % [_card(w, w.sm)])
 	w.sm["fire"] = 40
 	lines = _card(w, w.sm)
 	t.check(String(lines[0]).begins_with("ON FIRE") and not "\n".join(lines).contains(NO), "a fire is the reason then: %s" % [lines])
@@ -159,9 +161,9 @@ func test_the_card_of_an_empty_mine(t) -> void:
 	t.check(_card(w, w.b)[0] == "Status: deposit used up - remove it (refund)", "nothing known yet: %s" % [_card(w, w.b)])
 	T._day(t, w.s)
 	var lines := _card(w, w.b)
-	t.check(c._op_lock().begins_with(" Research ") and lines[0] == "Status: deposit used up. " + GO + c._op_lock(), "the step and its research: %s" % [lines])
+	t.check(c._op_lock().begins_with(" Research ") and lines[0] == "Status: deposit used up. " + _go(c) + c._op_lock(), "the step and its research: %s" % [lines])
 	c.tech.done[String(Defs.bdef(c.Outp.KIND).tech)] = true
-	t.check(_card(w, w.b)[0] == "Status: deposit used up. " + GO, "researched: %s" % [_card(w, w.b)])
+	t.check(_card(w, w.b)[0] == "Status: deposit used up. " + _go(c), "researched: %s" % [_card(w, w.b)])
 
 # --- 4: a mine nobody has built ---
 
@@ -169,6 +171,7 @@ func test_a_mine_nobody_has_built(t) -> void:
 	var s = Sim.new()
 	s.new_game(1)
 	var c = s.colony
+	T._show(s, Defs.COLONY_RADIUS + 14)              # way-words: only what the town has seen is named
 	var w := {"s": s, "c": c}
 	var g := TW._site(c, "coal_generator", 6)
 	var b := TW._site(c, "smelter", 10)

@@ -113,7 +113,7 @@ func test_too_long_a_way_is_not_named(t) -> void:
 	t.check(not c._site_way(p, Z), "too long for the rule that judges a site")
 	_look(t, s)
 	t.check(int(c.rock.out) == 0 and not c.rock.has("ox"), "not named: %s, room at %s" % [c.rock, p])
-	t.check(c.way_out(R.STONE) == SD.GO, "'%s'" % c.way_out(R.STONE))
+	t.check(c.way_out(R.STONE) == SD._go(c), "'%s'" % c.way_out(R.STONE))
 	c.tech.done["logistics"] = true
 	TW._set_town(c, R.LOGS, 300)
 	TW._set_town(c, R.STONE, 100)
@@ -301,7 +301,7 @@ func test_unseen_land_counts_only_if_one_gets_there(t) -> void:
 			t.check(not c._cut_off(p.x + 4, p.y, Vector2i.ONE), "one gets to it")
 		_look(t, s)
 		t.check(int(c.rock.out) == 0 and c.rock.has("all") == wall, "wall %s: %s" % [wall, c.rock])
-		t.check(c.way_out(R.STONE) == ("no more rock is in reach" if wall else SD.GO), "wall %s: '%s'" % [wall, c.way_out(R.STONE)])
+		t.check(c.way_out(R.STONE) == ("no more rock is in reach" if wall else SD._go(c)), "wall %s: '%s'" % [wall, c.way_out(R.STONE)])
 
 # --- 5: at the most outposts ---
 
@@ -316,6 +316,9 @@ func test_the_used_up_outpost_is_the_one_to_give_up(t) -> void:
 		SD._steps(s, 2 * (SD.HOUR + SD.LOOK))
 		var most := _fill_up(c)
 		var words := "your %d outposts are the most for now" % most
+		if not dug:                                # lane way-words: its quarry has rock and nobody in it, that comes first
+			t.check(c.way_out(R.STONE) == "your outpost's quarry has no workers: put some in it", "empty: '%s'" % c.way_out(R.STONE))
+			pair[1].fire = 1                       # nobody can work in it now: the outposts are the reason
 		var at: Vector2i = c.center(pair[0])
 		var want: String = words + (": give up the one " + c._from_home(at.x, at.y) if dug else "")
 		t.check(c.way_out(R.STONE) == want, "dug %s: '%s' %s" % [dug, c.way_out(R.STONE), c.rock])

@@ -13,12 +13,17 @@ const RaidWords = preload("res://sim/army/raid_words.gd")
 const R := Defs.Res
 const NONE := Vector2i(-1, -1)
 
-const GO := "explore to find coal farther out, then build an outpost and a mine there"
 const LOW := "Coal near home is running low: about "
 const END := "A deposit of coal is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund)."
 const OLD_END := "A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit."
 
 # --- Helpers ---
+
+## "Explore" for good r as the game must say it: in the direction of the unseen land its note keeps (none kept = words nobody says).
+static func _go(c, r := R.COAL) -> String:
+	var n: Dictionary = c._way_note(r)
+	var way: String = RaidWords.way([int(n.ex), int(n.ey)], [c.home.x, c.home.y]) if n.has("ex") else "nowhere"
+	return "explore %s to find %s, then build an outpost and a %s there" % [way, c.WAYS[r].what, c.WAYS[r].kind]
 
 static func _steps(s, n: int) -> void:
 	for i in n:
@@ -61,8 +66,9 @@ static func _mine(t, c, d: Dictionary) -> Dictionary:
 	t.check(int(b.get("dep", -1)) == int(d.id), "on deposit %d: %s" % [int(d.id), b.get("dep")])
 	return b
 
-## A town that may build mines, with `left` coal (or ore) under its one mine and `free` in a second deposit (-1: none).
-static func _town(t, left: int, free := -1, seed_n := 1, dep := Defs.Deposit.COAL) -> Dictionary:
+## A town that may build mines, with `left` coal (or ore) under its one mine and `free` in a second deposit (-1: none),
+## which the town has seen (way-words: one on land nobody has seen is never named) unless `seen` is false.
+static func _town(t, left: int, free := -1, seed_n := 1, dep := Defs.Deposit.COAL, seen := true) -> Dictionary:
 	var s = Sim.new()
 	s.new_game(seed_n)
 	var c = s.colony
@@ -75,6 +81,8 @@ static func _town(t, left: int, free := -1, seed_n := 1, dep := Defs.Deposit.COA
 	_leave(c, rows[0], left)
 	if free >= 0:
 		_leave(c, rows[1], free)
+		if seen:
+			s.player(0).explore.reveal_disc(s.world, int(rows[1].cx), int(rows[1].cy), 10)
 	return {"s": s, "c": c, "b": b, "d": rows[0], "free": rows[1] if free >= 0 else {}, "rows": rows}
 
 static func _note(c) -> Dictionary:
@@ -139,7 +147,7 @@ func test_warned_once_with_the_other_deposit_at_home(t) -> void:
 	t.check(c.way_out(R.COAL) == "", "not to be built twice: '%s'" % c.way_out(R.COAL))
 	_steps(s, 800)
 	_end(t, s)
-	t.check(c.way_out(R.COAL) == GO, "the next step is another one within an hour: '%s' %s" % [c.way_out(R.COAL), _note(c)])
+	t.check(c.way_out(R.COAL) == _go(c), "the next step is another one within an hour: '%s' %s" % [c.way_out(R.COAL), _note(c)])
 	t.check(_count(s, LOW) == 1, "still once: %s" % _said(s))
 
 func test_warned_below_600(t) -> void:
@@ -170,8 +178,8 @@ func test_explore_then_the_coal_seen_then_the_outposts_mine(t) -> void:
 	var s = w.s
 	var c = w.c
 	_day(t, s)
-	t.check(int(_note(c).get("out", -1)) == 0 and c.way_out(R.COAL) == GO, "nothing seen: '%s' %s" % [c.way_out(R.COAL), _note(c)])
-	t.check(_count(s, LOW + "500 left. " + _cap(GO) + "." + c._op_lock()) == 1, "said: %s" % _said(s))
+	t.check(int(_note(c).get("out", -1)) == 0 and c.way_out(R.COAL) == _go(c), "nothing seen: '%s' %s" % [c.way_out(R.COAL), _note(c)])
+	t.check(_count(s, LOW + "500 left. " + _cap(_go(c)) + "." + c._op_lock()) == 1, "said: %s" % _said(s))
 	t.check(c._op_lock().begins_with(" Research "), "and what an outpost needs first: '%s'" % c._op_lock())
 	_show(s, c.OUT_R)
 	var ticks := _day(t, s)
@@ -199,6 +207,8 @@ func test_explore_then_the_coal_seen_then_the_outposts_mine(t) -> void:
 	_mine(t, c, far[0])
 	_steps(s, 800)
 	_end(t, s)
+	t.check(c.way_out(R.COAL).begins_with("your outpost's mine has no workers"), "nobody digs there: '%s'" % c.way_out(R.COAL))
+	c.set_workers(int(c.buildings.back().id), 1)
 	t.check(int(_note(c).get("ok", 0)) == 1 and c.way_out(R.COAL) == "", "the outpost's mine digs: nothing to add: '%s' %s" % [c.way_out(R.COAL), _note(c)])
 	_leave(c, far[0], 0)
 	_day(t, s)
@@ -220,7 +230,7 @@ func test_coal_beside_seen_ground_is_not_told(t) -> void:
 				break
 	t.check(near >= 1, "deposits with only the ground beside them seen: %d" % near)
 	_day(t, w.s)
-	t.check(int(_note(c).get("out", -1)) == 0 and c.way_out(R.COAL) == GO, "'%s' %s" % [c.way_out(R.COAL), _note(c)])
+	t.check(int(_note(c).get("out", -1)) == 0 and c.way_out(R.COAL) == _go(c), "'%s' %s" % [c.way_out(R.COAL), _note(c)])
 
 func test_coal_nobody_gets_to_is_not_counted(t) -> void:
 	var w := _town(t, 500, -1, 4)
@@ -285,10 +295,10 @@ func test_the_last_deposit_at_home_ends(t) -> void:
 	var w := _town(t, 0)
 	w.c.deposit_ended(R.COAL)
 	_end(t, w.s)
-	t.check(_count(w.s, END + " " + _cap(GO) + ".") == 1, "said with the way out: %s" % _said(w.s))
+	t.check(_count(w.s, END + " " + _cap(_go(w.c)) + ".") == 1, "said with the way out: %s" % _said(w.s))
 	t.check(_count(w.s, "build on another deposit") == 0 and _count(w.s, LOW) == 0 and _count(w.s, "There is no coal") == 0, "one line: %s" % _said(w.s))
 	_day(t, w.s)
-	t.check(w.s.events.filter(func(e): return String(e).contains("xplore to find coal")).size() == 1, "said once: %s" % _said(w.s))
+	t.check(w.s.events.filter(func(e): return String(e).contains(" to find coal, then build an outpost")).size() == 1, "said once: %s" % _said(w.s))
 
 ## (ore-way: iron ore has the town's words too now, tests/test_ore_way.gd; only a sandbox keeps the old ones.)
 func test_a_sandbox_keeps_the_old_words(t) -> void:
@@ -315,7 +325,7 @@ func test_words_of_a_generator_without_coal(t) -> void:
 	_day(t, w.s)
 	TW._set_town(c, R.COAL, 0)
 	lines = card.call()
-	var way := "No coal in the store. " + _cap(GO) + "."
+	var way := "No coal in the store. " + _cap(_go(c)) + "."
 	t.check(c._op_lock().begins_with(" Research ") and lines[0] == way + c._op_lock(), "with the way out and what it needs first: %s" % [lines])
 	c.tech.done[String(Defs.bdef(c.Outp.KIND).tech)] = true
 	lines = card.call()
