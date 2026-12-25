@@ -21,6 +21,8 @@ func _at_work_hour(make: Callable, then: Callable = Callable()) -> Array:
 		e.run_next_slot(r[1])
 	e.market.bq = PackedInt64Array()
 	var fids: Array = make.call(e, DE.good_of_res(Defs.Res.PLANKS))
+	for fid in fids:
+		e.firms.activate(fid, 1)     # (a firm at work that builds more; one that only builds is never in distress)
 	for s in 2:
 		e.run_next_slot(r[1])
 	if then.is_valid():
@@ -139,7 +141,7 @@ func test_bidorder_every_slot_of_the_hour(t) -> void:
 		var e = r[0]
 		var g: int = DE.good_of_res(Defs.Res.PLANKS)
 		for k in ["shop", "sawmill", "tavern", "shop", "woodcutter", "shop", "tavern", "shop", "tavern", "shop"]:
-			q._site(e, k, g, 30 + int(e.construction.projects.size()) * 3, 2000)
+			e.firms.activate(_fid(e, q._site(e, k, g, 30 + int(e.construction.projects.size()) * 3, 2000)), 1)
 		var sel: int = DE.ACC_FIRM + int(e.firms.create("tavern", -1, SQ.OWN))
 		var got: Array = []
 		for i in 12:
