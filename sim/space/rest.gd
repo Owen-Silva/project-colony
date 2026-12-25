@@ -517,7 +517,8 @@ static func canonical(u) -> Array:
 	var ids: Array = u.awake_rows.keys()
 	ids.sort()
 	for id: int in ids:
-		out.append([id, u.awake_rows[id].stay, u.awake_rows[id].sum])
+		var last: Dictionary = u.awake_rows[id].last       # its next sleep may work by them
+		out.append([id, u.awake_rows[id].stay, u.awake_rows[id].sum] + ([] if last.is_empty() else [Books.books_hash(last)]))
 	out.append_array(news_rows(u))
 	return out
 

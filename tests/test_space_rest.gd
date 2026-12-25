@@ -88,6 +88,21 @@ func test_rest_sleeps_and_wakes_for_an_order(t) -> void:
 	two = _reload(u)
 	t.check(two[0] == "" and F._hash(two[1]) == F._hash(u), "saved awake (%s)" % two[0])
 
+## The rates of the sleep before serve the next one: two computers that differ in them must not look the same.
+func test_rest_the_last_sleep_is_in_the_hash(t) -> void:
+	var g := _away()
+	var u = g[0]
+	var to: int = g[1]
+	_steps(u, Rest.LOOK)
+	F._do(u, _order(to, true), 0, to)
+	_steps(u, Rest.CALL + 2)
+	t.check(u.bodies.has(to) and not u.awake_rows[to].last.is_empty(), "setup: awake again, with the books of its sleep")
+	var two := _reload(u)
+	var v = two[1]
+	t.check(two[0] == "" and F._hash(v) == F._hash(u), "saved and loaded: the same (%s)" % two[0])
+	v.awake_rows[to].last.towns[0].pop += Books.K
+	t.check(F._hash(v) != F._hash(u), "other books, another hash")
+
 ## The screens stamp an order with HOME's tick. A planet that slept is behind that by all its naps: the order has to run on
 ## its own next tick all the same, and may not keep the town awake as "waiting".
 func test_rest_an_order_with_homes_tick_runs_at_once(t) -> void:
