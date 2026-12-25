@@ -6,10 +6,10 @@
 - **Your saves carry over.** Everyone needs v0.3.2 to play together, and so does the person or server hosting the world: v0.3.1 and v0.3.2 can't join each other's worlds.
 
 **Your town**
-- After the charter, people marry, and families enlarge a full home to make room for children, so towns keep growing. Relatives never marry, and what a family leaves goes to its heir.
+- After the charter, people keep marrying, and families enlarge a full home to make room for children, so towns keep growing. Relatives never marry, and what a family leaves goes to its heir.
 - Before the charter, the town store sells families what their building sites lack when it has plenty. A family building a workshop can pay later.
 - Farms are worth upgrading: levels 1 to 3 work bigger fields, and level 4 and up grow indoors.
-- Empty places in your public buildings fill up every day with people who have no work.
+- Empty places in your public buildings fill up every day with people who have no work, as long as your works crew has places and there's public food to pay them.
 - Your town tells you before rock, coal or iron ore near home runs out, and what to do next. Quarry crews no longer walk to rock they can't bring home.
 
 **Trade and army**
