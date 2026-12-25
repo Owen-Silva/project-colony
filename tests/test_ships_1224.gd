@@ -165,7 +165,29 @@ func test_b4_paused_save_at_50(t) -> void:
 
 # ------------------------------------------------------------------------------------------ b5. the cost of a check
 
-## About 40 ships on six long lines. Prints what the check costs in usec: the first number is the one the game pays (the
+## Two ship lines along each of `rows`, four ships each (a harbour has four berths), the second 50 tiles shorter.
+static func _forty(t, s, rows: Array):
+	for r in Defs.RES_COUNT:
+		s.players[0].colony.stock[r] = 100000
+	var tr = Transport.new()
+	tr.water = WaterRoute
+	var bid := 700
+	for row in rows:
+		for off in [0, 50]:
+			var pts: Array = []
+			for x in range(row[1] + off, row[2] + 1, 100):
+				pts.append([x, row[0]])
+			var a := Vector2i(int(pts[0][0]), row[0])
+			var b := Vector2i(int(pts.back()[0]), row[0])
+			var pa: int = tr.add_port(s, 0, DT.P_HARBOUR, bid, a, a, 0, false)
+			var pb: int = tr.add_port(s, 0, DT.P_HARBOUR, bid + 1, b, b, 0, false)
+			bid += 2
+			var rc: int = tr.apply_line(s, 0, {"a": pa, "b": pb, "v": DT.V_SHIP, "res": [], "dir": 0, "n": 4, "pts": pts})
+			t.check(rc == Lines.R_OK, "a ship line of %d tiles (%d)" % [b.x - a.x, rc])
+			tr.buffer_add(s, pa, R.LOGS, 800)
+	return tr
+
+## 48 ships on twelve long lines. Prints what the check costs in usec: the first number is the one the game pays (the
 ## later ones find their answers remembered).
 func test_b5_cost(t) -> void:
 	var w = World.new(20261213, 2)
@@ -175,7 +197,7 @@ func test_b5_cost(t) -> void:
 		return
 	var s = TR._mk(1)
 	s.world = w
-	var tr = B2._fleet(t, s, rows, 7)
+	var tr = _forty(t, s, rows)
 	while s.tick < 5000:
 		TR._run_to(s, tr, s.tick + 100)
 		for lid in tr.lines:
