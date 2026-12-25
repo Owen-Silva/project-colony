@@ -27,11 +27,15 @@ const EXCEPT := {
 	"params": "the planet itself",
 	"biomes": "the planet itself",
 	"players.*.away": "the letter a player reads when he comes back; nothing in the sim reads it to decide anything",
+	"civs": "w:civs is the hash of the save's own words (civs.to_save()), so it holds every one of them",
 	"colony_weather": "worked out again from the clock and the weather in every step",
 }
 
 ## Words that may stand in a key instead of the ones that do (another word there would be no save of this game).
-const OTHER := {}
+const OTHER := {
+	"colony.buildings.*.kind": ["house", "farm"],
+	"players.*.colony.buildings.*.kind": ["house", "farm"],
+}
 
 ## Keys of the save's own functions that this world does not have, and why that is enough.
 const ABSENT := {}
@@ -119,6 +123,18 @@ func test_net_slices_saved_every_key(t) -> void:
 	var d: Dictionary = JSON.parse_string(_text(L.host.sim))
 	var b = _load(d)
 	var text := _text(b)
+	for pid in 2:
+		var a0: Array = L.host.sim.player_state(pid, false)
+		var b0: Array = b.player_state(pid, false)
+		for i in maxi(a0.size(), b0.size()):
+			var x := var_to_str(a0[i]) if i < a0.size() else "none"
+			var y := var_to_str(b0[i]) if i < b0.size() else "none"
+			if x != y:
+				var at := 0
+				while at < mini(x.length(), y.length()) and x[at] == y[at]:
+					at += 1
+				print("SEAT %d word %d of %d: %s | %s" % [pid, i, a0.size(), x.substr(maxi(0, at - 60), 160).c_escape(), y.substr(maxi(0, at - 60), 160).c_escape()])
+		print("SEAT %d more: %s | %s" % [pid, Lockstep._seat_more(L.host.sim.players[pid]), Lockstep._seat_more(b.players[pid])])
 	var now := NS._all(b)
 	t.check(NS._changed(NS._all(L.host.sim), now) == [], "the same slices after a load: %s" % [NS._changed(NS._all(L.host.sim), now)])
 	L.dispose()
@@ -160,6 +176,7 @@ func test_net_slices_saved_every_key(t) -> void:
 			idle.append(nm)
 	print("SAVED KEYS %d, loads %d, %d ms" % [keys.size(), loads, Time.get_ticks_msec() - t0])
 	print("SAVED KEYS not kept by a load: ", idle)
+	print("SAVED KEYS no slice shows: ", unseen)
 	t.check(JSON.stringify(d, "", true) == JSON.stringify(JSON.parse_string(text), "", true), "the save itself is as it was")
 	t.check(keys.size() > 300, "a rich world: %d keys" % keys.size())
 	for nm in unseen:

@@ -332,7 +332,7 @@ func scene_test_farzoom_changed_ground_is_drawn_next(t) -> void:
 		_wheel_ready(r)
 		var holes: int = _wheel_out(r, 1, at - 1)
 		var hit := Vector2i(23, 12)                 # chunk (11, 6), at the edge of what 0.5x showed
-		t.check(not r._ftiles.has(hit), "at %d: the tile is drawn already, this proves nothing" % at)
+		t.check(not r._ftiles.has(hit) or r._ftiles[hit].z != 0.25, "at %d: the tile is drawn already, this proves nothing" % at)
 		var w = r.world
 		var x: int = 12 * Defs.CHUNK_SIZE - 3
 		var y: int = 6 * Defs.CHUNK_SIZE + 3

@@ -273,8 +273,9 @@ func scene_test_lvplace_unchanged_buildings_are_skipped(t) -> void:
 func scene_test_lvplace_the_hands_level_is_named(t) -> void:
 	var m = load("res://tests/test_build_mode.gd").new()._new_main(t)
 	m.sim.colony.tech.unlock_all(true)
+	var said := func() -> String: return m.hud_colony.tip.text.replace("\n", " ")   # (the tip breaks a long line)
 	for row: Array in [["coal_generator", 1, "Coal generator"], ["coal_generator", 6, "Solar tower (L6)"],
-			["coal_generator", 7, "Fusion reactor (L7)"], ["house", 1, "Wood house"], ["house", 4, "Apartment block (L4)"]]:
+			["coal_generator", 7, "Fusion reactor (L7)"], ["house", 1, "House"], ["house", 4, "Apartment block (L4)"]]:
 		m.set_hand("")
 		m.recent = []
 		m.set_hand(row[0], true, row[1])
@@ -286,16 +287,15 @@ func scene_test_lvplace_the_hands_level_is_named(t) -> void:
 		m.map_view.visible = false
 		var at := Vector2(640, 300)
 		m._update_ghost_at(at)
-		t.check(m.hud_colony.tip.text.begins_with("%s: %s" % [row[2], cost]), "before placing: '%s'" % m.hud_colony.tip.text)
+		t.check(said.call().begins_with("%s: %s" % [row[2], cost]), "before placing: '%s'" % m.hud_colony.tip.text)
 		m._placed_kind = m.build_kind                       # just placed here: the spot is taken by it
 		m._placed_tile = m.ghost_tile
-		m.sim.colony.tech.unlock_all(true)
 		var w = m.sim.world
 		for dy in 5:
 			for dx in 5:
 				w.set_tile(posmod(m.ghost_tile.x + dx, Defs.WORLD_W), m.ghost_tile.y + dy, Defs.Terrain.WATER)
 		m._update_ghost_at(at)
-		t.check(m.hud_colony.tip.text == "Placed %s. Move to place another." % row[2], "after placing: '%s'" % m.hud_colony.tip.text)
+		t.check(said.call() == "Placed %s. Move to place another." % row[2], "after placing: '%s'" % m.hud_colony.tip.text)
 		m.stow_hand()
 		t.check(m.menu_bar._recent_slots[0].tooltip_text.begins_with("Off-hand: %s\n%s\n" % [row[2], cost]), "off-hand: '%s'" % m.menu_bar._recent_slots[0].tooltip_text)
 	m.set_hand("coal_generator", true, 7)                  # the same kind, another level: the line follows
