@@ -13,6 +13,8 @@ play() { # <size> <script> <out> <last line> [more]
 		-s "$2" --no-title -- --out="$S/$3" --tag=$1 ${5:-} 2>&1 | head -c 20000000 >"$log"
 	grep -E -A2 "^P25|^S9P|SCRIPT ERROR|Parse Error" "$log" | grep -v "^--" | cut -c1-520 | head -60
 	grep -q "^$4 $1" "$log" || { echo "S9 BAD $1 $2: not finished"; bad=1; }
+	grep -q "^S9P BAD" "$log" && { echo "S9 BAD $1 $2: $(grep -c "^S9P BAD" "$log") faults"; bad=1; }
+	[ "$3" != a ] || [ "$(grep -c "^S9P $1 alarm on" "$log")" = 9 ] || { echo "S9 BAD $1 $2: not every page was looked at"; bad=1; }
 	grep -qE "SCRIPT ERROR|Parse Error|Error calling" "$log" && { echo "S9 BAD $1 $2: errors"; bad=1; }
 }
 for R in ${SIZES:-1280x720 1920x1080 844x390 393x852 320x568}; do

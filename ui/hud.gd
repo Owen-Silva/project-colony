@@ -1649,9 +1649,13 @@ func _notice_between(keep: Array, bars: Vector3, view: Vector2) -> void:
 ## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while the pause menu, the
 ## players list or F1 is up. small-9: an open page or window no longer hides it, he learns of the attack there too.
 var army_banner: Control = null
+## What takes the card away, of the reasons that take the badge away (status_off): F1, the landing laws and the "While you
+## were away" card. The others are the open pages, one reason each, and there the card stays.
+const CARD_OFF := ["f1", "landing", "away"]
 var _card_off := false                    # its own place is under an open window (or the desk)
 func place_banner(box: Control) -> void:
-	box.visible = _status_off.is_empty() and not (tab_list != null and tab_list.shown) and not menu_open()
+	box.visible = not CARD_OFF.any(func(why): return _status_off.has(why)) and not (tab_list != null and tab_list.shown) \
+		and not menu_open()
 	if not box.visible:
 		stand_card(box, null, 0.0)
 		return

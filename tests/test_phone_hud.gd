@@ -339,7 +339,15 @@ func scene_test_small6_army_card_and_the_desk(t) -> void:
 		_army_calm(m, box, [desk.root])
 		desk.close()
 		_army_calm(m, box)
-		t.check(box.get_parent() == m.hud.root and box.get_global_rect() == own, "%s: the desk shut, the card is back at %s: %s" % [vp, own, box.get_global_rect()])
+		# Show looked at the place from above: the Command card stands there now, and the card goes round it.
+		var cc: Rect2 = m.hud._command_card_rect()
+		print("SAY small9 desk shut %s: card %s, own %s, Command card %s" % [vp, box.get_global_rect(), own, cc])
+		t.check(m.command.active and cc.has_area(), "%s: Show opened the look from above (%s)" % [vp, cc])
+		t.check(box.is_visible_in_tree() and _view_of(vp).encloses(box.get_global_rect()) and not box.get_global_rect().intersects(cc),
+			"%s: the desk shut, the card %s stands clear of the Command card %s" % [vp, box.get_global_rect(), cc])
+		m.command.leave(true)
+		_army_calm(m, box)
+		t.check(box.get_parent() == m.hud.root and box.get_global_rect() == own, "%s: the look from above left too, the card is back at %s: %s" % [vp, own, box.get_global_rect()])
 		m.get_parent().queue_free()
 	t.check(stood > 0, "the card stood on the desk at some size")
 	GameTheme.ui_scale = keep

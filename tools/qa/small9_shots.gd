@@ -31,6 +31,10 @@ func _initialize() -> void:
 func say(what: String) -> void:
 	print("S9P %s %s" % [tag, what])
 
+## A fault: the script that runs this ends with SHOTS BAD.
+func _bad(what: String) -> void:
+	print("S9P BAD %s %s" % [tag, what])
+
 func _run() -> void:
 	await qa.frames(30)
 	s = Town._town(43, true)
@@ -95,6 +99,8 @@ func _alarm() -> void:
 		if pg[0] == "people":
 			qa.click((box.find_child("Show", true, false) as Button).get_global_rect().get_center())
 			await qa.wait(0.8)
+			if pg[1].is_open() or not box.is_visible_in_tree():
+				_bad("Show pressed on %s: the page is still open or the card is away" % pg[0])
 			say("Show pressed on %s: page %s, card %s" % [pg[0], "open" if pg[1].is_open() else "shut", "up" if box.is_visible_in_tree() else "away"])
 			await qa.shot("%s_alarm_after_show" % tag)
 		if pg[1].is_open():
@@ -110,6 +116,14 @@ func _card(name: String, page) -> void:
 		for b: Node in page.panel.find_children("*", "BaseButton", true, false):
 			if (b as Control).is_visible_in_tree() and _seen(b, page.panel).intersects(r):
 				under.append(String(b.name))
+	if not box.is_visible_in_tree():
+		_bad("alarm on %s: the card is not shown" % name)
+	elif not root.get_visible_rect().encloses(r):
+		_bad("alarm on %s: the card %s is not wholly on the screen" % [name, r])
+	elif page != null and r.intersects(page.panel.get_global_rect()) and main.hud._layer_of(box) <= main.hud._layer_of(page.panel):
+		_bad("alarm on %s: the page lies over the card %s" % [name, r])
+	if not under.is_empty():
+		_bad("alarm on %s: the card covers %s" % [name, under])
 	say("alarm on %s: %s %s, buttons under it %s" % [name, "up" if box.is_visible_in_tree() else "AWAY", r, under])
 	await qa.shot("%s_alarm_%s" % [tag, name])
 
