@@ -190,7 +190,11 @@ func scene_test_small10_world_rows_say_it_all(t) -> void:
 			t.check(rows.size() == 5, "%s %s: %d rows" % [vp, page, rows.size()])
 			for b: Button in rows.values():
 				var br := b.get_global_rect()
+				var over := INF               # (free room over and under the row's words)
+				var under := INF
 				for l: Label in b.find_children("*", "Label", true, false):
+					over = minf(over, l.get_global_rect().position.y - br.position.y)
+					under = minf(under, br.end.y - l.get_global_rect().end.y)
 					var lr := l.get_global_rect()
 					var f := l.get_theme_font("font")
 					var need := 0.0
@@ -198,6 +202,7 @@ func scene_test_small10_world_rows_say_it_all(t) -> void:
 						need = maxf(need, f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x)
 					t.check(need <= lr.size.x + 0.5 and lr.size.y >= l.get_combined_minimum_size().y - 0.5, "%s %s: '%s' is cut: needs %d, has %s" % [vp, page, l.text, need, lr.size])
 					t.check(br.grow(0.5).encloses(lr), "%s %s: '%s' at %s runs out of its row %s" % [vp, page, l.text, lr, br])
+				t.check(over >= 4.0 and under >= 4.0, "%s %s: words %d px under the top edge and %d over the bottom edge of their row" % [vp, page, over, under])
 			if page == "worlds":
 				var pick: Control = rows[m._selected]
 				var list: Rect2 = m._list_scroll.get_global_rect()
