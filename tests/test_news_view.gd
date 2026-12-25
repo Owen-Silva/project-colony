@@ -8,6 +8,7 @@ extends RefCounted
 const GameTheme = preload("res://ui/game_theme.gd")
 const UL = preload("res://tests/test_ui_left.gd")
 const PH = preload("res://tests/test_phone_hud.gd")
+const NewsRoom = preload("res://ui/news_room.gd")
 
 const VIEWS := [Vector2i(568, 320), Vector2i(393, 852), Vector2i(1280, 720)]
 const PHONES := [Vector2i(568, 320), Vector2i(393, 852)]
@@ -275,6 +276,53 @@ func _finger_to(m, scr, box: Control, part: Control, end: bool) -> bool:
 		if part.global_position.y == was:
 			break
 	return _at_end(box, part) if end else absf(part.global_position.y - box.global_position.y) < 0.6
+
+## small-5: a list inside the part cuts off its lower rows. The bare spot under the list, where a cut-off button would
+## be, still drags the page; the button that shows takes the finger itself.
+func scene_test_news_view_a_cut_off_button_leaves_the_finger(t) -> void:
+	var m = ph._game(t, Vector2i(393, 852))
+	var panel := PanelContainer.new()
+	var col := VBoxContainer.new()
+	var part := Control.new()
+	part.name = "Part"
+	part.custom_minimum_size = Vector2(300, 400)
+	var list := ScrollContainer.new()
+	list.position = Vector2.ZERO
+	list.size = Vector2(300, 100)
+	var rows := Control.new()
+	rows.custom_minimum_size = Vector2(280, 300)
+	var btns: Array = []
+	for y: float in [20.0, 150.0]:
+		var b := Button.new()
+		b.position = Vector2(20, y)
+		b.size = Vector2(200, 40)
+		rows.add_child(b)
+		btns.append(b)
+	list.add_child(rows)
+	part.add_child(list)
+	col.add_child(part)
+	panel.add_child(col)
+	m.hud.root.add_child(panel)
+	var strip = NewsRoom.add(panel, part, [part])
+	strip.custom_minimum_size.y = 60.0
+	strip.visible = true
+	panel.size = panel.get_combined_minimum_size()
+	UL._sort(panel)
+	var box: Control = strip._holds[0]
+	var shown: Vector2 = btns[0].get_global_rect().get_center()
+	var cut: Vector2 = btns[1].get_global_rect().get_center()
+	t.check(box.less > 0.0 and box.get_global_rect().has_point(shown) and box.get_global_rect().has_point(cut), "setup: both spots are in the box %s: %s, %s" % [box.get_global_rect(), shown, cut])
+	t.check(list.get_global_rect().has_point(shown) and not list.get_global_rect().has_point(cut), "setup: the list %s cuts off the second button" % list.get_global_rect())
+	strip._take_box(cut)
+	t.check(strip._box == box, "the bare spot under the list drags the page")
+	t.check(strip._under.is_empty(), "and that list is not under the finger")
+	strip._take_box(shown)
+	t.check(strip._box == null, "the button that shows takes the finger")
+	strip._press(cut)
+	t.check(strip._btn == null, "a press on the bare spot is no press of the cut-off button")
+	strip._press(shown)
+	t.check(strip._btn == btns[0], "a press on the button that shows is one")
+	m.get_parent().queue_free()
 
 static func _at_end(box: Control, part: Control) -> bool:
 	return absf(part.get_global_rect().end.y - box.get_global_rect().end.y) < 0.6

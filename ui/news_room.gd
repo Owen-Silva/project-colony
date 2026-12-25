@@ -106,7 +106,7 @@ func _take_box(at: Vector2) -> void:
 		if box.less <= 0.0 or not box.is_visible_in_tree() or not box.get_global_rect().has_point(at):
 			continue
 		for c: Control in box.find_children("*", "Control", true, false):
-			if not c.is_visible_in_tree() or not c.get_global_rect().has_point(at):
+			if not c.is_visible_in_tree() or not _shows(c, box, at):
 				continue
 			if c is ScrollContainer:
 				_under.append(c)
@@ -115,6 +115,17 @@ func _take_box(at: Vector2) -> void:
 		_box = box
 		_y = at.y
 		return
+
+## `at` is on a part of `c` that shows: every list between it and `box` cuts off what reaches past its edge.
+static func _shows(c: Control, box: Control, at: Vector2) -> bool:
+	if not c.get_global_rect().has_point(at):
+		return false
+	var p := c.get_parent() as Control
+	while p != null and p != box:
+		if (p.clip_contents or p is ScrollContainer) and not p.get_global_rect().has_point(at):
+			return false
+		p = p.get_parent() as Control
+	return true
 
 ## A list under the finger that still has a way to go in that direction goes first, as with the wheel.
 func _pull(y: float) -> void:
@@ -153,7 +164,7 @@ func _press(at: Vector2) -> void:
 	_btn = null
 	_at = Rect2()
 	for c: BaseButton in _panel.find_children("*", "BaseButton", true, false):
-		if c.is_visible_in_tree() and c.get_global_rect().has_point(at):
+		if c.is_visible_in_tree() and _shows(c, _panel, at):
 			_btn = c
 			_at = c.get_global_rect()
 	var old := _lists
