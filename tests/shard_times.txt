@@ -455,6 +455,7 @@
 2842 test_site_crew.gd
 3000 test_site_finish.gd
 20000 test_site_queue.gd
+13533 test_small10.gd
 12000 test_small7.gd
 15000 test_small7_age.gd
 12000 test_small7_firms.gd
