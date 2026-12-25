@@ -22,6 +22,7 @@ const SAVE_FILE := "world.json"
 const PREV_FILE := "world.prev.json"
 const TMP_FILE := "world.tmp.json"
 const COPY_FILE := "world.copy.json" # _tmp_into_place: a copy of world.tmp.json on its way to world.json
+const DELETED := ".deleted-"         # <id>.deleted-<pid>-<n>: a world on its way out (delete_world); no world list shows it
 const BACKUP_PREFIX := "world.day"   # + <N> + ".json", see _backup_day_of
 const KEEP_DAYS := 7
 const OLD_AFTER_S := 60              # _swap_in: a file younger than this may not be on the disk yet, only in its cache
@@ -48,6 +49,10 @@ func _notification(what: int) -> void:
 
 func _init(dir: String = ROOT) -> void:
 	root = dir if dir.ends_with("/") else dir + "/"
+	if DirAccess.dir_exists_absolute(root):
+		for d in DirAccess.get_directories_at(root):   # what a cut-off delete left
+			if _is_deleted(d):
+				_remove_tree(root + d)
 
 static func _now() -> int:
 	return int(Time.get_unix_time_from_system())
@@ -56,7 +61,13 @@ func world_dir(id: String) -> String:
 	return root + id + "/"
 
 func _valid_id(id: String) -> bool:
-	return id != "" and id != "." and id != ".." and not id.contains("/") and not id.contains("\\") and not id.contains(":")
+	return id != "" and id != "." and id != ".." and not id.contains("/") and not id.contains("\\") and not id.contains(":") \
+		and not _is_deleted(id)
+
+## Only the very names delete_world gives: a folder the player named himself is never taken for one.
+static func _is_deleted(id: String) -> bool:
+	var n := id.get_slice(DELETED, id.get_slice_count(DELETED) - 1).split("-")
+	return id.contains(DELETED) and n.size() == 2 and n[0].is_valid_int() and n[1].is_valid_int()
 
 func has_save(id: String) -> bool:
 	if not _valid_id(id):
@@ -297,6 +308,8 @@ func write_into(id: String, job: Callable) -> bool:
 	return ok
 
 ## Lane small-7: under the world's lock too (which goes with the folder): a world another process has open stays whole.
+## The folder leaves the list in one move, then its files go: nobody can open a half deleted world. It can not be moved
+## (Windows: a file in it is open): nothing is deleted. Files that will not go now are gone after the next start (_init).
 func delete_world(id: String) -> bool:
 	refused = "files"
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
@@ -306,11 +319,14 @@ func delete_world(id: String) -> bool:
 	if not lock.take(world_dir(id), "game").is_empty():
 		refused = "held"
 		return false
+	var gone := "%s%s%s%d-%d" % [root, id, DELETED, OS.get_process_id(), Time.get_ticks_usec()]
+	if _move(root + id, gone) != OK:
+		lock.release(world_dir(id), "game")
+		refused = "held"
+		return false
 	_frac.erase(id)
 	_backed.erase(id)
-	if not _remove_tree(world_dir(id)):
-		lock.release(world_dir(id), "game")
-		return false
+	_remove_tree(gone)
 	refused = ""
 	return true
 

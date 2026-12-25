@@ -42,6 +42,8 @@ REDS = {
     "b1": (SAFE, WS, [("	var u: Dictionary = load(\"res://game/server_backup.gd\").undo_restore(dir)\n	if u", "	var u := {\"note\": \"\", \"error\": \"\"}\n	if u")]),
     "b2": (SAFE, WS, [("	if not mine and not lock.take(dir, \"game\").is_empty():\n		refused = \"held\"\n		return false\n", "")]),
     "b3": (SAFE, TM, [("	store.write_into(id, func() -> bool:", "	var job := (func() -> bool:"), ("		return wm.set_setting(\"pvp\", host_pvp))\n", "		return wm.set_setting(\"pvp\", host_pvp))\n	job.call()\n")]),
+    # lane ships-2: a world is deleted file by file where it stands (Windows: an open file leaves half a world)
+    "d1": ("test_ships_2", WS, [("	if _move(root + id, gone) != OK:\n", "	gone = root + id\n	if false:\n")]),
     # 6: the land's frames run on the stand-in plains when the landing cover's time is up
     "p6": ("test_prewarm", "game/prewarm.gd", [("		if _baking():\n			_let_go()", "		if false:\n			_let_go()")]),
     # 6, second reader's point 6: the cover comes back during play for the land's frames

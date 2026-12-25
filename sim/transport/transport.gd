@@ -298,6 +298,7 @@ func remove_port(sim, bid: int) -> void:
 		var v: Dictionary = vessels[vid]
 		if v.has("go") and dead_lines.has(int(v.line)):
 			v.erase("go")                                   # taken off the line already: the line's end is not its own
+			_keep_from(v)
 			v.line = 0
 		var on_dead := dead_lines.has(int(v.line))
 		var mine := on_dead or int(v.at) == pid_ or int(v.to) == pid_ or int(v.home) == pid_
@@ -315,6 +316,11 @@ func remove_port(sim, bid: int) -> void:
 		_arm_feed(now)
 	version += 1
 	_refresh_due()
+
+## Its line goes while it is at sea: it keeps the port it left ("fp"), for _adrift_back. One already turned back needs none.
+func _keep_from(v: Dictionary) -> void:
+	if int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and lines.has(int(v.line)):
+		v["fp"] = _other(lines[int(v.line)], int(v.to))
 
 ## A vessel lost (its port destroyed): hold back to stock, a hero aboard lands nearby.
 func _lose(sim, v: Dictionary, now: int) -> void:
@@ -521,6 +527,7 @@ func apply_line_del(sim, p: int, cmd: Dictionary) -> int:
 		if int(v.line) != lid:
 			continue
 		if int(v.st) == Vessel.ST_SAILING:
+			_keep_from(v)
 			v.line = 0                                 # finishes the leg, unloads, then goes
 			v.erase("go")
 		elif ports.has(int(v.at)):
@@ -931,6 +938,7 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 	v.at = to
 	v.to = 0
 	v.t0 = now
+	v.erase("fp")
 	if v.has("go"):                            # taken off its line under way: from here it has none
 		v.erase("go")
 		v.line = 0
@@ -1357,7 +1365,7 @@ func _block(_sim, l: Dictionary, rc: int, now: int) -> void:
 	_arm_check(now)
 
 ## Every RECHECK: lines with a vessel at sea or a block are validated again. A block turns back the sailing vessels whose
-## way ahead it closes (finish to the next waypoint, then retrace to the port they left; cargo kept), the others arrive; a
+## way ahead it closes (_turn_back: to the port they left, cargo kept), the others arrive; a
 ## cleared block wakes the line. Vessels whose line is gone (their last leg) are asked for their own way.
 func _recheck(sim, now: int) -> void:
 	var busy := {}
@@ -1386,7 +1394,7 @@ func _recheck(sim, now: int) -> void:
 				for vid in _sorted(vessels):
 					var v: Dictionary = vessels[vid]
 					if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
-						_turn_back(v, l, rc, now)
+						_turn_back(sim, v, l, rc, now)
 			continue
 		if rc == Lines.R_OK:
 			continue
@@ -1394,7 +1402,7 @@ func _recheck(sim, now: int) -> void:
 		for vid in _sorted(vessels):
 			var v: Dictionary = vessels[vid]
 			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
-				_turn_back(v, l, rc, now)
+				_turn_back(sim, v, l, rc, now)
 	for vid in _sorted(vessels):
 		var v: Dictionary = vessels[vid]
 		if _adrift(v) and not _way_clear(sim, v, {"v": v.kind}, now):
@@ -1405,11 +1413,13 @@ func _adrift(v: Dictionary) -> bool:
 	return int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not lines.has(int(v.line))
 
 ## The way of a vessel without a line is closed: back to the port it left; that one gone too = lost, cargo to stock.
+## (An older save does not say which: the first of its player's at that berth.)
 func _adrift_back(sim, v: Dictionary, now: int) -> void:
+	var from := int(v.get("fp", 0))
 	for id in _sorted(ports):
 		var p: Dictionary = ports[id]
-		if int(id) != int(v.to) and int(p.pid) == int(v.pid) and p.berth == v.pts[0]:
-			_turn_back(v, {"a": int(id), "b": int(v.to)}, Lines.R_BLOCKED, now)
+		if int(id) != int(v.to) and int(p.pid) == int(v.pid) and p.berth == v.pts[0] and (from == 0 or int(id) == from):
+			_turn_back(sim, v, {"a": int(id), "b": int(v.to), "v": v.kind}, Lines.R_BLOCKED, now)
 			return
 	_lose(sim, v, now)
 	version += 1
@@ -1433,15 +1443,33 @@ func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
 	if Lines.check_legs(sim.world, water, int(l.v), [a, b], _legs) == Lines.R_OK:   # the whole leg is open
 		_open[int(v.id)] = int(v.t0)
 		return true
+	var leg := _leg_ahead(v, k, now)
+	if _open_tiles(sim, int(l.v), leg) < leg.size():
+		return false
+	_open[int(v.id)] = int(v.t0)
+	return true
+
+## The tiles of the leg to waypoint k as it was planned, from the one the vessel is on.
+func _leg_ahead(v: Dictionary, k: int, now: int) -> Array:
+	var a: Vector2i = v.pts[k - 1]
+	var b: Vector2i = v.pts[k]
 	var at := Vessel.tile_of(v, now)
 	var leg: Array = []
 	for t: int in WaterRoute._raster(a.x, a.y, b.x, b.y):
 		leg.append(Vector2i(t % Defs.WORLD_W, t / Defs.WORLD_W))
-	for i in range(absi(Defs.wrap_dx(at.x, a.x)) + absi(at.y - a.y), leg.size() - 1, 32):
-		if Lines.check_route(sim.world, water, int(l.v), leg.slice(i, i + 33)) != Lines.R_OK:
-			return false
-	_open[int(v.id)] = int(v.t0)
-	return true
+	return leg.slice(absi(Defs.wrap_dx(at.x, a.x)) + absi(at.y - a.y))
+
+## How many of these tiles can be sailed one after the other before the way is closed (all = it is open). The first,
+## where the vessel is, always counts.
+func _open_tiles(sim, vkind: int, leg: Array) -> int:
+	for i in range(0, leg.size() - 1, 32):
+		if Lines.check_route(sim.world, water, vkind, leg.slice(i, i + 33)) == Lines.R_OK:
+			continue
+		for j in range(i, mini(i + 32, leg.size() - 1)):
+			if Lines.check_route(sim.world, water, vkind, leg.slice(j, j + 2)) != Lines.R_OK:
+				return j + 1
+		return i + 1                               # (closed as a whole only: no further than what was open before it)
+	return leg.size()
 
 func _way_known(sim, v: Dictionary) -> bool:
 	var ver := Lines.water_of(sim.world)
@@ -1500,18 +1528,37 @@ func _ahead_list() -> Array:
 	out.reverse()
 	return out
 
-func _turn_back(v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
-	var k := Vessel.next_wp(v, now)
-	var pts: Array = v.pts
-	if k < 1:
-		k = 1
-	var np: Array = pts.slice(0, k + 1)
-	var back: Array = pts.slice(0, k)
+## Back to the port it left. The leg it is on is open: at its next waypoint. Closed ahead: on the last open tile before the
+## block that lies exactly on the leg's straight line (its place now stays the same to the last digit); no such tile ahead:
+## where it is now, by taking the leg the other way round and moving t0 so that it is at this place at this tick.
+func _turn_back(sim, v: Dictionary, l: Dictionary, rc: int, now: int) -> void:
+	var k := maxi(1, Vessel.next_wp(v, now))
+	var np: Array = v.pts.slice(0, k)
+	var back := np.duplicate()
 	back.reverse()
+	var b: Vector2i = v.pts[k]
+	var leg: Array = [] if bool(DT.vdef(int(l.v)).get("air", false)) else _leg_ahead(v, k, now)
+	var open := _open_tiles(sim, int(l.v), leg)
+	if open == leg.size():
+		np.append(b)
+	else:
+		var a: Vector2i = v.pts[k - 1]
+		var cum := Vessel.cum_of(v)
+		var gone := now - int(v.t0) - cum[k - 1]
+		while open > 0:
+			open -= 1
+			var c: Vector2i = leg[open]
+			if Defs.wrap_dx(c.x, a.x) * (b.y - a.y) == Defs.wrap_dx(b.x, a.x) * (c.y - a.y):
+				if Vessel.leg_len(a, c) * int(v.tpt) > gone:
+					np.append(c)
+				break                              # (the ones before it are nearer still)
+		if np.size() == k:
+			np = [b]
+			v.t0 = now - (cum[k] - cum[k - 1] - gone)
 	np.append_array(back)
 	v.pts = np
 	Vessel.forget(v)
-	v.t1 = int(v.t0) + Vessel.leg_ticks(v)
+	v.t1 = maxi(now + 1, int(v.t0) + Vessel.leg_ticks(v))
 	v.to = _other(l, int(v.to))
 	v.wait = rc
 	version += 1
@@ -1552,6 +1599,8 @@ func canonical() -> Array:
 			a.append_array([-4, int(v.fl)])           # v023-freight3: its freight line (only in chartered towns)
 		if v.has("go"):
 			a.append(-5)                              # taken off its line, still under way (else never there)
+		if v.has("fp"):
+			a.append_array([-6, int(v.fp)])           # its line gone under way: the port it left (else never there)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
 		if r.has("nc"):
@@ -1629,6 +1678,8 @@ func to_dict() -> Dictionary:
 			vs[vs.size() - 1]["uw"] = v.uw          # v023-freight4: absent until a crew wait counted unmet demand
 		if v.has("go"):
 			vs[vs.size() - 1]["go"] = 1             # absent unless taken off its line under way
+		if v.has("fp"):
+			vs[vs.size() - 1]["fp"] = v.fp          # absent unless its line went under way
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1680,6 +1731,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 			vessels[id]["uw"] = int(v.uw)
 		if v.has("go"):
 			vessels[id]["go"] = 1
+		if v.has("fp"):
+			vessels[id]["fp"] = int(v.fp)
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)
