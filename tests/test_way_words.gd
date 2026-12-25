@@ -140,6 +140,10 @@ func test_b1_an_outposts_empty_mine_says_what_it_needs(t) -> void:
 	CW._steps(s, 800)
 	CW._end(t, s)
 	_no_miners(s)
+	for b in c.buildings:                          # everybody leaves the other jobs (the mine at home has some)
+		if b.done and int(b.id) != int(mine.id) and int(b.get("own", 0)) == 0 and Levels.crew_max(b) > 0:
+			c.set_workers(int(b.id), 0)
+	t.check(Array(c.cit.crew_ids()).any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))), "somebody on the crew is free: %s" % [c.cit.crew_ids()])
 	var said: String = c.cit_host.pub_staff_why(int(mine.id))
 	t.check(int(mine.workers) == 0 and said.begins_with("Mine needs Gathering 40 or School credentials."), "the panel's reason: '%s'" % said)
 	var want := IDLE_MINE + "it needs Gathering 40 or School"
