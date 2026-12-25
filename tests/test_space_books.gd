@@ -247,11 +247,20 @@ func test_a_day_in_the_books(t) -> void:
 		Books.day(bk)
 	t.check(int(town.kids) == 2 * K and int(town.pop) == 14 * K, "children come while there is food and a free bed at home")
 
+## Takes the town's own goods out of the store, all but a few of each and food for a good while: the tests need room.
+static func _make_room(c) -> void:
+	for r in Defs.RES_COUNT:
+		var keep: int = 3000 if r == Defs.Res.FOOD else 0 if int(Defs.MEAL_VALUE[r]) > 0 else 20
+		var extra: int = mini(int(c.cit.pub[r]), int(c.stock[r]) - keep)
+		if extra > 0:
+			c.stock_take(r, extra)
+
 ## A town with a mine on each of these deposits, so much left in each. -> {"s", "ore", "ids"} ({} = no such land here).
 static func _mines(left: Array) -> Dictionary:
 	var s = Charter._town(SEED)
 	_run(s, 300)
 	var c = s.colony
+	_make_room(c)
 	var by := {}
 	for d in s.world.deposits_in_rect(c.home.x - 800, c.home.y - 200, 1600, 400):
 		if int(d.kind) != Defs.Deposit.SALTPETER:
@@ -344,6 +353,51 @@ func test_ore_needs_a_mine_and_a_place(t) -> void:
 		t.check(got == (7 if what == "full" else 0), "%s: %d came in" % [what, got])
 		if what == "full":
 			t.check(town.get("dep") == [m.ids[0], ore, 493 * Books.K, 7 * Books.K], "only what found room left the ground: %s" % str(town.get("dep")))
+
+## Five days with a full store and nothing to eat within reach: awake nobody finds any food, so asleep none may come in.
+func test_no_food_out_of_nothing(t) -> void:
+	var F: int = Defs.Res.FOOD
+	var L: int = Defs.Res.LOGS
+	var s = Charter._town(SEED)
+	var c = s.colony
+	_run(s, 300)
+	_make_room(c)
+	for b in c.buildings.duplicate():
+		if b.kind in ["farm", "forager", "ranch"]:
+			c._remove_building(b)
+	for x in range(c.home.x - 160, c.home.x + 161):
+		for y in range(maxi(0, c.home.y - 100), mini(Defs.WORLD_H, c.home.y + 101)):
+			if s.world.tile(posmod(x, Defs.WORLD_W), y) in [Defs.Terrain.BUSH, Defs.Terrain.BUSH_PICKED]:
+				s.world.set_tile(posmod(x, Defs.WORLD_W), y, Defs.Terrain.GRASS)
+	_run(s, 300)
+	var n: int = 3000 - int(c.stock[F])
+	if n > 0:
+		c.stock[F] += n
+		c.cit.deposit(0, F, n)
+	n = int(c.capacity()) - int(c.stock_total())
+	if n > 0:
+		c.stock[L] += n
+		c.cit.deposit(0, L, n)
+	t.check(c.room_for(L) == 0, "the store is full of goods (test setup)")
+	var bed: Dictionary = Books.sleep(s)
+	var town: Dictionary = bed.books.towns[0]
+	town.still = 0
+	town.grow = 0
+	town.eat = Books.MEALS_A_DAY * Books.K
+	town.make[L] = 200 * Books.K                          # what its woodcutters brought in while there was room
+	var had: int = c.food_stored()
+	var made: Array = c.produced.duplicate()
+	_run(s, 5 * Defs.DAY_TICKS)
+	var found := 0
+	for r in Defs.FOOD_EAT_ORDER:
+		found += int(c.produced[r]) - int(made[r])
+	var w = Books.wake(String(bed.text), bed.books, 5 * Defs.DAY_TICKS).sim
+	var eaten: int = 5 * Books.MEALS_A_DAY * (int(town.pop0) / Books.K)
+	var came: int = int(w.colony.food_stored()) - maxi(0, had - eaten)
+	print("NOFOOD people=%d had=%d awake: found=%d left=%d asleep: came=%d left=%d logs=%d" % [int(town.pop0) / Books.K, had, found, c.food_stored(), came, w.colony.food_stored(), int(w.colony.stock[L])])
+	t.check(had > eaten, "food for the five days is there (test setup): %d of %d" % [had, eaten])
+	t.check(found == 0, "awake no food is found in five days: %d" % found)
+	t.check(came <= 0, "asleep no food comes in either: %d" % came)
 
 func test_200_sleeps_keep_the_memory_flat(t) -> void:
 	Sim.citizens_new_worlds = true
