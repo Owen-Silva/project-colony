@@ -515,6 +515,7 @@ func show_page(name: String) -> void:
 	_page = name
 	_overlay.visible = name != "home"
 	var cur: Control = _pages.get(name)
+	_fit_ask()                                   # (before it is shown: it then comes up at its width, in the middle)
 	for k in _pages:
 		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
@@ -536,14 +537,12 @@ func show_page(name: String) -> void:
 			var m := _sel_meta()
 			_rename_edit.text = row_name(m)
 			_say_refused(_rename_note, true, "")
-			_fit_ask()
 			_rename_edit.grab_focus()
 			_rename_edit.select_all()
 		"delete":
 			var m2 := _sel_meta()
 			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % row_name(m2)
 			_say_refused(_delete_note, true, "")
-			_fit_ask()
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
