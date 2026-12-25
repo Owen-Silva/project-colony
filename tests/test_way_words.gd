@@ -129,7 +129,7 @@ func _ring(t, c, bid: int) -> void:
 	for y in range(-3, size.y + 3):
 		for x in range(-3, size.x + 3):
 			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
-				c.world.set_tile(posmod(int(b.x) + x, Defs.WORLD_W), int(b.y) + y, Defs.T.WATER)
+				c.world.set_tile(posmod(int(b.x) + x, Defs.WORLD_W), int(b.y) + y, Defs.Terrain.WATER)
 	t.check(c._cut_off(int(b.x), int(b.y), size), "and now nobody does")
 
 func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
@@ -150,6 +150,97 @@ func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
 			w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
 		_staff(w)
 		t.check(_at(w, "quarry") == 0 and _at(w, "mill") == 1, "%s: it does not keep the last one: quarry %d, woodcutter %d" % [how, _at(w, "quarry"), _at(w, "mill")])
+
+## The crew town with its quarry shut by hand and an outpost far off, its quarry on rock, nobody in either.
+func _far_town(t, n: int, mill_n: int) -> Dictionary:
+	var w := _crew_town(t, n, mill_n)
+	var pair: Array = SD._op_town(t, w.s, SD._far(t, w.s, true))
+	w["op"] = int(pair[0].id)
+	w["far"] = int(pair[1].id)
+	w.c.set_workers(w.op, 0)
+	w.c.set_workers(w.far, 0)
+	w.c.set_workers(w.quarry, 0)
+	w.c.set_workers(w.mill, mill_n)
+	w.h.held[int(w.quarry)] = 0
+	w.c.cit.pub[R.STONE] = 0
+	w.c.cit.pub[R.LOGS] = 40                         # only the stone is missing
+	_lay(w, 0)
+	t.check(_at(w, "op") == 0 and _at(w, "far") == 0 and _at(w, "mill") == mill_n, "nobody at the outpost, %d at the woodcutter" % mill_n)
+	return w
+
+func _lay(w: Dictionary, n: int) -> void:
+	w.c.building(w.op)["ostore"] = {R.STONE: n} if n > 0 else {}
+
+func test_a_the_outposts_porter_comes_with_its_digger_and_stays(t) -> void:
+	for mill_n in [0, 2]:
+		var w := _far_town(t, 4, mill_n)
+		for i in 3:
+			_staff(w)
+		for i in 6:
+			t.check(_at(w, "far") == 1 and _at(w, "op") == 1, "%d at the woodcutter, step %d: one digs, one brings it home: %d, %d" % [mill_n, i, _at(w, "far"), _at(w, "op")])
+			t.check(_free(w) == 2, "and half the crew stays free: %d" % _free(w))
+			_staff(w)
+
+func test_a_one_hand_for_two_takes_turns(t) -> void:
+	var w := _far_town(t, 2, 0)
+	_staff(w)
+	t.check(_at(w, "far") == 1 and _at(w, "op") == 0 and _free(w) == 1, "nothing lies there: he digs: %d, %d" % [_at(w, "far"), _at(w, "op")])
+	_lay(w, 3)
+	_staff(w)
+	t.check(_at(w, "far") == 1, "not a load yet: he digs on")
+	_lay(w, 20)
+	_staff(w)
+	t.check(_at(w, "far") == 0 and _at(w, "op") == 1 and _free(w) == 1, "loads lie there: he brings them home: %d, %d" % [_at(w, "far"), _at(w, "op")])
+	_staff(w)
+	t.check(_at(w, "op") == 1, "and keeps at it")
+	_lay(w, 0)
+	var porter: Dictionary = {}
+	for a in w.c.agents:
+		if int(a.b) == int(w.op):
+			porter = a
+	porter["carry"] = R.STONE
+	porter["amt"] = 4
+	_staff(w)
+	t.check(_at(w, "op") == 1, "the last load in his hands: he brings it home first")
+	porter["carry"] = -1
+	porter["amt"] = 0
+	_staff(w)
+	t.check(_at(w, "far") == 1 and _at(w, "op") == 0 and _free(w) == 1, "nothing left there: he digs again: %d, %d" % [_at(w, "far"), _at(w, "op")])
+	w.h.held[int(w.op)] = 0
+	_lay(w, 20)
+	_staff(w)
+	t.check(_at(w, "far") == 1 and _at(w, "op") == 0, "no porter wanted by hand: he digs on")
+
+func test_a_a_lone_porter_goes_first_where_stone_lies(t) -> void:
+	var w := _far_town(t, 2, 0)
+	_lay(w, 20)
+	t.check(w.h.pub_staff_why(w.op) == "", "the panel: its porter comes: '%s'" % w.h.pub_staff_why(w.op))
+	_staff(w)
+	t.check(_at(w, "op") == 1 and _at(w, "far") == 0, "stone lies there: the porter first: %d, %d" % [_at(w, "op"), _at(w, "far")])
+	w.c.cit.pub[R.STONE] = 30
+	w.c.set_workers(w.mill, 1)
+	_staff(w)
+	t.check(_at(w, "op") == 0, "stone enough at home: he is given back for the site as before: %d" % _at(w, "op"))
+
+func test_a_a_pinned_digger_keeps_his_place(t) -> void:
+	var w := _far_town(t, 2, 0)
+	t.check(w.cp._post(w.s, w.crew[0], w.far) == "", "put there by hand")
+	_lay(w, 20)
+	_staff(w)
+	t.check(_at(w, "far") == 1 and int(w.c.agent(w.crew[0]).b) == int(w.far), "he stays: %d" % _at(w, "far"))
+
+func test_a_food_comes_before_the_outpost(t) -> void:
+	var w := _far_town(t, 2, 0)
+	var food: int = w.cp._build(w.s, "forager")
+	t.check(food > 0, "a food job")
+	w.c.set_workers(food, 0)
+	w.c.set_workers(w.far, 1)
+	w.c.set_workers(w.op, 1)
+	w.c.cit.pub[R.FOOD] = 0
+	w.c.cit.gov.food_in = PackedInt32Array([0, 0, 0])
+	t.check(w.h.food_low() and _free(w) == 0, "no food, everybody at a job")
+	_staff(w)
+	t.check(int(w.c.building(food).workers) == 1, "one of them goes to the food: %d" % int(w.c.building(food).workers))
 
 func test_a_what_stays_as_it_was(t) -> void:
 	var w := _crew_town(t, 4, 2)
