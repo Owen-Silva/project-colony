@@ -47,11 +47,12 @@ TPL="$HOME/Library/Application Support/Godot/export_templates/4.7.2.stable"
 LOGP="${COLONY_EXPORT_LOG:-build/export_mac}"   # log prefix
 mkdir -p build "$GD" "$TPL" "$(dirname "$OUT")" "$(dirname "$LOGP")"
 if [ ! -x "$G" ]; then
-	curl -sSL -o "$GD/g.zip" "$REL/Godot_v4.7.2-stable_macos.universal.zip" || { echo "godot download failed"; echo "EXPORT BAD"; exit 1; }
+	# Downloads, import and export have a time limit and are tried again (tools/try_twice.sh): normal is 25, 80 and 40 seconds.
+	bash tools/try_twice.sh 180 "The Godot download" --clear "$GD/g.zip" -- curl -fsSL -o "$GD/g.zip" "$REL/Godot_v4.7.2-stable_macos.universal.zip" || { echo "godot download failed"; echo "EXPORT BAD"; exit 1; }
 	ditto -x -k "$GD/g.zip" "$GD" && rm -f "$GD/g.zip"
 fi
 if [ ! -f "$TPL/macos.zip" ]; then
-	curl -sSL -o "$GD/tpl.zip" "$REL/Godot_v4.7.2-stable_export_templates.tpz" || { echo "template download failed"; echo "EXPORT BAD"; exit 1; }
+	bash tools/try_twice.sh 180 "The download of the export templates" --clear "$GD/tpl.zip" -- curl -fsSL -o "$GD/tpl.zip" "$REL/Godot_v4.7.2-stable_export_templates.tpz" || { echo "template download failed"; echo "EXPORT BAD"; exit 1; }
 	rm -rf "$GD/tpl" && mkdir -p "$GD/tpl"
 	unzip -q "$GD/tpl.zip" "templates/macos.zip" "templates/version.txt" -d "$GD/tpl" || { echo "template unzip failed"; echo "EXPORT BAD"; exit 1; }
 	cp "$GD/tpl/templates/macos.zip" "$GD/tpl/templates/version.txt" "$TPL/"
@@ -68,8 +69,8 @@ fi
 grep -n 'config/version\|import_etc2_astc' project.godot
 
 rm -rf "$OUT"
-bash tools/godot_import.sh "$G" . "$LOGP.import.log" || exit 1
-"$G" --headless --path . --export-release "macOS" "$OUT" >"$LOGP.log" 2>&1
+IMPORT_TIMEOUT=300 bash tools/godot_import.sh "$G" . "$LOGP.import.log" || exit 1
+bash tools/try_twice.sh 240 "The Mac export" --clear "$OUT" --log "$LOGP.log" -- "$G" --headless --path . --export-release "macOS" "$OUT"
 echo "export exit: $?"
 grep -iE "error|warn|codesign|sign" "$LOGP.log" | head -20
 NAME="$(basename "$OUT" .app)"
