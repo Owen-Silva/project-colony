@@ -741,6 +741,20 @@ class ChainPlayer extends S3.S3Player:
 			n += int(not b.done and b.kind != "power_pole" and (kind == "" or b.kind == kind))
 		return n
 
+	## Of those, the ones the crew can do nothing for: they lack bricks, glass or concrete and the town has none. They take no
+	## place in SITES_MAX. An electronics plant and a cement works filled both and the kiln they waited for was never ordered.
+	func _stuck4() -> int:
+		var n := 0
+		for b in pubs:
+			if b.done or b.kind == "power_pole":
+				continue
+			var cost: Array = Defs.bdef(b.kind).cost
+			for r in [R.BRICKS, R.GLASS, R.CONCRETE]:
+				if int(cost[r]) > int(b.delivered[r]) and _have(r) <= 0:
+					n += 1
+					break
+		return n
+
 	func _build4() -> void:
 		var c = s.colony
 		wish_now = ""
@@ -749,7 +763,7 @@ class ChainPlayer extends S3.S3Player:
 			if _put4("warehouse") == "" or _put4("storage") == "":
 				return
 			wish_now = "storage"
-		if _open4() >= SITES_MAX:
+		if _open4() - _stuck4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
 		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":
