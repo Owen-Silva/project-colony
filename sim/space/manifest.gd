@@ -463,7 +463,7 @@ static func near_town(sim, pid: int, load_: Dictionary, how := 0) -> Vector2i:
 ## Land a load for player pid at tile `at` ((-1, -1) = on the pad). His first landing with colonists founds his town
 ## there: a crate and what the ship carried, no gifts. A hero alone just stands there. "" or why not. Goods the
 ## stores have no room for stay in `load_`; otherwise it is {} afterwards. `who` {name, civ, color}: a player this
-## planet has never seen, when his hero is not aboard.
+## planet has never seen, when his hero is not aboard. `who.jobs`: whether a town founded here has wage jobs.
 static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who := {}, how := 0) -> String:
 	var why := put_error(sim, pid, load_, at, how)
 	if why != "":
@@ -477,7 +477,7 @@ static func put(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), who :=
 		p = sim.add_visitor(String(w.get("name", "")), String(w.get("civ", "")), int(w.get("color", 0)), spot)
 		sim.set_present(pid, false)
 	if town and p.colony == null:
-		_found(sim, p, spot)
+		_found(sim, p, spot, who.get("jobs"))
 	if not hero.is_empty():
 		_put_hero(sim, p, hero, spot if p.colony == null else _tiles(p.colony, spot, 1)[0])
 		load_.erase("hero")
@@ -521,8 +521,9 @@ static func unload(sim, pid: int, load_: Dictionary) -> int:
 	return moved
 
 ## A town with a crate and nothing in it: what add_player does, without the landing party and its supplies (the ship
-## brought them). Citizens: the party counts as landed, so none comes on the next step.
-static func _found(sim, p, spot: Vector2i) -> void:
+## brought them). Citizens: the party counts as landed, so none comes on the next step. `jobs`: wage jobs on or off, null =
+## as any new world. Before anybody steps off, or their skills would find no place here.
+static func _found(sim, p, spot: Vector2i, jobs = null) -> void:
 	var here: bool = p.present
 	var map = p.explore                     # what he has seen here and his waypoints: a founding would start them anew
 	sim._flush_hero()
@@ -531,6 +532,8 @@ static func _found(sim, p, spot: Vector2i) -> void:
 	p.founded = sim.tick
 	var c = p.colony
 	if c.cit_host != null:
+		if jobs != null:
+			c.cit_host._jobs_new = bool(jobs)
 		c.cit_host.land_town([])
 	else:
 		c.agents.clear()

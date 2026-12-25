@@ -472,6 +472,15 @@ static func _check_pad(u, r: Dictionary) -> void:
 	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
 	_put_back(u, r)
 
+## Who lands, for a planet that has never seen him. A town he founds there has wage jobs if his town at home has them (if
+## he has none left, as the first town there): the setting for new worlds is only right while a game is being made.
+static func _who(u, q) -> Dictionary:
+	var out := {"name": q.name, "civ": q.civ, "color": q.color}
+	var c = q.colony if q.colony != null else u.home.rules_colony()
+	if c != null and c.cit != null:
+		out["jobs"] = bool(c.cit.jobs_on)
+	return out
+
 static func _arrive(u, r: Dictionary) -> void:
 	var pid := int(r.pid)
 	var to := int(r.to)
@@ -525,7 +534,7 @@ static func _arrive(u, r: Dictionary) -> void:
 	else:
 		var q = u.home.player(pid)
 		r.at = [at.x, at.y]
-		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, {"name": q.name, "civ": q.civ, "color": q.color}, to,
+		why = Manifest.land_ship(u.fleet, int(r.id), s, u.tick, _who(u, q), to,
 			sure | (Manifest.QUIET if Routes.on(r) else 0))
 	if why != "":
 		r.at = []

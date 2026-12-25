@@ -68,6 +68,40 @@ static func _arrive(u, id: int) -> void:
 
 # --- The tests -------------------------------------------------------------------------------------------------------
 
+## A new town has wage jobs if its founder's town at home has them, and its people keep the skills they learned.
+func test_flights_a_new_town_keeps_jobs_and_skills(t) -> void:
+	for on in [true, false]:
+		var g := _game()
+		var u = g[0]
+		var to: int = g[2]
+		var c = u.home.player(0).colony
+		if on:
+			c.cit_host.jobs_switch_on(true)
+		t.check(c.cit.jobs_on == on, "setup: jobs at home")
+		var ids := _people(u, 2)
+		if on:
+			for i in 2:
+				c.cit.sk.xp[ids[i] * c.cit.sk.SK] = 4000 + 1000 * i
+		var was := _count(u)
+		_do(u, Commands.space_load(0, g[1], {"people": ids, "goods": [[Defs.Res.BREAD, 40]]}))
+		var at: Vector2i = u.good_spots(to, 0)[0]
+		_do(u, Commands.space_launch(0, g[1], to, at.x, at.y))
+		_arrive(u, 1)
+		var there = u.bodies[to].player(0).colony
+		t.check(there != null and there.agents.size() == 2, "a town of two")
+		t.check(there.cit.jobs_on == on and there.cit_jobs == on, "jobs there as at home: %s" % on)
+		if on and there.cit.sk != null:
+			var xp: Array = there.agents.map(func(a): return int(there.cit.sk.xp[int(a.id) * there.cit.sk.SK]))
+			xp.sort()
+			t.check(xp == [4000, 5000], "their skills came along: %s" % [xp])
+		t.check(Census.diff(was, _count(u)).is_empty(), "nothing lost: %s" % [Census.diff(was, _count(u))])
+		var v = Universe.new()
+		t.check(SaveSystem.from_json(SaveSystem.to_json(u, 1), v) == "" and _hash(v) == _hash(u), "saved and loaded")
+		for w in [u, v]:
+			for i in 300:
+				w.step()
+		t.check(_hash(v) == _hash(u), "and both play on alike")
+
 func test_flights_there_and_back(t) -> void:
 	var g := _game()
 	var u = g[0]
