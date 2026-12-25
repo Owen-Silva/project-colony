@@ -62,14 +62,6 @@ if [[ " $WHAT " == *" range "* ]]; then
 				[ "$(grep -c "HC LEFT" "$d/sim/econ/construction.gd")" = 1 ] || { echo "TREE BAD $x!left"; bad=$((bad + 1)); }
 				x+="_left"; continue
 			fi
-			if [ "$f" = sellkept ]; then  # base!sellkept = the state office sells down to reserve_kept, not to the charter's whole number
-				gv="$d/sim/econ/government.gd"
-				sed -i -e 's/^func _sells_to(r: int, div: int, want: int) -> int:$/func _sells_to(e, hst, r: int, div: int, want: int) -> int:/' \
-					-e 's/^\treturn maxi(reserve\[r\] \* div, want)$/\treturn maxi(reserve_kept(e, hst, r) * div, want)/' -e 's/_sells_to(r, div, /_sells_to(e, hst, r, div, /' "$gv"
-				[ "$(grep -c "_sells_to(e, hst, r" "$gv")" = 3 ] && [ "$(grep -c "maxi(reserve_kept(e, hst, r) \* div, want)$" "$gv")" = 2 ] || { echo "TREE BAD $x!sellkept"; bad=$((bad + 1)); }
-				echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim)"
-				x+="_sellkept"; continue
-			fi
 			if [ "$f" = sales ]; then     # base!sales = it prints what the state sells on the market, units and mills (lane firm-goods)
 				sed -i 's/^\t\trecv\[j\] = out\[j\] \* p$/&\n\t\tif a[j] == DE.ACC_GOV and out[j] > 0:\n\t\t\tprint("HC SOLD good=%d units=%d mills=%d" % [g, out[j], recv[j]])/' "$d/sim/econ/market.gd"
 				[ "$(grep -c "HC SOLD" "$d/sim/econ/market.gd")" = 1 ] || { echo "TREE BAD $x!sales"; bad=$((bad + 1)); }
