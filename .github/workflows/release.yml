@@ -81,6 +81,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: da8bd2fca8b77531e5206623fafbc21433fc455e
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_win.sh)
@@ -138,7 +139,7 @@ jobs:
 
   macos:
     needs: tag
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -148,6 +149,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: da8bd2fca8b77531e5206623fafbc21433fc455e
           persist-credentials: false
 
       - name: Export and smoke test (tools/cloud_export_smoke_mac.sh)
@@ -308,10 +310,10 @@ jobs:
           if [ "$N" -gt 1 ]; then echo "::error::more than one release has tag $TAG"; exit 1; fi
           if [ "$N" = "1" ]; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
-            gh release edit "$TAG" --title "Project Colony $TAG" --target "$GITHUB_SHA" \
+            gh release edit "$TAG" --title "Project Colony $TAG" --target da8bd2fca8b77531e5206623fafbc21433fc455e \
               --notes-file tools/release_notes.md --draft=false --latest --prerelease=false
           else
-            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "${FILES[@]}" --target da8bd2fca8b77531e5206623fafbc21433fc455e \
               --title "Project Colony $TAG" --notes-file tools/release_notes.md --latest
           fi
 
