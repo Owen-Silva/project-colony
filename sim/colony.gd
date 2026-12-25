@@ -6432,7 +6432,7 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 				v = {"instant": instant_build}
 		"econ":
 			if econ != null and econ.chartered():
-				v = econ.to_dict()
+				v = econ.to_dict() if hi < 0 else econ.piece(lo)
 		"mil":
 			if mil != null and not mil.is_empty():
 				v = mil.to_dict()

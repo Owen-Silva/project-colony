@@ -17,6 +17,8 @@ const Slices = preload("res://tests/test_net_slices.gd")
 const TLS = preload("res://tests/test_lockstep.gd")
 const WD2 = preload("res://tests/test_army_wire_defences2.gd")
 const AD = preload("res://sim/army/army_defs.gd")
+const Econ = preload("res://sim/econ/econ.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 
 const NEW := ["w:defences", "w:war", "w:traffic", "w:rules"]
 const WORDS := {"w:defences": "the world (guns and traps)", "w:war": "the world (raids and wars)", "w:traffic": "the world (letters, ships and planes)",
@@ -546,3 +548,55 @@ func test_net_slices_all_found_and_repaired_seat(t) -> void:
 	_heal(t, L, "a job left open", "p1", words, func(s): s.players[1].colony.cit_host.posts[900] = 1)
 	_heal(t, L, "a plant left alone", "p1", words, func(s): s.players[1].colony.cit_host._commons_skip[0][1] += 1)
 	L.dispose()
+
+## A chartered town's economy took 1.6 ms in its one turn: it comes in pieces. Together they are the save's words, each
+## has a turn, and each part of the economy moves its own piece and no other.
+func test_net_slices_all_the_economy_comes_in_pieces(t) -> void:
+	var L := _loop()
+	for s in [L.host.sim, L.cl.sim]:
+		t.check(Sandbox.charter(s) == "", "the first town signs")
+	var s = L.host.sim
+	var e = s.players[0].colony.econ
+	var names: Array = Lockstep.slice_names(s)
+	var mine := names.filter(func(nm): return nm.begins_with("c0:econ"))
+	t.check(mine == range(Econ.pieces()).map(func(i): return "c0:econ:%d" % i) and mine.size() > 3, "its pieces: %s" % [mine])
+	t.check(names == Lockstep.slice_names(L.cl.sim), "the same list on both machines")
+	var odd := range(names.size() * 2).filter(func(u): return Lockstep.slice_pick(s, u) != names[u % names.size()])
+	t.check(odd.is_empty(), "each has its turn, not in %s" % [odd])
+	var d := {}
+	var n := 0
+	for i in Econ.pieces():
+		n += e.piece(i).size()
+		d.merge(e.piece(i))
+	t.check(n == d.size() and JSON.stringify(d, "", true) == e.canonical(), "together they are the save's words: %d keys, the save has %d" % [n, e.to_dict().size()])
+	t.check(JSON.stringify(e.to_dict()) == JSON.stringify(_as_before(e)), "the save has them in the order it always had")
+	var other := _econ_other(e)
+	for k: String in other:
+		var now := _all(s)
+		other[k].call()
+		var i := 0 if not k in Econ.MOD_KEYS else 1 + Econ.MOD_KEYS.find(k) / Econ.PIECE_MODS
+		t.check(_changed(now, _all(s)) == ["c0:econ:%d" % i], "%s: moves %s, not its piece %d alone" % [k, _changed(now, _all(s)), i])
+	L.dispose()
+	L = _loop()
+	for x in [L.host.sim, L.cl.sim]:
+		Sandbox.charter(x)
+	_heal(t, L, "a price", "c0:econ:1", L.host.part_name("c0:econ:1"), func(x): x.players[0].colony.econ.market.prices[0] += 7)
+	L.dispose()
+
+## The economy's save as one function wrote it before it had pieces.
+static func _as_before(e) -> Dictionary:
+	var d := {"v": e.SAVE_V, "chartered": true, "h": e.h, "phase_next": e.phase_next, "seed": e.world_seed, "difficulty": e.difficulty,
+		"charter_tick": e.charter_tick, "shocks": e.shocks.duplicate(true), "ledger": e.ledger.to_dict()}
+	for i in Econ.MOD_KEYS.size():
+		var md: Dictionary = e._mods[i].to_dict()
+		if not (md.is_empty() and Econ.MOD_KEYS[i] in ["freight", "notables"]):
+			d[Econ.MOD_KEYS[i]] = md
+	if not e.cit_hand.is_empty():
+		d["cit"] = e.cit_hand.duplicate(true)
+	return d
+
+## One other value in parts from each end and the middle of the economy.
+static func _econ_other(e) -> Dictionary:
+	return {"h": func(): e.h += 1, "cit": func(): e.cit_hand["goods"] = 99, "market": func(): e.market.prices[0] += 7, "gov": func(): e.gov.benefit += 1,
+		"firms": func(): e.firms.next_serial += 1, "contracts": func(): e.contracts.next_cid += 1, "news": func(): e.news.next_seq += 1,
+		"stats": func(): e.stats.news_seq += 1, "notables": func(): e.notables.recs.append([1, 2])}

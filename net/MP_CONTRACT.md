@@ -143,7 +143,7 @@ there is no night skip in multiplayer (section "Sun").
 - **Shared trees.** A colony's workers skip a tile another colony has reserved (plan bug 4).
 - **Hash slices for MP-NET.** `colony.canonical_keys() -> PackedStringArray` and
   `colony.canonical_part(key, lo := 0, hi := -1) -> String` (lo/hi = an id range for `buildings` and `agents`;
-  ignored for other keys). `canonical()` is unchanged.
+  for `econ` with hi >= 0 the piece `lo` of `Econ.pieces()`; ignored for other keys). `canonical()` is unchanged.
 
 ### 5. Save: the optional `players` key (no version bump)
 

@@ -12,7 +12,8 @@ import subprocess, os, re
 L, C, S, R = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/army/raids.gd"
 P = "sim/player.gd"
 Z = "sim/citizens/citizens.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R, P, Z)}
+E = "sim/econ/econ.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R, P, Z, E)}
 T = "test_net_slices_all_"
 G2 = "test_net_slices_saved_"
 MOVES = T + "every_part_moves_its_slice"
@@ -48,6 +49,10 @@ CASES = [
     ("dig", L, "\tif p.hero.dig >= 0:", "\tif false:", T + "found_and_repaired_seat", "a dig: named"),
     ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
     ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
+    ("econ_whole", C, "v = econ.to_dict() if hi < 0 else econ.piece(lo)", "v = econ.to_dict()", T + "the_economy_comes_in_pieces", "not its piece 0 alone"),
+    ("econ_piece_lost", E, "return 1 + ceili(float(MOD_KEYS.size()) / PIECE_MODS)", "return ceili(float(MOD_KEYS.size()) / PIECE_MODS)", T + "the_economy_comes_in_pieces", "together they are the save's words"),
+    ("econ_turn_lost", L, " + (Econ.pieces() - 1 if k.has(\"econ\") else 0)", "", T + "the_economy_comes_in_pieces", "each has its turn"),
+    ("econ_handover", E, "\telif not cit_hand.is_empty():\n\t\td[\"cit\"] = cit_hand.duplicate(true)\n", "", T + "the_economy_comes_in_pieces", "together they are the save's words"),
     # The guard over the save: a value saved and in no slice is named.
     ("saved_posts", L, "\tif not h.posts.is_empty():", "\tif false:", G2 + "every_key", "citizens.host.posts"),
     ("saved_seen", L, '\ta.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])\n', "", G2 + "every_key", "explore.counts.0"),
