@@ -51,6 +51,15 @@ static func thumbs(c: Control) -> void:
 		if ch is Control:
 			thumbs(ch)
 
+## Every button right in `row` a finger wide. fit() gives a part of a row that fits the width it had when the row was
+## measured, so it alone never widens a small one ("<" stayed 12 art px).
+static func fingers(row: Control) -> void:
+	var tap := float(GameTheme.px(TAP_ART))
+	for b in row.get_children():
+		if b is BaseButton and b.custom_minimum_size.x < tap:
+			_keep(b, "min", b.custom_minimum_size)
+			b.custom_minimum_size.x = tap
+
 ## `l` as `art` art px wide, not wider: what stands after it keeps its place on the first line of a flowed row.
 static func slim(l: Control, art: float) -> void:
 	if l.custom_minimum_size.x > GameTheme.px(int(art)):

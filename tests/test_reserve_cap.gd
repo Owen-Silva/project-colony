@@ -12,6 +12,7 @@ const SaveSystem = preload("res://sim/save_system.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
 const FirstT = preload("res://tests/test_brick_first.gd")
+const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const R = Defs.Res
 
 ## [workshop, the input the reserve held back from it]
@@ -325,3 +326,127 @@ func test_rescap_auto_numbers(t) -> void:
 			want = maxi(int(c.cit.public_stock(r)), int(c.cit_host._build_floor(r)))
 		t.check(int(gov.reserve[r]) == want and not gov.reserve_own.has(r), "%s: %d, the charter's rule says %d" % [Defs.RES_IDS[r], gov.reserve[r], want])
 	t.check(gov.reserve_own.is_empty(), "nothing is the player's own any more")
+
+# ---- small-6: what the news say after Auto ----
+
+## The policy lines about the planks, oldest first: [subject, cause, units].
+static func _plank_lines(s) -> Array:
+	var n = s.colony.econ.news
+	var out := []
+	for i in n.count:
+		var j: int = posmod(n.head - n.count + i, DE.NEWS_RING) * DE.NEWS_FIELDS
+		if int(n.ring[j + 2]) == DE.NewsKind.POLICY_CHANGE and int(n.ring[j + 3]) in [News.POL_RESERVE, News.POL_RESERVE_AUTO] and int(n.ring[j + 7]) == R.PLANKS:
+			out.append([int(n.ring[j + 3]), int(n.ring[j + 4]), int(n.ring[j + 6])])
+	return out
+
+## The words of the News page's rows about the state's reserve, newest first: [story, why, tooltip].
+static func _told(scr) -> Array:
+	scr.show_page("news")
+	scr._poll()
+	var out := []
+	for row in scr.pages.news.list.get_children():
+		if row.is_queued_for_deletion() or row.get_child_count() < 5 or not String(row.tooltip_text).begins_with("The state "):
+			continue
+		out.append([String(row.get_child(2).text), String(row.get_child(3).text), String(row.tooltip_text)])
+	return out
+
+## Apply and Auto pressed on the real page; the News page then says whose number it is, with the number the sim keeps.
+func scene_test_rescap_auto_news_says_the_towns_rules(t) -> void:
+	var s = BrickT._asking()
+	var r: int = R.PLANKS
+	_room(s.colony)
+	FirstT._hold(s.colony, r, 40)
+	var gov = s.colony.econ.gov
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.command.connect(s.enqueue)
+	scr.open(s)
+	scr.show_page("levers")
+	scr._poll()
+	var pg = scr.pages.levers
+	(pg.pick_buttons[DE.good("planks")] as Button).pressed.emit()
+	pg.lv.reserve.st.set_value(333)
+	pg._mark(pg.lv.reserve)
+	(pg.lv.reserve.ap as Button).pressed.emit()
+	for i in 700:
+		s.step()
+	s.colony.econ._snap_dirty = true
+	scr._poll()
+	t.check(int(gov.reserve[r]) == 333 and gov.reserve_own.has(r), "setup: Apply made it 333, his own (%d)" % gov.reserve[r])
+	var told := _told(scr)
+	t.check(not told.is_empty() and told[0][0] == "The state now keeps 333 planks in reserve: your decision.", "his number is told as his: %s" % str(told.slice(0, 1)))
+	scr.show_page("levers")
+	scr._poll()
+	t.check(pg.auto_res.visible, "Auto shows beside his number")
+	pg.auto_res.pressed.emit()
+	for i in 700:
+		s.step()
+	s.colony.econ._snap_dirty = true
+	scr._poll()
+	t.check(not gov.reserve_own.has(r) and int(gov.reserve[r]) != 333, "setup: Auto arrived, the town keeps %d" % gov.reserve[r])
+	told = _told(scr)
+	print("SAY small-6 news after Auto: %s" % str(told.slice(0, 2)))
+	var want := "The state is back to keeping what its rules ask for: %d planks." % gov.reserve[r]
+	t.check(not told.is_empty() and told[0][0] == want, "the newest line is '%s': %s" % [want, str(told.slice(0, 1))])
+	t.check(not told.is_empty() and told[0][1] == "-" and not str(told[0]).contains("your decision"), "and nothing beside it says it was his decision: %s" % str(told.slice(0, 1)))
+	t.check(told.size() >= 2 and told[1][0] == "The state now keeps 333 planks in reserve: your decision.", "the line before it still says what was true then")
+	t.check(_plank_lines(s).back() == [News.POL_RESERVE_AUTO, DE.Cause.PLAYER, int(gov.reserve[r])], "in the sim's news the same: %s" % str(_plank_lines(s)))
+	scr.close()
+	scr.queue_free()
+
+## His number can be the very one the rules give: Auto changes whose it is, so it is told. Pressed twice, it is told once.
+func test_rescap_auto_told_once(t) -> void:
+	var s = BrickT._asking()
+	var gov = s.colony.econ.gov
+	FirstT._hold(s.colony, R.PLANKS, 40)           # the rule asks for what the store holds: some
+	gov.auto_reserve(R.PLANKS)
+	var rule: int = gov.reserve[R.PLANKS]
+	gov.set_reserve(R.PLANKS, rule + 7)
+	gov.set_reserve(R.PLANKS, rule)
+	t.check(gov.reserve_own.has(int(R.PLANKS)) and rule > 0, "setup: %d is his now" % rule)
+	var was := _plank_lines(s).size()
+	gov.auto_reserve(R.PLANKS)
+	t.check(int(gov.reserve[R.PLANKS]) == rule and _plank_lines(s).size() == was + 1 and _plank_lines(s).back()[0] == News.POL_RESERVE_AUTO, "the same number, but the town's: %s" % str(_plank_lines(s)))
+	gov.auto_reserve(R.PLANKS)
+	t.check(_plank_lines(s).size() == was + 1, "nothing changed, nothing told: %s" % str(_plank_lines(s)))
+
+## A save that does not say whose a reserve is (v0.3.0 to v0.3.2) is told by its news as before; the new line never makes a number his.
+func test_rescap_auto_news_is_never_guessed_his(t) -> void:
+	t.check(News.POL_IDS.slice(0, 17) == ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy", "zone", "auto_award", "rate_auto",
+		"project", "directive", "arrears", "borrow", "restructure", "freight_cap", "freight_cover", "freight"], "the words old saves are read by stand as they were")
+	var s = BrickT._asking()
+	var gov = s.colony.econ.gov
+	gov.set_reserve(R.LOGS, 90)
+	gov.set_reserve(R.PLANKS, 333)
+	var old: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	_find_gov(old).erase("reserve_own")
+	var a = Sim.new()
+	a.from_dict(old)
+	t.check(a.colony.econ.gov._own_list().size() == 2 and a.colony.econ.gov.reserve_own.has(int(R.PLANKS)), "an old save: both are his: %s" % str(a.colony.econ.gov._own_list()))
+	gov.auto_reserve(R.PLANKS)
+	t.check(gov._own_by_news() == [int(R.LOGS)], "the news alone: the logs are his, the planks are not: %s" % str(gov._own_by_news()))
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(_find_gov(d).has("reserve_own"), "the save says whose the numbers are")
+	_find_gov(d).erase("reserve_own")
+	var b = Sim.new()
+	b.from_dict(d)
+	t.check(b.colony.econ.gov._own_list() == [int(R.LOGS)], "without that list too: %s" % str(b.colony.econ.gov._own_list()))
+	gov.auto_reserve(R.LOGS)
+	t.check(_find_gov(s.to_dict()).get("reserve_own") == [], "all back on Auto: the save has an empty list, as before")
+	gov.set_reserve(R.PLANKS, 50)
+	t.check(gov._own_by_news() == [int(R.PLANKS)], "set by him again, it is his again: %s" % str(gov._own_by_news()))
+	# his number can be the very one the rules ask for: only the line of Auto tells that it is his no more
+	FirstT._hold(s.colony, R.PLANKS, 40)
+	gov.auto_reserve(R.PLANKS)
+	var rule: int = gov.reserve[R.PLANKS]
+	gov.set_reserve(R.PLANKS, rule + 7)
+	gov.set_reserve(R.PLANKS, rule)
+	t.check(rule > 0 and gov._own_by_news() == [int(R.PLANKS)], "%d, set by him: his" % rule)
+	gov.auto_reserve(R.PLANKS)
+	t.check(int(gov.reserve[R.PLANKS]) == rule and gov._own_by_news() == [], "%d by the rules: not his: %s" % [rule, str(gov._own_by_news())])
+	d = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(_find_gov(d).get("reserve_own") == [], "the save says that nothing is his")
+	_find_gov(d).erase("reserve_own")
+	var e = Sim.new()
+	e.from_dict(d)
+	t.check(e.colony.econ.gov._own_list() == [], "without that list too: %s" % str(e.colony.econ.gov._own_list()))

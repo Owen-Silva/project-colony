@@ -741,9 +741,22 @@ func _stand_on(desk: Control, view: Vector2, k: float) -> Vector2:
 	var at := _desk_place(desk)
 	_fit_toast_width(minf(at.size.x, _toast_cap(view, k)), k)
 	var sz := toast_box.get_combined_minimum_size()
-	return Vector2(floorf(at.get_center().x - sz.x * 0.5), maxf(0.0, at.end.y - sz.y))
+	return Vector2(floorf(at.get_center().x - sz.x * 0.5), maxf(0.0, at.end.y - sz.y - (_card_h if _card_desk == desk else 0.0)))
 
+## The strip holds the news, the army's card (small-6), or the card with the news over it.
+var _toast_desk: Control
+var _toast_h := 0.0
+var _card_desk: Control
+var _card_h := 0.0
 func _desk_room(desk: Control, h: float) -> void:
+	_toast_desk = desk
+	_toast_h = h
+	_open_strip()
+
+func _open_strip() -> void:
+	var up: bool = is_instance_valid(_card_desk)
+	var desk: Control = _card_desk if up else (_toast_desk if is_instance_valid(_toast_desk) else null)
+	var h := (_card_h if up else 0.0) + (_toast_h if is_instance_valid(_toast_desk) and _toast_desk == desk else 0.0)
 	var strip := _desk_strip(desk)
 	if _news_room != null and is_instance_valid(_news_room) and _news_room != strip:
 		_news_room.visible = false
@@ -764,23 +777,26 @@ func _lift_toast(on: bool) -> void:
 	if on == (toast_box.get_parent() != root):
 		return
 	if on:
-		if _toast_lift == null:
-			_toast_lift = CanvasLayer.new()
-			_toast_lift.name = "ToastLift"
-			_toast_lift.layer = TOAST_LIFT_LAYER
-			var hold := Control.new()
-			hold.name = "Hold"
-			hold.theme = root.theme
-			hold.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_toast_lift.add_child(hold)
-			hold.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			add_child(_toast_lift)
-		(_toast_lift.get_child(0) as Control).theme = root.theme
 		_toast_at = toast_box.get_index()
-		toast_box.reparent(_toast_lift.get_child(0), false)
+		toast_box.reparent(_lifted(), false)
 	else:
 		toast_box.reparent(root, false)
 		root.move_child(toast_box, mini(_toast_at, root.get_child_count() - 1))
+
+func _lifted() -> Control:
+	if _toast_lift == null:
+		_toast_lift = CanvasLayer.new()
+		_toast_lift.name = "ToastLift"
+		_toast_lift.layer = TOAST_LIFT_LAYER
+		var hold := Control.new()
+		hold.name = "Hold"
+		hold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_toast_lift.add_child(hold)
+		hold.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		add_child(_toast_lift)
+	var on := _toast_lift.get_child(0) as Control
+	on.theme = root.theme
+	return on
 
 func _place_toast() -> void:
 	if toast_box == null or not toast_box.visible:
@@ -1608,10 +1624,46 @@ var army_banner: Control = null
 func place_banner(box: Control) -> void:
 	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
 		and not menu_open()
-	if box.visible:
-		if box.has_method("fit"):
-			box.fit(_banner_room())
+	if not box.visible:
+		stand_card(box, null, 0.0)
+		return
+	# small-6: on a phone the Diplomacy desk takes the place under the cards and lay over half of the card and its Show
+	# button. The card then stands on the end of the desk's own strip for news, as a message does. Looked at again when
+	# the desk or the window changes; the two widths would wrap its words anew in every frame otherwise.
+	var desk := _desk_panel()
+	if desk != null and _layer_of(desk) < layer:
+		desk = null
+	var key := [desk.get_global_rect(), _view(), GameTheme.ui_scale] if desk != null else []
+	if desk == null or desk != _card_desk or key != _card_key:
+		box.fit(_banner_room())
 		_place_notice(box)
+		if desk == null or not desk.get_global_rect().intersects(Rect2(box.position, box.size)):
+			stand_card(box, null, 0.0)
+			return
+	_card_key = key
+	var k := GameTheme.ui_scale
+	var at := _desk_place(desk)
+	box.fit(at.size.x)
+	var sz := box.get_combined_minimum_size()
+	stand_card(box, desk, sz.y + 2 * k)
+	box.position = Vector2(floorf(at.get_center().x - sz.x * 0.5), maxf(0.0, at.end.y - sz.y))
+	box.size = sz
+
+## The army's card on `desk`, with `h` px of its strip, or back among the cards (null).
+var _card_key := []
+var _card_at := -1
+func stand_card(box: Control, desk: Control, h: float) -> void:
+	if (desk != null) != (_toast_lift != null and box.get_parent() == _toast_lift.get_child(0)):
+		if desk != null:
+			_card_at = box.get_index()
+			box.reparent(_lifted(), false)
+		else:
+			box.reparent(root, false)
+			root.move_child(box, mini(_card_at, root.get_child_count() - 1))
+	if desk != _card_desk or h != _card_h:
+		_card_desk = desk
+		_card_h = h
+		_open_strip()
 
 ## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
 ## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.

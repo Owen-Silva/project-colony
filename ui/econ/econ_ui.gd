@@ -10,6 +10,7 @@ const OF = preload("res://sim/econ/officials.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const P = preload("res://game/art/palette.gd")
 const Colony = preload("res://sim/colony.gd")
+const News = preload("res://sim/econ/news.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")   # lane simp-a: people_count reads the top bar's source
 
 ## Readable words for DE.Cause (index = cause id). Short, plain, lower case: used inside sentences.
@@ -253,6 +254,8 @@ const NO_WHY := [DE.NewsKind.EXCHANGE_OPEN, DE.NewsKind.LISTING]
 ## A news item's cause in words, "" when there is none worth reading.
 static func news_why(it: Dictionary) -> String:
 	var cause := int(it.get("cause", 0))
+	if int(it.get("kind", -1)) == DE.NewsKind.POLICY_CHANGE and int(it.get("subject", -1)) == News.POL_RESERVE_AUTO:
+		return ""                        # small-6: "your decision" beside "back to its rules" said the opposite
 	return "" if cause == DE.Cause.NONE or int(it.get("kind", -1)) in NO_WHY else cause_text(cause)
 
 static func good_name(g: int) -> String:
