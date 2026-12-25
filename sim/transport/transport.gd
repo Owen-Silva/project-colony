@@ -1356,7 +1356,7 @@ func _block(_sim, l: Dictionary, rc: int, now: int) -> void:
 
 ## Every RECHECK: lines with a vessel at sea or a block are validated again. A block turns back the sailing vessels whose
 ## way ahead it closes (finish to the next waypoint, then retrace to the port they left; cargo kept), the others arrive; a
-## cleared block wakes the line.
+## cleared block wakes the line. Vessels whose line is gone (their last leg) are asked for their own way.
 func _recheck(sim, now: int) -> void:
 	var busy := {}
 	for vid in vessels:
@@ -1393,6 +1393,24 @@ func _recheck(sim, now: int) -> void:
 			var v: Dictionary = vessels[vid]
 			if int(v.line) == int(lid) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not _way_clear(sim, v, l, now):
 				_turn_back(v, l, rc, now)
+	for vid in _sorted(vessels):
+		var v: Dictionary = vessels[vid]
+		if _adrift(v) and not _way_clear(sim, v, {"v": v.kind}, now):
+			_adrift_back(sim, v, now)
+
+## At sea on its last leg, its line gone.
+func _adrift(v: Dictionary) -> bool:
+	return int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not lines.has(int(v.line))
+
+## The way of a vessel without a line is closed: back to the port it left; that one gone too = lost, cargo to stock.
+func _adrift_back(sim, v: Dictionary, now: int) -> void:
+	for id in _sorted(ports):
+		var p: Dictionary = ports[id]
+		if int(id) != int(v.to) and int(p.pid) == int(v.pid) and p.berth == v.pts[0]:
+			_turn_back(v, {"a": int(id), "b": int(v.to)}, Lines.R_BLOCKED, now)
+			return
+	_lose(sim, v, now)
+	version += 1
 
 ## Is what is left of this vessel's way still open (the block lies behind it)? The leg it is on is read tile by tile as
 ## it was planned: a new straight line from where it is now could cut a corner of the shore. An open way stays open until
@@ -1444,6 +1462,9 @@ func look_ahead(sim) -> void:
 		var v: Dictionary = vessels.get(-id, {})
 		var lid: int = id if id > 0 else int(v.get("line", 0))
 		if not lines.has(lid):
+			if id < 0 and not v.is_empty() and _adrift(v) and not _way_known(sim, v):
+				_way_clear(sim, v, {"v": v.kind}, _now(sim))
+				return
 			continue
 		var l: Dictionary = lines[lid]
 		if _way_seen != Lines.water_of(sim.world) or not _way_ok.has(l.pts):
@@ -1454,13 +1475,15 @@ func look_ahead(sim) -> void:
 			_way_clear(sim, v, l, _now(sim))
 			return
 
-## What _recheck will follow: ship lines with a ship at sea or a block, then the ships at sea on a blocked line.
+## What _recheck will follow: ship lines with a ship at sea or a block, then the ships at sea on a blocked line or none.
 func _ahead_list() -> Array:
 	var busy := {}
 	var ships: Array = []
 	for vid in _sorted(vessels):
 		var v: Dictionary = vessels[vid]
-		if int(v.kind) == DT.V_SHIP and lines.has(int(v.line)) and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
+		if int(v.kind) == DT.V_SHIP and _adrift(v):
+			ships.append(-int(vid))
+		elif int(v.kind) == DT.V_SHIP and int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0:
 			busy[int(v.line)] = true
 			if int(lines[int(v.line)].state) != Lines.ST_OK:
 				ships.append(-int(vid))
