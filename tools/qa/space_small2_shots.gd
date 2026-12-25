@@ -50,8 +50,12 @@ func _food() -> void:
 	check("the hint card is up", box.is_visible_in_tree())
 	await qa.shot("food_1_card")
 	c.sandbox = false
-	for r in Defs.FOOD_EAT_ORDER:
-		c.stock[r] = 0
+	main.sim.paused = false                              # the line comes after 5 seconds of play without food
+	await qa.until(func():
+		for r in Defs.FOOD_EAT_ORDER:
+			c.stock[r] = 0
+		return main.hud_survival.banner_rect().has_area(), 60.0)
+	main.sim.paused = true
 	await qa.wait(0.8)
 	var line: Rect2 = main.hud_survival.banner_rect()
 	var card: Rect2 = box.get_global_rect()
