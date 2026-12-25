@@ -9,6 +9,7 @@ const Defs = preload("res://sim/defs.gd")
 const World = preload("res://sim/world.gd")
 const Families = preload("res://sim/families.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const Hauling = preload("res://sim/hauling.gd")
 const TCS = preload("res://tests/test_crew_sail.gd")
 const T = Defs.Terrain
 
@@ -149,11 +150,27 @@ func test_closed_in_sites_all_round(t) -> void:
 func test_closed_in_keeps_his_load(t) -> void:
 	var f := _field()
 	var a = _stand(f[1], f[2])
+	_poles(f[1], f[2], N4, 4)
+	for r in f[1].stock.size():        # (the field's 40 of everything overfill the crate: see the next test)
+		f[1].stock[r] = 0
 	a.carry = Defs.Res.LOGS
 	a.amt = 3
-	_poles(f[1], f[2], N4, 4)
+	t.check(f[1].room_for(Defs.Res.LOGS) >= 3, "the crate has room for his logs (%d)" % f[1].room_for(Defs.Res.LOGS))
 	_out(t, f[0], f[1], a, "with a load")
 	t.check(int(a.carry) == Defs.Res.LOGS and int(a.amt) == 3, "his 3 logs are still in his hands (%d of %d)" % [int(a.amt), int(a.carry)])
+
+## The store is full and nobody wants logs: he sets them down where he stands, as everywhere in the game, and then walks
+## out. They lie in the gap: none is lost.
+func test_closed_in_full_store_sets_load_down(t) -> void:
+	var f := _field()
+	var a = _stand(f[1], f[2])
+	_poles(f[1], f[2], N4, 4)
+	a.carry = Defs.Res.LOGS
+	a.amt = 3
+	t.check(f[1].room_for(Defs.Res.LOGS) == 0, "no room for logs (%d)" % f[1].room_for(Defs.Res.LOGS))
+	_out(t, f[0], f[1], a, "with a load, store full")
+	var p = f[1].ground.get_pile(Defs.tkey(f[2].x, f[2].y))
+	t.check(int(a.carry) == -1 and p != null and int(p[Hauling.K]) == Defs.Res.LOGS and int(p[Hauling.N]) == 3, "his 3 logs lie in the gap (%s)" % [p])
 
 ## A save made by the game before this rule: weeks of failed searches, a long wait. No new key: it frees him by itself.
 func test_closed_in_old_save(t) -> void:
