@@ -61,9 +61,13 @@ CASES = [
     ("saved_planner", Z, "\t\tplanner.rest_words(),\n", "", G2 + "every_key", "citizens.planner.bids"),
     ("saved_land", Z, "planner.rest_words(),\n\t\tland.rest_words()]", "planner.rest_words()]", G2 + "every_key", "citizens.land.acc"),
     ("saved_books", Z, "_short, _log, ks.map(", "_short, ks.map(", G2 + "every_key", "citizens.log"),
-    ("saved_new_key", S, "\td[\"colony_weather\"] = fields\n", "\td[\"colony_weather\"] = fields\n\td[\"forgotten_key\"] = 1\n", G2 + "the_world_has_every_key", "forgotten_key"),
+    # A key the save writes only sometimes: one it always writes is in every world, so in the test's world too.
+    ("saved_new_key", S, "\td[\"colony_weather\"] = fields\n", "\td[\"colony_weather\"] = fields\n\tif tick < 0:\n\t\td[\"forgotten_key\"] = 1\n", G2 + "the_world_has_every_key", "forgotten_key"),
     ("transport_unseen", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a barge: named"),
 ]
+ONLY = [x for x in os.environ.get("CASE", "").split(",") if x]      # CASE=name,name: only these
+assert all(x in [c[0] for c in CASES] for x in ONLY), ONLY
+CASES = [c for c in CASES if not ONLY or c[0] in ONLY]
 out = run("whole")
 print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
 print("\n".join(re.findall(r"^NET SLICES .*", out, re.M)))
