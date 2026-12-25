@@ -972,9 +972,7 @@ func _hover(id: String, t: Control) -> void:
 ## The hover card's words at its own width, and its size. A wrapping label counts its lines at the width it has now:
 ## at first that was one word wide, and the card kept the height of that.
 func _fit_tip() -> void:
-	var w := maxf(_tip_name.get_combined_minimum_size().x, _tip_desc.custom_minimum_size.x)
 	for l: Label in [_tip_lock, _tip_cost, _tip_cit, _tip_desc]:
-		l.size = Vector2(w, 0)
 		l.update_minimum_size()
 	tip.reset_size()
 
