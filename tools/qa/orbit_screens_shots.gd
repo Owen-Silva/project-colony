@@ -264,6 +264,14 @@ func _map(what: String) -> void:
 	if check("%s: the travel map is open" % what, p != null):
 		for l in p.find_children("Ship?", "Label", true, false):
 			print("ORBSCR note %s: '%s'" % [what, l.text])
+		var m = ui.space_map
+		var hit := []
+		for s in m._ships():
+			var way: Array = m._way(s)
+			for box: Rect2 in m.label_boxes:
+				if not way.is_empty() and box.intersects(m._ship_box(s, m._ship_at(s, way))):
+					hit.append([s.name, box])
+		check("%s: no name lies on a ship" % what, not m.label_boxes.is_empty() and hit.is_empty(), "%d names, %s" % [m.label_boxes.size(), hit])
 		await _pic(what, p)
 	ui.close()
 	await qa.wait(0.4)
@@ -290,7 +298,7 @@ func _maps() -> void:
 		return
 	var r: Dictionary = on[0]
 	if await _pad_open():
-		await _pic("pad_3_route", main.hud_colony.panel)
+		await _pic("pad_3_ship_gone", main.hud_colony.panel)
 	await _pad_close()
 	check("the ship on the route flies", await qa.until(func(): return int(r.ph) == Ships.Ph.WAY, 60.0), str(r))
 	s.paused = true
