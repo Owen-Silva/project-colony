@@ -38,6 +38,10 @@ const E_STORE := "Storage is full. The rest stays aboard. Build Storage, then un
 const APART := "Your ship did not land on a launch pad, so it can't fly again. It was taken apart: %s."
 const APART_IN := " All of it went to storage."
 const APART_WAIT := " Storage has no room for %d of these. They wait in the ship: make room and unload it."
+const ROCKET_LOST := "The %s is gone."       # with its pad, loaded: what became of those aboard
+const LOST_OUT := " Everyone aboard got out."
+const LOST_IN := " The goods aboard went to storage."
+const LOST_WAIT := " Storage has no room for %d goods. They wait where it stood: make room, then unload them."
 const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
@@ -543,8 +547,11 @@ static func _check_pad(u, r: Dictionary) -> void:
 	if (r.load as Dictionary).is_empty():
 		_used_up(u, r)
 		return
-	tell(u, int(r.pid), int(r.from), "The rocket is gone. Everyone aboard got out.")
+	var who: bool = (r.load as Dictionary).has("hero") or Manifest.soldiers_in(r.load) > 0 or not (r.load.get("people", []) as Array).is_empty()
 	_put_back(u, r)
+	var left := Manifest.goods_in(r.load)
+	tell(u, int(r.pid), int(r.from), ROCKET_LOST % Pad.NAMES[clampi(int(r.kind), 0, Pad.NAMES.size() - 1)].to_lower() + (LOST_OUT if who else "")
+		+ (LOST_WAIT % left if left > 0 else "" if who else LOST_IN))
 
 ## Who lands, for a planet that has never seen him. A town he founds there has wage jobs if his town at home has them (if
 ## he has none left, as the first town there): the setting for new worlds is only right while a game is being made.

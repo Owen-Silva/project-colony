@@ -59,6 +59,10 @@ static func kind_of(b: Dictionary) -> int:
 static func what(b: Dictionary) -> String:
 	return String(NAMES[kind_of(b)]).to_lower()
 
+## " with the rocket on it": what is lost with this pad, "" = nothing. A ship that landed here with its own fuel is not (Flights.PAD_LOST).
+static func on_it(b: Dictionary) -> String:
+	return " with the %s on it" % what(b) if b.has("rk") and not b.rk.has("own") else ""
+
 static func steps_of(b: Dictionary) -> Array:
 	return KINDS[kind_of(b)]
 
