@@ -2117,6 +2117,12 @@ func show_on_map(tx: float, ty: float) -> void:
 		press_menu(menus.slot_of("map"))
 	_army_ui_look(tx, ty)
 
+## small-9: the alarm card's Show button, also on an open page or window: those shut, so he sees the place.
+func show_army(tx: float, ty: float) -> void:
+	if landing_laws == null or not landing_laws.is_open():     # shut, that one would choose for him
+		hud.shut_windows()
+	_army_ui_look(tx, ty)
+
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
 func open_diplomacy(cid := -1, pid := -1) -> void:
 	if sim == null or not playing:
@@ -3707,7 +3713,7 @@ func _army_ui_init() -> void:
 	hud.army_banner.hud = hud
 	hud.army_banner.sim_fn = func(): return sim if playing else null
 	hud.army_banner.me_fn = func(): return me
-	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.army_banner.show_army.connect(show_army)
 	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)

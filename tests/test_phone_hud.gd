@@ -274,6 +274,8 @@ func _army_up(m) -> Control:
 		box.col.remove_child(c)
 		c.queue_free()
 	box._row(m.sim, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+	var home: Vector2i = m.sim.colony.home     # no army is there: the button answers with Home
+	(box.find_child("Show", true, false) as Button).pressed.connect(func(): box.show_army.emit(home.x, home.y))
 	return box
 
 func _army_calm(m, box, more: Array = []) -> void:
@@ -325,8 +327,10 @@ func scene_test_small6_army_card_and_the_desk(t) -> void:
 				t.check(step != "card and news", "%s: the news is up" % who)
 			var was: int = hit[0]
 			Rig.click_at(m.get_viewport(), (box.find_child("Show", true, false) as Button).get_global_rect().get_center())
-			t.check(hit[0] == was + 1 and desk.is_open(), "%s: a click on Show arrives (%d)" % [who, hit[0] - was])
+			t.check(hit[0] == was + 1 and not desk.is_open(), "%s: a click on Show arrives (%d) and the desk makes way" % [who, hit[0] - was])
+			m.open_diplomacy()
 			desk = m.civ_desk
+			_army_calm(m, box, [desk.root])
 		var strip: Control = desk.panel.find_child("NewsRoom", true, false)
 		m.hud.stand_card(box, null, 0.0)
 		t.check(strip == null or not strip.visible, "%s: the army left, the desk's strip is shut" % vp)
@@ -338,25 +342,47 @@ func scene_test_small6_army_card_and_the_desk(t) -> void:
 	t.check(stood > 0, "the card stood on the desk at some size")
 	GameTheme.ui_scale = keep
 
-## Every other big window: the card is away while a full page is up, or it stands clear of the window.
+## Every other big window. small-9: the card was away while one was open, so he read on while the army stood at his town.
+## Now it is up, on the page's strip for news or as a bar over the window, on none of its words and buttons, and its Show
+## button shuts the window and looks at the place.
 func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 	var keep: int = GameTheme.ui_scale
-	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
+	for vp: Vector2i in SMALL + WIDE:
 		var m = _game(t, vp)
 		var box := _army_up(m)
 		_army_calm(m, box)
 		for pg: Array in _pages(m) + [["Build", m.inventory, func(): m.inventory.open(m.sim)]]:
 			var scr = pg[1]
+			var who := "%s %s" % [vp, pg[0]]
 			(pg[2] as Callable).call()
 			_page_calm(m, scr)
 			_army_calm(m, box, [scr.root])
 			var r: Rect2 = box.get_global_rect()
 			var pr: Rect2 = scr.panel.get_global_rect()
-			print("SAY small6 windows %s %s: window %s, card %s %s, %s" % [vp, pg[0], pr, "up" if box.visible else "away", r, "overlap" if box.visible and r.intersects(pr) else "clear"])
-			t.check(scr.is_open(), "%s: %s is open" % [vp, pg[0]])
-			t.check(not box.visible or not r.intersects(pr), "%s %s: the card %s and the window %s" % [vp, pg[0], r, pr])
+			var over: Array = UL._words(scr.panel).filter(func(w): return r.intersects(w[1]))
+			var press: Array = scr.panel.find_children("*", "BaseButton", true, false).filter(func(b):
+				return b.is_visible_in_tree() and _seen_of(b, scr.panel).intersects(r)).map(func(b): return b.name)
+			print("SAY small9 windows %s: window %s, card %s %s, %s, words %s, buttons %s" % [who, pr, "up" if box.is_visible_in_tree() else "away", r,
+				"on it" if r.intersects(pr) else "beside it", over.slice(0, 3), press.slice(0, 3)])
+			t.check(scr.is_open(), "%s is open" % who)
+			t.check(box.is_visible_in_tree() and _view_of(vp).encloses(r), "%s: the card %s is wholly on the screen" % [who, r])
+			t.check(not r.intersects(pr) or m.hud._layer_of(box) > m.hud._layer_of(scr.panel), "%s: the window lies over the card" % who)
+			t.check(over.is_empty(), "%s: the card %s covers %d words: %s" % [who, r, over.size(), over.slice(0, 4)])
+			t.check(press.is_empty(), "%s: the card %s covers buttons: %s" % [who, r, press])
+			Rig.click_at(m.get_viewport(), (box.find_child("Show", true, false) as Button).get_global_rect().get_center())
+			t.check(not scr.is_open(), "%s: Show shuts the window" % who)
 			scr.close()
 			_army_calm(m, box)
-			t.check(box.visible, "%s: %s shut, the card is back" % [vp, pg[0]])
+			t.check(box.visible, "%s shut, the card is back" % who)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## What shows of `c`: the lists round it cut off the rest.
+static func _seen_of(c: Control, top: Control) -> Rect2:
+	var r := c.get_global_rect()
+	var p := c.get_parent()
+	while p != null and p != top:
+		if p is Control and (p is ScrollContainer or p.clip_contents):
+			r = r.intersection(p.get_global_rect())
+		p = p.get_parent()
+	return r

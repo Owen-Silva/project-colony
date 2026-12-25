@@ -8,6 +8,7 @@ signal stop_and_leave               # v021-mp-menu: the admin of a server: stop 
 signal resume_pressed
 
 const SettingsRes = preload("res://ui/settings.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const PlayersPanel = preload("res://ui/players_panel.gd")   # lane mp-ui-s4: multiplayer players list
@@ -1207,6 +1208,33 @@ func open_screen_rects() -> Array:
 			out.append(p.get_global_rect())
 	return out
 
+## small-9: the open windows themselves, for the alarm card: those of open_screen_rects, the Diplomacy desk, and the
+## letters' windows and the players' list, which are not children of main.
+var _win_nodes: Array = []
+var _win_scan := -1
+func open_windows() -> Array:
+	var par := get_parent()
+	if par == null:
+		return []
+	var let = par.get("letters_ui")
+	var n := par.get_child_count() + (1000 * let.get_child_count() if let is Node else 0) + (100000 if is_instance_valid(players_panel) else 0)
+	if n != _win_scan or _win_nodes.any(func(c): return not is_instance_valid(c)):
+		_win_scan = n
+		_win_nodes = par.get_children() + (let.get_children() if let is Node else [])
+		if is_instance_valid(players_panel) and not _win_nodes.has(players_panel):
+			_win_nodes.append(players_panel)
+		_win_nodes = _win_nodes.filter(func(c): return c != self and c.get("root") is Control and c.get("panel") is Control)
+	return _win_nodes.filter(func(c): return c.panel.is_visible_in_tree() \
+			and (c.root.mouse_filter == Control.MOUSE_FILTER_STOP or c.panel.is_in_group(&"toast_over")))
+
+## Shut them all, the upper ones first.
+func shut_windows() -> void:
+	var on := open_windows()
+	on.sort_custom(func(a, b): return _layer_of(a.panel) > _layer_of(b.panel))
+	for c in on:
+		if c.has_method("close"):
+			c.close()
+
 ## v024-simp (item 14): the title rows of the open windows (screen rects): a window's `open_header_rect(view)` when
 ## it has one (the Economy window: its rects lag a frame on open), else a visible "Header" row inside its panel, else
 ## the first row of its panel. look-fix 3: and its row of tabs, so a message over the window leaves both free.
@@ -1618,43 +1646,51 @@ func _notice_between(keep: Array, bars: Vector3, view: Vector2) -> void:
 		notice_box.position = pos
 		notice_box.size = sz
 
-## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while a full screen, the pause
-## menu or F1 is up.
+## Per frame while an enemy army stands at my town (ui/army_banner.gd): the card, hidden while the pause menu, the
+## players list or F1 is up. small-9: an open page or window no longer hides it, he learns of the attack there too.
 var army_banner: Control = null
+var _card_off := false                    # its own place is under an open window (or the desk)
 func place_banner(box: Control) -> void:
-	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
-		and not menu_open()
+	box.visible = _status_off.is_empty() and not (tab_list != null and tab_list.shown) and not menu_open()
 	if not box.visible:
 		stand_card(box, null, 0.0)
 		return
 	# small-6: on a phone the Diplomacy desk takes the place under the cards and lay over half of the card and its Show
-	# button. The card then stands on the end of the desk's own strip for news, as a message does. Looked at again when
-	# the desk or the window changes; the two widths would wrap its words anew in every frame otherwise.
+	# button. The card then stands on the end of the desk's own strip for news, as a message does; so on every full page.
+	# Looked at again when a window changes; the two widths would wrap its words anew in every frame otherwise.
 	var desk := _desk_panel()
-	if desk != null and _layer_of(desk) < layer:
-		desk = null
-	var key := [desk.get_global_rect(), _view(), GameTheme.ui_scale] if desk != null else []
-	if desk == null or desk != _card_desk or key != _card_key:
+	var wins := open_windows().map(func(c): return c.panel.get_global_rect())
+	var key := [wins, _view(), GameTheme.ui_scale]
+	if wins.is_empty() or not _card_off or key != _card_key:
 		box.fit(_banner_room())
 		_place_notice(box)
-		if desk == null or not desk.get_global_rect().intersects(Rect2(box.position, box.size)):
+		_card_off = wins.any(func(r: Rect2): return r.intersects(Rect2(box.position, box.size)))
+		if not _card_off:
 			stand_card(box, null, 0.0)
 			return
 	_card_key = key
 	var k := GameTheme.ui_scale
-	var at := _desk_place(desk)
+	var at := _desk_place(desk) if desk != null and _desk_strip(desk) != null else Rect2()
+	if not at.has_area() or wins.any(func(r: Rect2): return r != desk.get_global_rect() and r.intersects(at)):
+		stand_card(box, null, 0.0, true)       # a window with no strip for news: a bar over it, on none of its buttons
+		box.fit(_view().x)
+		var bar := box.get_combined_minimum_size()
+		box.position = _bar_spot(box, bar, key, float(k))
+		box.size = bar
+		return
 	box.fit(at.size.x)
 	var sz := box.get_combined_minimum_size()
 	stand_card(box, desk, sz.y + 2 * k)
 	box.position = Vector2(floorf(at.get_center().x - sz.x * 0.5), maxf(0.0, at.end.y - sz.y))
 	box.size = sz
 
-## The army's card on `desk`, with `h` px of its strip, or back among the cards (null).
+## The army's card on `desk`, with `h` px of its strip, or back among the cards (null). `up`: above every window.
 var _card_key := []
 var _card_at := -1
-func stand_card(box: Control, desk: Control, h: float) -> void:
-	if (desk != null) != (_toast_lift != null and box.get_parent() == _toast_lift.get_child(0)):
-		if desk != null:
+func stand_card(box: Control, desk: Control, h: float, up := false) -> void:
+	up = up or desk != null
+	if up != (_toast_lift != null and box.get_parent() == _toast_lift.get_child(0)):
+		if up:
 			_card_at = box.get_index()
 			box.reparent(_lifted(), false)
 		else:
@@ -1664,6 +1700,74 @@ func stand_card(box: Control, desk: Control, h: float) -> void:
 		_card_desk = desk
 		_card_h = h
 		_open_strip()
+
+## small-9: the highest place for a bar of `sz` over the open windows that covers no button and no words; with no such
+## place no button, and the fewest words. It stays where it is until something comes under it, or while Show is held.
+const BAR_LOOK_MS := 500
+var _bar_at := Vector2.ZERO
+var _bar_key := []
+var _bar_cost := 0
+var _bar_ms := 0
+func _bar_spot(box: Control, sz: Vector2, key: Array, k: float) -> Vector2:
+	var now := Time.get_ticks_msec()
+	var mine := [key, sz]
+	var same := mine == _bar_key
+	if same and now - _bar_ms < BAR_LOOK_MS or not _bar_key.is_empty() and EconUi.held(box):
+		return _bar_at
+	_bar_key = mine
+	_bar_ms = now
+	var low := 99
+	for c in open_windows():
+		low = mini(low, _layer_of(c.panel))
+	var hold: Array = []
+	var words: Array = []
+	_under_bar(get_parent(), 0, low, Rect2(Vector2.ZERO, _view()), box, hold, words)
+	if same and _bar_costs(Rect2(_bar_at, sz), hold, words, _bar_cost + 1) <= _bar_cost:
+		return _bar_at
+	_bar_cost = 1 << 30
+	var y := 2.0 * k
+	while y + sz.y <= _view().y and _bar_cost > 0:
+		for x: float in [floorf((_view().x - sz.x) * 0.5), 2.0 * k, _view().x - sz.x - 2.0 * k]:
+			var cost := _bar_costs(Rect2(Vector2(x, y), sz), hold, words, _bar_cost)
+			if cost < _bar_cost:
+				_bar_cost = cost
+				_bar_at = Vector2(x, y)
+		y += 4.0 * k
+	return _bar_at
+
+## What a bar at `r` covers: 1 for each text, 1000 for each button. Stops counting at `most`.
+static func _bar_costs(r: Rect2, hold: Array, words: Array, most: int) -> int:
+	var n := 0
+	for o: Rect2 in hold:
+		if r.intersects(o):
+			n += 1000
+			if n >= most:
+				return n
+	for o: Rect2 in words:
+		if r.intersects(o):
+			n += 1
+			if n >= most:
+				return n
+	return n
+
+## The buttons, fields and texts shown on layers from `low` up (what lies lower is behind the window and takes no click).
+static func _under_bar(n: Node, on: int, low: int, cut: Rect2, skip: Node, hold: Array, words: Array) -> void:
+	for c in n.get_children():
+		if c == skip or c is Window or ((c is CanvasItem or c is CanvasLayer) and not c.visible):
+			continue
+		var lay: int = c.layer if c is CanvasLayer else on
+		var see := cut
+		if c is Control and lay >= low:
+			see = cut.intersection(c.get_global_rect())
+			if c is BaseButton or c is LineEdit or c is TextEdit or c is Range and c.mouse_filter != Control.MOUSE_FILTER_IGNORE \
+					or c.gui_input.get_connections().size() > 0 and c.mouse_filter == Control.MOUSE_FILTER_STOP and c.get_child_count() == 0:
+				if see.has_area():
+					hold.append(see)
+			elif (c is Label or c is RichTextLabel) and c.text != "" and see.has_area():
+				words.append(see)
+			if not (c.clip_contents or c is ScrollContainer):
+				see = cut
+		_under_bar(c, lay, low, see, skip, hold, words)
 
 ## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
 ## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.
