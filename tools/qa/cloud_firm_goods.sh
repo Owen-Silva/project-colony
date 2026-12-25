@@ -29,7 +29,7 @@ def quick(f):
     print("QUICK", f, got, "errors", errors(out))
     print("\n".join(re.findall(r"^(?: *FAIL .*|  \[.*|GROW.*|RESCAP.*|.*(?:SCRIPT ERROR|Parse Error).*)", out, re.M)[:30]))
     return not (got.endswith(" 0 failed") and not got.startswith("0 ") and errors(out) == 0)
-FILES = os.environ.get("FILES") or "test_firm_goods,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
+FILES = os.environ.get("FILES") or "test_firm_gone,test_firm_goods,test_site_queue,test_econ_l5,test_econ_levels,test_state_firm,test_savefix,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
 FILES = FILES.split(",")
 with ThreadPoolExecutor(4) as pool:
     bad = sum(pool.map(quick, FILES))
@@ -39,11 +39,20 @@ K = "sim/econ/construction.gd"
 PUT, BOOK = "m._fill(py, g, x)", "capex -= x * pr"
 Q = "test_firm_goods"
 def q(*names): return ["test_firmgoods_" + n for n in names]
+F, W = "sim/econ/firms.gd", "test_firm_gone"
+def w(*names): return ["test_firmgone_" + n for n in names]
 CASES = [
     ("base", K, "\t\t\tif x > 0:", "\t\t\tif false:", Q, q("work_beside_a_site", "line_beside_bought_goods", "short_hour", "builder_with_own_site", "the_town_too", "real_hours")),
     ("lost", K, PUT, "pass", Q, q("work_beside_a_site", "line_beside_bought_goods", "short_hour", "builder_with_own_site", "the_town_too", "real_hours")),
     ("twice", K, PUT, "m._fill(py, g, 2 * x)", Q, q("work_beside_a_site", "line_beside_bought_goods", "short_hour", "builder_with_own_site", "the_town_too", "real_hours")),
     ("all_is_building", K, BOOK, "pass", Q, q("work_beside_a_site", "builder_with_own_site")),
+    ("A_contract", F, "\te.contracts.firm_gone(fid)\n", "", W, w("contract_fails_at_once", "replacement_pays_nothing")),
+    ("A_bids", F, "\tm.drop_bids(acct)\n", "", W, w("contract_fails_at_once", "inputs_and_open_bids")),
+    ("A_payee", "sim/econ/contracts.gd", "e.gov.pay_bill(_payee(e, it), x,", "e.gov.pay_bill(DE.ACC_FIRM + int(it.fid), x,", W, w("late_pay")),
+    ("B_lost", F, "\t\t\tm.supply_add(acct, g, x)\n", "\t\t\tpass\n", W, w("goods_sold_before_it_closes", "goods_sold_after_it_closed", "inputs_and_open_bids")),
+    ("B_number", F, "\tm.hand_over(acct, owner_pool[fid])", "\tpass", W, w("goods_sold_after_it_closed")),
+    ("B_made", "sim/econ/market.gd", "\t\tadded_d[g] -= x\n", "", W, w("goods_sold_after_it_closed")),
+    ("C_band", "sim/econ/government.gd", "/ div if _past_band(stock, tgt) else 0", "/ div if stock > tgt else 0", "test_home_planks", ["test_homepl_claim", "test_homepl_band", "test_homepl_home_grows"]),
 ]
 if os.environ.get("RED") == "0":
     CASES = []

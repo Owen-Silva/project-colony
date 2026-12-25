@@ -35,7 +35,7 @@ one() {   # log tree args...
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
@@ -61,6 +61,14 @@ if [[ " $WHAT " == *" range "* ]]; then
 				sed -i 's/^\t\t\tif capex > 0 and py >= DE.ACC_FIRM:$/\t\t\tif x > 0:\n\t\t\t\tprint("HC LEFT h=%d py=%d kind=%s good=%d units=%d mills=%d" % [h, py, ps[0].kind, g, x, x * pr])\n&/' "$d/sim/econ/construction.gd"
 				[ "$(grep -c "HC LEFT" "$d/sim/econ/construction.gd")" = 1 ] || { echo "TREE BAD $x!left"; bad=$((bad + 1)); }
 				x+="_left"; continue
+			fi
+			if [ "$f" = sellkept ]; then  # base!sellkept = the state office sells down to reserve_kept, not to the charter's whole number
+				gv="$d/sim/econ/government.gd"
+				sed -i -e 's/^func _sells_to(r: int, div: int, want: int) -> int:$/func _sells_to(e, hst, r: int, div: int, want: int) -> int:/' \
+					-e 's/^\treturn maxi(reserve\[r\] \* div, want)$/\treturn maxi(reserve_kept(e, hst, r) * div, want)/' -e 's/_sells_to(r, div, /_sells_to(e, hst, r, div, /' "$gv"
+				[ "$(grep -c "_sells_to(e, hst, r" "$gv")" = 3 ] && [ "$(grep -c "maxi(reserve_kept(e, hst, r) \* div, want)$" "$gv")" = 2 ] || { echo "TREE BAD $x!sellkept"; bad=$((bad + 1)); }
+				echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim)"
+				x+="_sellkept"; continue
 			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
