@@ -1187,6 +1187,8 @@ func create_from_page() -> String:
 		store.save_meta(meta)
 	if _host_new:                                # MP-UI: "New World to Host": names (first time), then host it
 		_host_new = false
+		meta["plain_sky"] = true                 # v0.3.3: a world made to host starts without the real sun and live weather
+		store.save_meta(meta)
 		begin_host(String(meta.id))
 		return String(meta.id)
 	new_world.emit(String(meta.id))

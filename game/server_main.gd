@@ -141,15 +141,10 @@ func start() -> int:
 	else:
 		# A world with only its meta lands here, like main._land_new_world (same sim recipe, same order), and is
 		# saved at once so it can be played again.
-		# Decided for v0.3.3: a world that starts on a server keeps the shared clock and the old storms ("new world, sun + weather off").
-		var was_sun: bool = Sim.sun_new_worlds
-		var was_wx: bool = Sim.weather_new_worlds
-		Sim.sun_new_worlds = false
-		Sim.weather_new_worlds = false
+		# Decided for v0.3.3: a world that starts on a server keeps the shared clock and the old storms ("new world,
+		# sun + weather off"): plain_sky, always.
 		sim = main.new_sim(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), main.land_citizens(meta, main.prefs.citizens),
-			Sim.GEN_GAME, 1 if main.prefs.jobs else 0)   # lane v021-J2: the jobs setting
-		Sim.sun_new_worlds = was_sun
-		Sim.weather_new_worlds = was_wx
+			Sim.GEN_GAME, 1 if main.prefs.jobs else 0, true)   # lane v021-J2: the jobs setting
 		settle(sim)
 		main.land_sandbox(sim, meta)
 		var serr := save()

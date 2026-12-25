@@ -1669,9 +1669,9 @@ func load_game(path: String) -> bool:
 
 ## New game: the difficulty goes in as a command at tick 0. citizens (lane cit-bal): 1 = self-running citizens,
 ## 0 = the old colony, -1 = whatever Sim.citizens_new_worlds says (tools and tests); the static is restored after.
-## gen (BIO-GEN): the world gen, Sim.GEN_GAME (biome worlds) unless a tool asks for 1.
-func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1) -> void:
-	var s = new_sim(seed, difficulty, citizens, gen, jobs)
+## gen (BIO-GEN): the world gen, Sim.GEN_GAME (biome worlds) unless a tool asks for 1. plain_sky: see new_sim.
+func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1, plain_sky := false) -> void:
+	var s = new_sim(seed, difficulty, citizens, gen, jobs, plain_sky)
 	_attach(s)
 	hud_survival.show_help()
 	hud.toast("Landed on seed %d (%s)" % [s.seed, Defs.DIFFICULTY_NAMES[difficulty]])
@@ -1680,15 +1680,24 @@ func start_new_game(seed: int, difficulty: int, citizens: int = -1, gen: int = S
 ## Sim.GEN_GAME: every world the game creates is a biome world). Lane server-mode: shared with game/server_main.gd,
 ## which lands a world with no view.
 ## jobs (lane v021-J2): 1 / 0 = wage jobs on / off, -1 = HostColony.jobs_new_worlds (off: tools and tests).
-static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1):
+## plain_sky: the shared clock and the old storms, whatever new worlds have. Decided for v0.3.3: a world made to host
+## ("+ New world" on the Multiplayer page, meta key "plain_sky") or landed by a server starts with sun + weather off.
+static func new_sim(seed: int, difficulty: int, citizens: int = -1, gen: int = Sim.GEN_GAME, jobs: int = -1, plain_sky := false):
 	var was: bool = Sim.citizens_new_worlds
 	if citizens >= 0:
 		Sim.citizens_new_worlds = citizens == 1
 	var was_j: bool = HostColony.jobs_new_worlds
 	if jobs >= 0:
 		HostColony.jobs_new_worlds = jobs == 1
+	var was_sun: bool = Sim.sun_new_worlds
+	var was_wx: bool = Sim.weather_new_worlds
+	if plain_sky:
+		Sim.sun_new_worlds = false
+		Sim.weather_new_worlds = false
 	var s = Sim.new()
 	s.new_game(seed & 0x7fffffff, -1, -1, gen)
+	Sim.sun_new_worlds = was_sun
+	Sim.weather_new_worlds = was_wx
 	Sim.citizens_new_worlds = was
 	HostColony.jobs_new_worlds = was_j
 	s.enqueue(Commands.set_difficulty(0, difficulty))
@@ -1773,7 +1782,7 @@ func _land_new_world(id: String) -> String:
 		return load_error
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
 	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens),
-		Sim.GEN_GAME, 1 if prefs.jobs else 0)   # lane v021-J2: the jobs setting
+		Sim.GEN_GAME, 1 if prefs.jobs else 0, bool(meta.get("plain_sky", false)))   # lane v021-J2: the jobs setting
 	land_sandbox(sim, meta)   # lane sandbox: rules on (+ the developed town) at creation
 	_enter_world(id, meta)
 	return save_world()
