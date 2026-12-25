@@ -79,14 +79,14 @@ func _tree(s) -> void:
 		tech.done[id] = true
 
 ## The panel's words against the sim, and its place on the screen.
-func _panel(s, b: Dictionary, name: String) -> void:
+func _panel(s, b: Dictionary, name: String, why := "") -> void:
 	await qa.wait(0.6)
 	var p = main.hud_colony.pad_row
 	if not check(name + ": the rocket lines show", p.is_visible_in_tree(), "'%s'" % p.info.text):
 		return
 	var want: String = ["No rocket on the pad.", "%d%% built" % Pad.built_pct(b), "Fuel: %d%%" % Pad.fuel_pct(b), "Ready to load."][Pad.state(b)]
 	check(name + ": the state is the sim's", p.info.text.contains(want), "'%s'" % p.info.text)
-	check(name + ": the reason is the sim's", p.why.text == Pad.why(s, b), "'%s'" % p.why.text)
+	check(name + ": the reason is the sim's", p.why.text == (Pad.why(s, b) if why == "" else why), "'%s'" % p.why.text)
 	var win := Rect2(Vector2.ZERO, Vector2(root.size))
 	check(name + ": the panel is on the screen", win.encloses(main.hud_colony.panel.get_global_rect()), str(main.hud_colony.panel.get_global_rect()))
 	check(name + ": the rocket lines fit the panel", main.hud_colony.panel.get_global_rect().grow(1).encloses(Rect2(p.global_position, Vector2(p.size.x, 1))))
@@ -163,7 +163,16 @@ func _run() -> void:
 	for at in [["1-building", 1, 5], ["2-fuel", 4, 6], ["3-ready", 5, 0]]:
 		b["rk"] = {"s": at[1], "n": at[2]}
 		await _panel(s, b, at[0])
+	# the crew in bed: the game is paused, so each worker's own task is put back after the picture
 	b["rk"] = {"s": 1, "n": 5}
+	var crew: Array = s.colony.agents.filter(func(a): return int(a.b) == int(b.id))
+	check("the pad has a crew", not crew.is_empty(), str(crew.size()))
+	var was := crew.map(func(a): return a.task)
+	for a in crew:
+		a["task"] = {"k": "shelter", "s": "go"}
+	await _panel(s, b, "1-asleep", "The crew is asleep. Work goes on in the morning.")
+	for i in crew.size():
+		crew[i]["task"] = was[i]
 	await qa.wait(0.6)
 	await _press(row.stop_btn)
 	await _panel(s, b, "4-stop-asks")
