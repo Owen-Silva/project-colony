@@ -13,9 +13,9 @@ import sys
 CUTS = {
     "b2": ("sim/transport/transport.gd", "if _adrift(v) and not _way_clear(", "if false and not _way_clear("),
     "b4": ("sim/transport/transport.gd", "_arm_feed((_now(sim) if sim != null else 0) - 1)", "_arm_feed(_now(sim) if sim != null else 0)"),
-    "b5": ("sim/transport/water_route.gd", "if e[2] != sum:", "if e[3] != wv:"),
-    "b5near": ("sim/transport/water_route.gd", "const NEAR := 3 ", "const NEAR := 0 "),
-    "b5keep": ("sim/transport/water_route.gd", "if e[2] != sum:", "if e[2] < 0:"),
+    "b5": ("sim/transport/leg_memo.gd", "if e[2] != sum:", "if e[3] != wv:"),
+    "b5near": ("sim/transport/leg_memo.gd", "const NEAR := 3 ", "const NEAR := 0 "),
+    "b5keep": ("sim/transport/leg_memo.gd", "if e[2] != sum:", "if e[2] < 0:"),
     "b6": ("sim/trade.gd", "\t\t\tif _way_shut(sim, cv):", "\t\t\tif false:"),
     "b7": ("sim/cmd_check.gd", "whole(e, -MAX_IN_LIST, MAX_IN_LIST - 1)", "whole(e, -MAX_NUM, MAX_NUM)"),
     "c2": ("ui/transport/lines_panel.gd", "func _check_through() -> void:\n", "func _check_through() -> void:\n\t_check_ver = TradeWay._ver_of(sim.world)\n"),

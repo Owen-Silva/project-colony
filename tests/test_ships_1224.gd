@@ -10,6 +10,7 @@ const Vessel = preload("res://sim/transport/vessel.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const Transport = preload("res://sim/transport/transport.gd")
 const WaterRoute = preload("res://sim/transport/water_route.gd")
+const LegMemo = preload("res://sim/transport/leg_memo.gd")
 const Commands = preload("res://sim/commands.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -228,7 +229,7 @@ static func _forget(tr) -> void:
 	tr._way_ok = {}
 	tr._open = {}
 	if "_legs" in tr:
-		tr._legs = WaterRoute.LegMemo.new()
+		tr._legs = LegMemo.new()
 
 ## Remembered legs answer as a fresh reading does: 400 tiles on and beside three ways (flat, steep, slanting), turned to
 ## land and back one after the other. Ways whose edge tiles lie on a chunk's edge are among them.
@@ -252,7 +253,7 @@ func test_b5_same_answers(t) -> void:
 	var tiles: Array = []
 	for p in ways:
 		tiles.append(WaterRoute.tiles_of(p))
-	var memo = WaterRoute.LegMemo.new()
+	var memo = LegMemo.new()
 	var sd := 7
 	var wrong := 0
 	var codes := {}

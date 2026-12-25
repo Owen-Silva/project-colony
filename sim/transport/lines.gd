@@ -193,7 +193,7 @@ static func water_of(world) -> Array:
 ## asked again and again: Trade._check_water, Transport.line_check). A ship's answer hangs on the points and on which
 ## tiles are water only, so a remembered answer is always the fresh one. `ok` = points -> answer, `seen` = the water_of
 ## it was made for; the caller owns both and never saves or hashes them. At most `keep` routes, then it starts afresh.
-## `legs` (WaterRoute.LegMemo, or null): the caller's legs, so that after an edit only those near it are followed again.
+## `legs` (leg_memo.gd, or null): the caller's legs, so that after an edit only those near it are followed again.
 static func check_kept(world, water, vkind: int, pts: Array, seen: Array, ok: Dictionary, keep: int, legs = null) -> int:
 	if vkind != DT.V_SHIP or water != WaterRoute:         # a plane costs nothing; a test's own water is always asked
 		return check_route(world, water, vkind, pts)
