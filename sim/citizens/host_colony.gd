@@ -2662,8 +2662,9 @@ static func _surplus(e) -> Array:
 
 ## The steps up a family's home can take today, and what the store can spare for them:
 ## [{level now: [price at the town's store, [[good, n] ...]]}, {good: n}]. Spare = the public store past what open public
-## sites and level ups still wait for, what company sites still wait for, the state's own reserve, and OWN_USE_DAYS of
-## what the town's own workshops use.
+## sites and level ups still wait for, what company sites still wait for, one building's worth of each good for the next
+## public site (_build_floor), or the state's reserve where that is less, and OWN_USE_DAYS of what the town's own
+## workshops use. Lane home-keep: not the whole reserve, which at signing is all the store holds (charter_init).
 const OWN_USE_DAYS := 2
 
 func cit_growth_offer() -> Array:
@@ -2686,7 +2687,7 @@ func cit_growth_offer() -> Array:
 			if n <= 0:
 				continue
 			if not spare.has(r):
-				spare[r] = int(cit.held(0, r)) - _site_need(0, r) - _state_keep(r)
+				spare[r] = int(cit.held(0, r)) - _site_need(0, r) - mini(_state_keep(r), _build_floor(r))
 			var g: int = DE.good_of_res(r)
 			if g < 0 or int(spare[r]) < n:
 				goods = []
