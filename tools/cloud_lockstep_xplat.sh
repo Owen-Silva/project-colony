@@ -196,6 +196,10 @@
 #   No later merge moves them. The town's recorder also gives other commands now, so its new end hash is not the old
 #   file's played back (1020726622). recorder_match diff=0, script errors 0; survival, letters, navy, ship and air
 #   replayed ok unchanged.
+#   Re-recorded 12-25 on lane/v034-join aa2dbe573 (run 20261225-181333-55c6c0), cit_town seed 11 60 min only (end hash
+#   197388941, pop 37), all 60 rows from tick 1800. Rule a885a0bb4 (closed-in): a person shut in between buildings, here
+#   inside a warehouse, walks out over them. Commands identical; recorder_match diff=0, script errors 0; survival, town,
+#   army and transport replayed ok unchanged.
 # Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
