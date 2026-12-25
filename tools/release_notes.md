@@ -1,33 +1,33 @@
-**New in v0.3.2: families help their town grow, and lost clicks are gone**
+**New in v0.3.3: towns get stuck less, and companies finish what they build**
 
-**Get v0.3.2**
-- **On v0.2.5 to v0.3.1: press Update in the game.** It downloads and installs v0.3.2 and keeps your saves.
-- **On v0.2.4 or older: download v0.3.2 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
-- **Your saves carry over.** Everyone needs v0.3.2 to play together, and so does the person or server hosting the world: v0.3.1 and v0.3.2 can't join each other's worlds.
+**Get v0.3.3**
+- **On v0.2.5 to v0.3.2: press Update in the game.** It downloads and installs v0.3.3 and keeps your saves.
+- **On v0.2.4 or older: download v0.3.3 once from this page** (ProjectColony-windows.zip or ProjectColony-macos.zip below). Those versions often cannot finish their own update, so download it once by hand. From v0.2.5 on, the game updates itself.
+- **Your saves carry over.** Everyone needs v0.3.3 to play together, and so does the person or server hosting the world: v0.3.2 and v0.3.3 can't join each other's worlds.
 
 **Your town**
-- After the charter, people keep marrying. A family in a full home makes it bigger once it has saved enough and the town store can spare the goods, so there's room for children. Relatives never marry, and what a family leaves goes to its heir.
-- Before the charter, the town store sells families what their building sites lack when it has plenty. A family building a workshop can pay later.
-- Farms are worth upgrading: levels 1 to 3 work bigger fields, and level 4 and up grow indoors.
-- Empty places in your public buildings fill up every day with people who have no work, as long as your works crew has places and there's public food to pay them.
-- Your town tells you before rock, coal or iron ore near home runs out, and what to do next. Quarry crews no longer walk to rock they can't bring home.
+- Towns no longer get stuck after the charter. Some kept everything in the store and never made electronics again; now a town keeps back only what one building needs.
+- More homes grow, because families get the wood that used to be kept back for others.
+- When planks or other goods are scarce, they go to one company building site after the other instead of a little to each, so more buildings get finished.
+- Goods a company has paid for are never lost.
+- Your town's reserves have an Auto setting.
+- Power plants, worked-out mines and research cards say clearly what's going on.
 
-**Trade and army**
-- Trade with civilizations by ship and by plane from the Trade screen.
-- Add a boat or plane to a line that's running, or take one off.
-- Order your guns to shell a spot from the army map.
+**Smoother**
+- Opening the Build menu and zooming out no longer makes the picture stand still for a moment.
+- Big towns with many companies run faster.
 
 **With friends**
-- Once you've been offline for five minutes, nobody in your town grows older or dies of old age.
-- A friend with a slow computer is waited for while the world loads.
+- The check that keeps everyone's game the same now covers every part of the world: raids, letters, trucks, guns, traps and wars too.
 
 **Fixed**
-- Clicks on buttons in lists that were lost when the window refreshed.
-- Government, People, Economy and Players fit small and narrow windows. News no longer covers buttons.
-- Short news on small windows stood partly outside its box.
-- Towns with many ships run smoother.
+- Your worlds are safer: saving twice at once, a save that's cut off half way, and a server's backup.
+- The news strip no longer hides buttons.
+- On phones and small windows, the arrows on the army card fit a finger, and Economy news stands next to its own date.
+- An attack warning shows in front of an open screen, not behind it.
 
 **Earlier**
+- v0.3.2: people keep marrying after the charter and full homes get bigger, farms that are worth upgrading, a warning before rock, coal or iron ore runs out, trade by ship and by plane, and clicks in lists that no longer get lost.
 - v0.3.1: your town can build its own Kiln, Cement works and Glassworks, zones you paint in command view, a card that tells you what happened while you were away, offers that wait for you, and a shield for your town while you're offline.
 - v0.3.0: buildings that grow to level 5, a Diplomacy screen (**L**) for deals, peace, war and tribute with civilizations, deals and alliances between players, taking down walls and locking gates, and a setup kit for your own server.
 - v0.2.11: the build menu follows your own research in a shared world, not the first player's.
@@ -50,7 +50,7 @@
 - v0.1.5: sleep through the night (**Z**), an off-hand slot for the building you held before (**F**), delete waypoints plus a Home marker back to your landing site, your coordinates after researching **Surveying**, and smoother mornings with no stutter at dawn.
 - Music: calm songs play now and then while you build, with quiet gaps between them.
 
-**Project Colony v0.3.2, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, navy and air force to defend it.
+**Project Colony v0.3.3, early playtest build, for Windows and Mac.** Land on a frontier planet, keep your first settlers alive, and grow a camp into an industrial town: houses and families, farms and ranches, sawmills, smelters, power and machine shops, research, roads, trade with other civilizations, and an army, navy and air force to defend it.
 
 **How to play on Windows**
 1. Download **ProjectColony-windows.zip** below and unzip it anywhere.
@@ -66,7 +66,7 @@
 
 This is an early build: expect bugs and missing features. Not meant for children under 13.
 
-Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.3.2-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.3.2-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
+Files: `ProjectColony-windows.zip` (the game for Windows, for people); `ProjectColony-v0.3.3-windows.zip` (the same zip with the version in its name); `ProjectColony.exe` and `ProjectColony.exe.sha256` (used by the in-game updater on Windows); `ProjectColony-macos.zip` (the game for Mac, for people); `ProjectColony-v0.3.3-macos.zip` (the same zip with the version in its name); `ProjectColony-macos.zip.sha256` (used by the in-game updater on Mac).
 
 **Music credits** (thank you!): 'Solace' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au; 'Meadow Thoughts' by écrivain (CC0, https://opengameart.org/content/meadow-thoughts); 'November Snow' by The Cynic Project (CC0, pixelsphere.org / cynicmusic.com); 'Underwater Theme' by Cleyton RX (CC0, https://opengameart.org/content/underwater-theme).
 
