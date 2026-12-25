@@ -1060,7 +1060,7 @@ func _name_places(marks: Array, dots: Array[Rect2], worlds: Array[Rect2] = []) -
 		var first: Vector2 = m[2] - Vector2(w * 0.5, 0)
 		var found := _free([first], w, names, dots)
 		if not found.has_area() and m.size() > 4:
-			var reach: Rect2 = m[4].grow_individual(w + 8, 26, w + 8, 26)
+			var reach: Rect2 = m[4].grow_individual(w + 12, 34, w + 12, 34)
 			var close := (dots + worlds).filter(func(d: Rect2) -> bool: return d.intersects(reach))
 			found = _free(_other_places(m, first, w), w, names, close)
 		if found.has_area():
@@ -1082,6 +1082,11 @@ static func _other_places(m: Array, first: Vector2, w: float) -> Array:
 		for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
 			places.append(Vector2(own.end.x + 2, side + dy))
 			places.append(Vector2(own.position.x - w - 2, side + dy))
+		for dy in range(0, 18, 2):         # a crowd all round it: once more, further out and past its corners
+			for step in range(0, int(w * 0.5) + 11, 3):
+				for y: float in [first.y + dy, over - dy]:
+					places.append(Vector2(first.x - step, y))
+					places.append(Vector2(first.x + step, y))
 	return places
 
 ## The first of the places where a text of this width lies free, as its box; no area = none.
