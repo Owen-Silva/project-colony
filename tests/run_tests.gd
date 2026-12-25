@@ -1342,13 +1342,16 @@ func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	check(s.hero_hp == Defs.HERO_HP and s.hero_down == 0, "hero hurt while standing in the light (hp %d)" % s.hero_hp)
 	Skies.clock(s, Defs.DAY_TICKS - 60)
 	# A stalker leaves at ITS dawn: under the real sun day comes later to one that stands west of the home (18000 ticks
-	# round the world). So each is measured by the time of day where it is, and a little later none is left.
+	# round the world). So each is measured from the tick it stands in daylight, and a little later none is left.
 	var late := 0
+	var dawn := {}                               # stalker id -> its first tick in daylight
 	for i in 60 + Defs.DAWN_LEAVE_TICKS + 5 + 120:
 		s.step()
 		for c in s.creatures.list:
-			var lt: int = s.local_time_at(c.x / Defs.SUB)
-			late += int(c.k == STALKER and lt >= Defs.DAWN_LEAVE_TICKS + 5 and lt < Defs.NIGHT_START)
+			if c.k == STALKER and s.local_time_at(c.x / Defs.SUB) < Defs.NIGHT_START and not dawn.has(c.id):
+				dawn[c.id] = s.tick
+			late += int(dawn.has(c.id) and s.tick - dawn[c.id] >= Defs.DAWN_LEAVE_TICKS + 5)
+	check(not dawn.is_empty(), "no stalker was there at dawn")
 	check(late == 0, "stalkers still here after their dawn (%d times)" % late)
 	check(s.creatures.count(STALKER) == 0, "%d stalkers still here after dawn" % s.creatures.count(STALKER))
 	# Peaceful: never any.
