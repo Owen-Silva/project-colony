@@ -35,6 +35,10 @@
 #     Re-recorded 12-24 on lane/v032-join 6aa16787d (nobody ages while his player is away, f4159bd69; run
 #     20261224-205937-7b2545): on = 2008273646, off = 1002859433, tick 57000, 7 of 63 rows from tick 51300, only the
 #     players' part; recorder_match checked=63 diff=0 both, PVP XPLAT ok os=linux.
+#     Re-recorded 12-25 on lane/v034-join aa2dbe573 (an absence counts to the second for everybody, 32abe82de; run
+#     20261225-181333-55c6c0): on = 928166529, off = 2771810347, tick 57000, 9 of 63 rows from tick 49500, only the birth
+#     ticks and the rest_left of player 3's people (run 20261225-181425-844abb); recorder_match checked=63 diff=0 both,
+#     PVP XPLAT ok os=linux.
 # Linux:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Windows: cloudtest --committed --os windows --timeout 60 --artifacts "xplat_out/**" -- "bash tools/cloud_army_pvp_xplat.sh"
 # Record:  cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=record bash tools/cloud_army_pvp_xplat.sh"

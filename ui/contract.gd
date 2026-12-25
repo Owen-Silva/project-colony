@@ -352,6 +352,16 @@ static func left_for(c, b: Dictionary) -> String:
 	return "Leaves the %s for the %s: public buildings are waiting for %s." % [String(Defs.RES_NAMES[r]).to_lower(),
 		String(row.name).to_lower(), String(Defs.RES_NAMES[int(row.craft.out)]).to_lower()]
 
+## Lane power-coal: the input workshop b stands still for because the town has none left ("coal"), "" = that is not why.
+static func _none_left(c, b: Dictionary) -> String:
+	var d: Dictionary = Levels.row(b)
+	for p in d.craft.ins:
+		var r := int(p[0])
+		if c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * Levels.batch_of(d) \
+				and not c.agents.any(func(a): return a.task.get("k", "") == "craft" and int(a.task.get("b", 0)) == int(b.id)):
+			return String(Defs.RES_NAMES[r]).to_lower()
+	return ""
+
 ## Who makes the good of `kind` (kiln, cement works, glassworks) here, and what the player can do.
 static func maker_line(c, kind: String) -> String:
 	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
@@ -369,6 +379,9 @@ static func maker_line(c, kind: String) -> String:
 						return "Your %s stands still: %s for building." % [nm, st]
 					if st != "":
 						return "Your %s stands still: %s." % [nm, st]
+					var gone := _none_left(c, b)
+					if gone != "":
+						return "Your %s stands still: no %s in the store." % [nm, gone]
 					return "Your %s has no workers." % nm if int(b.workers) <= 0 else "Your %s makes %s." % [nm, good]
 		2:
 			return "Your %s is being built." % nm

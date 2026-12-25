@@ -27,6 +27,7 @@ var _g_rr := -1
 var _g_nodes: Array = []             # ... those buildings (refresh's `nodes`)
 var _g_fl := PackedByteArray()       # ... 1 pole, 2 generator, 4 consumer
 var _g_by := {}                      # network id -> network
+var _g_use := {}                     # network id -> [its generators, its consumers], building order
 var _look = null                     # spare_for()'s own grid: a question between seconds leaves the live one alone
 
 static func is_consumer(b: Dictionary) -> bool:
@@ -105,18 +106,21 @@ func refresh(c) -> void:
 
 ## fs-perf-3: every power building, finished or not, in building order (listed again when a building is added,
 ## finished or removed, or the buildings array is replaced).
-func _cands(c) -> void:
+func _cands(c, other = null) -> void:
 	var bl: Array = c.buildings
 	if is_same(_cb, bl) and _c_ep == int(c._bld_epoch) and _c_n == bl.size():
 		return
 	_cb = bl
 	_c_ep = int(c._bld_epoch)
 	_c_n = bl.size()
-	_cand.clear()
+	_g_ok = false
+	if other != null and is_same(other._cb, bl) and other._c_ep == _c_ep and other._c_n == _c_n:
+		_cand = other._cand      # the other grid has just listed them
+		return
+	_cand = []
 	for b in bl:
 		if is_node(b):
 			_cand.append(b)
-	_g_ok = false
 
 ## fs-perf-3: ids of the finished power buildings, building order.
 func _done_ids() -> PackedInt32Array:
@@ -127,6 +131,8 @@ func _done_ids() -> PackedInt32Array:
 	return ids
 
 ## The graph from the finished power buildings (`ids`, in building order). Was refresh()'s body.
+## Lane power-coal: everything here is made new, never emptied: the other grid may hold the old one (_take). A pole is
+## measured only against what stands in the squares round it (all against all took 61 ms at 292 of them).
 func _graph(c, ids: PackedInt32Array) -> void:
 	var nodes: Array = []
 	for b in _cand:
@@ -137,6 +143,7 @@ func _graph(c, ids: PackedInt32Array) -> void:
 	_g_lr = link_range(c)
 	_g_rr = reach_range(c)
 	_g_nodes = nodes
+	_g_fl = PackedByteArray()
 	_g_fl.resize(nodes.size())
 	for i in nodes.size():
 		var nb: Dictionary = nodes[i]
@@ -144,20 +151,32 @@ func _graph(c, ids: PackedInt32Array) -> void:
 	var parent: Array = []
 	for i in nodes.size():
 		parent.append(i)
-	links.clear()
+	links = []
 	var lr := _g_lr
 	var rr := _g_rr
+	var side := maxi(1, maxi(lr, rr))         # no square is narrower: what a pole reaches lies in its own or one beside it
+	var cols := maxi(1, Defs.WORLD_W / side)
+	var at := _squares(nodes, side, cols)
 	for i in nodes.size():
-		var a: Dictionary = nodes[i]
-		if not is_pole(a):
+		if (_g_fl[i] & 1) == 0:
 			continue
+		var a: Dictionary = nodes[i]
 		var pa := Vector2i(a.x, a.y)
-		for j in nodes.size():
+		var near := {}
+		var cx := posmod(pa.x, Defs.WORLD_W) * cols / Defs.WORLD_W
+		var cy := posmod(pa.y, Defs.WORLD_H) / side
+		for sy in range(cy - 1, cy + 2):
+			for sx in range(cx - 1, cx + 2):
+				for j: int in at.get(sy * cols + posmod(sx, cols), []):
+					near[j] = true
+		var js := near.keys()
+		js.sort()                                 # building order, as ever: the wires are listed in it
+		for j: int in js:
 			if j == i:
 				continue
 			var o: Dictionary = nodes[j]
 			var ok := false
-			if is_pole(o):
+			if (_g_fl[j] & 1) != 0:
 				ok = j > i and Defs.tile_dist(pa, Vector2i(o.x, o.y)) <= lr
 			else:
 				ok = dist_to_foot(pa, o) <= rr
@@ -175,8 +194,9 @@ func _graph(c, ids: PackedInt32Array) -> void:
 			groups[r] = []
 			order.append(r)
 		groups[r].append(i)
-	networks.clear()
-	_net.clear()
+	networks = []
+	_net = {}
+	_g_use = {}
 	for r in order:
 		var members: Array = []
 		var poles: Array = []
@@ -189,10 +209,43 @@ func _graph(c, ids: PackedInt32Array) -> void:
 		var nid: int = members[0]
 		for id in members:
 			_net[id] = nid
+		var gens: Array = []
+		var cons: Array = []
+		for i in groups[r]:
+			if (_g_fl[i] & 2) != 0:
+				gens.append(nodes[i])
+			elif (_g_fl[i] & 4) != 0:
+				cons.append(nodes[i])
+		_g_use[nid] = [gens, cons]
 		networks.append({"id": nid, "members": members, "poles": poles, "supply": 0, "demand": 0, "ratio": 0})
-	_g_by.clear()
+	_g_by = {}
 	for n in networks:
 		_g_by[n.id] = n
+
+## Square -> indices of the nodes that stand in it: a pole by its tile, the rest by every square under their footprint.
+func _squares(nodes: Array, side: int, cols: int) -> Dictionary:
+	var at := {}
+	for i in nodes.size():
+		var b: Dictionary = nodes[i]
+		var pole := (_g_fl[i] & 1) != 0
+		var w := 1 if pole else maxi(1, int(b.w))
+		var h := 1 if pole else maxi(1, int(b.h))
+		var y := 0
+		while true:
+			var row := posmod(int(b.y) + y, Defs.WORLD_H) / side * cols
+			var x := 0
+			while true:
+				var k := row + posmod(int(b.x) + x, Defs.WORLD_W) * cols / Defs.WORLD_W
+				if not at.has(k):
+					at[k] = []
+				at[k].append(i)
+				if x >= w - 1:
+					break
+				x = mini(x + side, w - 1)
+			if y >= h - 1:
+				break
+			y = mini(y + side, h - 1)
+	return at
 
 static func _find(parent: Array, i: int) -> int:
 	while parent[i] != i:
@@ -256,17 +309,48 @@ static func wants_power(c, b: Dictionary) -> bool:
 	return b.workers > 0 and int(b.get("fire", 0)) <= 0 and not Automation.target_reached(c, b)
 
 ## The networks and their sums from the buildings as they are now (writes no building).
-func _resum(c) -> void:
-	_cands(c)
-	var ids := _done_ids()
-	if not _g_ok or ids != _g_ids or link_range(c) != _g_lr or reach_range(c) != _g_rr:
-		_graph(c, ids)
-	else:
+## `other`: the live grid for the second one and the other way round; the graph one of them built is copied, not built
+## again (it is the dear part, and both need it after every finished building).
+func _resum(c, other = null) -> void:
+	if not _fresh(c, other):
 		for n in networks:
 			n.supply = 0
 			n.demand = 0
 			n.ratio = 0
 	_sum(c)
+
+## Brings the graph up to date. True = it was built or taken now, so its sums stand at 0.
+func _fresh(c, other) -> bool:
+	_cands(c, other)
+	var ids := _done_ids()
+	if _g_ok and ids == _g_ids and link_range(c) == _g_lr and reach_range(c) == _g_rr:
+		return false
+	if not _take(c, other, ids):
+		_graph(c, ids)
+	return true
+
+## Takes over the other grid's graph when it is the one _graph would build here (same buildings, same finished ones, same
+## wires). Shared as it is: a new graph is made new, only the rows with the sums are each one's own. False = none to take.
+func _take(c, other, ids: PackedInt32Array) -> bool:
+	if other == null or not other._g_ok or not is_same(other._cb, _cb) or other._c_ep != _c_ep or other._c_n != _c_n \
+			or other._g_ids != ids or other._g_lr != link_range(c) or other._g_rr != reach_range(c):
+		return false
+	_g_ok = true
+	_g_ids = ids
+	_g_lr = other._g_lr
+	_g_rr = other._g_rr
+	_g_nodes = other._g_nodes
+	_g_fl = other._g_fl
+	_g_use = other._g_use
+	links = other.links
+	_net = other._net
+	networks = []
+	_g_by = {}
+	for n in other.networks:
+		var m := {"id": n.id, "members": n.members, "poles": n.poles, "supply": 0, "demand": 0, "ratio": 0}
+		networks.append(m)
+		_g_by[m.id] = m
+	return true
 
 ## The power left over for building b right now: {"grid": a pole reaches it, "spare": supply - demand of its networks,
 ## less what the growth steps already under way there will add} (below 0 = short). Summed afresh from the saved
@@ -275,10 +359,10 @@ func _resum(c) -> void:
 func spare_for(c, b: Dictionary) -> Dictionary:
 	if _look == null:
 		_look = get_script().new()
-	return _look._spare(c, b)
+	return _look._spare(c, b, self)
 
-func _spare(c, b: Dictionary) -> Dictionary:
-	_resum(c)
+func _spare(c, b: Dictionary, live) -> Dictionary:
+	_resum(c, live)
 	var nets := _nets_at(b)
 	if nets.is_empty():
 		return {"grid": false, "spare": 0}
@@ -300,6 +384,41 @@ func _spare(c, b: Dictionary) -> Dictionary:
 				spare -= add
 				break
 	return {"grid": true, "spare": spare}
+
+## Lane power-coal: would the network generator b stands on be short of power without b? Summed afresh like spare_for (a
+## sim decision asks). False when no pole reaches it or nothing there wants power.
+func short_without(c, b: Dictionary) -> bool:
+	if _look == null:
+		_look = get_script().new()
+	return _look._short_without(c, b, self)
+
+func _short_without(c, b: Dictionary, live) -> bool:
+	_fresh(c, live)
+	return _missed(c, b, wind_pct(c))
+
+## Is generator b's network short of power once b's own is taken away? Only that network is looked at, and only until it
+## is known (a dark one at its first machine).
+func _missed(c, b: Dictionary, wind: int) -> bool:
+	var use: Array = _g_use.get(net_of(int(b.id)), [])
+	if use.is_empty():
+		return false
+	var left := 0
+	for g in use[0]:
+		if int(g.id) != int(b.id):
+			left += gen_output(c, g, wind)
+	var most := 0                             # if all with somebody in them wanted power (wants_power is the dear question)
+	for o in use[1]:
+		if o.workers > 0 or o.has("lv"):
+			most += int(Levels.row(o).power_use)
+	if most <= left:
+		return false
+	var demand := 0
+	for o in use[1]:
+		if (o.workers > 0 or o.has("lv")) and wants_power(c, o):
+			demand += int(Levels.row(o).power_use)
+			if demand > left:
+				return true
+	return false
 
 ## Ids of the networks building b is on, or would join once it draws power (its new wires would tie them together).
 func _nets_at(b: Dictionary) -> PackedInt32Array:
@@ -323,7 +442,7 @@ func _nets_at(b: Dictionary) -> PackedInt32Array:
 ## fs-perf-3: the graph is rebuilt only when the finished power buildings or the wire ranges changed (else the same
 ## networks are summed again from zero); the walk is over the finished power buildings in building order.
 func tick_second(c, running: Dictionary) -> Dictionary:
-	_resum(c)
+	_resum(c, _look)
 	var ran_net := {}
 	for id in running:
 		var nid := net_of(id)

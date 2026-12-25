@@ -150,6 +150,8 @@
 2501 test_clicks_storage.gd
 8559 test_clicks_walls.gd alone
 675 test_clicks_words.gd
+11523 test_closed_in.gd
+20978 test_closed_off.gd
 6874 test_coal_way.gd
 6877 test_command_mode.gd
 4221 test_command_view.gd
@@ -274,6 +276,7 @@
 4421 test_levels_place.gd
 1698 test_levels_sim.gd
 2334 test_levels_view.gd alone
+6000 test_light_first.gd
 10355 test_lockstep.gd
 25735 test_lockstep_det.gd
 24996 test_look_fix.gd
@@ -462,9 +465,11 @@
 2842 test_site_crew.gd
 3000 test_site_finish.gd
 20000 test_site_queue.gd
+13533 test_small10.gd
 12000 test_small7.gd
 15000 test_small7_age.gd
 12000 test_small7_firms.gd
+20000 test_small9.gd alone
 3748 test_small_rules.gd
 7436 test_small_screens.gd
 2811 test_smallfix.gd
@@ -569,6 +574,7 @@
 1122 test_wave_b.gd
 29446 test_way_cheap.gd
 13677 test_way_out.gd
+4040 test_way_words.gd
 27365 test_weather.gd
 2243 test_wire_letters.gd
 536 test_wire_transport.gd

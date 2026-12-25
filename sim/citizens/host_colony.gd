@@ -131,6 +131,16 @@ var _mk_kind2 := [{}, {}]
 var _mk_kind: Dictionary:
 	get: return _mk_kind2[Look.on]
 	set(v): _mk_kind2[Look.on] = v
+## derived (lane power-coal): the sim tick _grid_ids holds the answers of; -1 whenever _need is counted anew (never saved)
+var _grid_tick2 := PackedInt64Array([-1, -1])
+var _grid_tick: int:
+	get: return _grid_tick2[Look.on]
+	set(v): Look.put(_grid_tick2, v)
+## derived: station id -> is its network short of power without it, for those asked about this tick
+var _grid_ids2 := [{}, {}]
+var _grid_ids: Dictionary:
+	get: return _grid_ids2[Look.on]
+	set(v): _grid_ids2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -917,6 +927,8 @@ func _staff_step(tick: int) -> void:
 		free = _food_first(free)
 	elif short and free > 0:
 		free = _food_fill(free)
+	if free > 0:
+		free = _light_fill(free)
 	var keep := staff_keep()
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
@@ -1182,7 +1194,7 @@ func pub_staff_why(bid: int) -> String:
 		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
-	if free <= staff_keep():
+	if free <= staff_keep() and not (int(b.workers) == 0 and _light_first(b)):
 		return "Free crew finish a building first."
 	return ""
 
@@ -1368,8 +1380,33 @@ func _food_fill(free: int) -> int:
 		free -= 1
 	return free
 
-## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped.
-func _busiest(skip_food: bool):
+## Lane power-coal: one free crew member to each of the town's own coal stations that stands empty while its grid needs
+## it, before anyone is kept free for a public site (a new station stood dark for 26 hours beside an open site). Returns
+## the free crew left.
+func _light_fill(free: int) -> int:
+	for b in c.buildings:
+		if free <= 0:
+			break
+		if int(b.workers) == 0 and town_station(b) and (not c.cit_jobs or _crew_fits(String(b.kind))) and _light_first(b):
+			c.set_workers(int(b.id), 1)
+			free -= int(b.workers)
+	return free
+
+## The town's own coal station b needs its first worker: its grid is short of power without it, there is coal it may burn
+## and the count the player set (held) is not 0.
+func _light_first(b: Dictionary) -> bool:
+	if not b.done or not town_station(b) or not Levels.row(b).has("craft") or int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation._can_work(c, b):
+		return false
+	var ins: Array = Automation.inputs(b)
+	for row in ins:
+		var r := int(row[0])
+		if int(b.inp[r]) + int(b.inp_inc[r]) <= 0 and avail_for(b, r) <= 0:
+			return false
+	return not ins.is_empty() and c.power.short_without(c, b)
+
+## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped. Never the
+## last worker of a coal station whose grid needs it (lane power-coal), unless last_light.
+func _busiest(skip_food: bool, last_light := false):
 	var most = null
 	var most_n := 0
 	for b in c.buildings:
@@ -1377,7 +1414,7 @@ func _busiest(skip_food: bool):
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
-			if n > 0 and (most == null or n >= most_n):
+			if n > 0 and (most == null or n >= most_n) and (last_light or int(b.workers) != 1 or not _light_first(b)):
 				most = b
 				most_n = n
 	return most
@@ -1397,6 +1434,8 @@ func _food_first(free: int) -> int:
 			if moved:
 				break
 			var most = _busiest(true)
+			if most == null:
+				most = _busiest(true, true)      # food comes before light: nobody else, so a coal station's last worker
 			if most == null:
 				break
 			var had := int(most.workers)
@@ -1713,11 +1752,44 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		# SPACE pad: a rocket is the state's own work, so it may use the state's reserve. v0.3.1: the stone of a good the town
-		# waits for may be drawn too, so it must be carried.
-		if String(b.kind) != "launch_pad" and not good_waited_for(b):
-			keep += maxi(_state_keep(r), _makers_keep(b, r))
+		keep += _held_back(b, r)
 	return have - keep
+
+## What the town holds back of input r from its workshop b, past what the open public sites still need. avail_for (what is
+## carried) and input_kept (who stays, and the words) both ask here, so they never differ. Nothing from a kiln, cement
+## works or glassworks whose good is waited for (v0.3.1). Lane power-coal: light for the whole town comes before the
+## reserve, so the town's own coal station burns the reserve's coal too, and what the makers wait for as well while its
+## grid is short without it. SPACE pad: a rocket is the state's own work, so it may use the state's reserve too.
+func _held_back(b: Dictionary, r: int) -> int:
+	if String(b.kind) == "launch_pad" or good_waited_for(b):
+		return 0
+	return maxi(_reserve_for(b, r), _makers_part(b, r))
+
+## The state's reserve of input r as far as it binds workshop b.
+func _reserve_for(b: Dictionary, r: int) -> int:
+	return 0 if town_station(b) else _state_keep(r)
+
+## What workshop b leaves of input r for the town's makers. Lane power-coal: nothing while b is a town station whose grid
+## is short without it (their machines stand in the dark too).
+func _makers_part(b: Dictionary, r: int) -> int:
+	var n := _makers_keep(b, r)
+	return 0 if n > 0 and town_station(b) and _grid_needs(b) else n
+
+## Is generator b's network short of power without it? Asked at most once a tick for each, and only
+## while makers hold coal back. The crew's own question (_light_first) is asked afresh there: it moves people in between.
+func _grid_needs(b: Dictionary) -> bool:
+	var t := int(sim.tick)
+	if _grid_tick != t:
+		_grid_tick = t
+		_grid_ids = {}
+	var id := int(b.id)
+	if not _grid_ids.has(id):
+		_grid_ids[id] = c.power.short_without(c, b)
+	return _grid_ids[id]
+
+## The town's own coal power station (no family's, no company's).
+static func town_station(b: Dictionary) -> bool:
+	return b.kind == "coal_generator" and _state_staffs(b)
 
 ## Goods the crew may carry to building b's level up. A public one draws the public stock past what the open public
 ## sites still need, and never leaves the state's reserve lying: that stock is kept for the town's own building, and a
@@ -1783,6 +1855,7 @@ func _site_need(own: int, r: int) -> int:
 	if _need_tick != t:
 		_need_tick = t
 		_mk_tick = -1
+		_grid_tick = -1
 		_need.clear()
 		_need_up.clear()
 		_need_far.clear()
@@ -1982,8 +2055,8 @@ func _may_make(b: Dictionary) -> bool:
 
 ## The workshop b leaves input r for, "" = the town keeps it for its building anyway (the words on b's card).
 func kept_for(b: Dictionary, r: int) -> String:
-	var kept: int = _state_keep(r) + _site_need(0, r)
-	if _makers_keep(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
+	var kept: int = _reserve_for(b, r) + _site_need(0, r)
+	if _makers_part(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
 		return ""
 	return String(_mk_kind.get(r, ""))
 
@@ -1991,15 +2064,9 @@ func kept_for(b: Dictionary, r: int) -> String:
 func input_kept(b: Dictionary, part: int = 4) -> int:
 	if not cit.chartered:
 		return -1
-	var wanted := good_waited_for(b)
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
-		var k: int = _state_keep(ri) if ri >= 0 and ri < Defs.RES_COUNT else 0
-		if wanted:
-			k = 0
-		else:
-			k = maxi(k, _makers_keep(b, ri))
-		var line: int = k + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
+		var line: int = _held_back(b, ri) + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1
@@ -2031,7 +2098,7 @@ func kept_say(b: Dictionary, r: int, part: int = 4) -> String:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
 		return "Leaves the %s for the %s. Public buildings are waiting for %s; get more %s." % [nm, String(row.name).to_lower(),
 			String(Defs.RES_NAMES[int(row.craft.out)]).to_lower(), nm]
-	if _state_keep(r) > 0 and have * part > _site_need(0, r) * 4:
+	if _reserve_for(b, r) > 0 and have * part > _site_need(0, r) * 4:
 		return "Waits for %s: kept by the town. Lower the %s reserve (Economy, Taxes & levers) or get more %s." % [nm, nm, nm]
 	return "Waits for %s: kept for building sites. Get more %s." % [nm, nm]
 

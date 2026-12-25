@@ -266,6 +266,8 @@ class TownPlayer extends S3.S3Player:
 				_crew_day()
 			if closed_on and int(s.tick) % HOUR == 0:
 				_closed_hour()
+			if power_on and int(s.tick) % HOUR == 0:
+				_power_hour()
 			if late_at >= 0 and int(s.tick) >= late_at:
 				_late_order()
 		return "days"
@@ -426,6 +428,26 @@ class TownPlayer extends S3.S3Player:
 		say("CLOSEDSUM seed=%d day=%.1f times=%d over6h=%d over1d=%d to_end=%d buildings=%d buildings_to_end=%d people=%d built=%d/%d searches=%d failed=%d tiles=%d" % [seed_v,
 			float(s.tick) / DAY, n[0], n[1], n[2], n[3], clb_rows.size(), nb, s.colony.population(), built, s.colony.buildings.size(),
 			Pathfind.calls, Pathfind.fails, Pathfind.expanded_total])
+
+	# --- --power=1: does the town's power station go dark while coal lies in the store? Counted by tools/qa/power_hours.gd ---
+
+	var power_on := false
+	var coal_keep := 0                   # --coalkeep=50: the player sets this coal reserve by the real order once the town is chartered
+	var ph = null
+
+	func _power_hour() -> void:
+		if coal_keep > 0 and Charter.chartered(s.colony):
+			s.enqueue(CE.set_reserve(s.tick, "coal", coal_keep))
+			say("KEEP seed=%d %s ordered a coal reserve of %d" % [seed_v, clock4(s.tick), coal_keep])
+			coal_keep = 0
+		if ph == null:
+			ph = load("res://tools/qa/power_hours.gd").new()
+			ph.setup(s, "seed=%d" % seed_v, say)
+		ph.hour()
+
+	func power_total() -> void:
+		if ph != null:
+			ph.total("charter=%.1f" % (float(ms.get("charter", -DAY)) / DAY))
 
 	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
 	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
@@ -1626,10 +1648,14 @@ func _initialize() -> void:
 		p.noted.take(p.s)
 	p.crewlog = maxi(0, int(_arg("crewlog", "0")))
 	p.closed_on = _arg("closed", "0") == "1"
+	p.power_on = _arg("power", "0") == "1"
+	p.coal_keep = maxi(0, int(_arg("coalkeep", "0")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
 	if p.births_days > 0:
 		p._births_row(p.s.tick)
+	if p.power_on:
+		p.power_total()
 	p.rock_next = 0
 	p._rock_rows()
 	if p.closed_on:

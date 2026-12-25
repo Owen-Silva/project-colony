@@ -1486,6 +1486,7 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 	# the pack box by 14 px at 1920x1080). Not when even the shortest details can't clear it (the minimap showing).
 	var bottom := _hotbar_rect()
 	var gap := GameTheme.px(2)
+	var tight := false                   # over the bar, and the details alone can't clear it
 	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:   # panel_spot's own test
 		var above := floorf(bottom.position.y - gap - top - rest)
 		if above >= _info_least(full):
@@ -1497,11 +1498,17 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			# small-screens: on a low window (568x320) a farm's card fits the screen's height, so it lay over the hotbar
 			# and the menu bar. The whole middle part scrolls above them, as it does for a card taller than the screen.
 			return _scroll_mid(top + pinned, x, sz, bottom, on)
+		else:
+			tight = root.size.y >= GameTheme.px(LOW_SCREEN)      # a low window's card stays as it was
 	# small-9: the reason line above takes room, so the hint gives some before the details scroll: its first sentence stays.
-	if _info.visible and full > room and _hint.visible and _hint.text == HINT_STORE:
+	if (tight or _info.visible and full > room) and _hint.visible and _hint.text == HINT_STORE:
 		_hint.text = HINT_REMOVE
 		_fit_info(x, sz, tops)
 		return true
+	# v034-join: too few details left to scroll (the smelter's card lay over the pack box): the whole middle part scrolls,
+	# down to MID_MIN (a burning, worn coal generator nobody can reach: four red lines).
+	if tight and floorf(bottom.position.y - gap - top - pinned) >= GameTheme.px(MID_MIN):
+		return _scroll_mid(top + pinned, x, sz, bottom, on, MID_MIN)
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (_info_least(full) if _info.visible else 0.0):
@@ -1513,8 +1520,8 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 	return _scroll_info(full, room, on) or mid_on
 
 ## The middle part scrolls in the room left between `used` (the top, title, red lines and buttons) and the hotbar, or
-## the screen's bottom when that would leave less than MID_CLEAR. True = the panel's height changed.
-func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: bool) -> bool:
+## the screen's bottom when that would leave less than `clear`. True = the panel's height changed.
+func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: bool, clear := MID_CLEAR) -> bool:
 	if info_on:
 		_info_box.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		_info_box.custom_minimum_size.y = 0.0
@@ -1522,7 +1529,7 @@ func _scroll_mid(used: float, x: float, sz: Vector2, bottom: Rect2, info_on: boo
 	var gap := GameTheme.px(2)
 	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:
 		var above := floorf(bottom.position.y - gap - used)
-		if above >= GameTheme.px(MID_CLEAR):
+		if above >= GameTheme.px(clear):
 			h = above
 	h = maxf(h, GameTheme.px(MID_MIN))
 	if pad_row != null and pad_row.visible:

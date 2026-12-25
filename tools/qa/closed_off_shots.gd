@@ -1,5 +1,5 @@
 extends SceneTree
-## Lane closed-off: the cards of a storage, a woodcutter and an electronics plant (which has a reason of its own too) with buildings
+## Lane closed-off: the cards of a storage, a woodcutter and a machine shop (which has a reason of its own too) with buildings
 ## all round them, and the shortage line of the woodcutter, at one window size. "CO SEEN true|false", "CO DONE <WxH> shots=N". Run: cloud_closed_off.sh shots
 const Defs = preload("res://sim/defs.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
@@ -50,7 +50,7 @@ func _run() -> void:
 	var q: Vector2i = TC._bed(s)
 	var st: Dictionary = TC._put(Say.new(), c, "storage", q)
 	var w: Dictionary = TC._put(Say.new(), c, "woodcutter", q + Vector2i(2, 5))
-	var k: Dictionary = TC._put(Say.new(), c, "electronics_plant", q + Vector2i(-6, -7))
+	var k: Dictionary = TC._put(Say.new(), c, "machine_shop", q + Vector2i(-6, -7))
 	_fence(c, st)
 	_fence(c, w)
 	_fence(c, k)

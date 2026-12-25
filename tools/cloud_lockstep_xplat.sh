@@ -204,6 +204,10 @@
 #   rows, the end hash 3341920785 and every command are the same. The reason is bd45ef9f1 again (above): without its
 #   entries v0.3.2's own file plays here with diff=0 (20261224-234633-7da6a1). recorder_match diff=0, script errors 0;
 #   survival, town, army, transport and pvp on/off replayed ok unchanged (20261224-232935-437586).
+#   Re-recorded 12-25 on lane/v034-join aa2dbe573 (run 20261225-181333-55c6c0), cit_town seed 11 60 min only (end hash
+#   197388941, pop 37), all 60 rows from tick 1800. Rule a885a0bb4 (closed-in): a person shut in between buildings, here
+#   inside a warehouse, walks out over them. Commands identical; recorder_match diff=0, script errors 0; survival, town,
+#   army and transport replayed ok unchanged.
 # Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)

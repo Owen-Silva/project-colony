@@ -393,6 +393,29 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## A Build page wider than the phone (longer words or numbers make it so) still keeps the card on the screen: it stands in
+## the part of the page's column that is in sight.
+func scene_test_small9_a_page_wider_than_the_phone(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var vp: Vector2i = SMALL[0]
+	var m = _game(t, vp)
+	var box := _army_up(m)
+	m.inventory.open(m.sim)
+	_page_calm(m, m.inventory)
+	var strip: Control = m.inventory.panel.find_child("NewsRoom", true, false)
+	(strip.get_parent() as Control).custom_minimum_size.x = 420
+	_page_calm(m, m.inventory)
+	_army_calm(m, box, [m.inventory.root])
+	var page: Rect2 = m.inventory.panel.get_global_rect()
+	var at: Rect2 = m.hud._desk_place(m.inventory.panel)
+	var r: Rect2 = box.get_global_rect()
+	print("SAY small9 wide page %s: window %s, place %s, card %s" % [vp, page, at, r])
+	t.check(page.size.x > vp.x, "%s: the window %s is wider than the screen" % [vp, page])
+	t.check(at.position.x >= 0.0 and at.end.x <= vp.x, "%s: the card's place %s is on the screen" % [vp, at])
+	t.check(box.is_visible_in_tree() and _view_of(vp).encloses(r), "%s: the card %s is wholly on the screen" % [vp, r])
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The stock gets full while the page is open and the card is up on it.
 func _stock_grows(m, box) -> void:
 	m.sim.colony.stock.fill(0)
@@ -401,7 +424,9 @@ func _stock_grows(m, box) -> void:
 	_army_calm(m, box, [m.inventory.root])
 	m.sim.colony.stock.fill(9999)
 	m.inventory.refresh(m.sim)
-	m.inventory.panel.find_child("NewsRoom", true, false)._process(0.3)
+	var strip: Node = m.inventory.panel.find_child("NewsRoom", true, false)
+	if strip != null:                                # none = the caller's check on the page's own strip says so
+		strip._process(0.3)
 
 ## A button, a field, or a tile made of parts that takes the click itself (the Build page's).
 static func _takes_click(c: Control) -> bool:
