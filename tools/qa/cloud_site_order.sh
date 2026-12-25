@@ -52,6 +52,9 @@ CASES = [
 if os.environ.get("RED") == "0":
     CASES = []
 red = errs = 0
+out = run("red_unbroken", Q)
+whole_ok = errors(out) == 0 and (re.findall(r"\d+ passed, \d+ failed", out) or [""])[-1].endswith(" 0 failed")
+print("UNBROKEN", Q, "green" if whole_ok else "NOT GREEN: no red below counts")
 for name, path, old, broken, only, tests in CASES:
     whole = open(path, encoding="utf-8", newline="").read()
     assert whole.count(old) == 1, (name, whole.count(old))
@@ -64,6 +67,7 @@ for name, path, old, broken, only, tests in CASES:
         print("  (%s: %d script errors, that was the fault)" % (name, err))
         err = 0 if err > 0 else 1
     ok = set(tests) <= set(fell) and err == 0
+    ok = ok and whole_ok       # a test that falls without the break as well proves nothing
     red += ok
     errs += err
     print("RED  " if ok else "GREEN (bad)", name, "wanted", tests, "fell", sorted(set(fell)), "errors", err, (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])

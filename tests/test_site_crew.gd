@@ -6,7 +6,8 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const Con = preload("res://sim/econ/construction.gd")
 const SQ = preload("res://tests/test_site_queue.gd")      # its town, companies and sites
 const RICH := SQ.RICH
-const FAR := 1000000                 # planks nobody will ever deliver: a tenth of them is never reached
+const FAR := 20000                   # planks: at A_FEW an hour a tenth of them is not reached in these tests
+const A_FEW := 20                    # planks on offer every hour: with none at all the site makes do with builder-hours
 const WORK_H := 600                  # its crew does this in about CREW_DAYS days
 
 var q := SQ.new()
@@ -22,6 +23,11 @@ func _site(t, miss: int) -> Array:
 	var p: Dictionary = e.construction._by_pid[pid]
 	t.check(int(p.crew) > 0 and int(e.firms.crew_n[fid]) == int(p.crew), "setup: it has its own crew (%d)" % int(p.crew))
 	return [e, q._host, fid, p]
+
+## An hour of a town with planks for sale, but far too few.
+func _hour(e, host) -> void:
+	q._offer(e, DE.good_of_res(SQ.R.PLANKS), A_FEW, SQ.OWN)
+	e.hour(host)
 
 func _hands(e, fid: int) -> int:
 	var n := 0
@@ -40,7 +46,7 @@ func _deliver(e, p: Dictionary) -> void:
 func _until_home(a: Array, days: int) -> int:
 	var came := false
 	for i in days * DE.HOURS_PER_DAY:
-		a[0].hour(a[1])
+		_hour(a[0], a[1])
 		var n := _hands(a[0], a[2])
 		came = came or n > 0
 		if came and n == 0:
@@ -56,6 +62,7 @@ func test_sitecrew_goes_home(t) -> void:
 	if gone < 0:
 		return
 	var idle: int = gone - int(p.last_h)
+	t.check(int(p.made) == 0 and int(p.work_h) == WORK_H, "setup: nothing was made do with builder-hours")
 	t.check(int(p.done_mh) == WORK_H * 1000 * Con.MAT_HEADSTART_BP / DE.BP, "it did all it could first: %d" % int(p.done_mh))
 	t.check(idle >= Con.CREW_WAIT_H and idle < Con.CREW_WAIT_H + DE.HOURS_PER_DAY, "after a day without work, at the company's next hour: %d hours" % idle)
 	var said := 0
@@ -64,7 +71,7 @@ func test_sitecrew_goes_home(t) -> void:
 	t.check(said > 0, "the layoffs are told as a shortage")
 	var pay := 0
 	for i in 3 * DE.HOURS_PER_DAY:
-		e.hour(a[1])
+		_hour(e, a[1])
 		if i >= DE.HOURS_PER_DAY:
 			pay += int(e.firms.pay_d[a[2]]) + _hands(e, a[2])
 	t.check(pay == 0, "nobody is hired or paid while it waits: %d" % pay)
@@ -80,7 +87,7 @@ func test_sitecrew_comes_back(t) -> void:
 	var from: int = e.h
 	var back := -1
 	while e.h < from + 20 * DE.HOURS_PER_DAY and String(p.state) != "done":
-		e.hour(a[1])
+		_hour(e, a[1])
 		if back < 0 and _hands(e, a[2]) > 0:
 			back = e.h - from
 	t.check(back > 0 and back <= 2 * DE.HOURS_PER_DAY, "the goods are there: the crew is back within two days (%d hours)" % back)
@@ -142,8 +149,8 @@ func test_sitecrew_save_load(t) -> void:
 		if i == 30:
 			_deliver(e, a[3])
 			_deliver(joined, joined.construction._by_pid[pid])
-		e.hour(a[1])
-		joined.hour(b[1])
+		_hour(e, a[1])
+		_hour(joined, b[1])
 		if joined.state_hash() != e.state_hash():
 			t.check(false, "%d hours after the load the two are not the same" % (i + 1))
 			return
