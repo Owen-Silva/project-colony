@@ -120,13 +120,22 @@ func _clear(t, m, vp: Vector2i, what: String, card: Control) -> void:
 func scene_test_small3_badges_off_the_red_line(t) -> void:
 	Town.new()._with_town(t, "small3_line/", _red_line)
 
-func _red_line(t, m, s, pad: int) -> void:
+func _red_line(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 4)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	m._process(0.016)
+	var s = m.sim
 	var sh = m.hud_survival
 	var c = s.player(0).colony
 	c.sandbox = false
 	for r in Defs.FOOD_EAT_ORDER:
 		c.stock[r] = 0
-	s.paused = true
 	_shared(m)
 	# The game hangs the goals in at the first look for news, on a timer; a town of a test has none yet.
 	var gc = m.get_node_or_null(^"GoalCards")
@@ -134,16 +143,28 @@ func _red_line(t, m, s, pad: int) -> void:
 		gc = load("res://ui/goal_cards.gd").attach(m)
 	var met := {}                                # what stood where the line comes: else the test proves nothing
 	for vp: Vector2i in SIZES:
-		for open in [true, false]:
-			m.select_building(pad if open else -1)
+		for open in [true, false]:                 # the ship's card
+			if open:
+				m.space_ui.open_ship(id)
 			_resize(m, vp)
+			Town.Screens._layout(m.space_ui.card)
+			if not open and m.space_ui.card.is_visible_in_tree():
+				Clicks.click_at(m.get_viewport(), m.space_ui.card.close_btn.get_global_rect().get_center())
+			t.check(m.space_ui.card.is_visible_in_tree() == open, "%s: setup: the ship's card is %s" % [vp, "up" if open else "shut"])
+			for sc in gc.root.find_children("ThemeScaler", "", true, false):
+				sc._check()
+			sh.close_help()
+			m.hud.you_card = false                    # "You are Kai" comes before the goals; this is some minutes later
 			sh._short_from = s.tick
 			_frames(m)
 			t.check(sh.short_good(c) == Defs.Res.FOOD, "%s: setup: an empty store: food %d, people %d" % [vp, c.food_stored(), c.agents.size()])
-			gc.refresh()
-			_frames(m)
-			t.check(not sh.banner_rect().has_area(), "%s, panel %s: setup: no red line yet" % [vp, open])
+			for i in 2:
+				gc.refresh()
+				Town.Screens._layout(gc.root)
+				_frames(m)
+			t.check(not sh.banner_rect().has_area(), "%s, card %s: setup: no red line yet" % [vp, open])
 			var was := _by_line(m)
+			print("SAY small3 goals %s card %s: '%s' %s, hidden %s, modal %s, playing %s, room %s" % [vp, open, gc.shown, gc.placed, gc._hidden_now(), m._modal(), m.playing, gc.wait_btn.get_combined_minimum_size()])
 			sh._short_from = s.tick - sh.SHORT_HOLD_TICKS
 			m._hud_timer = 0.0
 			m._process(0.016)
@@ -151,12 +172,12 @@ func _red_line(t, m, s, pad: int) -> void:
 			gc._process(0.016)
 			var line: Rect2 = sh.banner_rect()
 			var now := _by_line(m)
-			print("SAY small3 red line %s panel %s: %s, was %s, now %s" % [vp, open, line, was, now])
-			t.check(line.has_area(), "%s, panel %s: the red line is up" % [vp, open])
+			print("SAY small3 red line %s card %s: %s, was %s, now %s" % [vp, open, line, was, now])
+			t.check(line.has_area(), "%s, card %s: the red line is up" % [vp, open])
 			for name: String in now:
 				if was[name].intersects(line):
 					met[name] = true
-				t.check(not now[name].intersects(line), "%s, panel %s: %s %s is off the red line %s in its first frame" % [vp, open, name, now[name], line])
+				t.check(not now[name].intersects(line), "%s, card %s: %s %s is off the red line %s in its first frame" % [vp, open, name, now[name], line])
 	t.check(met.has("the goals") and met.has("the players badge"), "setup: they stood where the line comes, somewhere: %s" % [met])
 	_alone(m)
 
