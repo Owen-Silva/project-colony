@@ -157,6 +157,7 @@ func _ready() -> void:
 		_pages["join"] = _pages["multiplayer"]   # the old Join page's name (main's _net_ended) opens the same page
 		_pages["names"] = _page_names()
 		get_viewport().size_changed.connect(func(): _fit_multiplayer.call_deferred())
+	get_viewport().size_changed.connect(func(): _fit_ask.call_deferred())
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -535,12 +536,14 @@ func show_page(name: String) -> void:
 			var m := _sel_meta()
 			_rename_edit.text = row_name(m)
 			_say_refused(_rename_note, true, "")
+			_fit_ask()
 			_rename_edit.grab_focus()
 			_rename_edit.select_all()
 		"delete":
 			var m2 := _sel_meta()
 			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % row_name(m2)
 			_say_refused(_delete_note, true, "")
+			_fit_ask()
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
@@ -1299,6 +1302,14 @@ func _say_refused(note: Label, ok: bool, files_line: String) -> void:
 	var why: String = store.refused if store != null else ""
 	note.text = "" if ok else HELD_LINE if why == "held" else "Type a name first." if why == "name" else files_line
 	note.visible = note.text != ""
+
+## Lane small-7: the two small pages were 520 px in every window, so a phone held upright cut them off on the right, the
+## line above with them. Narrower than that they take the window less 8 px each side, as the names page does.
+func _fit_ask() -> void:
+	for k in ["rename", "delete"]:
+		var page: Control = _pages.get(k)
+		if page != null and is_instance_valid(page) and page.is_inside_tree():
+			(page.get_child(0) as Control).custom_minimum_size.x = clampf(page.get_viewport_rect().size.x - 16.0, 0.0, 520.0)
 
 func _page_delete() -> Control:
 	var v := _panel("Delete World", 520)

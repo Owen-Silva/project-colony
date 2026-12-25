@@ -125,6 +125,9 @@ func _fits(t, m, vp: Vector2i, n: String) -> void:
 	var box := note.get_global_rect()
 	print("SMALL7 %s %s %s" % [vp, n, box])
 	t.check(note.size.x > 40 and Rect2(Vector2.ZERO, vp).encloses(box), "%s: %s at %s is not in the window" % [vp, n, box])
+	var panel: Control = m._pages[m.current_page()].get_child(0)
+	t.check(Rect2(Vector2.ZERO, vp).encloses(panel.get_global_rect()), "%s: the page %s at %s is not in the window" % [vp, m.current_page(), panel.get_global_rect()])
+	t.check(panel.size.x <= 520.0 and (vp.x < 536 or panel.size.x == 520.0), "%s: a wide window keeps the page's 520 px: %s" % [vp, panel.size.x])
 
 # --- 3. Somebody who has stalled stands at the world's guard ----------------------------------------------------------
 
