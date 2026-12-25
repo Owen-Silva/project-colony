@@ -63,7 +63,7 @@ static func _rich(t) -> TLS.Loop:
 	s.hero_dig = Defs.tkey(7, 9)
 	s.players[1].hero.dig = Defs.tkey(8, 9)
 	s.players[0].goals.dismissed = true
-	s.players[1].away = {"since": s.tick, "day": 1}
+	s.players[1].away = {"t0": s.tick, "born": 0, "came": 0, "built": 1, "died": {"hunger": 1}, "tech": 0}
 	s.joining.append({"pid": 2, "name": "Third", "civ": "Free Folk", "color": 2, "ls": Player.spread_from_save(NS._search(2))})
 	for p in s.players:
 		var h = p.colony.cit_host
@@ -75,6 +75,8 @@ static func _rich(t) -> TLS.Loop:
 		h.cit._mk_to = PackedInt32Array([1])
 		h.cit._mk_debt = [[1, 2, 3]]
 		p.families.rest_left = 5
+		var tk := Defs.tkey(5, 5)
+		p.explore.seen[p.explore._chunk_of_tile(tk)] = {tk: 5}
 	s.pack = {"logs": 1}
 	s.players[1].hero.pack = {"logs": 1}
 	var civ := int(s.civs.sets.keys()[0])
@@ -88,11 +90,14 @@ static func _rich(t) -> TLS.Loop:
 	s.defences.g_u = PackedInt32Array([0])
 	s.defences.g_key = PackedInt32Array([Defs.tkey(5, 5)])
 	s.defences.g_big = PackedInt32Array([0])
+	s.army.stand[0] = 0                            # soldier 0 mans that gun, as the game writes it down
+	s.army.state[0] = AD.St.GARRISON
 	s.army.supply.add_turret(Defs.tkey(5, 5), s.tick)
 	s.army.focus_mp = [PackedInt32Array([5, 5])]
 	s.army.hero_frac_mp = PackedInt32Array([50])
 	s.army._rp = PackedInt32Array([s.tick + 9, 0])
 	s.army.air[0] = 3
+	s.army._swim_live = true                       # (goes with a breath that is not full)
 	return L
 
 # --- the walk ---------------------------------------------------------------------------------------------------------
@@ -151,6 +156,18 @@ static func _load(d: Dictionary):
 	s.from_dict(d)
 	return s
 
+## Where the soldiers' words of two worlds differ first.
+static func _first(a, b) -> String:
+	var x: Array = a._army_state()
+	var y: Array = b._army_state()
+	for i in mini(x.size(), y.size()):
+		if hash(x[i]) != hash(y[i]):
+			for j in (mini(x[i].size(), y[i].size()) if typeof(x[i]) >= TYPE_ARRAY else 0):
+				if hash(x[i][j]) != hash(y[i][j]):
+					return ", soldiers' part %d word %d: %s, %s" % [i, j, x[i][j], y[i][j]]
+			return ", soldiers' part %d: %s, %s" % [i, str(x[i]).left(80), str(y[i]).left(80)]
+	return ", soldiers' parts: %d, %d" % [x.size(), y.size()]
+
 func test_net_slices_saved_every_key(t) -> void:
 	var L := _rich(t)
 	var say := OS.get_environment("COLONY_SAVED_KEYS") != ""
@@ -158,7 +175,8 @@ func test_net_slices_saved_every_key(t) -> void:
 	var b = _load(d)
 	var text := _text(b)
 	var now := NS._all(b)
-	t.check(NS._changed(NS._all(L.host.sim), now) == [], "the same slices after a load: %s" % [NS._changed(NS._all(L.host.sim), now)])
+	var other := NS._changed(NS._all(L.host.sim), now)
+	t.check(other == [], "the same slices after a load: %s%s" % [other, _first(L.host.sim, b) if "w:army" in other else ""])
 	L.dispose()
 	d = JSON.parse_string(text)
 	var keys := {}
