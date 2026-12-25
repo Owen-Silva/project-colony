@@ -17,6 +17,7 @@ class Ground:
 	var ids: PackedByteArray
 	var pals: PackedByteArray
 	var gen = self
+	var gen_ver := 2                    # as every planet in space (sim.gd: World.new(seed, 2, ...))
 	func biome_set() -> PackedByteArray:
 		return ids
 	func planet_pal() -> PackedByteArray:
@@ -25,6 +26,10 @@ class Ground:
 		return x % MapView.MAP_COLORS.size()
 	func biome(_x: int, y: int) -> int:
 		return ids[y % ids.size()]
+	func passable(x: int, y: int) -> bool:       # as World.passable, no building stands here
+		return Defs.is_passable(tile(x, y))
+	func _tile2(x: int, y: int) -> int:          # as WorldGen._tile2: ground * 256 + landscape
+		return tile(x, y) << 8 | biome(x, y)
 	func ocean_deep_rect(x0: int, _y0: int, w: int, h: int) -> PackedByteArray:
 		var out := PackedByteArray()
 		out.resize(w * h)
@@ -184,6 +189,11 @@ func scene_test_landing_window_waits_for_the_recipes(t) -> void:
 		t.check(not pk.looking() and pk.spots == f.spots and pk.spot == f.spots[0], "then the places, the first one picked: %s" % [pk.spots])
 		var im: Array = pk._chunks_in_view().map(func(c): return pk._chunk(c).get_data())
 		pics.append(var_to_bytes(im).hex_encode().sha256_text())
+		for i in 400:                                # a frame that drew ground for long enough leaves the words to the next one
+			if not pk.lines.has(""):
+				break
+			pk._process(0.016)
+		t.check(not im.is_empty() and pk.lines.size() == 2 and pk.lines.all(func(l): return l.ends_with(".")), "%d chunks, and a line about each place: %s" % [im.size(), pk.lines])
 		pk.close()
 		pk.free()
 	t.check(pics[0] == pics[1] and pics[0] == pics[2], "the same ground however it was opened: %s" % [pics])
