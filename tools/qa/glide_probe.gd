@@ -9,6 +9,7 @@ extends SceneTree
 ##   GLIDE PIX <view> <what> differ=<pixels> most=<channel difference>: the picture when the glide has ended against the
 ##           same moment with every far tile drawn afresh (time stands still for both)
 ##   GLIDE END errors=<n>
+## The game's own warm-up runs first, as behind every loading picture; COLONY_PREWARM=0 leaves it out.
 
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -214,6 +215,7 @@ static func _diff(a: Image, b: Image) -> Array:
 
 func _run() -> void:
 	await _wait(1.0)
+	main.prewarm()      # a player's world runs it behind its loading picture; --no-title never does (COLONY_PREWARM=0: left out)
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:
 		var busy: bool = main.sim == null or main.chunks.cover != null or main.chunks.bake_pending()
@@ -224,7 +226,7 @@ func _run() -> void:
 		await _wait(0.25)
 	main.mouse_override = Vector2(-4000, -4000)
 	var s = main.sim
-	print("GLIDE START waited=%d ms size=%s zoom=%.2f build_slot=%d" % [Time.get_ticks_msec() - t0, root.size, main.zoom, main.menus.slot_of("build")])
+	print("GLIDE START warmed=%s waited=%d ms size=%s zoom=%.2f build_slot=%d" % [OS.get_environment("COLONY_PREWARM") != "0", Time.get_ticks_msec() - t0, root.size, main.zoom, main.menus.slot_of("build")])
 	if not main.playing:
 		print("GLIDE NOT PLAYING")
 	s.enqueue(Commands.set_speed(s.tick, 1))
