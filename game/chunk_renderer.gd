@@ -91,6 +91,8 @@ const FAR_CELL := 8               # motion mask cell side in tiles (4 x 4 cells 
 const FAR_MARGIN := 96.0
 const FAR_PREFETCH := 2
 const FAR_GLIDE_TILES := 3       # new tiles a frame under a camera glide where the earlier ones still cover the ground
+const FAR_LATE_HZ := 180.0      # and a second once the glide has ended: a slow machine catches up in fewer frames
+const FAR_LATE_MAX := 9          # (never more than this in one)
 const FAR_BACK_MAX := 96         # earlier tiles kept at most (a fast wheel changes the glide's end again and again)
 const FAR_LAP := 1.0 / 16.0       # px a tile reaches over its right and lower neighbour while the camera scales it (_far_soft)
 const FAR_REFRESH_FRAMES := 3
@@ -109,6 +111,10 @@ var _fpool: Array = []
 var _tz := 0.5                 # the zoom the far tiles are drawn for: the camera's, or the end of its glide (set_zoom's goal)
 var _fback: Array = []         # FarTiles of the zoom before, shown scaled until the new ones cover them
 var _soft := false             # the tiles are on screen at another zoom than their own (_far_soft)
+var _spells := 0               # times the far view came on (the first two: _far_first)
+var _first: FarTile            # the smooth one of that frame
+var _first_f := -1             # its process frame
+var far_fps_fixed := 0.0       # tests only: the frame rate far_late_tiles goes by, 0 = the real one
 var _glide_n := -1             # update_views since the glide's last step (-1: no glide)
 var _fanim := {}               # chunk key -> its motion mask at far zoom (_chunk_motion; lazy; erased on refill/release)
 var _fkind := PackedByteArray()   # id byte -> 0 land, 1 shelf water, 2 deep water (for _fanim)
@@ -665,6 +671,9 @@ func _set_far(on: bool) -> void:
 		get_parent().add_child(_fhold)
 		get_parent().move_child(_fhold, get_index() + 1)
 	far = on
+	if on and _spells < 2:
+		_spells += 1
+		_first_f = -2                              # (the next _far_update has it)
 	if not on:
 		_far_drop()
 	_fhold.visible = on
@@ -730,6 +739,25 @@ func _far_soft(on: bool) -> void:
 		_far_place(ft)
 	for t in _ftiles:
 		_far_place(_ftiles[t])
+
+## Smooth and exact tiles are two ways to draw, and a renderer makes each at its first use. The far view's first frames are
+## drawn behind the loading picture: one tile of them is smooth, so that nothing is left to make in the first glide.
+## (Two times: the loading picture shows the far view once without the land.)
+func _far_first(frame: int) -> void:
+	if _first != null and frame != _first_f:
+		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
+		_first = null
+	if _first_f == -2 and not _ftiles.is_empty():
+		_first_f = frame
+		_first = _ftiles.values()[_ftiles.size() / 2]
+		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+
+## New tiles for this frame where the earlier ones still stand in: few while the camera glides, then by the clock.
+func far_late_tiles() -> int:
+	if _tz != zoom or far_period_fixed > 0 and far_fps_fixed <= 0.0:
+		return FAR_GLIDE_TILES
+	var fps := far_fps_fixed if far_fps_fixed > 0.0 else Engine.get_frames_per_second()
+	return clampi(ceili(FAR_LATE_HZ / maxf(fps, 1.0)), FAR_GLIDE_TILES, FAR_LATE_MAX)
 
 ## The earlier tiles show all of world rect r.
 func _far_covered(r: Rect2) -> bool:
@@ -861,10 +889,11 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 	if not _fback.is_empty():
 		var mid := vis.get_center() / tw - Vector2(0.5, 0.5)
 		late.sort_custom(func(a, b): return Vector2(a).distance_squared_to(mid) < Vector2(b).distance_squared_to(mid))
-		for i in mini(late.size(), FAR_GLIDE_TILES):
+		for i in mini(late.size(), far_late_tiles()):
 			_far_render(_far_new(late[i]), frame)
 		_far_back_done(vis)
 		_far_soft(_tz != zoom or not _fback.is_empty())
+	_far_first(frame)
 	if moving.is_empty():
 		return
 	moving.sort_custom(func(a, b): return a.last < b.last)

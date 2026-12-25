@@ -227,3 +227,57 @@ func scene_test_farzoom_glide_between_far_zooms(t) -> void:
 	_view(r, 0.55)
 	t.check(_tiles_exact(r, 0.55), "a dropped glide keeps the tiles of its end")
 	r.get_parent().queue_free()
+
+## Where a frame takes long, 3 tiles a frame would leave the earlier ones on screen for seconds after the wheel. Once the
+## glide has ended the new ones come by the clock (180 a second), never more than 9 in a frame; under the glide still 3.
+func scene_test_farzoom_a_slow_machine_catches_up(t) -> void:
+	var r = _make(t)
+	var lefts: Array = []
+	for row: Array in [[60.0, 3], [30.0, 6], [10.0, 9]]:   # frames a second, tiles in a frame
+		r.far_period_fixed = 0
+		r.set_zoom(0.25)
+		_view(r, 0.25)
+		r.set_zoom(0.5)
+		_view(r, 0.5)
+		r.far_period_fixed = 1000000
+		r.far_fps_fixed = row[0]
+		var glide := 0
+		var most := 0
+		var left := 0
+		var holes := 0
+		for i in range(1, 3):
+			var f: Array = _glide_frame(r, lerpf(0.5, 0.25, i / 3.0), 0.25)
+			holes += f[1]
+		t.check(r.far_late_tiles() == ChunkRenderer.FAR_GLIDE_TILES, "%d fps: %d tiles a frame under the glide" % [row[0], r.far_late_tiles()])
+		glide = r._fback.size()
+		for i in 40:
+			var f: Array = _glide_frame(r, 0.25, 0.25)
+			holes += f[1]
+			if i > 0:                              # (its first frame shows ground no earlier tile covers)
+				most = maxi(most, f[0])
+			left += int(not r._fback.is_empty())
+		print("  farzoom %d fps: earlier tiles %d at the end of the glide, gone after %d frames, at most %d new ones in a frame, holes %d" % [row[0], glide, left, most, holes])
+		t.check(glide > 0 and most <= row[1] and holes == 0, "%d fps: %d new tiles in a frame, %d points without ground, %d earlier ones" % [row[0], most, holes, glide])
+		t.check(r.far_late_tiles() == row[1], "%d fps: %d tiles a frame after the glide" % [row[0], r.far_late_tiles()])
+		lefts.append(left)
+		t.check(_tiles_exact(r, 0.25), "%d fps: not the tiles of 0.25x in the end" % row[0])
+	t.check(lefts[1] < lefts[0] and lefts[2] < lefts[1], "the earlier tiles stood for %s frames after the glide" % [lefts])
+	r.get_parent().queue_free()
+
+## The loading picture's far view draws both kinds of tile, smooth and exact, and the smooth one is exact a frame later.
+func scene_test_farzoom_first_frame_has_both_kinds(t) -> void:
+	var r = _make(t)
+	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
+	var smooth := func() -> int:
+		return r._ftiles.values().filter(func(ft): return ft.spr.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR).size()
+	for spell in 3:
+		r.set_zoom(0.5)
+		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
+		t.check(smooth.call() == (1 if spell < 2 else 0), "far view %d: %d smooth tiles in its first frame" % [spell + 1, smooth.call()])
+		t.check(r._fhold.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "far view %d: the others are not exact" % (spell + 1))
+		await t.process_frame
+		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
+		t.check(smooth.call() == 0, "far view %d: a smooth tile stays" % (spell + 1))
+		r.set_zoom(2.0)
+		r.update_view(c.x, c.y, Vector2(1280, 720) / 2.0)
+	r.get_parent().queue_free()

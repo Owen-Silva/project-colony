@@ -14,7 +14,7 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const CYCLES := 3
-const SPAN_MS := 1500.0
+var span_ms := 1500.0            # env SPAN
 
 class Cap extends Logger:
 	var n := 0
@@ -45,6 +45,8 @@ func _initialize() -> void:
 			out = a.trim_prefix("--out=")
 	if OS.get_environment("VIEWS") != "":
 		views = Array(OS.get_environment("VIEWS").split(" ", false))
+	if OS.get_environment("SPAN") != "":
+		span_ms = float(OS.get_environment("SPAN"))
 	Engine.max_fps = 0
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.frame_pre_draw.connect(func(): t_pre = Time.get_ticks_usec())
@@ -110,7 +112,7 @@ func _record(ms: float) -> Array:
 func _phase(view: String, cyc: String, ph: String, act: Callable) -> void:
 	var before := _median((await _record(500.0)).map(func(r): return r.ms))
 	act.call()
-	var rows: Array = await _record(SPAN_MS)
+	var rows: Array = await _record(span_ms)
 	var after := _median((await _record(500.0)).map(func(r): return r.ms))
 	var worst := {}
 	var over := 0
@@ -177,6 +179,13 @@ func _pix(view: String, what: String) -> void:
 	var was: bool = main.sim.paused
 	main.sim.paused = true
 	var ch = main.chunks
+	var late := 0                    # frames the earlier tiles still stand in for (a version that has them)
+	var t0 := Time.get_ticks_msec()
+	while "_fback" in ch and not ch._fback.is_empty() and late < 200:
+		late += 1
+		await process_frame
+	if late > 0:
+		print("GLIDE LATE %s %s frames=%d ms=%d left=%d" % [view, what, late, Time.get_ticks_msec() - t0, ch._fback.size()])
 	Engine.time_scale = 0.0
 	ch.far_period_fixed = 1
 	await _frames(6)

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Lane build-smooth: tools/qa/glide_probe.gd on two versions in turn on ONE machine (software GL: compare only inside a run).
 #   NEW=<full sha> OLD=<full sha> bash tools/qa/cloud_glide_ab.sh      (both must be on GitHub; NEW may be left out: OLD alone)
-# env: ORDER ("old new new old"; "old@cold" = without the game's warm-up behind the loading picture)  SIZES ("1280x720 1920x1080")  VIEWS ("small map town")
+# env: ORDER ("old new new old"; "old@cold" = without the game's warm-up behind the loading picture,
+#      "old@60" = 1/60 s of game a frame, however long it takes: the frames of a 60 fps machine)  SIZES ("1280x720 1920x1080")  VIEWS ("small map town")
 set -u
 . tools/qa/cloud_capped.sh
 if [ -z "${DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
@@ -27,14 +28,14 @@ ORDER=${ORDER:-old new new old}
 [ -z "$NEW" ] && ORDER="old old"
 n=0
 for w in $ORDER; do
-	n=$((n + 1)); v=${w%@*}; pw=1; [ $w = $v ] || pw=0
+	n=$((n + 1)); v=${w%@*}; pw=1; fix=; span=; [ $w = $v@cold ] && pw=0; [ $w = $v@60 ] && { fix='--fixed-fps 60'; span=4500; }
 	for size in ${SIZES:-1280x720 1920x1080}; do
 		D=$O/home$n; rm -rf "$D"; mkdir -p "$D"/{data,cache,config}
 		log=$A/r${n}_${w}_$size.log; out=$A/r${n}_${w}_$size; mkdir -p "$out"
 		( cd ../$v && export XDG_DATA_HOME="$D/data" XDG_CACHE_HOME="$D/cache" XDG_CONFIG_HOME="$D/config" COLONY_PREWARM=$pw &&
-			capped "$log" 600 "$G" --path . --rendering-driver opengl3 --resolution $size -s tools/qa/glide_probe.gd -- --no-title --seed=77 --out="$out" )
+			SPAN=$span capped "$log" ${ROUND_S:-600} "$G" $fix --path . --rendering-driver opengl3 --resolution $size -s tools/qa/glide_probe.gd -- --no-title --seed=77 --out="$out" )
 		echo "=== ROUND $n $w $size errors=$(grep -acE 'SCRIPT ERROR|Parse Error|Error calling method' "$log")"
-		grep -aE "^GLIDE (START|VIEW|R|PIX|END|NOT)" "$log" || echo "NO RESULT $(grep -m2 -aE 'ERROR' "$log")"
+		grep -aE "^GLIDE (START|VIEW|R|PIX|LATE|END|NOT)" "$log" || echo "NO RESULT $(grep -m2 -aE 'ERROR' "$log")"
 		[ $n -le 2 ] && grep -aE "^GLIDE F [a-z]+ 2 (open|close)" "$log"
 		rm -rf "$D"
 	done
