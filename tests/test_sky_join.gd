@@ -44,7 +44,11 @@ func _world(t, seed: int, nights: int, after: int) -> void:
 	# the hour at the first home -> what is loaded there (a storm of STORM ticks begins an hour before its load)
 	var mid: int = (Defs.NIGHT_START + Defs.DAY_TICKS) / 2
 	var points := {Defs.NIGHT_START: "dusk", mid: "the middle of the night", Defs.DAY_TICKS - 300: "dawn", 6000: "a storm"}
-	Skies.clock(h, 5000)
+	# The hour is read at the place of the first landing: a colony that dies out on Hard may land again elsewhere, and
+	# its home's hour jumps with it.
+	var x: int = h.players[0].colony.home.x
+	var homes := {}
+	Skies.clock(h, 5000, x)
 	var ends: int = h.tick + nights * Defs.DAY_TICKS - 5000 + 3000
 	var copies: Array = []            # [sim, name, last tick to compare]
 	var loads := 0
@@ -52,7 +56,8 @@ func _world(t, seed: int, nights: int, after: int) -> void:
 	var hurt := 0
 	var hp := 0
 	while h.tick < ends:
-		var hour := Skies.hour(h)
+		var hour := Skies.hour(h, x)
+		homes[h.colony.home] = [h.colony.pid, h.tick] if not homes.has(h.colony.home) else homes[h.colony.home]
 		if hour == 5400:
 			Skies.storm(h, STORM)
 			for c in copies:
@@ -86,11 +91,11 @@ func _world(t, seed: int, nights: int, after: int) -> void:
 		for c in copies.duplicate():
 			c[0].step()
 			if Lockstep.state_hash(c[0]) != want:
-				t.check(false, "%s: parted at tick %d (hour %d): %s" % [c[1], h.tick, Skies.hour(h), FirstTurn._apart(h, c[0])])
+				t.check(false, "%s: parted at tick %d (hour %d): %s" % [c[1], h.tick, Skies.hour(h, x), FirstTurn._apart(h, c[0])])
 				copies.erase(c)
 			elif h.tick >= int(c[2]):
 				copies.erase(c)
 	t.check(loads == 4 * nights, "seed %d: %d loads" % [seed, loads])
 	t.check(copies.is_empty(), "seed %d: every copy was compared to its end (%d open)" % [seed, copies.size()])
 	t.check(storms >= STORM / 2, "seed %d: it stormed for %d ticks" % [seed, storms])
-	print("  [sky join] seed %d: %d nights, %d loads, stormy %d ticks, somebody hurt on %d ticks, end hash %d" % [seed, nights, loads, storms, hurt, Lockstep.state_hash(h)])
+	print("  [sky join] seed %d: %d nights, %d loads, stormy %d ticks, somebody hurt on %d ticks, homes (player, first tick) %s, end hash %d" % [seed, nights, loads, storms, hurt, homes, Lockstep.state_hash(h)])
