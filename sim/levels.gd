@@ -444,6 +444,17 @@ static func power_use(kind: String, level: int) -> int:
 		return 0   # doc 2.4: fields need no power
 	return int(Defs.row_lv(kind).get("power_use", 0)) + int(EXTRA_POWER[level])
 
+## What a building's row says at a level: a power plant's words follow its level (a Fusion reactor burns no coal), every
+## other kind keeps `base`, its own.
+static func desc(kind: String, level: int, base: String) -> String:
+	if kind != "coal_generator" or level <= base_level(kind) or not valid_level(kind, level):
+		return base
+	if level == 6:
+		return "Makes %d power by day, %d at night and %d in a storm. Needs no coal. Connect it with power poles." % [SOLAR.day, SOLAR.night, SOLAR.storm]
+	if level == 7:
+		return "Makes %d power. Needs no coal. Connect it with power poles." % GEN[7]
+	return "Stokers burn coal for %d power. Connect it with power poles." % GEN[level]
+
 ## Power a level makes (the coal plant's L6 solar figure is the daytime one; see SOLAR).
 static func power_gen(kind: String, level: int) -> int:
 	if not valid_level(kind, level):

@@ -301,6 +301,7 @@ static func _level_title(kind: String, l: int) -> String:
 	var nm := Levels.level_name(kind, l)
 	return nm if nm != "" else String(Defs.bdef(kind).get("name", kind))
 
+var _shown_lv := {}                  # row id -> the level its row shows (none or -1 = the base level)
 var _row_icons := {}                 # row id -> its icon TextureRect
 
 ## A level chip pressed: show that level's row and hold it (a locked level only shows its row and why).
@@ -366,6 +367,7 @@ func _row_level(id: String, l: int) -> void:
 	if _row_icons.has(id):               # v0.2.4 wire: never the L1 icon for a level above the base
 		(_row_icons[id] as TextureRect).texture = Inventory.level_icon(id, l)
 	_tips[id] = "%s\n%s" % [nm, _cost_text[id]]
+	_shown_lv[id] = l
 	_restate(id)
 
 ## The pair of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked), [kind, lv].
@@ -651,7 +653,7 @@ func _restate(id: String) -> void:
 
 ## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
 func _tip(id: String) -> String:
-	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
+	return String(_tips[id]) + (("\n" + Charter.desc(id, Levels.desc(id, int(_shown_lv.get(id, -1)), String(_descs[id])), _cit_on)) if _descs.has(id) else "")
 
 ## Lane pub-priv: the key under the title (one line since lane fs-fix-ui: both chips and words, the sentences in its
 ## tooltip; no wider than a row, so it never widens the dock) and the crest chip + "Families" under the cost of every

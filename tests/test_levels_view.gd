@@ -731,3 +731,23 @@ func test_level_names_take_the_right_article(t) -> void:
 			var an := word.left(1) in ["a", "e", "i", "o", "u"] and word != "university"
 			t.check(s.begins_with("an " if an else "a "), "%s level %d: %s" % [kind, l, s])
 	t.check(seen.has("an apartment block") and seen.has("a wood house"), "both articles are used")
+
+## Lane space-test (B4): the power plant's row says what the level shown does: only levels 1 to 5 burn coal.
+func test_levels_view_power_words(t) -> void:
+	var s = Sim.new()
+	s.new_game(4242)
+	var dock = BuildDock.new()
+	t.root.add_child(dock)
+	dock.refresh(s)
+	var fam := String(dock._fam_of.get("coal_generator", ""))
+	t.check(fam != "", "setup: the power plant has a level picker")
+	for l in range(1, 8):
+		dock.choose_level(fam, "coal_generator", l)
+		var tip := String((dock.rows["coal_generator"] as Control).tooltip_text)
+		var low := tip.to_lower()
+		t.check(low.contains("%d power" % Levels.GEN[l]), "level %d says its power: %s" % [l, tip])
+		if l < 6:
+			t.check(low.contains("burn"), "level %d burns coal: %s" % [l, tip])
+		else:
+			t.check(not low.contains("stoker") and not low.contains("burn") and low.contains("needs no coal"), "level %d burns none: %s" % [l, tip])
+	dock.queue_free()
