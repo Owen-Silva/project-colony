@@ -2160,7 +2160,7 @@ static func s3_parts(sim, b: Dictionary, d: Dictionary) -> Array:
 				lines.append("Research: %s  %d / %d pts" % [c.tech.name_of(cur), c.tech.progress(cur), c.tech.cost(cur)] if cur != "" 					else "Research: none set (R opens the tech tree)")
 				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n) * bt, secs])
 			"fuel":
-				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
+				lines.append("Fuel %d s  (1 coal = %d s, refilled below %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
 			"crop":   # lane farm-levels: an indoor farm
 				var wheat: bool = c.grows_wheat()
 				if not b.has("eo") and Growth.company_of(Growth._econ(c), b) < 0:   # cross-fix c4: a company's farm sells by the day

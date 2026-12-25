@@ -192,3 +192,24 @@ func test_small9_worked_out_quarry_says_so(t) -> void:
 
 static func _why_of(s, b: Dictionary) -> String:
 	return "\n".join(CH.building_parts(s, b)[0])
+
+# --- 2: the fuel line ------------------------------------------------------------------------------------------------------
+
+## Stokers stop AT 180 s, so the last coal may take it over: the line must not call 180 the most it can be.
+func test_small9_fuel_line_is_true(t) -> void:
+	var s = Sim.new(SEED)
+	var c = s.colony
+	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "coal_generator", c.home)
+	t.check(p.x != -1, "a spot for a power station")
+	if p.x == -1:
+		return
+	var id: int = c.place("coal_generator", p.x, p.y)
+	c.debug_complete(id)
+	var b = c.building(id)
+	b.fuel = Defs.GEN_FUEL_MAX + 18
+	var said := ""
+	for line: String in CH.building_parts(s, b)[1]:
+		if line.begins_with("Fuel "):
+			said = line
+	t.check(said.begins_with("Fuel 198 s"), "the fuel line: '%s'" % said)
+	t.check(not said.contains("max") and said.contains("refilled below %d s" % Defs.GEN_FUEL_MAX), "it calls 180 s what it is: '%s'" % said)
