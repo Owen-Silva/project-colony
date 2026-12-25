@@ -29,7 +29,9 @@ print("LEFT OUT OF THE HASH IN THIS COPY ONLY: posts, commons_skip, dig")
 P
 bash tools/godot_import.sh "$G" . "$OUT/import_new.log" || { echo "SAME032 GATE BAD import"; exit 1; }
 bash tools/godot_import.sh "$G" /tmp/samebase "$OUT/import_old.log" || { echo "SAME032 GATE BAD import base"; exit 1; }
-for f in tools/firm_probe.gd tools/lockstep_replay.gd; do cp "/tmp/samebase/$f" "$f"; done
+# The probe's town is the Developed city, which has a launch pad since lane space-test: BASE's own start on both trees, so both
+# sides begin with the same town and no space in it.
+for f in tools/firm_probe.gd tools/lockstep_replay.gd sim/dev_city.gd; do cp "/tmp/samebase/$f" "$f"; done
 one() { # <side> <replay|probe> <fixture name or seed>
 	local d=.
 	[ "$1" = old ] && d=/tmp/samebase
@@ -59,6 +61,6 @@ for f in $FIX; do
 	judge replay "$f" "^XPLAT (tick|end)" "^XPLAT end"
 	for side in old new; do echo "  $side own recording: $(grep -a '^XPLAT recorder_match' "$OUT/${side}_replay_$f.log" | cut -c1-120)"; done
 done
-for s in $SEEDS; do judge probe "$s" "^(PROBE|TOWN|FIRM|SCAN|UP|BANK) " "^PROBE END .*hash="; done
+for s in $SEEDS; do grep -ahE "^PROBE start" "$OUT"/{old,new}_probe_"$s".log; judge probe "$s" "^(PROBE|TOWN|FIRM|SCAN|UP|BANK) " "^PROBE END .*hash="; done
 echo "SAME032 GATE $([ $bad = 0 ] && echo OK || echo BAD)"
 [ $bad = 0 ]
