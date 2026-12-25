@@ -9,48 +9,6 @@ const TT = preload("res://tests/test_town_fight.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 
-## Where a loaded two-player world parts from its host: hard = the difficulty written into the sim only (as the test
-## does), level = written everywhere (as the game does); hand = the clock moved by hand, walk = played until dusk.
-func test_probe_night(t) -> void:
-	for live in [false, true]:
-		for mode in ["hard hand bare", "hard hand", "level hand", "level walk"]:
-			for sd in [424242, 7]:
-				Skies.under(live, func(_l): _night(t, live, mode, sd))
-
-func _night(t, live: bool, mode: String, sd: int) -> void:
-	var r: Array = MC._duo(t, sd)
-	var s = r[0]
-	var d0: Array = [s.difficulty, s.players[0].colony.difficulty, s.players[1].colony.difficulty]
-	if mode.contains("bare"):
-		s.creatures.raids = null
-	if mode.contains("level"):
-		TT._level(s, s.difficulty)
-	if mode.contains("hand"):
-		Skies.clock(s, Defs.NIGHT_START - 600)
-	else:
-		while Skies.hour(s) < Defs.NIGHT_START - 600:
-			s.step()
-	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
-	for i in n / 2:
-		if i == n / 3:
-			s.set_present(1, false)
-		s.step()
-	var l = FT._load(SaveSystem.to_json(s, 1))
-	if mode.contains("bare"):
-		l.creatures.raids = null
-	var parted := ""
-	for i in range(n / 2, n):
-		if i == 2 * n / 3:
-			s.set_present(1, true)
-			l.set_present(1, true)
-		s.step()
-		l.step()
-		if s.state_hash() != l.state_hash():
-			parted = "%d ticks after the load: %s" % [i - n / 2, FT._apart(s, l)]
-			break
-	print("PROBE night live=%s %s seed %d: difficulty sim/colonies %s, loaded colonies %s; %s" % [live, mode, sd, d0,
-		[l.players[0].colony.difficulty, l.players[1].colony.difficulty], "the same to the end" if parted == "" else "PARTED " + parted])
-
 ## Defenders: what the two squads that never come back do on a live day.
 func test_probe_stay(t) -> void:
 	for live in [false, true]:
@@ -73,6 +31,7 @@ func _stay(t, live: bool) -> void:
 	for sq in guests:
 		s.army.squads.stance[sq] = AD.Stance.HOLD_FIRE
 	var S2 = s.army.squads
+	var hurt := 0
 	for i in 1801:
 		if i % 300 == 0 or i == 30:
 			var line := ""
@@ -84,7 +43,21 @@ func _stay(t, live: bool) -> void:
 					line += " | sq %d men %d at %s post %s op %s stance %s state %s foe %s at %s goal %s wavers %s" % [sq, S2.size(sq), TT._lead(s, sq), [r.posts[2 * j], r.posts[2 * j + 1]],
 						S2.op[sq] if S2.get("op") != null else "?", S2.stance[sq], s.army.state[u], f, [s.army.x[f] / AD.SUB, s.army.y[f] / AD.SUB] if f >= 0 else [], [s.army.gx[u] / AD.SUB, s.army.gy[u] / AD.SUB], s.army._wavers(u)]
 			print("PROBE stay live=%s t%d rally %d%s" % [live, i, r.rally, line])
+		if i in [30, 60, 90, 120, 150, 300, 900, 1800]:
+			var A = s.army
+			for sq in r.squads:
+				if S2.is_live(sq) and S2.size(sq) > 0:
+					var u: int = S2.leader[sq] if S2.leader[sq] >= 0 else S2.members[sq][0]
+					var f: int = A.target[u]
+					var out := []
+					for m in S2.members[sq]:
+						out.append([A.target[m], A.state[m], A.stand[m], A.wait_t[m] - s.tick])
+					print("PROBE2 live=%s t%d sq %d type %s ranged %s rng %d reach %d sight %d pct %s dist_foe %d dist_plaza %d men %s" % [live, i, sq, A.kind[u],
+						(A.flags[u] & AD.F_RANGED) != 0, A.rng[u] / AD.SUB, A.reach_of(u, A.elev[f]) / AD.SUB if f >= 0 else -1, A.sight[u] / AD.SUB, [A.env_sight_pct, A.env_sun, A.env_wx, A.sun_sight(A.x[u]), A.wx_sight(A.x[u], A.y[u]) if A.env_wx else -1],
+						TownFight._dist(A.x[f] / AD.SUB, A.y[f] / AD.SUB, A.x[u] / AD.SUB, A.y[u] / AD.SUB) if f >= 0 else -1, TownFight._dist(TT._lead(s, sq)[0], TT._lead(s, sq)[1], c[0], c[1]), out])
 		s.step()
 		for sq in guests:
 			for u in S2.members[sq]:
+				hurt += s.army.hpmax[u] - s.army.hp[u]
 				s.army.hp[u] = s.army.hpmax[u]
+	print("PROBE2 live=%s guests lost %d hp in all" % [live, hurt])

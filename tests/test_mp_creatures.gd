@@ -44,6 +44,7 @@ static func _duo(t, seed: int) -> Array:
 	for d in range(Defs.STALKER_DMG.size() - 1, -1, -1):
 		if int(Defs.STALKER_DMG[d]) > 0 and int(Defs.STALKER_PER_ZONE[d]) > 0:
 			s.difficulty = d
+			s._set_difficulty(d)      # the colonies too, as the game's own order does (a load evens them out)
 			break
 	return [s, p]
 
