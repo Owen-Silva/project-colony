@@ -823,22 +823,34 @@ func _staff_floor(keep: int) -> int:
 	var crew: int = cit.crew_ids().size()
 	return mini(keep, maxi(int(crew > 1), crew / 4))
 
+const FEW_BIT := 1 << 62              # (above every good's bit) this kind digs, or is an outpost
+
 ## Lane way-words: the goods the town waits for, one bit each (1 << good): what the open public sites and level ups still
 ## need past the public store, and what a public workshop that should be at work has not even one batch of. The store is
-## asked once for each kind, and only a workshop that would add a good is looked at closer (the CPU of a big town).
-func _goods_missing() -> int:
+## asked once for each kind, and only a workshop that would add a good is looked at closer (the CPU of a big town). On the
+## same walk every digger and outpost goes into few, in the order they were built: the rest of the pass looks at those only.
+func _goods_missing(few: Array) -> int:
 	var col = c
 	var ct = cit
 	var bits := 0
-	for r in Defs.RES_COUNT:
-		if _site_need(0, r) > ct.held(0, r):
+	_site_need(0, 0)                  # (counts the needs anew when they are not this tick's)
+	var need := _need
+	for r: int in need:               # only bits are set: the order decides nothing
+		if r < Defs.RES_COUNT and int(need[r]) > ct.held(0, r):
 			bits |= 1 << r
-	var lacks := {}                   # kind -> the goods of one batch the public store is short of
+	var lacks := {}                   # kind -> the goods of one batch the public store is short of, and FEW_BIT
 	for b in col.buildings:
 		var l: int = lacks.get(b.kind, -1)
 		if l < 0:
 			l = _batch_lacks(ct, b)
+			if String(b.kind) == "outpost" or _digger_kind(String(b.kind)):
+				l |= FEW_BIT
 			lacks[b.kind] = l
+		if l == 0:
+			continue
+		if l & FEW_BIT != 0:
+			few.append(b)
+			l &= ~FEW_BIT
 		if l & ~bits == 0 or not b.done or not _state_staffs(b) or int(held.get(int(b.id), 1)) <= 0:
 			continue
 		if Automation._can_work(col, b) and not pub_stocked(b, 3):
@@ -901,24 +913,17 @@ func _digger_kind(kind: String) -> bool:
 ## half the crew free for good): the first hand of every finished digger of a missing good, the older building first, each
 ## with the porter of the outpost it digs for (without him the good stays there); before them the porter where some lies.
 ## Owen's 0 stays 0. Returns the free crew left.
-func _first_hands(free: int, bits: int, least: int) -> int:
+func _first_hands(free: int, bits: int, least: int, few: Array) -> int:
 	var col = c
-	var posts := _porter_posts(bits)
+	var posts := _porter_posts(bits, few)
 	if not posts.is_empty():
-		for b in col.buildings:
+		for b in few:
 			if free > least and posts.has(int(b.id)):
 				free -= _first_hand(b)
-	var kinds := {}                   # kind -> does it dig at all (asked once for each kind)
-	for b in col.buildings:
+	for b in few:
 		if free <= least:
 			break
-		if int(b.workers) > 0:
-			continue
-		var digs = kinds.get(b.kind)
-		if digs == null:
-			digs = _digger_kind(String(b.kind))
-			kinds[b.kind] = digs
-		if not digs or not _digs_of(b, bits) or _first_hand(b) == 0:
+		if int(b.workers) > 0 or not _digs_of(b, bits) or _first_hand(b) == 0:
 			continue
 		free -= 1
 		var op: int = col.claim_op(b)
@@ -942,12 +947,12 @@ func _wants_hand(b) -> bool:
 
 ## The outposts whose porter brings a missing good home (a set of building ids): enough of it lies there for a porter to
 ## set out (Colony._think_porter: half a load), or somebody digs it there now.
-func _porter_posts(bits: int) -> Dictionary:
+func _porter_posts(bits: int, few: Array) -> Dictionary:
 	var out := {}
 	var col = c
 	if bits == 0 or col.op_count() == 0:
 		return out
-	for b in col.buildings:
+	for b in few:
 		if String(b.kind) == "outpost":
 			if _lies(b, bits) >= maxi(1, col.Hauling.carry_cap(col, {}) / 2) and _gets_there(b):
 				out[int(b.id)] = true
@@ -967,12 +972,12 @@ func _lies(b, bits: int) -> int:
 ## Hands for only one of the two, the digger or the porter of its outpost: they take turns. A load lies there: the digger
 ## makes way for the porter; too little for him to set out, and he carries nothing: he makes way for the digger. One
 ## change a step; nobody Owen put somewhere is moved.
-func _take_turns(bits: int) -> void:
+func _take_turns(bits: int, few: Array) -> void:
 	var col = c
 	if col.op_count() == 0:
 		return
-	var posts := _porter_posts(bits)
-	for b in col.buildings:
+	var posts := _porter_posts(bits, few)
+	for b in few:
 		var op = col.building(col.claim_op(b)) if b.done and int(b.workers) <= 1 and col.claim_op(b) > 0 else null
 		if op == null or not _state_staffs(b) or not _digs_of(b, bits):
 			continue
@@ -1038,19 +1043,20 @@ func _staff_step(tick: int) -> void:
 		free = _food_fill(free)
 	var keep := staff_keep()
 	var bits := 0
+	var few := []                     # the diggers and outposts (_goods_missing)
 	if keep > 0:
-		bits = _goods_missing()
+		bits = _goods_missing(few)
 		if bits != 0:
-			free = _first_hands(free, bits, _staff_floor(keep))
+			free = _first_hands(free, bits, _staff_floor(keep), few)
 			if free <= _staff_floor(keep):
-				_take_turns(bits)
+				_take_turns(bits, few)
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
 		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
 		# Lane way-words: nor is the last hand that digs a missing good, or brings it home from an outpost, unless too
 		# few are free to build at all.
-		var most = _busiest(low or short, bits)
+		var most = _busiest(low or short, bits, few)
 		if most == null and bits != 0 and free < _staff_floor(keep):
 			most = _busiest(low or short)
 		if most != null:
@@ -1321,8 +1327,9 @@ func pub_staff_why(bid: int) -> String:
 
 ## Lane way-words: b digs a good the town waits for, or its porter brings one home.
 func _first_wanted(b) -> bool:
-	var bits := _goods_missing()
-	return _digs_of(b, bits) or _porter_posts(bits).has(int(b.id))
+	var few := []
+	var bits := _goods_missing(few)
+	return _digs_of(b, bits) or _porter_posts(bits, few).has(int(b.id))
 
 ## Lane v021-crewsim: idle grown-ups (cit_idle_adults) who qualify for a post at kind, ascending id. Read only.
 func crew_qual_idle(kind: String) -> PackedInt32Array:
@@ -1507,11 +1514,11 @@ func _food_fill(free: int) -> int:
 	return free
 
 ## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped; digs = the
-## missing goods (_goods_missing) whose diggers keep their last hand, and the outposts they come from their only porter.
-func _busiest(skip_food: bool, digs := 0):
+## missing goods (_goods_missing, with few) whose diggers keep their last hand, and the outposts they come from their only porter.
+func _busiest(skip_food: bool, digs := 0, few: Array = []):
 	var most = null
 	var most_n := 0
-	var posts := _porter_posts(digs)
+	var posts := _porter_posts(digs, few)
 	for b in c.buildings:
 		if b.done and _state_staffs(b) and int(b.workers) > 0:
 			if skip_food and FOOD_KINDS.has(String(b.kind)):

@@ -61,10 +61,11 @@ func _row(s, town: String, state: String) -> void:
 	print("STAFFLOOK town=%s state=%s dearest_us=%d known_us10=%d" % [town, state, look, known])
 	var turns := 0
 	if h.has_method("_take_turns"):
-		var bits: int = h._goods_missing()
+		var few := []
+		var bits: int = h._goods_missing(few)
 		for i in 40:
 			var t := Time.get_ticks_usec()
-			h._take_turns(bits)
+			h._take_turns(bits, few)
 			turns += Time.get_ticks_usec() - t
 	print("STAFF town=%s state=%s people=%d crew=%d buildings=%d at_posts=%d first_us=%d avg_us=%d max_us=%d cold_us=%d turns_us=%d" % [town, state,
 		c.agents.size(), c.cit.crew_ids().size(), c.buildings.size(), posts, first, all / 200, most, cold / 40, turns / 40])

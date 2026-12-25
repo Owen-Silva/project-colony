@@ -186,10 +186,37 @@ func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
 
 ## The pass itself searches no way (12 ms with six outposts, after every building that went up): one building a tick is
 ## looked at, and what was found is a mark on it, the same on every computer whether it searched before or loaded just now.
+## Where two games' states differ first ("" = nowhere): for the message of a failed check.
+static func _apart(a, b, path := "") -> String:
+	if typeof(a) != typeof(b):
+		return " | %s: %s / %s" % [path, type_string(typeof(a)), type_string(typeof(b))]
+	if a is Array:
+		for i in mini(a.size(), b.size()):
+			var d := _apart(a[i], b[i], "%s.%d" % [path, i])
+			if d != "":
+				return d
+		return "" if a.size() == b.size() else " | %s: %d / %d long" % [path, a.size(), b.size()]
+	if a is Dictionary:
+		for k in a:
+			var d := _apart(a[k], b.get(k), "%s.%s" % [path, k])
+			if d != "":
+				return d
+		return "" if a.size() == b.size() else " | %s: %d / %d keys" % [path, a.size(), b.size()]
+	if a == b:
+		return ""
+	var x := str(a)
+	var y := str(b)
+	var at := 0
+	while at < mini(x.length(), y.length()) and x[at] == y[at]:
+		at += 1
+	return " | %s at %d: ..%s / ..%s" % [path, at, x.substr(maxi(0, at - 50), 110), y.substr(maxi(0, at - 50), 110)]
+
 func test_a_the_pass_searches_no_way_itself(t) -> void:
 	var w := _far_town(t, 4, 2)
 	var c = w.c
 	_looks(c)
+	var plain = CW._loaded(w.s)
+	t.check(plain.state_hash() == w.s.state_hash(), "the town by itself loads as the same game" + _apart(w.s.state_array(), plain.state_array()))
 	t.check(not c.building(w.far).has("cut") and not c.building(w.op).has("cut"), "they walk there: no mark")
 	c._reach_memo.clear()
 	w.h._need_tick = -1
@@ -214,10 +241,10 @@ func test_a_the_pass_searches_no_way_itself(t) -> void:
 	t.check(int(f.get("cut", 0)) == 1, "the game's own steps find it within one round")
 	var s2 = CW._loaded(w.s)
 	t.check(int(s2.colony.building(w.far).get("cut", 0)) == 1, "a loaded game knows it at once")
-	t.check(s2.state_hash() == w.s.state_hash(), "and is the same game")
+	t.check(s2.state_hash() == w.s.state_hash(), "and is the same game" + _apart(w.s.state_array(), s2.state_array()))
 	SD._steps(w.s, 2 * w.h.STAFF_TICKS)
 	SD._steps(s2, 2 * w.h.STAFF_TICKS)
-	t.check(s2.state_hash() == w.s.state_hash(), "two passes later too")
+	t.check(s2.state_hash() == w.s.state_hash(), "two passes later too" + _apart(w.s.state_array(), s2.state_array()))
 	var kept: String = str(w.s.state_hash())
 	f.erase("cut")
 	t.check(str(w.s.state_hash()) != kept, "the mark is in the hash")
