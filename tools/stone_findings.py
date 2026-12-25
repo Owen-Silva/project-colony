@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -48,11 +48,11 @@ OLD = [
     ("36", "the place is told", C, "\t\tn[\"ox\"] = int(best[at])\n", "\t\tn[\"ox\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
     ("37", "one town a tick", C, "\t\tif port_host.look_tick == tick:\n", "\t\tif false:\n", T, "test_two_towns_look_in_turns"),
     ("C1", "the one warning", C, "\t\tn[\"told\"] = 1\n\tif n.has(\"say\"):", "\t\tpass\n\tif n.has(\"say\"):", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
-    ("C2", "the free deposit at home is told", C, "\t\t\t\t\t\t\tif l.size() == 6:\n\t\t\t\t\t\t\t\tl.append_array", "\t\t\t\t\t\t\tif false:\n\t\t\t\t\t\t\t\tl.append_array", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
+    ("C2", "the free deposit at home is told", C, "\t\t\t\t\t\t\telif l.size() == 6:\n\t\t\t\t\t\t\t\tl.append_array", "\t\t\t\t\t\t\telif false:\n\t\t\t\t\t\t\t\tl.append_array", "test_coal_way", "test_warned_once_with_the_other_deposit_at_home"),
     ("C3", "warned below 600", C, "\"low\": 600}", "\"low\": 601}", "test_coal_way", "test_warned_below_600"),
     ("C4", "coal enough: no note", C, "\tif not n.has(\"low\"):\n\t\tways.erase(what)", "\tif false:\n\t\tways.erase(what)", "test_coal_way", "test_town_with_coal_enough_keeps_no_trace"),
     ("C5", "explore first, then what is seen", C, "if ex.seen_block(q.x * c, q.y * c):", "if false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
-    ("C6", "only coal he has seen", C, "if not d.tiles.any(func(t): return ex.is_explored(t.x, t.y)) or Outp", "if Outp", "test_coal_way", "test_coal_beside_seen_ground_is_not_told"),
+    ("C6", "only coal he has seen", C, ["if not d.tiles.any(func(t): return ex.is_explored(t.x, t.y)) or Outp", "\t\tif free and _way_seen_at(p, size) and not _enclosed("], ["if Outp", "\t\tif free and not _enclosed("], "test_coal_way", "test_coal_beside_seen_ground_is_not_told"),
     ("C7", "the outpost's coal is told", C, "\t\tif next > 0:\n\t\t\tl[1] = next", "\t\tif false:\n\t\t\tl[1] = next", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
     ("C8", "an outpost's mine still digs", C, "\tif int(l[5]) > 0 and not n.has(\"say\"):", "\tif false:", "test_coal_way", "test_explore_then_the_coal_seen_then_the_outposts_mine"),
     ("C9", "coal nobody gets to is not counted", C, "\t\t\t\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry", "\t\t\t\t\t\tif Industry", "test_coal_way", "test_coal_nobody_gets_to_is_not_counted"),
@@ -79,10 +79,10 @@ OLD = [
     ("O5", "ore on hand: it runs", "ui/colony_hud.gd", "c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * bt", "c._town_held(r) <= 0", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
     ("O6", "another reason stands alone", "ui/colony_hud.gd", "or not st in [\"\", \"worn\", \"low power\"]", "or false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
     ("O7", "the last batch is still in the fire", "ui/colony_hud.gd", "a.task.get(\"k\", \"\") == \"craft\" and int(a.task.get(\"b\", 0)) == int(b.id)", "false", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
-    ("O8", "the mine nobody has built", C, "if _way_undug(r) else \"\"", "if false else \"\"", "test_ore_way", "test_a_mine_nobody_has_built"),
+    ("O8", "the mine nobody has built", C, "if at == 1 else \"\"", "if false else \"\"", "test_ore_way", "test_a_mine_nobody_has_built"),
     ("O9", "the research a mine needs", C, "\tif not tech.kind_unlocked(k):\n\t\treturn \"Research %s first.\"", "\tif false:\n\t\treturn \"Research %s first.\"", "test_ore_way", "test_a_mine_nobody_has_built"),
     ("O10", "a mine that still digs", C, "\t\tif id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:\n", "\t\tif false:\n", "test_ore_way", "test_a_mine_nobody_has_built"),
-    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\treturn true", "\t\t\treturn true", "test_ore_way", "test_a_mine_behind_a_wall_is_not_told"),
+    ("O11", "a place nobody can build on is not told", C, "\t\t\tif placement_error(k, p.x, p.y) == \"\" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):\n\t\t\t\tif _way_seen_at(p, size):", "\t\t\tif true:\n\t\t\t\tif _way_seen_at(p, size):", "test_ore_way", "test_a_mine_behind_a_wall_is_not_told"),
     ("O12", "the empty mine's line comes first", "ui/colony_hud.gd", "\"Status: \" + status_words(c, b, st) if st == \"deposit used up\" else no_ore_line(c, b, d, st)", "no_ore_line(c, b, d, st)", "test_ore_way", "test_the_card_of_an_empty_mine"),
     ("O13", "worn is still said", "ui/colony_hud.gd", "\t\tif st == \"worn\":", "\t\tif false:", "test_ore_way", "test_no_ore_line_only_when_it_stands_still"),
     ("W1", "a way too long is refused", C, "\t\t\tif _site_way(p, s):\n", "\t\t\tif true:\n", "test_way_out", "test_too_long_a_way_is_not_named"),
@@ -90,8 +90,8 @@ OLD = [
     ("W3", "the place with the most to dig", C, "\t\tif at < 0 or int(best[i + 2]) > int(best[at + 2]):", "\t\tif at < 0:", "test_way_out", "test_the_richer_of_two_places_is_named"),
     ("W4", "the first good place is not the end of the look", C, "\treturn units >= enough\n", "\treturn true\n", "test_way_out", "test_a_poor_deposit_gives_way_to_a_richer_one"),
     ("W5", "how far a better one is looked for", C, "+ OUT_ON)\n", "+ 2 * OUT_ON)\n", "test_way_out", "test_how_far_a_better_place_is_looked_for"),
-    ("W6", "all land seen: not 'explore'", C, "\tif all:\n\t\tn[\"all\"] = 1\n", "\tif false:\n\t\tn[\"all\"] = 1\n", "test_way_out", "test_all_land_seen_and_nobody_sells"),
-    ("W7", "unseen land nobody gets to", C, "\t\tif not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():\n", "\t\tif true:\n", "test_way_out", "test_unseen_land_counts_only_if_one_gets_there"),
+    ("W6", "all land seen: not 'explore'", C, "\tif e == 2:\n\t\tn[\"all\"] = 1\n", "\tif false:\n\t\tn[\"all\"] = 1\n", "test_way_out", "test_all_land_seen_and_nobody_sells"),
+    ("W7", "unseen land nobody gets to", C, "\t\tif dark and (not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty()):\n", "\t\tif dark:\n", "test_way_out", "test_unseen_land_counts_only_if_one_gets_there"),
     ("W8", "who sells it", C, "\t\tn[\"buy\"] = _way_seller(r)\n", "\t\tn[\"buy\"] = 0\n", "test_way_out", "test_all_land_seen_and_somebody_sells"),
     ("W9", "an outpost whose quarry is dry is spent", C, "(_op_bare(id) or (mined.has(id)", "(false or (mined.has(id)", "test_way_out", "test_the_used_up_outpost_is_the_one_to_give_up"),
     ("W10", "one whose quarry digs is not", C, "\t\tif e.done and not busy.has(id) and (_op_bare(id) or (mined.has(id) and not rock.has(\"low\"))) and", "\t\tif e.done and", "test_way_out", "test_the_used_up_outpost_is_the_one_to_give_up"),
@@ -123,6 +123,18 @@ OLD = [
     ("X20", "way ahead: searches and questions take turns", C, "h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):", "h.ahead_tick == tick:", "test_way_cheap", "test_questions_and_searches_take_turns"),
     ("X21", "way ahead: the outpost's place is asked beside the mine's way", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if j.state != WayAhead.YES or", "test_way_cheap", "test_a_mines_questions_are_ready"),
     ("X22", "way ahead: the way to the outpost's place is worked out too", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if true or j.state == WayAhead.NO or j.ready < 0 or", "test_way_cheap", "test_towns_that_look_for_two_goods"),
+    ("B1", "an outpost's empty mine is said", C, "\tif not idle.is_empty():\n", "\tif false:\n", "test_way_words", "test_b1_an_outposts_empty_mine_is_said"),
+    ("B2", "why it is empty", C, "\t\tif int(cit_host.held.get(int(b.id), 1)) <= 0:\n\t\t\twhy = ", "\t\tif false:\n\t\t\twhy = ", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
+    ("B3", "where the unseen land begins is kept", C, "\tif e == 3:\n", "\tif false:\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),
+    ("B4", "and said", C, "\t\t\tif n.has(\"ex\"):", "\t\t\tif false:", "test_way_words", "test_b2_explore_names_a_direction_for_rock"),
+    ("B5", "also in the early warning", C, "\" to find rock for it.%s\" if rock.has(\"ex\")", "\" to find rock for it.%s\" if false", T, "test_early_warning_says_the_true_step"),
+    ("B6", "unseen coal is not told", C, "\t\t\t\t\t\t\tif not seen:\n", "\t\t\t\t\t\t\tif false:\n", "test_way_words", "test_b3_coal_nobody_has_seen_is_not_named"),
+    ("B7", "nor on the card", C, "\tif at == 2:\n", "\tif false:\n", "test_way_words", "test_b3_the_card_names_only_coal_he_has_seen"),
+    ("B8", "no second quarry while the first has room", S, "\tif works > 0 and posts:\n", "\tif false:\n", "test_way_words", "test_b5_no_second_quarry_while_the_first_has_room"),
+    ("B9", "no mine's place in the dark", C, "if free and _way_seen_at(p, size) and not _enclosed", "if free and not _enclosed", "test_way_words", "test_d_a_place_for_a_mine_in_the_dark_is_not_named"),
+    ("B10", "the unseen land itself is kept", C, "\t\tvar at := _edge_dark(int(l[2]))\n", "\t\tvar at := _edge_at(int(l[2]))\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),
+    ("B11", "land seen meanwhile is not named", C, "\t\tif dark and (not _cut_off", "\t\tif (not _cut_off", "test_way_words", "test_e_land_seen_during_the_look_is_not_named"),
+    ("B12", "the crew kept free is not promised", C, "\t\t\tif said.begins_with(\"Free crew\"):\n", "\t\t\tif false:\n", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
 ]
 
 
