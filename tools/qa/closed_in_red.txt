@@ -13,3 +13,5 @@ sim/colony.gd 109bf2563 test_closed_in test_closed_in_worker_who_never_walks
 sim/colony.gd 109bf2563 test_closed_in test_closed_in_six_tiles
 sim/colony.gd 109bf2563 test_closed_in test_closed_in_on_an_island
 sim/colony.gd 109bf2563 test_closed_in test_closed_in_half_by_a_friend
+sim/colony.gd 82207dd74 test_closed_in test_closed_in_crowd_gets_out_one_by_one
+sim/colony.gd 82207dd74 test_closed_in test_closed_in_crowd_looks_one_by_one

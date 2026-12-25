@@ -210,6 +210,72 @@ func test_closed_in_two_in_one_gap(t) -> void:
 	_out(t, f[0], f[1], a, "the first")
 	_out(t, f[0], f[1], b, "the second")
 
+## Ten or more in one gap: at most one look for a way out per tick, everybody gets his turn. [sim, colony, gap, people]
+func _crowd(t) -> Array:
+	var f := _field()
+	f[1].add_colonists(7)
+	var l: Array = []
+	for i in f[1].agents.size():
+		var a = _stand(f[1], f[2], i)
+		if a != null:
+			l.append(a)
+	t.check(l.size() >= 10, "%d people in the gap" % l.size())
+	return [f[0], f[1], f[2], l]
+
+func test_closed_in_crowd_gets_out_one_by_one(t) -> void:
+	var f := _crowd(t)
+	var s = f[0]
+	_poles(f[1], f[2], N4, 4)
+	var s2: Variant = null
+	var most := 0
+	var first := {}
+	for i in HOUR:
+		s.step()
+		if s2 != null:
+			s2.step()
+		var n := 0
+		for a in f[3]:
+			if not first.has(a.id) and String(a.task.get("s", "")) == "out":
+				first[a.id] = i
+				n += 1
+		most = maxi(most, n)
+		if s2 == null and first.size() == 3:   # saved while the others still wait for their turn
+			s2 = Sim.new()
+			_keep.append(s2)
+			s2.from_dict(JSON.parse_string(JSON.stringify(s.to_dict())))
+	t.check(most == 1, "at most one starts his way out per tick (%d)" % most)
+	t.check(first.size() == f[3].size(), "all %d got their turn (%d, ticks %s)" % [f[3].size(), first.size(), first.values()])
+	t.check(s2 != null and s.state_hash() == s2.state_hash(), "saved in the middle of the queue: both games equal")
+	var home := 0
+	for a in f[3]:
+		home += 1 if _tile(f[1], a) != f[2] else 0
+	t.check(home == f[3].size(), "all out of the gap (%d)" % home)
+
+func test_closed_in_crowd_looks_one_by_one(t) -> void:
+	var f := _crowd(t)
+	var s = f[0]
+	var c = f[1]
+	var g: Vector2i = f[2]
+	for y in range(-3, 4):
+		for x in range(-3, 4):
+			if Vector2i(x, y) != Vector2i.ZERO and Vector2i(x, y) != N4[0]:
+				var p := _to(g, Vector2i(x, y))
+				s.world.set_tile(p.x, p.y, T.WATER)
+	_poles(c, g, [N4[0]], 1)
+	c._reach_memo.clear()
+	var most := 0
+	var looks := {}
+	for i in 2 * HOUR:
+		s.step()
+		var n := 0
+		for a in f[3]:
+			if int(a.wait) == 600:         # set this tick: he looked in vain
+				n += 1
+				looks[a.id] = int(looks.get(a.id, 0)) + 1
+		most = maxi(most, n)
+	t.check(most == 1, "at most one looks per tick, the first time and later (%d)" % most)
+	t.check(looks.size() == f[3].size() and looks.values().min() >= 2, "everybody looked, and again later (%s)" % [looks.values()])
+
 ## A gap of two tiles: no side test sees it, his failed searches do (Colony.PF_HOME).
 func test_closed_in_gap_of_two(t) -> void:
 	var f := _field()

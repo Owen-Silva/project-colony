@@ -254,6 +254,7 @@ var cit_fires := false           # citizens (lane gov-laws): night work "fires",
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
 var _paths_left := 0
 var crew_trips := 0             # v0.2.3 crew boats: crossings started (not saved; tests and QA read it)
+var _out_left := 1               # lane closed-in, derived: looks for a way out left this tick (_climb_out)
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 ## Lane perf-city2, late-fast (derived, never saved): capacity() kept across calls and steps, with the building list's
@@ -2225,6 +2226,7 @@ func step(now: int) -> void:
 	tick = now
 	_dk = world.decks
 	_paths_left = PATHS_PER_TICK
+	_out_left = 1
 	_cap_hold = -1
 	var t0 := 0
 	if prof_on:
@@ -2442,8 +2444,11 @@ func _tick_agent(a: Dictionary) -> void:
 		_think(a)
 		t = a.task
 		if t.is_empty():
-			if a.wait > 0 and _shut_in(a) and not _climb_out(a):   # lane closed-in (wait 0: the idle budget is spent)
-				a.wait = PF_WAIT_MAX
+			if a.wait > 0 and _shut_in(a):   # lane closed-in (wait 0: the idle budget is spent)
+				if _out_left <= 0:
+					a.wait = 0       # another one looks for a way out this tick: he asks again next tick
+				elif not _climb_out(a):
+					a.wait = PF_WAIT_MAX
 			return
 	if t.get("mv", false):
 		t.mv = false
@@ -2522,7 +2527,11 @@ func _own_roof(k: int) -> bool:
 	return _by_id.has(int(world.blocked.get(k, 0))) and Defs.is_passable(world.tile(k % Defs.WORLD_W, k / Defs.WORLD_W))
 
 ## Starts the walk out if there is one. The load stays in his hands, his job and his orders stay his.
+## One look per colony and tick (a wall of houses round a square shuts in many at once): the callers ask _out_left first,
+## the others come on the next ticks in the order of `agents`, which is saved. Who has looked in vain waits PF_WAIT_MAX
+## from his own tick, so later looks stay apart too.
 func _climb_out(a: Dictionary) -> bool:
+	_out_left -= 1
 	var way := _way_out(_agent_tile(a))
 	if way.is_empty():
 		return false
@@ -5382,8 +5391,11 @@ func _go(a: Dictionary) -> void:
 			var b = _refuge(a)
 			if b == null:
 				a.wait = 30
-				if _shut_in(a) and not _climb_out(a):   # lane closed-in
-					a.wait = PF_WAIT_MAX
+				if _shut_in(a):      # lane closed-in
+					if _out_left <= 0:
+						a.wait = 0   # (not his turn: next tick)
+					elif not _climb_out(a):
+						a.wait = PF_WAIT_MAX
 				return
 			t.dest = b.id
 			if is_housing_kind(b.kind):
@@ -5432,8 +5444,11 @@ func _go(a: Dictionary) -> void:
 	if path == null or path.is_empty():   # no way, or his work is next to him: he may stand in a gap that was built shut
 		shut = _shut_in(a)
 		var n := int(a.get("pf", 0)) + 1 - PF_HOME
-		if (shut or (path == null and n >= 0 and n % OUT_AGAIN == 0)) and _climb_out(a):
-			return
+		if shut or (path == null and n >= 0 and n % OUT_AGAIN == 0):
+			if _out_left <= 0:
+				return           # (not his turn: the same walk is tried again next tick)
+			if _climb_out(a):
+				return
 	if path == null and t.k == "shelter":
 		drop_bed(a)              # can't get there: huddle where you are until the call ends
 		t.w = true
