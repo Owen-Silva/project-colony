@@ -998,12 +998,18 @@ func scene_test_space_hint_off_the_red_line(t) -> void:
 
 func _hint_line(t, m, s, _pad: int) -> void:
 	var c = s.player(0).colony
-	var had: int = c.stock[Defs.Res.LOGS]
+	var had: Array = Array(c.stock)
+	for food in [false, true]:
+		_hint_at_sizes(t, m, c, had, food)
+
+## `food`: the line is "No food left", else the full store's.
+func _hint_at_sizes(t, m, c, had: Array, food: bool) -> void:
 	var met := 0
 	var seen: Array = []
-	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540)]:
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(960, 540), Vector2i(1920, 1080), Vector2i(568, 320), Vector2i(393, 852), Vector2i(320, 568)]:
 		(m.get_viewport() as SubViewport).size = vp
-		c.stock[Defs.Res.LOGS] = had
+		for r in had.size():
+			c.stock[r] = had[r]
 		c.sandbox = true
 		_shown(m)
 		m.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
@@ -1011,17 +1017,23 @@ func _hint_line(t, m, s, _pad: int) -> void:
 		var box: Control = m.hud.notice_box
 		t.check(box.visible and not m.hud_survival.banner.visible, "%s: setup: the card is up and no red line" % vp)
 		var was: Rect2 = box.get_global_rect()
-		c.stock[Defs.Res.LOGS] = had + 215000
-		c.sandbox = false                 # a sandbox's storage never fills
+		if food:
+			for r in Defs.FOOD_EAT_ORDER:
+				c.stock[r] = 0
+		else:
+			c.stock[Defs.Res.LOGS] = had[Defs.Res.LOGS] + 215000
+		c.sandbox = false                 # a sandbox's storage never fills, and nobody goes hungry
 		m._update_hud()
 		var line: Rect2 = m.hud_survival.banner_rect()
 		var now: Rect2 = box.get_global_rect()
 		seen.append([vp, was, line, now])
 		met += 1 if was.intersects(line) else 0
-		t.check(line.has_area() and box.visible, "%s: both are up: %s" % [vp, line])
-		t.check(not now.intersects(line), "%s: the card %s lies over the red line %s" % [vp, now, line])
-	c.stock[Defs.Res.LOGS] = had
-	print("SAY hint and red line: %s" % [seen])
+		t.check(line.has_area() and (not food or m.hud_survival.banner_label.text.begins_with("No food left")), "%s: the line is up: %s" % [vp, line])
+		t.check(box.visible or vp.y < 400 or vp.x < 400, "%s: and the card" % vp)       # a phone may have no room for both: the line stays
+		t.check(not box.visible or not now.intersects(line), "%s: the card %s lies over the red line %s" % [vp, now, line])
+	for r in had.size():
+		c.stock[r] = had[r]
+	print("SAY hint and red line (food %s): %s" % [food, seen])
 	t.check(met > 0, "setup: a window where the line comes up under the card: %s" % [seen])
 
 ## The red storage box beside the open pad panel, with and without the loading screen before it: as tall as its lines and
