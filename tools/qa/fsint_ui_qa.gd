@@ -489,7 +489,7 @@ func t_picker_note() -> void:
 	await settle()
 
 ## u (lane fs-final a): a house site the sim flags unreachable (the flag Colony._mark_unreachable sets when a builder
-## finds no way), its panel opened the way a click on it does: the red line is the sim's status plus the next step,
+## finds no way) with every tile round it built on, its panel opened the way a click on it does: the red line says so,
 ## inside the panel, nothing trimmed or overlapping, and the panel clear of the minimap.
 func t_unreach() -> void:
 	var st := "u unreachable"
@@ -504,14 +504,19 @@ func t_unreach() -> void:
 		return
 	var b: Dictionary = c.building(id)
 	b.unreach = int(s.tick) + Defs.UNREACH_RETRY_TICKS
+	var put: Array = []              # lane closed-off: a mark alone, with a way there, is no red line any more
+	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+		for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+			if c.world.passable(x, y):
+				c.wall_block(x, y, true)
+				put.append(Vector2i(x, y))
 	main.select_building(id)
 	await settle()
 	var hc = main.hud_colony
 	var line: Label = hc.find_child("UnreachableLine", true, false)
 	var want: String = ColonyHud.alert_line(s, b)
 	check(c.building_status(b) == "unreachable" and line != null and line.is_visible_in_tree() and line.text == want
-		and want == "Builders can't reach this site\n" + ColonyHud.UNREACH_STEP, st,
-		"red line = the sim's status + the next step", "status '%s' line '%s'" % [c.building_status(b),
+		and want == ColonyHud.SHUT_LINE, st, "red line = nobody can get in + the next step", "status '%s' line '%s'" % [c.building_status(b),
 		line.text if line != null else "(none)"])
 	await shot("unreachable_site")
 	layout(st, hc.panel, hc.panel)
@@ -520,5 +525,7 @@ func t_unreach() -> void:
 		var mm: Rect2 = srect(main.minimap)
 		check(not pr.intersects(mm), st, "panel clear of the minimap", "panel %s minimap %s" % [pr, mm])
 	b.erase("unreach")
+	for g: Vector2i in put:
+		c.wall_block(g.x, g.y, false)
 	await key(KEY_ESCAPE)
 	await settle()

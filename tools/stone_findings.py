@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12) and small-10 (B13) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12), small-10 (B13) and closed-off (K1-K15) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -8,6 +8,7 @@ import os, re, subprocess, sys
 C, P, S, D = "sim/colony.gd", "sim/citizens/host_colony.gd", "ui/survival_hud.gd", "ui/build_dock.gd"
 T = "test_stone_dry"
 A = "sim/way_ahead.gd"
+Q, H = "sim/shut_in.gd", "ui/colony_hud.gd"
 OLD = [
     ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b, some)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
     ("2", "no 'another one' without a place", C, "\t\t_dry_line(b, _dry_end(found))", "\t\t_dry_line(b, _dry_end(true))", T, "test_empty_quarry_with_no_rock_near_home"),
@@ -123,6 +124,21 @@ OLD = [
     ("X20", "way ahead: searches and questions take turns", C, "h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):", "h.ahead_tick == tick:", "test_way_cheap", "test_questions_and_searches_take_turns"),
     ("X21", "way ahead: the outpost's place is asked beside the mine's way", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if j.state != WayAhead.YES or", "test_way_cheap", "test_a_mines_questions_are_ready"),
     ("X22", "way ahead: the way to the outpost's place is worked out too", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if true or j.state == WayAhead.NO or j.ready < 0 or", "test_way_cheap", "test_towns_that_look_for_two_goods"),
+    ("K1", "closed-off: a closed yard", Q, "\t\tif way != SHUT:\n\t\t\treturn way\n", "\t\tif true:\n\t\t\treturn OPEN\n", "test_closed_off", "test_a_yard"),
+    ("K14", "closed-off: a pole on the one dry tile, water beyond", Q, "\t\tif way != SHUT:\n", "\t\tif true:\n", "test_closed_off", "test_water_keeps_its_words"),
+    ("K15", "closed-off: the town's mark goes, the line goes", H, " or mark != _way_mark or", " or", "test_integ4", "scene_test_panel_shows_the_red_line"),
+    ("K2", "closed-off: buildings on every side", Q, "\treturn NOT_KNOWN if _walk(c, ground, true, FAR) == SHUT else SHUT\n", "\treturn NOT_KNOWN\n", "test_closed_off", "test_storage_in_use"),
+    ("K3", "closed-off: the town's old mark is no red line", Q, "\tif way != OPEN or st", "\tif true or st", "test_closed_off", "test_storage_in_use"),
+    ("K4", "closed-off: water keeps its words", Q, "\treturn NOT_KNOWN if _walk(c, ground, true, FAR) == SHUT else SHUT\n", "\treturn SHUT\n", "test_closed_off", "test_water_keeps_its_words"),
+    ("K5", "closed-off: asking writes nothing", Q, "\tvar w = c.world\n\tvar free", "\tb[\"unreach\"] = 0\n\tvar w = c.world\n\tvar free", "test_closed_off", "test_the_game_is_the_same"),
+    ("K6", "closed-off: the news line", C, "\tif int(b.dry) == 2 and ShutIn.shut_in(self, b):", "\tif false:", "test_closed_off", "test_woodcutter"),
+    ("K7", "closed-off: the shortage line", S, "\tif shut:\n", "\tif false:\n", "test_closed_off", "test_woodcutter"),
+    ("K8", "closed-off: the helper says the same", "ui/helper/world_snapshot.gd", "\tvar st := ShutIn.status(c, b)\n", "\tvar st := String(c.building_status(b))\n", "test_closed_off", "test_storage_in_use"),
+    ("K9", "closed-off: the open card asks again", H, "Time.get_ticks_msec() - _way_at >= WAY_MS:", "false:", "test_closed_off", "scene_test_card_follows_within_a_second"),
+    ("K10", "closed-off: but not at every refresh", H, "Time.get_ticks_msec() - _way_at >= WAY_MS:", "true:", "test_closed_off", "scene_test_card_follows_within_a_second"),
+    ("K11", "closed-off: the card's words", H, "\tif st == \"shut in\":\n", "\tif false:\n", "test_closed_off", "test_shelter"),
+    ("K12", "closed-off: trees nobody can walk to keep their words", Q, "\t\treturn st                        # a way in", "\t\tpass                             # a way in", "test_closed_off", "test_trees_out_of_reach"),
+    ("K13", "closed-off: one free side is a way in", Q, "\tif not free.is_empty():\n", "\tif free.size() > 1:\n", "test_closed_off", "test_one_free_side"),
     ("B1", "an outpost's empty mine is said", C, "\tif not idle.is_empty():\n", "\tif false:\n", "test_way_words", "test_b1_an_outposts_empty_mine_is_said"),
     ("B2", "why it is empty", C, "\t\tif int(cit_host.held.get(int(b.id), 1)) <= 0:\n\t\t\twhy = ", "\t\tif false:\n\t\t\twhy = ", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
     ("B3", "where the unseen land begins is kept", C, "\tif e == 3:\n", "\tif false:\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),

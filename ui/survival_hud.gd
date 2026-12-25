@@ -19,6 +19,7 @@ const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the bo
 const Sun = preload("res://sim/sun.gd")   # lane sun-l6: the local clock while the real sun is on
 const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: is there a way in
 
 var clock_bar: Control
 var clock_label: Label
@@ -1214,6 +1215,7 @@ static func _short_advice(c, r: int) -> String:
 	var open := 0      # the town's own, by what holds each one up
 	var idle := 0
 	var dry := 0
+	var shut := false       # lane closed-off: one of those has buildings all round it: opening it is the answer
 	var works := 0
 	var posts := false      # lane way-words: one of them has room for more workers
 	for b in c.buildings:
@@ -1223,6 +1225,7 @@ static func _short_advice(c, r: int) -> String:
 			open += 1
 		elif int(b.get("dry", 0)) != 0:
 			dry += 1
+			shut = shut or ShutIn.shut_in(c, b)
 		else:
 			posts = posts or (int(b.workers) < Levels.crew_max(b) and not c._skip_unreachable(b))
 			if int(b.workers) <= 0:
@@ -1241,6 +1244,8 @@ static func _short_advice(c, r: int) -> String:
 		return "Put workers in the %s." % kind
 	if open > 0:
 		return "Finish the %s first." % kind
+	if shut:
+		return "The %s is shut in by buildings: take one away." % kind
 	if dry > 0:
 		return "The %s has no %s left in reach: build a new one%s." % [kind, SHORT_FROM[r][2], place]
 	return "Build a %s%s." % [kind, place]
