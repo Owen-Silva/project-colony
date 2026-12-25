@@ -3298,6 +3298,9 @@ func way_out(r: int) -> String:
 	var k: String = WAYS[r].kind
 	var what: String = WAYS[r].what
 	var n := _way_note(r)
+	var idle := {} if n.is_empty() else _way_idle(r)
+	if not idle.is_empty():
+		return _way_empty(idle)
 	if n.has("dep"):                             # a place for a mine is known
 		if _dug(k).has(int(n.dep)):
 			return ""                            # taken since: the next look says what then
@@ -3322,6 +3325,39 @@ func way_out(r: int) -> String:
 		1:
 			return "build an outpost at %s and a %s there" % [_way_seen(r), k]
 	return "build an outpost at %s farther away and a %s there" % [what, k]
+
+## Lane way-words: a finished mine (stone: quarry) of the town's on an outpost's land that has some of good r left and
+## nobody at work ({} = none), so no other one is named while it stands empty. Not one that burns or is out of reach.
+func _way_idle(r: int) -> Dictionary:
+	var k: String = WAYS[r].kind
+	for b in buildings:
+		if b.kind != k or not b.done or int(b.workers) > 0 or int(b.get("own", 0)) != 0 or b.has("eo"):
+			continue
+		if WAYS[r].has("dep"):
+			var d := int(b.get("dep", -1))
+			if d < 0 or int(world.deposit(d).kind) != int(WAYS[r].dep) or deposit_left(d) <= 0:
+				continue
+		elif int(b.get("dry", 0)) != 0:
+			continue
+		if int(b.get("fire", 0)) <= 0 and not _skip_unreachable(b) and claim_op(b) > 0:
+			return b
+	return {}
+
+## Why nobody works there, as the building's own panel says it (its first words), in one short line.
+func _way_empty(b: Dictionary) -> String:
+	var line := "your outpost's %s has no workers" % b.kind
+	var why := "put some in it"
+	if cit != null and cit_host != null:
+		if int(cit_host.held.get(int(b.id), 1)) <= 0:
+			why = "you set it to 0"
+		elif cit.crew_ids().is_empty():
+			why = "the town has no crew"
+		else:
+			why = cit_host.pub_staff_why(int(b.id))
+			for at: String in [".", ";", ":"]:
+				why = why.get_slice(at, 0)
+			why = "free crew get there soon" if why == "" else why[0].to_lower() + why.substr(1)
+	return line if line.length() + why.length() > 73 else line + ": " + why
 
 ## Good r is dug out as far as the town looks, and all of that land is seen: who sells it, if anybody does.
 func _way_none(r: int) -> String:
