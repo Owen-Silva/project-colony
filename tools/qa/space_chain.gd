@@ -41,6 +41,7 @@ const S3 = preload("res://tests/test_stage3_pacing.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
 const SurvivalHud = preload("res://ui/survival_hud.gd")
 const RaidWords = preload("res://sim/army/raid_words.gd")
+const Turns = preload("res://tools/qa/turns.gd")
 const R = Defs.Res
 
 const MIN := 1800                       # ticks in a minute at 1x
@@ -210,6 +211,8 @@ class ChainPlayer extends S3.S3Player:
 			Time.get_ticks_msec() / 1000, s.colony.population(), more])
 
 	## Plays until the milestone, or a limit. Returns why it ended.
+	var turns := Turns.new()                  # hands that go from an outpost's digger to its porter and back
+
 	func play_chain(days: float, wall_s: int) -> String:
 		var last_tick := int(days * DAY)
 		while int(s.tick) < last_tick:
@@ -238,6 +241,7 @@ class ChainPlayer extends S3.S3Player:
 				_hero()
 			var pop0: int = s.colony.population()
 			u.step()
+			turns.look(s.colony, int(s.tick))
 			_foundings()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
@@ -1790,6 +1794,7 @@ func _initialize() -> void:
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
+	p.turns.end(int(p.s.tick))
 	if end != "done":
 		p.say("END seed=%d cost=%d %s why=%s" % [sd, pct, end, p._why4()])
 	for line in p.adv_rows():
