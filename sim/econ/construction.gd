@@ -41,6 +41,7 @@ const QUEUE_D := 60                  # no progress for 60 days while it can (wai
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
 const CREW_WAIT_H := 24              # hours without work for want of goods, then the in-house crew goes home until they come
+const WAIT_FIRST_D := 20             # line_up: from this age on the oldest site that still misses goods stands first, one at a time
 ## Material mix by zone (value shares, bp).
 const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
 	[["planks", 4000], ["cut_stone", 3000], ["iron", 3000]], [["planks", 7000], ["cut_stone", 3000]]]
@@ -648,6 +649,7 @@ func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
 ## open sites each got a few planks a day and none got done, not even the sawmills that would have made more of them. So
 ## the units the company sites won together (`got`, the even shares) are dealt again along one line of ALL open company
 ## sites that miss g, whether or not this is their hour to bid (every site bids only every MAT_EVERY_H hours):
+##   0. the one site _waits_longest names, if any;
 ##   1. a site whose building will make g, or will make what the makers of g lack themselves (woodcutters for sawmills);
 ##   2. then the one that misses the least of g; the older one, the lower pid.
 ## Each takes what it misses and can pay for, and pays for what it takes. The public sites (a contractor's too), homes and
@@ -678,6 +680,7 @@ func line_up(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cats: Pack
 	var asks := {}                           # payers of the sites whose bids are in this clear
 	var line: Array = []
 	var fronts := {}
+	var oldest := _waits_longest() if not sites.is_empty() else -1
 	for s in sites:
 		if other.has(s[2]):
 			continue
@@ -688,7 +691,7 @@ func line_up(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cats: Pack
 		var si := _sec(String(p.kind))
 		if not fronts.has(si):
 			fronts[si] = 0 if _makes_for(si, g) else 1
-		line.append([int(fronts[si]), int(mt[1]) - int(mt[2]), int(p.h0), int(p.pid), s[2], mt])
+		line.append([-1 if int(p.pid) == oldest else int(fronts[si]), int(mt[1]) - int(mt[2]), int(p.h0), int(p.pid), s[2], mt])
 	var units := got.duplicate()
 	var pool := 0
 	for j in buyers.size():
@@ -742,6 +745,37 @@ static func _line_before(a: Array, b: Array) -> bool:
 		if a[k] != b[k]:
 			return a[k] < b[k]
 	return false
+
+## Lane site-finish. Who misses the least goes first, so a big site can stand behind every later one for ever (415 boards
+## asked, 19 there after 60 days). The oldest company site (h0, then pid) that still misses goods WAIT_FIRST_D days after
+## it was posted and whose company has the cash for all of them, or -1: ONE in the whole town, for each good it misses.
+## Oldest first for everybody was tried and finished fewer buildings. Counted from h0, not from the last delivery: a few
+## boards now and then must not cost it its turn. Worked out afresh each time, nothing kept.
+func _waits_longest() -> int:
+	var e = econ()
+	var till: int = e.h - WAIT_FIRST_D * DE.HOURS_PER_DAY
+	var best := -1
+	var best_h := 0
+	for p in projects:
+		var h0: int = p.h0
+		var pid: int = p.pid
+		if h0 > till or (best >= 0 and (h0 > best_h or (h0 == best_h and pid > best))):
+			continue
+		if not _live(p) or not bool(p.approved):
+			continue
+		var py := _payer(p)
+		if py != int(p.owner) or py < DE.ACC_FIRM:
+			continue
+		var miss := 0
+		var cost := 0
+		for mt in p.mats:
+			var n: int = maxi(0, int(mt[1]) - int(mt[2]))
+			miss += n
+			cost += n * int(e.market.prices[int(mt[0])])
+		if miss > 0 and int(e.ledger.bal(py)) >= cost:
+			best = pid
+			best_h = h0
+	return best
 
 ## Does sector si make g, or something the makers of g need and lack themselves?
 func _makes_for(si: int, g: int) -> bool:
