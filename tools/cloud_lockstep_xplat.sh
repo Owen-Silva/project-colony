@@ -200,6 +200,10 @@
 #   No later merge moves them. The town's recorder also gives other commands now, so its new end hash is not the old
 #   file's played back (1020726622). recorder_match diff=0, script errors 0; survival, letters, navy, ship and air
 #   replayed ok unchanged.
+#   Re-recorded 12-25 on lane/space-032 784e7b3fc (v0.3.2 with space, run 20261225-000347-6b8a43), cit_town only: 12 of 60
+#   rows, the end hash 3341920785 and every command are the same. The reason is bd45ef9f1 again (above): without its
+#   entries v0.3.2's own file plays here with diff=0 (20261224-234633-7da6a1). recorder_match diff=0, script errors 0;
+#   survival, town, army, transport and pvp on/off replayed ok unchanged (20261224-232935-437586).
 # Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
