@@ -180,6 +180,7 @@ func _ready() -> void:
 	top.add_child(weather_chip)
 	weather_label = _label(top, 14)
 	weather_label.add_theme_color_override("font_color", WEATHER_RED)   # dark red on the light chip
+	weather_label.visible = false     # an empty line that shows at the start keeps its room on the card until the first warning
 	shelter_label = _label(top, 14)
 	shelter_label.name = "Sheltered"
 	shelter_label.add_theme_color_override("font_color", WEATHER_RED)
