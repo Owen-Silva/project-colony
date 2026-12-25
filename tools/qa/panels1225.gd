@@ -6,11 +6,13 @@ extends SceneTree
 ## small-9: a kind that is not in the game yet (the electronics plant) is named and passed over; the kiln, cement works and
 ## glassworks are researched first, and when only the rule "companies build these first" is in the way they are set down by
 ## hand, which is said. They are also shown in the build menu ("menu_<kind>"). --only=a,b: just those kinds, no more steps.
-## Ends with "P25 DONE <tag> shots=N". Run: tools/qa/cloud_small9_shots.sh
+## --map: the minimap is put back over each open card, as the N key does (a card hides it otherwise). "work:kind": full crew
+## and power. Ends with "P25 DONE <tag> shots=N". Run: tools/qa/cloud_small9_shots.sh
 
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Town = preload("res://tests/test_crew_wage.gd")
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const Spot = preload("res://sim/sandbox.gd")
 const LONG := "The town charter is signed. The town's money is the crown. Your families can now earn, spend and save it, and the Economy screen shows where it goes."
 const KINDS := ["coal_generator", "smelter", "machine_shop", "glassworks", "cement_works", "electronics_plant", "kiln",
@@ -24,6 +26,7 @@ var qa
 var out := "shots"
 var tag := "x"
 var only := PackedStringArray()
+var map := false
 
 func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -33,6 +36,8 @@ func _initialize() -> void:
 			tag = a.substr(6)
 		elif a.begins_with("--only="):
 			only = a.substr(7).split(",", false)
+		elif a == "--map":
+			map = true
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	current_scene = main
@@ -75,6 +80,11 @@ func _run() -> void:
 			if bad > 0:
 				_all_red(s.colony.building(bad))
 				await _panel("red_" + k.substr(4), bad)
+		elif k.begins_with("work:"):
+			var good := _put(k.substr(5))
+			if good > 0:
+				_all_well(s.colony.building(good))
+				await _panel("work_" + k.substr(5), good)
 	if only.is_empty() or only.has("mines"):
 		await _mines()
 	if only.is_empty():
@@ -103,6 +113,17 @@ func _put(kind: String, as_kind := "") -> int:
 	c.debug_complete(id)
 	return id
 
+func _all_well(b: Dictionary) -> void:
+	var c = s.colony
+	var gen: Dictionary = c._new_building("coal_generator", posmod(int(b.x) - 5, Defs.WORLD_W), int(b.y))
+	gen["fuel"] = 1000
+	gen.workers = Levels.crew_max(gen)
+	for x: Dictionary in [gen, c._new_building("power_pole", posmod(int(b.x) - 1, Defs.WORLD_W), int(b.y))]:
+		x.done = true
+		c._add_building(x)
+	b.workers = Levels.crew_max(b)
+	c.power.refresh(c)
+
 func _all_red(b: Dictionary) -> void:
 	var c = s.colony
 	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
@@ -116,6 +137,9 @@ func _all_red(b: Dictionary) -> void:
 func _panel(name: String, id: int) -> void:
 	main.select_building(id)
 	await qa.wait(0.8)
+	if map and main.minimap != null and not main.minimap.visible:
+		main.toggle_minimap()
+		await qa.wait(0.8)
 	var h = main.hud_colony
 	if h.panel == null or not h.panel.is_visible_in_tree():
 		say("%s: no panel" % name)
@@ -144,7 +168,8 @@ func _panel(name: String, id: int) -> void:
 			if seen < 0.9:
 				cut.append("%d%% top: %s" % [int(round(seen * 100.0)), l[0]])
 	var alert: Label = h._alert
-	say("%s: cut %s | reason %s | red %s | panel %s" % [name, cut, why, alert.text if alert.is_visible_in_tree() else "none", h.panel.get_global_rect()])
+	say("%s: cut %s | reason %s | red %s | panel %s | map %s | mid %d of %d" % [name, cut, why, alert.text if alert.is_visible_in_tree() else "none", h.panel.get_global_rect(),
+		main.minimap != null and main.minimap.is_visible_in_tree(), h._mid_box.size.y, h._mid.size.y])
 	await qa.shot("%s_%s" % [tag, name])
 	for b: ScrollContainer in [h._mid_box, h._info_box]:      # what scrolls, at its end
 		if b.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and b.get_v_scroll_bar().max_value > b.size.y:
