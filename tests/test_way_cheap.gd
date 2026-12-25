@@ -203,7 +203,7 @@ func test_the_same_game_without_it_rock(t) -> void:
 	_twins(t, s, _rock_looks, "rock")
 	Colony.reach_verify = false
 	t.check(s.colony.reach_stats[3] == stale, "%d kept answers were stale" % (s.colony.reach_stats[3] - stale))
-	t.check(int(s.world.way_ahead.ops.get([0, R.STONE], [0, 0, 0])[2]) == 12, "the wait got all of it ready: %s" % [s.world.way_ahead.ops])
+	t.check(int(s.world.way_ahead.ops.get([0, R.STONE], [0, 0, 0])[2]) == Colony.ROCK_READY, "the wait got all of it ready: %s" % [s.world.way_ahead.ops])
 	t.check(int(s.colony.rock.get("out", -1)) == 1, "a place: %s" % [s.colony.rock])
 
 func test_the_same_game_without_it_coal(t) -> void:
@@ -259,3 +259,97 @@ func test_towns_that_look_at_once(t) -> void:
 		c._way_start(R.COAL, {"say": 1})
 	s.step()
 	_twins(t, s, _way_looks, "four towns")
+
+## The look farther out alone, a tick at a time, from its start to its end: floods and searches in the ticks that ask.
+static func _look_alone(s) -> Vector2i:
+	var c = s.colony
+	c.rock = {"low": 1, "none": 1, "told": 1}
+	c._out_start()
+	var floods := 0
+	var asks := 0
+	for n in 6000:
+		if not c.rock.has("look"):
+			break
+		var l: Array = c.rock.look
+		var ask: bool = int(l[0]) == Colony.LOOK_OUT and (int(l[3]) == 1 or int(l[3]) < 0)
+		var calls: int = Pathfind.reach_calls
+		c.tick += 1
+		s.look_tick = -1
+		s.ahead_tick = -1
+		c._tick_look()
+		if ask:
+			asks += 1
+			floods += Pathfind.reach_calls - calls
+	return Vector2i(floods, asks)
+
+## A second look comes to the place of the first one: it works everything out again, the old answers are gone.
+func test_a_second_look_is_ready_too(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	SD._far(t, s, true)
+	for turn in 2:
+		var got := _look_alone(s)
+		t.check(int(s.colony.rock.get("out", -1)) == 1 and got.y >= 7, "look %d finds the place: %s, %d asking ticks" % [turn, s.colony.rock, got.y])
+		t.check(got.x == 0, "look %d: %d floods in the ticks that ask" % [turn, got.x])
+		var st: PackedInt64Array = s.world.way_ahead.stats
+		t.check(st[0] == turn + 1 and st[1] == 0 and st[2] == 0, "look %d: every way was known: %s" % [turn, st])
+
+## One block of land is seen: its first places lie in a walled strip nobody gets to, the rock is farther down
+## (as test_stone_dry's test_a_refused_place_leaves_the_rest_of_its_block). The block's corner.
+static func _strip(t, s) -> Vector2i:
+	var c = s.colony
+	var p: Vector2i = SD._far(t, s, false)
+	SD._clear(s, p, 90)
+	var b := Vector2i(p.x / 16 * 16, p.y / 16 * 16)
+	SD._fill(s, b.x - 16, b.y - 12, b.x + 72, b.y + 30, T.GRAVEL)
+	SD._fill(s, b.x - 4, b.y - 4, b.x + 64, b.y + 6, T.MOUNTAIN)
+	SD._fill(s, b.x - 2, b.y - 2, b.x + 62, b.y + 4, T.GRAVEL)
+	for dx in [1, 4, 7, 10, 13]:
+		SD._fill(s, b.x + dx, b.y + 8, b.x + dx, b.y + 15, T.BOULDER)
+	var ex = s.player(0).explore
+	for y in range(b.y, b.y + 16, 4):
+		for x in range(b.x, b.x + 16, 4):
+			var cx: int = posmod(x, Defs.WORLD_W) / 4
+			var ck: int = ex.chunk_of_cell(cx, y / 4)
+			ex.masks[ck] = ex.chunk_bits(ck)[0] | ex.cell_bit(cx, y / 4)
+	c._reach_memo.clear()
+	return b
+
+func test_after_a_refused_place_all_is_ready(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var b := _strip(t, s)
+	var got := _look_alone(s)
+	t.check(int(s.colony.rock.get("out", -1)) == 1 and int(s.colony.rock.get("oy", 0)) > b.y + 6 and got.y >= 8,
+		"one place refused, the good one found: %s, %d asking ticks" % [s.colony.rock, got.y])
+	t.check(got.x == 0, "%d floods in the ticks that ask" % got.x)
+
+func test_the_same_game_without_it_refused(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	_strip(t, s)
+	var stale: int = s.colony.reach_stats[3]
+	Colony.reach_verify = true
+	_twins(t, s, _rock_looks, "refused")
+	Colony.reach_verify = false
+	t.check(s.colony.reach_stats[3] == stale, "%d kept answers were stale" % (s.colony.reach_stats[3] - stale))
+	t.check(int(s.colony.rock.get("out", -1)) == 1, "a place: %s" % [s.colony.rock])
+
+## The rock is dug away once the wait has everything ready: the look goes on as in a game that had nothing ready.
+func test_the_rock_goes_while_it_waits(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var b := _strip(t, s)
+	var s2 = WO._loaded(s)
+	var dug := false
+	var n := 0
+	while n < 9000 and _rock_looks(s):
+		s2.world.way_ahead = null
+		s.step()
+		s2.step()
+		n += 1
+		if not dug and s.world.way_ahead != null and int(s.world.way_ahead.ops.get([0, R.STONE], [0, 0, 0])[2]) == Colony.ROCK_READY:
+			dug = true
+			t.check(int(s.colony.rock.look[3]) > 1, "in the first wait: %s" % [s.colony.rock])
+			for g in [s, s2]:
+				SD._fill(g, b.x, b.y + 8, b.x + 15, b.y + 15, T.GRAVEL)
+		if n % 5 == 0 and s.state_hash() != s2.state_hash():
+			t.check(false, "another game after %d ticks: %s, without it %s" % [n, s.colony.rock, s2.colony.rock])
+			return
+	t.check(dug and n < 9000 and s.state_hash() == s2.state_hash(), "the same to the end, %d ticks: %s" % [n, s.colony.rock])

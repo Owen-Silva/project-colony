@@ -324,6 +324,7 @@ var _reach_area_memo := {}       # derived (simfix4): _gather_reach key -> [Path
 ## takes both from the world again.
 var _chg: Array = []
 var _chg_base := 0
+var _sum_memo := {}              # derived: _sums_kept's lists and their sums
 static var reach_verify := false  # perf5 (tests/bench): every answer the memo keeps across a change is also
                                   # recomputed from scratch and compared (reach_stats[3] counts mismatches)
 static var reach_stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [kept across changes, recomputed
@@ -3650,29 +3651,34 @@ func _ahead_turn() -> bool:
 		port_host.ahead_tick = tick
 	return true
 
+const ROCK_READY := 13 + LOOK_TRIES   # _ahead_rock's last step
+
 ## The wait of the look for rock farther out: whatever its next ticks will ask about a place at p is asked ahead, one thing
 ## a tick over all towns, so that the answers (_reach_memo, world.way_ahead) are there: may it stand there with stone to
-## work, does one get there, has a quarry a place beside it, which of its land do its people get to. Read-only, and those
-## ticks ask it all again: what changed since is worked out then, as in a computer that has nothing here.
-func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex) -> void:
+## work, does one get there, has a quarry a place beside it, which of its land do its people get to; and where the look
+## (l, at place i of block k) goes on after that, a refused place's ground first. Read-only, and those ticks ask it all
+## again: what changed since is worked out then, as in a computer that has nothing here.
+func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0: int) -> void:
 	if buildings.is_empty():
 		return
 	if world.way_ahead == null:
 		world.way_ahead = WayAhead.new()
 	var wa = world.way_ahead
 	var e: Array = wa.ops.get([pid, R.STONE], [])
-	if e.is_empty() or e[0] != p.x or e[1] != p.y:
-		e = [p.x, p.y, 0, WayAhead._stamp(world), tick]
+	if e.is_empty() or e[0] != p.x or e[1] != p.y or left > e[5]:   # (left > : a new wait for the same place)
+		e = [p.x, p.y, 0, WayAhead._stamp(world), tick, left, -1]
 		wa.ops[[pid, R.STONE]] = e
+	e[5] = left
 	var goals := _ring_goals({"x": p.x, "y": p.y, "w": s.x, "h": s.y})
 	if goals.is_empty():
 		return
 	var at: int = e[2]
-	if at == 12:                             # all is ready: again if somebody built
+	if at == ROCK_READY:                     # all is ready: again if somebody built
 		if tick - e[4] >= WayAhead.REWARM and e[3] != WayAhead._stamp(world):
 			e[2] = 0
 			e[3] = WayAhead._stamp(world)
 			e[4] = tick
+			e[6] = -1
 		_ahead_work()
 	elif at == 0:                            # the ground on the way there
 		for k in _ring_goals(buildings[0]):
@@ -3688,6 +3694,7 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex) -> void:
 				return
 			if got == WayAhead.NO:
 				e[2] = 12
+				e[6] = 512
 				return
 		e[2] = 4
 	elif at == 4:                            # the ground of its land
@@ -3700,14 +3707,36 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex) -> void:
 		if at == 1:
 			if _out_error(p) != "" or (_cut_off(p.x, p.y, s) and CrewSail.home_ports(self).is_empty()):
 				e[2] = 12                    # refused without a search
+				e[6] = 256 if _cut_off(p.x, p.y, s) else 0
 		elif at == 2:
 			if _out_stone(p, ex) < OUT_STONE:
 				e[2] = 12
+				e[6] = 256 if _cut_off(p.x, p.y, s) else 0
 		elif at < 8:
 			if not _quarry_beside(p, ex, at - 5):
 				e[2] = 8
-		else:
+		elif at < 12:
+			if at == 8 and not _quarry_beside(p, ex):
+				e[2] = 12
+				e[6] = 0
+				return
 			_land_reach(p, at - 8)
+			if at == 11:
+				e[2] = 13                    # taken: the look goes on with the next block
+		elif at == 12:                       # refused: the rest of its block, but not the same ground
+			var b := LOOK_PLACE_B
+			var q := int(def("quarry").radius)
+			var bi := _out_blocks()[k0]
+			var nb := 2 * OUT_R / b
+			_area_reach(p, 4, Rect2i(home.x / b * b - OUT_R + bi % nb * b + 1 - q, home.y / b * b - OUT_R + bi / nb * b + 1 - q, b + 2 * q, b + 2 * q))
+		else:                                # one full check more each time
+			var to := l.duplicate()
+			to[3] = 0
+			if e[6] >= 0:
+				to.append(i0 + e[6])
+			_out_next(to, k0, i0 + 1 if e[6] >= 0 else 256, ex, at - 12)
+			if to[3] != 0:
+				e[2] = ROCK_READY
 
 ## The same for a mine at m, and once one gets there for the place for an outpost the look will come to (_way_far): the
 ## first one that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
@@ -4266,7 +4295,7 @@ func _out_tick(l: Array) -> bool:
 		var at := int(l[3])
 		l[3] = at - 1
 		if at > 1:
-			_ahead_rock(p, s, at, ex)
+			_ahead_rock(p, s, at, ex, l, k, i)
 			return false
 		if at == 1:
 			if _out_error(p) == "":
@@ -4295,10 +4324,19 @@ func _out_tick(l: Array) -> bool:
 			_out_forget(rock, p.x, p.y)
 		l[3] = 0
 		i += 1
-		if i > 255 or l.size() >= 4 + OUT_GROUNDS:
-			k += 1
-			i = 0
-			l.resize(4)
+	return _out_next(l, k, i, ex)
+
+## The look farther out goes on at place i of block k of its order: the next place it finds, noted in l; true = there is no
+## more land to look at. Nothing but l changes (_ahead_rock calls it with a copy, and with `most` full checks).
+func _out_next(l: Array, k: int, i: int, ex, most := LOOK_TRIES) -> bool:
+	var b := LOOK_PLACE_B
+	var nb := 2 * OUT_R / b
+	var c := Vector2i(home.x / b * b, home.y / b * b)
+	var order := _out_blocks()
+	if i > 255 or l.size() >= 4 + OUT_GROUNDS:
+		k += 1
+		i = 0
+		l.resize(4)
 	while k < order.size():                  # land nobody has seen, or at home, costs next to nothing
 		var bi := order[k]
 		var q := c + Vector2i(bi % nb * b - OUT_R, bi / nb * b - OUT_R)
@@ -4307,7 +4345,7 @@ func _out_tick(l: Array) -> bool:
 			return true
 		if ex.seen_block(q.x, q.y) and (Defs.tile_dist(q, home) > Defs.COLONY_RADIUS
 				or Defs.tile_dist(q + Vector2i(b, b), home) > Defs.COLONY_RADIUS) and not _out_beside(mid):
-			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex, l.slice(4))
+			var part := _place_step(c, OUT_R, null, (bi << 8) + i, ex, l.slice(4), most)
 			if part[1].x >= 0:
 				l[3] = OUT_WARM if l.size() == 4 else OUT_WARM / 4
 			if int(part[0]) >> 8 == bi:
@@ -4389,19 +4427,22 @@ func _claim_stone(p: Vector2i, part: int, ex) -> int:
 			i = terr.find(k, i + 1)
 	return n
 
-## Which tiles of quarter `part` of the land of an outpost at p its people get to on foot (1 each), in rows. Kept in
-## _reach_memo as _gather_reach's answers are, by the same rule (_still).
+## Which tiles of quarter `part` of the land of an outpost at p its people get to on foot (1 each), in rows.
 func _land_reach(p: Vector2i, part: int) -> PackedByteArray:
 	var r := Defs.OUTPOST_R
-	var rect := Rect2i(p.x + 1 - r + part % 2 * r, p.y + 1 - r + part / 2 * r, r, r)
+	return _area_reach(p, part, Rect2i(p.x + 1 - r + part % 2 * r, p.y + 1 - r + part / 2 * r, r, r))
+
+## The same for any square: `part` = its number for an outpost at p (4 = the block of the look p lies in). Kept in
+## _reach_memo as _gather_reach's answers are, by the same rule (_still).
+func _area_reach(p: Vector2i, part: int, rect: Rect2i) -> PackedByteArray:
 	var key := Vector4i(p.x, p.y, -1 - part, world.pass_ver)
 	var starts: Array = []
 	for g in _ring_goals({"x": p.x, "y": p.y, "w": 2, "h": 2}):
 		starts.append(Defs.key_tile(g))
 	var e = _reach_memo.get(key)
-	if e != null and _still(e, 0):
+	if e != null and e[5] == rect and _still(e, 0):
 		if reach_verify and Pathfind.reach_area(world, starts, rect) != e[0]:
-			_verify_fail("_land_reach", p)
+			_verify_fail("_area_reach", p)
 		return e[0]
 	var out := Pathfind.reach_area(world, starts, rect)
 	if starts.is_empty():
@@ -4512,11 +4553,11 @@ func _count_step(c: Vector2i, r: int, from, at: int) -> Array:
 
 ## Tries the places within r tiles of c from `at` on (block * 256 + place in it), one block at most: [where to go on,
 ## -1 = done; the place found, (-1, -1) = none]. Only places with rock enough in range (a running sum) are checked in
-## full, LOOK_TRIES of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
+## full, `most` of them at most. With `ex` it is a place for an outpost beyond home on explored land, with
 ## OUT_STONE in one quarry's range (a rock tile gives 2, a boulder 3), and a place found gives where it is instead of -1;
 ## `refused` = the block's places the look farther out has asked for in vain (_out_tick): their ground is passed over,
 ## unless a place on it has more stone or, with no way there on foot, a shore.
-func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array = []) -> Array:
+func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array = [], most := LOOK_TRIES) -> Array:
 	var none := Vector2i(-1, -1)
 	var nb := (2 * r + LOOK_PLACE_B - 1) / LOOK_PLACE_B
 	var bi := at >> 8
@@ -4531,21 +4572,14 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 	if int(f[1 if ex == null else 2]) < need:
 		return [next, none]
 	var v := w + 1
-	var sum := _sums(f[0], w)
+	var sum := _sums(f[0], w) if ex == null else _sums_kept(Vector2i(bi, -1), f[0], PackedByteArray(), w)
 	var grounds: Array = []             # per refused place: [1 = joined to it, by tile; the sums of the stone worked from it; no way there: 1 = on foot, 2 = nor by boat]
 	for g in refused:
-		var rx := posmod(c.x - r + bx + (int(g) & 255) % LOOK_PLACE_B, Defs.WORLD_W)
-		var starts: Array = []
-		for k in _ring_goals({"x": rx, "y": c.y - r + by + (int(g) & 255) / LOOK_PLACE_B, "w": 2, "h": 2}):
-			starts.append(Defs.key_tile(k))
-		if starts.is_empty():
+		var gp := Vector2i(posmod(c.x - r + bx + (int(g) & 255) % LOOK_PLACE_B, Defs.WORLD_W), c.y - r + by + (int(g) & 255) / LOOK_PLACE_B)
+		if _ring_goals({"x": gp.x, "y": gp.y, "w": 2, "h": 2}).is_empty():
 			continue
-		var near := Pathfind.reach_area(world, starts, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
-		var got: PackedByteArray = f[0].duplicate()
-		for i in got.size():
-			if near[i] == 0:
-				got[i] = 0
-		grounds.append([near, _sums(got, w), int(g) >> 8])
+		var near := _area_reach(gp, 4, Rect2i(c.x - r + bx + 1 - q, c.y - r + by + 1 - q, w, w))
+		grounds.append([near, _sums_kept(Vector2i(bi, int(g) & 255), f[0], near, w), int(g) >> 8])
 	var tries := 0
 	for i in range(at & 255, LOOK_PLACE_B * LOOK_PLACE_B):
 		var x := i % LOOK_PLACE_B
@@ -4568,7 +4602,7 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 						or g[2] == 2 or (g[2] == 1 and not Outp._coastal(world, p.x, p.y, Vector2i(2, 2)))
 		if vain:
 			continue
-		if tries == LOOK_TRIES:
+		if tries == most:
 			return [(bi << 8) + i, none]
 		tries += 1
 		if ex != null:
@@ -4577,6 +4611,23 @@ func _place_step(c: Vector2i, r: int, from, at: int, ex = null, refused: Array =
 		elif placement_error("quarry", p.x, p.y) == "":
 			return [-1, p]
 	return [next, none]
+
+## _sums of `on` where `near` is 1 (empty = everywhere), kept for the look's next step: only for the very same lists.
+func _sums_kept(key: Vector2i, on: PackedByteArray, near: PackedByteArray, w: int) -> PackedInt32Array:
+	var e = _sum_memo.get(key)
+	if e != null and e[0] == on and e[1] == near:
+		return e[2]
+	var got := on
+	if not near.is_empty():
+		got = on.duplicate()
+		for i in got.size():
+			if near[i] == 0:
+				got[i] = 0
+	if _sum_memo.size() >= 32:
+		_sum_memo.clear()
+	var out := _sums(got, w)
+	_sum_memo[key] = [on, near.duplicate(), out]
+	return out
 
 ## Running sums of a w x w square: out[y * (w + 1) + x] = the sum of `on` above and left of (x, y).
 static func _sums(on: PackedByteArray, w: int) -> PackedInt32Array:
@@ -6229,6 +6280,7 @@ func from_dict(d0: Dictionary, keep_blocked := false) -> void:
 	for rf in _rf:
 		rf.at = -1              # fs-perf-2: _refuge's housing list rebuilds
 	_reach_memo.clear()
+	_sum_memo.clear()
 	if keep_blocked:
 		_set_chg_base(_chg_base + _chg.size() + 1)   # every stamp the other colonies hold is now stale (recomputed)
 	_chg.clear()                                 # today's reset (the change number base kept; in place, the world's)

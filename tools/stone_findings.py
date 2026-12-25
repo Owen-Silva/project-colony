@@ -109,8 +109,11 @@ OLD = [
     ("X6", "way ahead: one piece a tick", C, "\t\tif port_host.ahead_tick == tick:\n\t\t\treturn false\n", "", "test_way_cheap", "test_towns_that_look_at_once"),
     ("X7", "way ahead: the place for the outpost too", C, "\t\t\t\t\te[3] = e[2] - 1\n", "\t\t\t\t\tpass\n", "test_way_cheap", "test_the_same_game_without_it_coal"),
     ("X8", "way ahead: a wrong answer changes the game", C, "\t\t\t\treturn known == 1\n", "\t\t\t\treturn known == 0\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
-    ("X9", "way ahead: the land is asked again after a building", C, "\tif e != null and _still(e, 0):\n\t\tif reach_verify and", "\tif e != null:\n\t\tif reach_verify and", "test_way_cheap", "test_the_land_is_asked_again_after_a_wall"),
-    ("X10", "way ahead: the wait gets all of it ready", C, "\t\te[2] = at + 1\n", "\t\te[2] = 12\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
+    ("X9", "way ahead: the land is asked again after a building", C, "\tif e != null and e[5] == rect and _still(e, 0):\n\t\tif reach_verify and", "\tif e != null and e[5] == rect:\n\t\tif reach_verify and", "test_way_cheap", "test_the_land_is_asked_again_after_a_wall"),
+    ("X10", "way ahead: the wait gets all of it ready", C, "\t\te[2] = at + 1\n", "\t\te[2] = at + 1 if at < 3 else ROCK_READY\n", "test_way_cheap", "test_a_second_look_is_ready_too"),
+    ("X11", "way ahead: a second wait for the same place", C, " or left > e[5]:", ":", "test_way_cheap", "test_a_second_look_is_ready_too"),
+    ("X12", "way ahead: the ground of a refused place", C, "\t\t\t\te[2] = 12                    # refused without a search\n", "\t\t\t\te[2] = ROCK_READY\n", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
+    ("X13", "way ahead: the kept sums are of these very tiles", C, "\tif e != null and e[0] == on and e[1] == near:\n", "\tif e != null:\n", "test_way_cheap", "test_the_rock_goes_while_it_waits"),
 ]
 
 

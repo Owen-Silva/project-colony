@@ -12,7 +12,9 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-const NODES := 160           # nodes one slice opens at most
+const NODES := 100           # nodes one slice opens at most
+const NODES_LATE := 160      # and from LATE ticks before the question is asked
+const LATE := 60
 const W := 512               # its window (Pathfind's is 320): a place farther out fits too, where that search uses dictionaries
 const HALF := 256
 const KEEP := 1500           # ticks after its due tick a question nobody asked is dropped
@@ -40,7 +42,7 @@ class Job extends RefCounted:
 
 var jobs := {}               # question -> Job
 var ops := {}                # Colony._ahead_mine: [town, good] -> [mine x, y, place tried next, the place found (-1 = none yet), refused];
-                             # Colony._ahead_rock: [town, stone] -> [place x, y, step, the ground's _stamp then, the tick]
+                             # Colony._ahead_rock: [town, stone] -> [place x, y, step, the ground's _stamp then, the tick, ticks left, why refused (-1 = not)]
 var stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [answered, finished in the asking tick, not known, begun, begun again]
 
 var pieces := 0              # pieces of work done (debug/bench)
@@ -147,7 +149,7 @@ func work(world, tick: int) -> void:
 			return
 		_begin(world, best)
 		return
-	_run(world, NODES)
+	_run(world, NODES if _on.due - tick > LATE else NODES_LATE)
 
 func _again(j: Job) -> void:
 	stats[4] += 1
