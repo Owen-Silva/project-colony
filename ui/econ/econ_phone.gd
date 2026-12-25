@@ -11,6 +11,7 @@ extends RefCounted
 ## desktop layout back exactly (a phone turned to landscape, a window resized wide). Desktop never calls fit().
 
 const GameTheme = preload("res://ui/game_theme.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 
 ## Smallest button on a phone, art px (the desktop pages use 11..16 art px buttons; 20 is the phone tap floor).
 const TAP_ART := 20
@@ -137,6 +138,10 @@ static func _explained(head: Control, column: String) -> String:
 			if c is Label and (c as Label).text == column:
 				return (c as Label).tooltip_text
 	return ""
+
+## Lane small-screens: how many rows were left unfolded because a button in them was held down: a row's parts move when it
+## folds, and a button that moves loses its click. Whoever fits only on a change looks at it, and fits again.
+static var put_off := 0
 
 ## The card of one row, built on its first time: the row's parts move into it, restore() moves them back.
 static func _card(row: HBoxContainer, caps: Array, line: bool) -> Dictionary:
@@ -311,9 +316,12 @@ static func fit(c: Control, w: float) -> int:
 				c.remove_meta(META)
 		wrapped = d.has("wrap")
 		if not wrapped and c.get_combined_minimum_size().x > w + 0.5:
-			_wrap(c as HBoxContainer)
-			wrapped = true
-			n += 1
+			if EUI.held(c):
+				put_off += 1
+			else:
+				_wrap(c as HBoxContainer)
+				wrapped = true
+				n += 1
 	if not (c.get_meta(META, {}) as Dictionary).has("grow") and ((c is Container and c.get_parent() is BaseButton) \
 			or (c is ScrollContainer and c.get_parent() is Control and not (c.get_parent() is Container))):
 		_hold_parent(c as Container)    # a row anchored inside a list button / an inner list in a plain slot: the parent grows with it
