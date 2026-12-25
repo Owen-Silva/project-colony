@@ -21,7 +21,7 @@ one() {   # side seed
 	[ "$1" = old ] && d=/tmp/old keep=state
 	capped "$O/$n.log" $((WALL + 300)) "$G" --headless --path $d -s tools/qa/town1225.gd -- --tag="$n" --seed="$2" --days="$DAYS" --wall="$WALL" --keep=$keep --save="/tmp/$n.json" --mid=${MID:-15}
 	echo "##### $n errors=$(grep -acE 'SCRIPT ERROR|Parse Error|Error calling' "$O/$n.log")"
-	grep -aE "^(E25 .*(ORDER|SUMMARY|SAVED)|HC (SIGNED|SUM|COMPANY|SITES))|SCRIPT ERROR|Parse Error" "$O/$n.log" | cut -c1-900 | head -20
+	grep -aE "^(E25 .*(ORDER|ASK|SUMMARY|SAVED)|HC (SIGNED|SUM|COMPANY|SITES))|SCRIPT ERROR|Parse Error" "$O/$n.log" | cut -c1-900 | head -20
 }
 for sd in $SEEDS; do for side in new old; do
 	while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done

@@ -1,7 +1,8 @@
 extends SceneTree
 ## Lane play-1225: does a town get stuck after its charter? An ordinary town of bricks_town.gd's scripted player (no gifts,
-## home_check.gd's counts), who after the charter also researches Electronics and orders one electronics plant, as a player
-## who follows the research tree does. Every day after the charter:
+## home_check.gd's counts), who after the charter also researches Reinforced concrete and High-rise and orders a cement works
+## and a glassworks as soon as they are open, as a player who follows the research tree does. Electronics is asked for once:
+## Tech.STAGE_OPEN_MAX keeps it shut outside a sandbox, and the row says with which words. Every day after the charter:
 ##   E  = store/reserve/kept back of each building good, electronics made so far, homes grown, people, treasury
 ##   OPEN = the town's own building sites older than 3 days, what each still misses
 ##   CO = the companies' sites: started, finished, given up, open; the open ones older than 5 days
@@ -21,6 +22,7 @@ class Town25 extends HC.Town:
 	var was_p := 0
 	var was_m := 0
 	var first_e := -1.0
+	var asked25 := false
 	var next_day := 0
 	var since_site := {}         # id -> tick first seen
 	var save := ""
@@ -30,19 +32,26 @@ class Town25 extends HC.Town:
 	func _tech4() -> void:
 		super()
 		var t = s.colony.tech
-		if HC.Charter.chartered(s.colony) and t.unlocked("glassmaking"):
-			for id in ["machining", "electronics"]:
+		if not HC.Charter.chartered(s.colony):
+			return
+		if not asked25:
+			asked25 = true
+			print("E25 %s ASK electronics: '%s'" % [w.tag, t._refuse("electronics")])
+		if t.unlocked("glassmaking"):
+			for id in ["machining", "reinforced_concrete", "high_rise"]:
 				if not t.unlocked(id) and t.current != id and not t.queue.has(id) and _may("tech " + id, MIN):
 					s.enqueue(Commands.research_queue(s.tick, id, "add"))
 
 	func _build4() -> void:
-		if s.colony.tech.unlocked("electronics") and _count4("electronics_plant") == 0 and _may("eplant", MIN):
-			var p := _place_for("electronics_plant", "electronics_plant")
-			print("E25 %s ORDER electronics_plant at %s day %.2f" % [w.tag, p, float(s.tick) / DAY])
-			if p.x >= 0:
-				plant_at = int(s.tick)
-				s.enqueue(Commands.place(s.tick, "electronics_plant", p.x, p.y))
-				return
+		for a in [["cement", "cement_works"], ["glassmaking", "glassworks"]]:
+			if s.colony.tech.unlocked(a[0]) and _count4(a[1]) == 0 and _may("p25 " + a[1], MIN):
+				var p := _place_for(a[1], a[1])
+				print("E25 %s ORDER %s at %s day %.2f" % [w.tag, a[1], p, float(s.tick) / DAY])
+				if p.x >= 0:
+					if plant_at < 0:
+						plant_at = int(s.tick)
+					s.enqueue(Commands.place(s.tick, a[1], p.x, p.y))
+					return
 		super()
 
 	func _hear() -> void:
@@ -114,10 +123,11 @@ class Town25 extends HC.Town:
 		print("E25 %s CO d=%d firms=%d %s old=%d %s" % [w.tag, d, c.econ.firms.count(), str(w.company()).replace(" ", ""), late.size(), "; ".join(late.slice(0, 6))])
 
 	func _plant() -> String:
+		var a := []
 		for b in s.colony.buildings:
-			if b.kind == "electronics_plant":
-				return "%s,workers=%d,owner=%s" % ["done" if b.done else "site(" + _miss(b) + ")", int(b.get("workers", 0)), "company" if b.has("eo") else "town"]
-		return "none"
+			if b.kind in ["cement_works", "glassworks"]:
+				a.append("%s:%s,workers=%d,owner=%s" % [b.kind, "done" if b.done else "site(" + _miss(b) + ")", int(b.get("workers", 0)), "company" if b.has("eo") else "town"])
+		return ";".join(a) if not a.is_empty() else "none"
 
 	func _miss(b) -> String:
 		var cost: Array = HC.Defs.cost_of(b)

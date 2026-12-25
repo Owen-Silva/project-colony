@@ -63,12 +63,12 @@ func _run() -> void:
 	main.hud_survival.close_help()
 	await qa.wait(12.0)
 	await qa.shot(pre + "01_town")
-	await qa.wheel(Vector2(640, 300), false, 6)
+	await qa.wheel(Vector2(640, 300), false, 10, true)       # Ctrl and the wheel: the wheel alone picks the slot
 	await qa.wait(3.0)
 	await qa.shot(pre + "02_town_far")
-	await qa.wheel(Vector2(640, 300), true, 4)
+	await qa.wheel(Vector2(640, 300), true, 10, true)
 	await qa.wait(1.0)
-	await qa.tap(KEY_6)
+	await qa.tap(KEY_Y)                                  # Economy; 6 is Government
 	await qa.wait(1.5)
 	var scr = main.econ_screen
 	say("ECON open=%s" % scr.is_open())
@@ -133,7 +133,7 @@ func _reserve(scr) -> void:
 		say("RESERVE %s after Auto: %s | auto shown=%s own=%s" % [good, words(row), pg.auto_res.is_visible_in_tree(), str(gov.reserve_own)])
 		await qa.shot(pre + "07_%s_d_auto" % good)
 
-## The building panels the post speaks of: the power plant, a mine, an electronics plant, a company's site.
+## The building panels the post speaks of: the power plant, a mine, a cement works, a company's site.
 func _panels() -> void:
 	var c = s.colony
 	var done := {}
@@ -144,7 +144,7 @@ func _panels() -> void:
 			k = "company_site"
 		elif not b.done:
 			k = "town_site"
-		if done.has(k) or not k in ["coal_generator", "mine", "electronics_plant", "company_site", "town_site", "glassworks", "warehouse", "house"]:
+		if done.has(k) or not k in ["coal_generator", "mine", "cement_works", "company_site", "town_site", "glassworks", "warehouse", "house"]:
 			continue
 		done[k] = true
 		main.select_building(int(b.id))          # the panel a click on it opens; the camera stays with the hero
