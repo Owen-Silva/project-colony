@@ -226,9 +226,12 @@ static func undo_restore(world_dir: String) -> Dictionary:
 			continue
 		if not FileAccess.file_exists(p + BEFORE) or FileAccess.get_md5(p + BEFORE) != had[f]:   # (a power cut: the backup made of it)
 			var k := root(world_dir) + String(j.get("kept", "")) + "/" + f
-			if not FileAccess.file_exists(k) or FileAccess.get_md5(k) != had[f] or not _copied(k, p + BEFORE):
-				note += "; %s could not be put back" % f
+			var from := k if FileAccess.file_exists(k) and FileAccess.get_md5(k) in [had[f], ""] else p + BEFORE
+			if from != k and (not FileAccess.file_exists(from) or FileAccess.get_md5(from) != ""):
+				note += "; %s could not be put back" % f   # (no copy of it is left: waiting would bring nothing)
 				continue
+			if from != k or not _copied(k, p + BEFORE):   # (a full disk, or a file that can not be read just now)
+				return {"note": "", "error": "a restore was cut off half way and %s can not be put back yet: try again" % f}
 		if WorldStore._move(p + BEFORE, p) != OK:
 			return {"note": "", "error": "a restore was cut off half way and %s can not be put back yet: try again" % f}
 	for f in put:

@@ -490,6 +490,28 @@ func test_save_safe_4_the_bans_of_now_win(t) -> void:
 		t.check(_text(Backup.root(dir) + r.kept + "/mp.json") == now_mp, "%s: the kept copy of now has it too" % file)
 	_done()
 
+## The copy next to the file is damaged and the one in the kept backup can not be copied (a full disk): the world stays shut
+## until it can, and never opens with the backup's records.
+func test_save_safe_4_a_file_that_can_not_come_back_yet(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var dir: String = w[1]
+	_cut_restore(dir, w[2])
+	_put(dir + "meta.json" + Backup.BEFORE, "{cut")
+	WorldStore.gate = func(op: String, _from: String, _to: String) -> bool: return op != "copy"
+	for i in 2:
+		var u := Backup.undo_restore(dir)
+		t.check(u.error.contains("meta.json") and FileAccess.file_exists(dir + Backup.JOURNAL), "try %d: told, and restore.json stays (%s)" % [i, u])
+	WorldStore.gate = Callable()
+	var v := Backup.undo_restore(dir)
+	t.check(v.error == "" and _which(dir) == "now", "room again: %s (%s)" % [_which(dir), v])
+	_cut_restore(dir, w[2])   # no copy left anywhere: told, and the world opens
+	_put(dir + "meta.json" + Backup.BEFORE, "{cut")
+	WorldStore._remove_tree(Backup.root(dir) + Backup.names(dir)[0])
+	v = Backup.undo_restore(dir)
+	t.check(v.error == "" and v.note.contains("meta.json could not be put back") and _tick(dir + "world.json") == 40, "no copy left: %s" % [v])
+	_done()
+
 ## Leaves a restore cut off before world.json is swapped.
 func _cut_restore(dir: String, x: Dictionary) -> void:
 	var name := _before(dir, x)
