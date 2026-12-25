@@ -400,6 +400,7 @@ func scene_test_ui_words_advisor_says_what_holds_the_crew(t) -> void:
 	var host = c.cit_host
 	for g in ["wheat", "flour"]:
 		c.stock[Defs.RES_IDS.find(g)] = 0
+		c.cit.pub[Defs.RES_IDS.find(g)] = 0      # a full public store rests the mill ("Stocked to its line")
 	var pile := {"wheat": 2505, "flour": 0}
 	var p: Vector2i = Sandbox._spot(s, "mill", c.home)
 	var id: int = c.place_checked("mill", p.x, p.y)
