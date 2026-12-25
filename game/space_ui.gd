@@ -132,6 +132,8 @@ func _ready() -> void:
 	for scr in [load_screen, space_map, picker, flight, route_screen, orbit]:
 		var r: Control = scr.root
 		r.visibility_changed.connect(func(): main.hud.status_off("space%d" % r.get_instance_id(), r.visible))
+	# The dark after a flight goes on when the flight's own window is shut: the badge of speed and zoom waits for its end.
+	flight.veil.visibility_changed.connect(func(): main.hud.status_off("flight_veil", flight.veil.visible))
 	main.hud.more_screens = [load_screen, space_map, picker, route_screen]
 	var row = main.hud_colony.pad_row
 	if row != null:

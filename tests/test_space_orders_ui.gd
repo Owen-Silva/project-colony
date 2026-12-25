@@ -478,6 +478,28 @@ func _go_up_asks(t, m, _s, pad: int) -> void:
 	Fly._do(u, Commands.space_load(0, -id, {"hero": true}), 0, to)
 	t.check(u.where(0) == -id and not ui._left_behind(id, to, -id), "aboard nobody is left: %d" % u.where(0))
 
+## The badge of speed and zoom stood over the dark that follows a flight.
+func scene_test_space_badge_waits_for_the_dark(t) -> void:
+	_with_town(t, "space_badge/", _badge)
+
+func _badge(t, m, _s, _pad: int) -> void:
+	var fl = m.space_ui.flight
+	var badge: Label = m.hud.status_label
+	_look(m)
+	t.check(badge.visible and not fl.veil.visible, "setup: the badge is there")
+	fl.hold()
+	_look(m)
+	t.check(fl.veil.visible and not badge.visible, "the sky is dark: no '%s' on it" % badge.text)
+	fl.arrive()
+	fl._process(0.05)
+	t.check(fl.veil.visible and not badge.visible, "nor while the ground comes up")
+	for i in 400:
+		fl._process(0.05)
+	t.check(not fl.veil.visible and badge.visible, "then it is back")
+	fl.hold()
+	fl.reset()
+	t.check(badge.visible, "and after another game was opened")
+
 ## My news from two planets on one line of screen: each is read once, with its planet's name when I look elsewhere.
 func scene_test_space_news_from_everywhere(t) -> void:
 	_with_town(t, "space_news/", _news)
