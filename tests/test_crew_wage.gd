@@ -21,6 +21,7 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
+const Levels = preload("res://sim/levels.gd")
 
 const SEED := 43
 const FAMILIES := 16
@@ -347,6 +348,127 @@ func test_crew_wage_worked_out_quarry_has_no_places(t) -> void:
 		h.cit_idle_adults().size(), _posts(c.econ)])
 	t.check(crew <= want, "the crew is the other buildings' staff at most (%d <= %d)" % [crew, want])
 	t.check(_posts(c.econ) == crew * HostColony.ECON_SCALE, "and the treasury pays just those (%d, %d)" % [_posts(c.econ), crew])
+
+## Lane small-5: the same for a public mine with nothing left in its deposit, and what five days of it cost the town.
+func test_crew_wage_worked_out_mine_has_no_places(t) -> void:
+	var s = _town(SEED, true)
+	var c = s.colony
+	var h = c.cit_host
+	t.check(Charter.chartered(c) and c.cit.crew_money(), "a chartered town, its crew paid in money")
+	h.recount_places()
+	var before: int = h.pub_staff_jobs()
+	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "sawmill", c.home)
+	t.check(p.x != -1, "a spot for the mine")
+	if p.x == -1:
+		return
+	# Built where the crew can walk to, over whatever is there; the deposit is the nearest one's (as tests/test_hauling.gd).
+	var dep: Dictionary = {}
+	for r in [40, 80, 160]:
+		for d: Dictionary in c.world.deposits_in_rect(c.home.x - r, c.home.y - r, 2 * r + 1, 2 * r + 1):
+			if dep.is_empty() and c.deposit_left(int(d.id)) > 0:
+				dep = d
+	t.check(not dep.is_empty(), "a deposit in this world")
+	if dep.is_empty():
+		return
+	var id: int = c.place_checked("mine", p.x, p.y)
+	t.check(id > 0, "the mine is placed")
+	c.debug_complete(id)
+	var b = c.building(id)
+	b["dep"] = int(dep.id)
+	h.recount_places()
+	var works: int = h.pub_staff_jobs()
+	t.check(works > before, "a mine with something left has places (%d, then %d)" % [before, works])
+	# Five days each way from the same town: the mine with its deposit, and the mine with nothing left. No places set for
+	# the works crew itself, so the crew is the buildings' staff.
+	_send(s, {"type": "cit_crew", "slots": 0, "pay": int(c.cit.gov.crew_pay)})
+	_sunrise(s)
+	var left: Array = _five_days(_copy(s), "digs", id, int(dep.id), false)
+	var dry: Array = _five_days(_copy(s), "empty", id, int(dep.id), true)
+	t.check(int(left[-1].pub) == works, "five days on the working mine still has its places (%d = %d)" % [int(left[-1].pub), works])
+	t.check(int(dry[-1].pub) == before, "the empty one has none (%d = %d)" % [int(dry[-1].pub), before])
+	t.check(int(dry[-1].posts) == int(dry[-1].crew) * HostColony.ECON_SCALE and int(dry[-1].crew) <= before,
+		"the treasury pays the other buildings' staff only (%d posts, crew %d of %d)" % [int(dry[-1].posts), int(dry[-1].crew), before])
+	t.check(int(dry[-1].bill) < int(left[-1].bill), "the public wages of a day are smaller (%d < %d)" % [int(dry[-1].bill), int(left[-1].bill)])
+	c.mined[int(dep.id)] = int(dep.amount)
+	h.recount_places()
+	t.check(h.pub_staff_jobs() == before, "nothing left: no places (%d = %d)" % [h.pub_staff_jobs(), before])
+	t.check(h.pub_staff_want(id) == works - before, "its count stays (%d)" % h.pub_staff_want(id))
+	for row in h.pub_staff_rows():
+		if int(row.id) == id:
+			t.check(int(row.places) == 0, "and its row says 0 places (%d)" % int(row.places))
+	c.mined.erase(int(dep.id))
+	h.recount_places()
+	t.check(h.pub_staff_jobs() == works, "it can dig again: its places are back (%d = %d)" % [h.pub_staff_jobs(), works])
+
+## small-5: the places are gone with the last of the deposit, and so are the workers, though the crew has room for them:
+## they do other work, the count the player set stays, and neither he nor "Restart" puts anyone there.
+func test_crew_wage_worked_out_mine_lets_its_workers_go(t) -> void:
+	var s = _town(SEED, true)
+	var c = s.colony
+	var h = c.cit_host
+	_send(s, {"type": "cit_crew", "slots": 12, "pay": int(c.cit.gov.crew_pay)})
+	_sunrise(s)
+	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "sawmill", c.home)
+	var dep: Dictionary = {}
+	for r in [40, 80, 160]:
+		for d: Dictionary in c.world.deposits_in_rect(c.home.x - r, c.home.y - r, 2 * r + 1, 2 * r + 1):
+			if dep.is_empty() and c.deposit_left(int(d.id)) > 0:
+				dep = d
+	t.check(p.x != -1 and not dep.is_empty(), "a spot for the mine and a deposit")
+	if p.x == -1 or dep.is_empty():
+		return
+	var id: int = c.place_checked("mine", p.x, p.y)
+	c.debug_complete(id)
+	var b = c.building(id)
+	b["dep"] = int(dep.id)
+	var free := 0
+	for aid in c.cit.crew_ids():                       # hands for it: two crew members with no job
+		if free < 2 and int(c.agent(int(aid)).b) != 0:
+			c._release(c.agent(int(aid)))
+			c.building(int(c.agent(int(aid)).b)).workers -= 1
+			c.agent(int(aid)).b = 0
+		if int(c.agent(int(aid)).b) == 0:
+			free += 1
+	t.check(h.staff(id, 2) == "" and int(b.workers) == 2, "setup: two work in the mine (%d of the crew's %d)" % [int(b.workers), c.cit.crew_ids().size()])
+	c.mined[int(dep.id)] = int(dep.amount)
+	for i in HostColony.STAFF_TICKS + 1:
+		s.step()
+	t.check(int(b.workers) == 0, "nothing left: its workers are let go (%d)" % int(b.workers))
+	t.check(h.pub_staff_want(id) == 2, "the count he set stays (%d)" % h.pub_staff_want(id))
+	_sunrise(s)
+	for row in c.econ.gov.pub_jobs:
+		if int(row[0]) == id:
+			t.check(int(c.econ.gov._row_jobs(row)) == 0, "the treasury pays no post there (%d)" % int(c.econ.gov._row_jobs(row)))
+	t.check(c.cit.crew_places() >= c.cit.crew_ids().size() and not c.cit.crew_ids().is_empty(), "the crew has room for all of them (%d of %d)" % [c.cit.crew_ids().size(), c.cit.crew_places()])
+	for aid in c.cit.crew_ids():                       # somebody is free to go there, if anyone were sent
+		var a = c.agent(int(aid))
+		if int(a.b) != 0:
+			c._release(a)
+			c.building(int(a.b)).workers -= 1
+			a.b = 0
+			break
+	t.check(h.staff(id, Levels.crew_max(b)) == "" and int(b.workers) == 0, "Restart puts nobody there (%d)" % int(b.workers))
+	t.check(h.pub_staff_want(id) == Levels.crew_max(b), "but the count is what he set (%d)" % h.pub_staff_want(id))
+	c.mined.erase(int(dep.id))
+	h.staff(id, 1)
+	t.check(int(b.workers) == 1, "with something to dig it takes workers again (%d)" % int(b.workers))
+
+## Five sunrises of town s with mine id on deposit dep (dry: nothing left in it); prints and returns each day.
+static func _five_days(s, tag: String, id: int, dep: int, dry: bool) -> Array:
+	var c = s.colony
+	var out: Array = []
+	for d in 5:
+		if dry:
+			c.mined[dep] = int(c.world.deposit(dep).amount)
+		else:
+			c.mined.erase(dep)
+		_sunrise(s)
+		var r := _snap(s)
+		r["bill"] = int(c.econ.gov.crew_wage_day().bill)
+		out.append(r)
+		print("CREWWAGE mine %s day %d: places=%d crew=%d idle=%d posts=%d bill=%d staff=%d" % [tag, d + 1, int(r.pub), int(r.crew),
+			int(r.idle), int(r.posts), int(r.bill), int(c.building(id).workers)])
+	return out
 
 func test_crew_wage_deterministic(t) -> void:
 	var r := _world()

@@ -64,7 +64,11 @@ const GovScreen = preload("res://ui/gov_screen.gd")      # lane econ-tab-fix: TA
 const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const Prewarm = preload("res://game/prewarm.gd")     # fs-fix-ui 14: the load cover the landing shot waits out
 const V2 = preload("res://tools/qa/play_v02x.gd")      # lane play-1216: v0.2.x systems + the charter's money checks
+const V3 = preload("res://tools/qa/play_v1222.gd")    # lane play-1222: building levels, an angry civilization
 var v2
+var v3
+const FrameWatch = preload("res://tools/qa/frame_watch.gd")   # lane play-1224
+var fw
 var s4_force := false                    # lane play-1216: charter_assist fired (stage 4 skips the PLAN3 gate)
 const TPM := 1800                       # ticks per game minute
 const STAGE2_KINDS := ["house", "farm", "mill", "ranch", "mason", "bakery", "weaver", "research_hut"]
@@ -76,7 +80,12 @@ var cfg := {"seed": 7, "diff": "chill", "name": "", "minutes": 60.0, "real": 50.
 	"zoom": 1.0, "ff": 1, "tour": -2.0, "stuck": 6.0, "out": "user://qa_play", "world": "survival",
 	"continue": "", "prev": "", "save": 1,
 	"citizens": "default", "sbstart": "town", "laws": "", "status": 5.0, "stage4": 1,
-	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0}
+	"v2tour": -1.0, "charter_assist": -1.0, "build_assist": -1.0, "tech_assist": -1.0,
+	"snap": 0.0, "levels": -1.0, "anger": -1.0}
+# Lane play-1222: --levels / --anger=<game min>: the late steps of tools/qa/play_v1222.gd (building levels 3 to 5; a
+# civilization at war until peace is signed). -1 = off.
+# Lane play-1221: --snap=N takes a plain shot of whatever is on screen every N game minutes (snap_<game min>.png), to
+# read the game as a new player sees it between milestones. 0 = off.
 # Lane play-1216: --v2tour=<game min> runs tools/qa/play_v02x.gd's late tour (army, outpost, dock, letters) at that
 # minute when no charter came first (after a charter it runs on econ day 1 anyway); --charter_assist=<game min>: if no
 # Town Hall stands by then, ASSIST unlocks Civics and tops the store (and the public share) up to the hall's cost, so
@@ -149,8 +158,12 @@ func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	qa = QALib.new(self, String(cfg.out))
+	qa.clip_scan = true
 	qa.main = main
 	v2 = V2.new(self)
+	v3 = V3.new(self)
+	fw = FrameWatch.new(qa)
+	process_frame.connect(fw.frame)
 	_run.call_deferred()
 
 # --- Flow ----------------------------------------------------------------------------------
@@ -186,6 +199,7 @@ func _run() -> void:
 
 func _end(why: String) -> void:
 	end_reason = why
+	fw.finish()
 	await qa.release_all_keys()
 	await qa.shot("end")
 	var to_continue := why.begins_with("real-time cap")
@@ -227,6 +241,8 @@ func _end(why: String) -> void:
 		summary.ff_share, fb, focus_resends, int(tc.PASS), int(tc.FAIL), int(tc.SKIP)])
 	qa.say("STATE", "end_state %s" % es)
 	if v2 != null:
+		var v3s: Dictionary = v3.summary()
+		qa.say("V3 SUMMARY", "checks=%d fail=%d" % [int(v3s.checks), int(v3s.fail)])
 		var v2s: Dictionary = v2.summary()
 		qa.say("V2 SUMMARY", "checks=%d fail=%d econ_days=%d tour=%s" % [int(v2s.checks), int(v2s.fail), (v2s.days as Array).size(), v2.tour_state])
 	qa.save_text("play.log", "\n".join(qa.log_lines))
@@ -695,6 +711,9 @@ func _play() -> void:
 		p._note()
 		await _milestones()
 		_status()
+		if float(cfg.snap) > 0.0 and qa.game_min() >= _next_snap:
+			_next_snap = qa.game_min() + float(cfg.snap)
+			await qa.shot("snap_%03d" % int(qa.game_min()))
 		if String(cfg.stop) == "complete":
 			# first parts and the whole tech tree (lane qanight-play); v0.2.1: the v0.2.0 tree (BASE_NODE_COUNT), as
 			# the modern military nodes are optional and a normal game may never research them
@@ -720,11 +739,13 @@ func _play() -> void:
 			await qa.esc_clear()
 		if s.tick - last_think >= TB.THINK_TICKS:
 			last_think = s.tick - (s.tick % TB.THINK_TICKS)
+			fw.busy(2)
 			await _brain(p._think)
 			await _brain_extras()
 			await _charter_assist()
 			await v2.tick()
 			await v2.army_wait()
+			await v3.tick()
 		await _brain(p._hero)
 		await _ko_watch()
 		await _steer()
@@ -1557,6 +1578,7 @@ func _ff() -> void:
 	var t0: int = s.tick
 	var n_got := got.size()
 	while s.tick < until_tick:
+		fw.busy(3)
 		for i in 120:
 			s.step()
 			if s.tick >= until_tick or (why != "rest" and not s.shelter_call()):
@@ -2531,6 +2553,7 @@ func _tour_trade() -> void:
 
 var status_rows: Array = []
 var _next_status := 0.0
+var _next_snap := 0.0
 var _alive := {}
 var deaths := 0
 var s4 := ""                 # "" working, "done"

@@ -576,3 +576,32 @@ func scene_test_command_view_crew_only_in_command_mode(t) -> void:
 	t.check(sel.selected.has(crew_id) and bad == 0, "Shift+box in command mode: crew only (%d picked, %d not crew)" % [sel.selected.size(), bad])
 	m.command.active = false
 	m.queue_free()
+
+## Lane build-smooth: Build's camera glide tells the renderer where it ends, both ways and with the wheel, so the far
+## tiles are not thrown away at its steps.
+func scene_test_opening_tells_the_glides_end(t) -> void:
+	var m = _new_main(t)
+	m._set_zoom(2.0)
+	m._process(0.016)
+	var r = m.chunks
+	var steps := {}
+	for what: String in ["opening", "wheel", "closing"]:
+		match what:
+			"opening": m.command.enter()
+			"wheel": m.command._wheel(false, Vector2(32, 32))
+			"closing": m.command.leave()
+		var d0: int = r.far_drops
+		var n := 0
+		for i in 60:
+			var z0: float = m.zoom
+			m._process(0.016)
+			if r.far and m.zoom != z0:
+				n += 1
+		steps[what] = n
+		var ends := int(what == "closing")         # past 1x the far tiles are put away: once
+		t.check(r.far_drops == d0 + ends, "%s: the tiles were dropped %d times" % [what, r.far_drops - d0])
+		t.check(n >= 2, "%s: %d steps below 1x (test setup)" % [what, n])
+		t.check(is_equal_approx(m.zoom, r._tz) or not r.far, "%s: at %s with tiles for %s" % [what, m.zoom, r._tz])
+	print("  glide steps below 1x: %s" % steps)
+	t.check(m.zoom == 2.0 and not r.far, "closed: at %s" % m.zoom)
+	m.queue_free()

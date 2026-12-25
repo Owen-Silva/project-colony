@@ -292,7 +292,7 @@ static func _used_up(u, r: Dictionary) -> void:
 		r["apart"] = 1
 		var parts := Pad.parts(int(r.kind))
 		r.load = {"goods": parts}
-		var names: Array = parts.map(func(g): return Defs.amount(int(g[1]), int(g[0])))
+		var names: Array = parts.map(func(g): return Defs.counted(int(g[1]), int(g[0])))
 		Manifest.unload(u.bodies[int(r.from)], int(r.pid), r.load)
 		var left := Manifest.goods_in(r.load)
 		tell(u, int(r.pid), int(r.from), APART % ", ".join(names) + (APART_WAIT % left if left > 0 else APART_IN))

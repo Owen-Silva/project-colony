@@ -94,6 +94,7 @@ var stage_note: Label                # v0.2.4 LV-D: whether the shown stage is o
 var _hbar_h := 0.0                   # screen px the sideways scrollbar takes under the cards (0 when the tree fits)
 var _view_art := INF                 # nits-3: art px the tree may take across (INF: the window is wide enough)
 var _view_k := 0.0                   # nits-3: the UI scale the three rows were last wrapped at
+var _news: Control                   # the strip for news under the tree (ui/news_room.gd)
 var _top_row: HBoxContainer          # nits-3: title, "Esc to close"
 var _bottom_row: HBoxContainer       # nits-3: the hint, Stop, Clear queue
 var _pad: Control                    # fs-tech: empty strip under the tree scroll (the rest of a part row, see _fit)
@@ -172,7 +173,7 @@ func _init() -> void:
 	_pad.name = "TreePad"
 	_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tree_box.add_child(_pad)
-	NewsRoom.add(panel, tree_box, [tree_box])
+	_news = NewsRoom.add(panel, tree_box, [], _fit)   # the tree gets shorter: its sideways bar stays in view
 	tree = Control.new()
 	tree.name = "Tree"
 	tree.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -692,8 +693,9 @@ func _fit() -> void:
 	if tree.custom_minimum_size.y != _cards_h + room:
 		tree.custom_minimum_size.y = _cards_h + room
 	var want := tree.get_combined_minimum_size().y
-	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y - _pad.custom_minimum_size.y
-	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	var news: float = _news.height()     # comes off the tree alone: the panel keeps its height and no word moves
+	var other := panel.get_combined_minimum_size().y - tree_scroll.custom_minimum_size.y - _pad.custom_minimum_size.y - news
+	var key := "%s|%d|%d|%d" % [vp, int(want), int(other), int(news)]
 	if key == _fit_key:
 		return
 	_fit_key = key
@@ -701,6 +703,7 @@ func _fit() -> void:
 	var avail := vp.y - reserve - 2.0 * FIT_MARGIN * k - other
 	var h := floorf(clampf(avail, minf(want, MIN_TREE * k), want))
 	var pad := 0.0
+	h = maxf(0.0, h - news)
 	if h < want:
 		# fs-tech: the tree scrolls (1280x720 and 1920x1080: 6 rows, room for ~5): the view stops right under a whole
 		# card row, so no row sits half under the sideways bar (only the next row's top 2 art px, behind the bar);

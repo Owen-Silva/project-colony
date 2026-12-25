@@ -265,3 +265,98 @@ func scene_test_phone_hud_news_covers_no_words_on_a_full_page(t) -> void:
 		m.get_parent().queue_free()
 	t.check(stood > 0, "the news stood on a page at some size")
 	GameTheme.ui_scale = keep
+
+# ---- small-6: the card "Kaekhe's army has landed ..." and the big windows ----
+
+func _army_up(m) -> Control:
+	var box = m.hud.army_banner
+	for c in box.col.get_children():
+		box.col.remove_child(c)
+		c.queue_free()
+	box._row(m.sim, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+	return box
+
+func _army_calm(m, box, more: Array = []) -> void:
+	for i in 4:
+		UL._scaled(m)
+		ul._settle(m, more + [box], true)
+		if m.civ_desk != null:
+			m.civ_desk._process(0.016)
+			UL._sort(m.civ_desk.root)
+		m.hud.place_banner(box)
+		UL._sort(box)
+		m.hud._place_toast()
+
+func scene_test_small6_army_card_and_the_desk(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var stood := 0
+	for vp: Vector2i in SMALL + WIDE:
+		var m = _game(t, vp)
+		var box := _army_up(m)
+		_army_calm(m, box)
+		var own: Rect2 = box.get_global_rect()
+		var hit := [0]
+		(box.find_child("Show", true, false) as Button).button_down.connect(func(): hit[0] += 1)
+		t.check(box.visible and _view_of(vp).encloses(own), "%s: no desk, the card %s is up" % [vp, own])
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		_army_calm(m, box, [desk.root])
+		for step: String in ["card", "card and news", "news gone"]:
+			if step == "card and news":
+				m.hud.toast(UL.LONG, [], 600000)
+			elif step == "news gone":
+				m.hud.drop_toast(UL.LONG)
+			_army_calm(m, box, [desk.root])
+			var r: Rect2 = box.get_global_rect()
+			var dr: Rect2 = desk.panel.get_global_rect()
+			var who := "%s %s" % [vp, step]
+			var over: bool = r.intersects(dr)
+			stood += int(over)
+			print("SAY small6 card %s: own %s, now %s, desk %s, over it %s, layers %d %d" % [who, own, r, dr, over, m.hud._layer_of(box), m.hud._layer_of(desk.panel)])
+			t.check(box.is_visible_in_tree() and _view_of(vp).encloses(r), "%s: the card %s is wholly on the screen" % [who, r])
+			t.check(not over or m.hud._layer_of(box) > m.hud._layer_of(desk.panel), "%s: the desk %s lies over the card %s" % [who, dr, r])
+			for w: Array in UL._words(desk.panel):
+				t.check(not r.intersects(w[1]), "%s: the card %s covers '%s' %s" % [who, r, w[0], w[1]])
+			if m.hud.toast_box.is_visible_in_tree():
+				var tr: Rect2 = m.hud.toast_box.get_global_rect()
+				t.check(not tr.intersects(r), "%s: the news %s and the card %s" % [who, tr, r])
+				t.check(_view_of(vp).encloses(tr), "%s: the news %s is on the screen" % [who, tr])
+			else:
+				t.check(step != "card and news", "%s: the news is up" % who)
+			var was: int = hit[0]
+			Rig.click_at(m.get_viewport(), (box.find_child("Show", true, false) as Button).get_global_rect().get_center())
+			t.check(hit[0] == was + 1 and desk.is_open(), "%s: a click on Show arrives (%d)" % [who, hit[0] - was])
+			desk = m.civ_desk
+		var strip: Control = desk.panel.find_child("NewsRoom", true, false)
+		m.hud.stand_card(box, null, 0.0)
+		t.check(strip == null or not strip.visible, "%s: the army left, the desk's strip is shut" % vp)
+		_army_calm(m, box, [desk.root])
+		desk.close()
+		_army_calm(m, box)
+		t.check(box.get_parent() == m.hud.root and box.get_global_rect() == own, "%s: the desk shut, the card is back at %s: %s" % [vp, own, box.get_global_rect()])
+		m.get_parent().queue_free()
+	t.check(stood > 0, "the card stood on the desk at some size")
+	GameTheme.ui_scale = keep
+
+## Every other big window: the card is away while a full page is up, or it stands clear of the window.
+func scene_test_small6_army_card_and_the_big_windows(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
+		var m = _game(t, vp)
+		var box := _army_up(m)
+		_army_calm(m, box)
+		for pg: Array in _pages(m) + [["Build", m.inventory, func(): m.inventory.open(m.sim)]]:
+			var scr = pg[1]
+			(pg[2] as Callable).call()
+			_page_calm(m, scr)
+			_army_calm(m, box, [scr.root])
+			var r: Rect2 = box.get_global_rect()
+			var pr: Rect2 = scr.panel.get_global_rect()
+			print("SAY small6 windows %s %s: window %s, card %s %s, %s" % [vp, pg[0], pr, "up" if box.visible else "away", r, "overlap" if box.visible and r.intersects(pr) else "clear"])
+			t.check(scr.is_open(), "%s: %s is open" % [vp, pg[0]])
+			t.check(not box.visible or not r.intersects(pr), "%s %s: the card %s and the window %s" % [vp, pg[0], r, pr])
+			scr.close()
+			_army_calm(m, box)
+			t.check(box.visible, "%s: %s shut, the card is back" % [vp, pg[0]])
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep

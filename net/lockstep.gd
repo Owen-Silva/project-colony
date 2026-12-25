@@ -113,9 +113,10 @@ const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN tur
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
 const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 # Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
-# never depends on who made one first.
+# never depends on who made one first. Lane net-slices: every part of Sim.state_array() has a slice here, in a player's
+# "p" slice or in his colony's keys; a new part needs one too (tests/test_net_slices_all.gd names the one forgotten).
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
-	"w:relations", "w:defences", "w:drops"]
+	"w:relations", "w:defences", "w:drops", "w:war", "w:traffic", "w:rules"]
 
 var uni = null                    # SPACE: the whole game, every planet of it; the turns step this
 var sim = null:                   # its home planet; setting it (a lone Sim or a Universe) sets uni too
@@ -1388,7 +1389,12 @@ static func slice_hash(s, nm: String) -> int:
 		"w:creatures":
 			return hash(s.creatures.canonical())
 		"w:army":
-			return hash(s._army_state())
+			var am: Array = s._army_state()
+			if am.is_empty() and s.army != null:   # supplies without a soldier (a gun position alone): Sim._war_state() has them
+				var sp = s.army.get("supply")
+				if sp != null and not sp.is_empty():
+					am = [sp.canonical()]
+			return hash(am)
 		"w:civs":
 			return JSON.stringify(s.civs.to_save(), "", true).hash() if s.civs != null else 0
 		"w:queue":
@@ -1405,6 +1411,26 @@ static func slice_hash(s, nm: String) -> int:
 			return hash(s.defences.canonical()) if s.defences != null and not s.defences.is_empty() else 0
 		"w:drops":                     # soldiers from orbit, and what they robbed
 			return hash(s.drops.canonical()) if s.drops != null and not s.drops.is_empty() else 0
+		# Lane net-slices: the parts that had no slice, grouped by meaning, one line each.
+		"w:war":                       # raids, a civilization's war with a colony, fights inside its towns, towns players took
+			var wa: Array = []
+			var ra: PackedInt32Array = s.raids.canonical() if s.raids != null else PackedInt32Array()
+			if not ra.is_empty(): wa.append(["raids", ra])
+			if s.civ_war != null and s.civ_war.has_state(): wa.append(["civ_war", s.civ_war.canonical()])
+			if s.town_fight != null and s.town_fight.has_state(): wa.append(["town_fight", s.town_fight.canonical()])
+			if s.held_towns != null and s.held_towns.has_state(): wa.append(["held_towns", s.held_towns.canonical()])
+			return hash(wa) if not wa.is_empty() else 0
+		"w:traffic":                   # letters on their way, ports and what sails or flies between them
+			var tr: Array = []
+			if s.letters != null and s.letters.has_state(): tr.append(["letters", s.letters.canonical()])
+			if s.transport != null and s.transport.has_state(): tr.append(["transport", s.transport.canonical()])
+			return hash(tr) if not tr.is_empty() else 0
+		"w:rules":                     # what a world begun without a colony lands its first with, and who is on his way in
+			var ru: Array = []
+			if not s.land_rules.is_empty(): ru.append(["land_rules", JSON.stringify(s.land_rules, "", true)])
+			if not s.joining.is_empty(): ru.append(s._joining_state())
+			if s.ids_kept() > 0: ru.append(["ids", s.ids_kept()])   # SPACE: a planet whose last town is gone
+			return hash(ru) if not ru.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
@@ -1505,6 +1531,9 @@ func part_name(nm: String) -> String:
 		"w:defences": return "the world (guns, traps and launchers)"
 		"w:drops": return "the world (soldiers from orbit)"
 		"w:space": return "the ships, what goes on in orbit and who is where"
+		"w:war": return "the world (raids and wars)"
+		"w:traffic": return "the world (letters, ships and planes)"
+		"w:rules": return "the world (landing rules and players on their way in)"
 	var parts := nm.substr(1).split(":")
 	if nm.begins_with("p"):
 		return "%s hero and map" % _owner(int(parts[0]))

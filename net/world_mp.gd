@@ -21,6 +21,7 @@ extends RefCounted
 ## {"<sha256 hex>": {"name": String}}) are moved in: a lock whose name matches a colony's player name keeps that colony.
 
 const PlayerId = preload("res://net/player_id.gd")
+const WorldStore = preload("res://game/world_store.gd")
 
 var path := ""
 var code := ""
@@ -73,12 +74,9 @@ func open(p_path: String, legacy := "", names: Array = []) -> bool:
 	links = {}
 	old_off = false
 	settings = defaults()
-	var from := path
-	if path != "" and not FileAccess.file_exists(path):   # (a crash just before save()'s rename: the new one waits as .tmp)
-		from += ".tmp"
-	if path != "" and FileAccess.file_exists(from):
-		var d = JSON.parse_string(FileAccess.get_file_as_string(from))
-		if typeof(d) == TYPE_DICTIONARY:
+	if path != "":
+		var d := WorldStore.read_atomic(path)   # (missing or broken after a power cut: the copy save() left next to it)
+		if not d.is_empty():
 			code = String(d.get("code", ""))
 			var pl = d.get("players", {})
 			if typeof(pl) == TYPE_DICTIONARY:
@@ -137,26 +135,18 @@ func save() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	# Lane server-prep: whole or not at all (path.tmp, then renamed over path). Written in place, a power cut here left
-	# half a file, and every friend was a stranger afterwards.
-	var tmp := path + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f != null:
-		var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
-			"moved": moved}
-		if settings != defaults():   # (only once a setting left its default: an untouched world keeps the old shape)
-			d["settings"] = settings
-		if not linked.is_empty():   # (only once a PC was linked: a world without links keeps the old shape)
-			d["linked"] = linked
-		if not links.is_empty():
-			d["links"] = _wire(links)
-		if old_off:
-			d["old_off"] = true
-		f.store_string(JSON.stringify(d, "\t"))
-		var wrote := f.get_error() == OK
-		f.close()
-		if not wrote or DirAccess.rename_absolute(tmp, path) != OK:
-			push_warning("Could not write %s: it stays as it was" % path)
-	else:
+	# half a file, and every friend was a stranger afterwards. The one before it stays as mp.json.old.
+	var d := {"code": code, "players": players, "banned": banned, "created": created, "claims": _wire(claims),
+		"moved": moved}
+	if settings != defaults():   # (only once a setting left its default: an untouched world keeps the old shape)
+		d["settings"] = settings
+	if not linked.is_empty():   # (only once a PC was linked: a world without links keeps the old shape)
+		d["linked"] = linked
+	if not links.is_empty():
+		d["links"] = _wire(links)
+	if old_off:
+		d["old_off"] = true
+	if not WorldStore._write_atomic(path, JSON.stringify(d, "\t")):
 		push_warning("Could not write %s: it stays as it was" % path)
 
 ## Known keys only, each kept as its default's type (bool / int); anything else in the file is ignored.

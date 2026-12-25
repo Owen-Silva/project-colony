@@ -128,6 +128,8 @@ func refresh() -> void:
 	_said = now
 	if now.is_empty():
 		visible = false
+		if hud != null:
+			hud.stand_card(self, null, 0.0)
 	if same:                                 # only the head count moved: the buttons stay (one may be held down)
 		for i in now.size():
 			(col.get_child(i).get_node("Words") as Label).text = String(now[i][2])

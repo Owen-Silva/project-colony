@@ -117,17 +117,19 @@ func start() -> int:
 	if busy != "":
 		return _fail(EXIT_PORT, busy)
 	var meta: Dictionary = store.world_meta(world_id) if world_id != "" else {}
-	if meta.is_empty() and store.has_save(world_id) and WorldLock.holder(store.world_dir(world_id)).is_empty():
-		_repair(store)   # a crash between meta.json's delete and its rename: the world is there, its name card is not
-		meta = store.world_meta(world_id)
-	if meta.is_empty():
+	if meta.is_empty() and not store.has_save(world_id):
 		return _fail(EXIT_WORLD, "No world '%s' in %s (give the folder name of a world after --server)." % [world_id, store.root])
 	# Lane sm2-lock: never two processes on one world (two writers of one save). A game that has it open wins.
 	var held: Dictionary = WorldLock.take(store.world_dir(world_id), "server", port)
 	if not held.is_empty():
 		return _fail(EXIT_WORLD, lock_line(world_id, held, WorldLock.path(store.world_dir(world_id))))
 	_lock_dir = store.world_dir(world_id)
-	_repair(store)
+	var mix := _repair(store)
+	if mix != "":
+		return _fail(EXIT_WORLD, "Could not open world '%s': %s" % [world_id, mix])
+	meta = store.world_meta(world_id)   # (a crash can leave the world without its name card: _repair puts it back)
+	if meta.is_empty():
+		return _fail(EXIT_WORLD, "World '%s' in %s has lost its meta.json, and there is no copy of it." % [world_id, store.root])
 	DirAccess.remove_absolute(_lock_dir + STOP_FILE)   # (an old ask to stop is not for this run)
 	if store.has_save(world_id):
 		uni = Universe.new()
@@ -201,9 +203,16 @@ func _show_code() -> void:
 	ready_line = READY_LINE % [port, world_id, _shown_code]
 	print(CODE_LINE % [world_id, _shown_code])
 
-func _repair(store) -> void:
+## Under the world's lock, before anything of it is read. "" or why it must not be opened.
+func _repair(store) -> String:
+	var u: Dictionary = Backup.undo_restore(store.world_dir(world_id))
+	if u.error != "":
+		return u.error
+	if u.note != "":
+		print("Project Colony server: world '%s': %s" % [world_id, u.note])
 	for line in Backup.repair(store.world_dir(world_id)):
 		print("Project Colony server: world '%s': %s" % [world_id, line])
+	return ""
 
 ## --restore=<name|latest>: under the world's lock, so never while a server or a game has it.
 func _restore(store, name: String) -> int:

@@ -1,8 +1,10 @@
 extends RefCounted
 ## Multiple world saves: one folder per world under `root` (default user://worlds/).
+##   <root>/<id>/meta.json.old    the meta.json before it (see _write_atomic): read when meta.json is gone or broken
 ##   <root>/<id>/meta.json        name, planet name, seed, difficulty, dates, play time (+ any keys main adds, e.g. "hotbar")
 ##   <root>/<id>/world.json       the sim save (sim/save_system.gd format), written via a tmp file
 ##   <root>/<id>/world.prev.json  the previous good save (load falls back to it and sets load_note for the player)
+##   <root>/<id>/world.tmp.json   a save being written; left behind only by one that was cut off (see load_sim)
 ##   <root>/<id>/world.day<N>.json  a copy of the first world.json saved on in-game day N in this run (N unpadded);
 ##                                  only the KEEP_DAYS highest days are kept, older ones are deleted after each new copy
 ##   <root>/<id>/world.unread-<unix>.json / world.unsaved-<unix>.json  newer files a fallback load kept (never deleted here)
@@ -19,8 +21,10 @@ const META_FILE := "meta.json"
 const SAVE_FILE := "world.json"
 const PREV_FILE := "world.prev.json"
 const TMP_FILE := "world.tmp.json"
+const COPY_FILE := "world.copy.json" # _tmp_into_place: a copy of world.tmp.json on its way to world.json
 const BACKUP_PREFIX := "world.day"   # + <N> + ".json", see _backup_day_of
 const KEEP_DAYS := 7
+const OLD_AFTER_S := 60              # _swap_in: a file younger than this may not be on the disk yet, only in its cache
 const INT_KEYS := ["version", "seed", "difficulty", "created", "last_played", "play_time"]
 const LEGACY_FILES := ["quick.json", "auto_0.json", "auto_1.json", "auto_2.json"]
 const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
@@ -29,8 +33,12 @@ const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "
 var root: String
 var _frac := {}          # id -> fractional play seconds not yet written
 var load_note := ""      # set by load_sim: "" or what the player must be told (an older save was loaded, files kept)
+var undo_notes := {}     # id -> what write_into's undoing of a restore had to tell: told when the world is next opened
 var _backed := {}        # id -> the in-game day whose world.day<N>.json this store already wrote in this run
 var _thread: Thread = null   # save_sim_start's writer: one save at a time (every save, load and delete waits for it)
+var _tmp_only := {}      # id -> true: load_sim found world.tmp.json as the only good save and could not put it in place
+var _stuck := {}         # id -> true: load_sim could not read world.json, loaded world.prev.json, and the bad file is still there
+static var gate := Callable()   # tests only: gate.call(op, from, to) before a move, a copy or a delete; false = it fails
 var _saving := {}        # what _thread saves: _job's dictionary (the thread sets copied; read after it ends)
 
 func _notification(what: int) -> void:
@@ -52,7 +60,8 @@ func _valid_id(id: String) -> bool:
 func has_save(id: String) -> bool:
 	if not _valid_id(id):
 		return false
-	return FileAccess.file_exists(world_dir(id) + SAVE_FILE) or FileAccess.file_exists(world_dir(id) + PREV_FILE)
+	return FileAccess.file_exists(world_dir(id) + SAVE_FILE) or FileAccess.file_exists(world_dir(id) + PREV_FILE) \
+		or _save_tick(world_dir(id) + TMP_FILE) >= 0   # (its first save, whole, cut off before the rename: see load_sim)
 
 # --- Listing and metadata ---------------------------------------------------------
 
@@ -104,22 +113,59 @@ func save_meta(meta: Dictionary) -> bool:
 	m["version"] = META_VERSION
 	return _write_atomic(world_dir(id) + META_FILE, JSON.stringify(m, "\t"))
 
-static func _write_atomic(path: String, text: String) -> bool:
+## Writes a small JSON file so that a crash or a power cut at any moment leaves one that read_atomic can read: the new
+## one goes to <path>.tmp, the one before it is kept as <path>.old. keep_old false (the lock): no .old.
+## A .tmp that waits for a move that failed is the only copy of what it holds: it goes in place before it is written over.
+static func _write_atomic(path: String, text: String, keep_old: bool = true) -> bool:
 	var tmp := path + ".tmp"
+	if keep_old and FileAccess.file_exists(tmp) and _json(path).is_empty() and not _json(tmp).is_empty() and not _swap_in(tmp, path):
+		return false
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(text)
 	f.close()
-	return DirAccess.rename_absolute(tmp, path) == OK   # (over the old file: on Windows the engine removes that one first)
+	if FileAccess.get_file_as_string(tmp) != text:   # (a full disk: the file that is there stays)
+		return false
+	return _swap_in(tmp, path) if keep_old else _move(tmp, path) == OK
 
-## The JSON object _write_atomic wrote ({} = none, or unreadable). With no file there, a crash came between the old one's
-## end and the rename: the new one, written to its end, still waits as .tmp. A .tmp never wins over a file that is there.
+## tmp becomes path, and what was there <path>.old. Never one rename over the old file: on Windows the engine removes that
+## one first. The .old stays: a power cut later can still turn a file just written into zeros. So a file written moments
+## ago never pushes out an .old that is safely on the disk (two writes come together at each save). When the last move
+## fails, tmp stays and path may be gone (Windows: see above): read_atomic then reads the .tmp. The .old, which can be many
+## writes older, is never put in its place.
+static func _swap_in(tmp: String, path: String) -> bool:
+	var old := path + ".old"
+	if not _json(path).is_empty() and (_json(old).is_empty() or _now() - int(FileAccess.get_modified_time(path)) >= OLD_AFTER_S):
+		if FileAccess.file_exists(old):
+			_remove(old)
+		if _move(path, old) != OK:
+			return false
+	return _move(tmp, path) == OK
+
+static func _move(from: String, to: String) -> Error:
+	return DirAccess.rename_absolute(from, to) if not gate.is_valid() or gate.call("move", from, to) else FAILED
+
+static func _copy(from: String, to: String) -> Error:
+	return DirAccess.copy_absolute(from, to) if not gate.is_valid() or gate.call("copy", from, to) else FAILED
+
+static func _remove(path: String) -> Error:
+	return DirAccess.remove_absolute(path) if not gate.is_valid() or gate.call("remove", path, "") else FAILED
+
+## The JSON object _write_atomic wrote ({} = none, or unreadable). With that file missing or broken, a crash or a power
+## cut came between: the new one, written to its end, waits as .tmp, or else the one before it as .old. Neither ever wins
+## over a good file that is there.
 static func read_atomic(path: String) -> Dictionary:
+	for p in [path, path + ".tmp", path + ".old"]:
+		var d := _json(p)
+		if not d.is_empty():
+			return d
+	return {}
+
+## The JSON object in a file, {} = none (no engine error on garbage).
+static func _json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
-		path += ".tmp"
-		if not FileAccess.file_exists(path):
-			return {}
+		return {}
 	var j := JSON.new()
 	return j.data if j.parse(FileAccess.get_file_as_string(path)) == OK and j.data is Dictionary else {}
 
@@ -214,11 +260,35 @@ func create_world(name: String, seed: int, difficulty: int, planet_name: String)
 ## Blank (after clean_text) is refused; a name another world uses gets a " (2)" suffix.
 func rename_world(id: String, name: String) -> bool:
 	name = clean_text(name)
-	var m := world_meta(id)
-	if m.is_empty() or name == "":
+	return name != "" and write_into(id, func() -> bool:
+		var m := world_meta(id)
+		if m.is_empty():
+			return false
+		m["name"] = unique_name(name, id)
+		return save_meta(m))
+
+## Lane bid-order: the title page writes into a world's folder only through this: `job` (true = written) runs under the
+## world's lock and after a restore that was cut off half way is undone, as when the world is opened. A file written before
+## that would be neither from before the restore nor from the backup, and the mix of both would stay (server_backup.gd).
+## False, and nothing written, when another process has the world or the undoing can not be finished now.
+func write_into(id: String, job: Callable) -> bool:
+	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
 		return false
-	m["name"] = unique_name(name, id)
-	return save_meta(m)
+	save_wait()
+	var dir := world_dir(id)
+	var lock = load("res://game/world_lock.gd")   # (both preload this file)
+	var mine: bool = int(lock.read(dir).get("pid", 0)) == lock.me()
+	if not mine and not lock.take(dir, "game").is_empty():
+		return false
+	var u: Dictionary = load("res://game/server_backup.gd").undo_restore(dir)
+	if u.note != "":
+		undo_notes[id] = u.note
+	if u.error != "":
+		push_warning("WorldStore '%s': %s" % [id, u.error])
+	var ok: bool = u.error == "" and job.call()
+	if not mine:
+		lock.release(dir, "game")
+	return ok
 
 func delete_world(id: String) -> bool:
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
@@ -292,14 +362,18 @@ func save_wait() -> Dictionary:
 
 ## day_copy: this save also makes the day's copy; copied: it did. in_place: the new world.json is there.
 func _job(id: String, day: int) -> Dictionary:
-	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false, "in_place": false}
+	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false, "in_place": false,
+		"tmp_only": _tmp_only.has(id), "stuck": _stuck.has(id)}
 
 ## got: what the writer gave back. No reason and no new file = it broke off.
 func _landed(job: Dictionary, got) -> String:
+	if not job.stuck:
+		_stuck.erase(job.id)   # (the bad file is out of the way, whatever became of the save)
 	if got is String and got != "":
 		return got
 	if not job.in_place:
 		return "the save broke off before it was done"
+	_tmp_only.erase(job.id)
 	if job.copied:
 		_backed[job.id] = job.day
 	var m := world_meta(job.id)
@@ -311,7 +385,12 @@ func _landed(job: Dictionary, got) -> String:
 static func _write_copy(dir: String, d: Dictionary, job: Dictionary) -> String:
 	return _write_save(dir, SaveSystem.to_text(d), job)
 
+## With job.stuck (world.json is there, load_sim could not read it) the bad file moves aside first. When it will not go,
+## world.prev.json is the only good save in place: it is not touched, and the new save waits in world.tmp.json.
 static func _write_save(dir: String, text: String, job: Dictionary) -> String:
+	job.stuck = job.stuck and FileAccess.file_exists(dir + SAVE_FILE) and _move(dir + SAVE_FILE, dir + _unread_name(dir)) != OK
+	if not _tmp_into_place(dir, bool(job.tmp_only)):
+		return "the last save still waits in %s and can not be moved into place" % TMP_FILE
 	var f := FileAccess.open(dir + TMP_FILE, FileAccess.WRITE)
 	if f == null:
 		return "cannot write %s (%s)" % [dir + TMP_FILE, error_string(FileAccess.get_open_error())]
@@ -320,17 +399,49 @@ static func _write_save(dir: String, text: String, job: Dictionary) -> String:
 	var j := JSON.new()
 	if j.parse(FileAccess.get_file_as_string(dir + TMP_FILE)) != OK:
 		return "save check failed (tmp file unreadable)"
+	if job.stuck:
+		return "%s is unreadable and can not be moved out of the way: this save waits in %s" % [SAVE_FILE, TMP_FILE]
 	if FileAccess.file_exists(dir + SAVE_FILE):
 		if FileAccess.file_exists(dir + PREV_FILE):
-			DirAccess.remove_absolute(dir + PREV_FILE)
-		if DirAccess.rename_absolute(dir + SAVE_FILE, dir + PREV_FILE) != OK:
+			_remove(dir + PREV_FILE)
+		if _move(dir + SAVE_FILE, dir + PREV_FILE) != OK:
 			return "cannot keep the previous save"
-	if DirAccess.rename_absolute(dir + TMP_FILE, dir + SAVE_FILE) != OK:
+	if _move(dir + TMP_FILE, dir + SAVE_FILE) != OK:
 		return "cannot move the new save into place"
 	job.in_place = true
 	if job.day_copy:
 		job.copied = _backup_day(String(job.id), dir, int(job.day))
 	return ""
+
+## Before anything writes over world.tmp.json: with no world.json there (or, only: with one load_sim could not read), a whole
+## save in it that is newer than world.prev.json is the world. It goes in place first, by a copy when it can not be moved
+## (a virus scanner that holds it still lets it be read). false = it could not, and nothing may be written over it. With a
+## world.json there this looks at no file's text.
+static func _tmp_into_place(dir: String, only: bool = false) -> bool:
+	if FileAccess.file_exists(dir + SAVE_FILE) and not only:
+		return true
+	if not FileAccess.file_exists(dir + TMP_FILE):
+		return true
+	var tick := _save_tick(dir + TMP_FILE)
+	if tick < 0 or (not only and tick <= _save_tick(dir + PREV_FILE)):
+		return true
+	if FileAccess.file_exists(dir + SAVE_FILE) and _move(dir + SAVE_FILE, dir + _unread_name(dir)) != OK:
+		return false
+	if _move(dir + TMP_FILE, dir + SAVE_FILE) == OK:
+		return true
+	if _copy(dir + TMP_FILE, dir + COPY_FILE) == OK and _save_tick(dir + COPY_FILE) == tick \
+			and _move(dir + COPY_FILE, dir + SAVE_FILE) == OK:
+		return true
+	if FileAccess.file_exists(dir + COPY_FILE):
+		_remove(dir + COPY_FILE)
+	return false
+
+## A name no kept file has yet (on Windows a move over one would take it away first).
+static func _unread_name(dir: String) -> String:
+	var n := _now()
+	while FileAccess.file_exists(dir + "world.unread-%d.json" % n):
+		n += 1
+	return "world.unread-%d.json" % n
 
 ## After a landed save: copies world.json to world.day<N>.json (overwriting) the first time this store saves world id
 ## on day N, then deletes every world.day<N>.json but the KEEP_DAYS highest N. Never fails the save: a problem is a
@@ -371,23 +482,44 @@ static func _backup_day_of(file: String) -> int:
 ## or a newer save never landed). Newer files are never overwritten: an unreadable world.json is moved aside to
 ## world.unread-<unix>.json and a leftover world.tmp.json (a save that failed before its swap) to
 ## world.unsaved-<unix>.json when it is newer than what loaded, both kept in the world folder (the next save would otherwise rotate the bad
-## world.json over the good world.prev.json and write over the tmp).
+## world.json over the good world.prev.json and write over the tmp). A save that was cut off between its two renames left no
+## world.json: a world.tmp.json that loads and is newer than world.prev.json is the world, and becomes world.json. So is one
+## that loads when neither of the other two does.
 func load_sim(id: String, sim) -> String:
 	load_note = ""
 	save_wait()
 	if not _valid_id(id):
 		return "bad world id"
 	var dir := world_dir(id)
+	_tmp_only.erase(id)
+	_stuck.erase(id)
+	if not FileAccess.file_exists(dir + SAVE_FILE) and _save_tick(dir + TMP_FILE) > _save_tick(dir + PREV_FILE) \
+			and _load_checked(dir + TMP_FILE, sim) == "":
+		_tmp_into_place(dir)   # (it can not be: the next save tries again before it writes)
+		load_note = "The last save was cut off: loaded what it had written (day %d)." % int(sim.day)
+		push_warning("WorldStore '%s': %s" % [id, load_note])
+		return ""
 	var err := _load_checked(dir + SAVE_FILE, sim)
 	var notes: Array = []
 	if err != "":
 		var err2 := _load_checked(dir + PREV_FILE, sim)
 		if err2 != "":
-			return "%s; previous save: %s" % [err, err2]
+			if _load_checked(dir + TMP_FILE, sim) != "":
+				return "%s; previous save: %s" % [err, err2]
+			notes.append("The last save was cut off: loaded what it had written (day %d)." % int(sim.day))
+			if FileAccess.file_exists(dir + SAVE_FILE):
+				notes.append(_keep_aside(dir, SAVE_FILE, _unread_name(dir), "Bad file"))
+			if FileAccess.file_exists(dir + SAVE_FILE) or not _tmp_into_place(dir, true):
+				_tmp_only[id] = true
+			load_note = " ".join(notes)
+			push_warning("WorldStore '%s': %s" % [id, load_note])
+			return ""
 		var why := "missing" if not FileAccess.file_exists(dir + SAVE_FILE) else "unreadable (%s)" % err.get_slice(" at ", 0)
 		notes.append("Latest save %s: loaded the one before it (day %d)." % [why, int(sim.day)])
 		if FileAccess.file_exists(dir + SAVE_FILE):
-			notes.append(_keep_aside(dir, SAVE_FILE, "world.unread-%d.json" % _now(), "Bad file"))
+			notes.append(_keep_aside(dir, SAVE_FILE, _unread_name(dir), "Bad file"))
+			if FileAccess.file_exists(dir + SAVE_FILE):
+				_stuck[id] = true
 	# A leftover tmp newer than what loaded is a save that never landed (an older or unparseable one is
 	# a failed write the save already reported; the next save writes over it).
 	if FileAccess.file_exists(dir + TMP_FILE) and _save_tick(dir + TMP_FILE) > int(sim.tick):
@@ -399,14 +531,16 @@ func load_sim(id: String, sim) -> String:
 
 ## Moves dir/file to dir/kept (a copy if the move fails) and says where it went, for load_note.
 static func _keep_aside(dir: String, file: String, kept: String, what: String) -> String:
-	if DirAccess.rename_absolute(dir + file, dir + kept) == OK:
+	if _move(dir + file, dir + kept) == OK:
 		return "%s kept as %s." % [what, kept]
-	if DirAccess.copy_absolute(dir + file, dir + kept) == OK:
+	if _copy(dir + file, dir + kept) == OK:
 		return "%s copied to %s." % [what, kept]
 	return "%s (%s) could not be kept: copy it out of the world folder before saving." % [what, file]
 
 ## The sim tick inside a save file, or -1 (missing / not a save).
 static func _save_tick(path: String) -> int:
+	if not FileAccess.file_exists(path):
+		return -1
 	var j := JSON.new()
 	if j.parse(FileAccess.get_file_as_string(path)) != OK or typeof(j.data) != TYPE_DICTIONARY:
 		return -1

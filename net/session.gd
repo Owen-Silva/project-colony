@@ -82,6 +82,10 @@ const Defs = preload("res://sim/defs.gd")
 const PROTO := 23                   # 23: fights in orbit joined onto the space version: the orbit_* commands, "kind" on space_rocket, three
 									#    kinds of ships, soldiers down from orbit in the pacts and wars of a planet (saved keys "orbit", "drops",
 									#    "came"): 21 has none of it. 22 is the v0.3.3 line
+									# 22: v0.3.3: only the last 16 cancelled contracts stay in the history, a block built behind a ship no
+									#    longer turns it back, Allow on a player's request that has run out does nothing, and workers of a
+									#    power station of level 6 or 7 no longer stop at a missing recipe (all lane small-rules): the same
+									#    turns give other results on 20
 									# 21: planets and ships joined onto v0.3.2: the space_* commands, "body" on orders for another planet, saved
 									#    key "space" (MP_CONTRACT "Planets and ships"): 20 has none of it and would run on alone
 									# 20: v0.3.2: before the charter the town store sells and lends families what their sites lack (lane
@@ -1747,6 +1751,8 @@ func deny(cmd: Dictionary, pid := -1) -> String:
 func _answer(op: String, cmd: Dictionary, pid: int) -> String:
 	var k := _ask_key(cmd, pid)
 	if role == "host":
+		if k == "" and pid >= 0:   # a player's request that is no longer there (without a pid the host acts for himself)
+			return ASK_GONE
 		if k != "":
 			if op == "grant":
 				_ask_at.erase(int(_asks[k].pid))   # orders-hard S3: he was heard: the next one need not wait
@@ -2490,7 +2496,7 @@ static func _goods(res, n: int) -> String:
 		i = int(res)
 	elif res is String:
 		i = Defs.RES_IDS.find(res)
-	return Defs.amount(n, i)
+	return Defs.counted(n, i)
 
 # --- Both ----------------------------------------------------------------------------------------------------------
 

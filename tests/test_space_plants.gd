@@ -289,6 +289,52 @@ func test_space_plants_town_asks(t) -> void:
 	c.set_workers(int(b.id), 0)
 	t.check(c.econ_works_want()[R.GLASS] == 0, "a plant the player emptied asks for nothing")
 
+## Two rules for one store: the town keeps the goods of its one rocket (Colony._space_want), and the state office never sells
+## into the reserve (Government._sells_to). The bigger number holds, also on Auto, where the reserve of a building material
+## is what the public store held.
+func test_space_plants_rocket_and_reserve(t) -> void:
+	var s = PayT._town_signed()
+	var c = s.colony
+	var e = c.econ
+	_roomy(s)
+	var p := PadT._spot(s, 9, 9)
+	var b := PadT._add(s, "launch_pad", p.x, p.y)
+	PadT._cmd(s, Commands.space_rocket(s.tick, int(b.id), true))
+	var r: int = R.STEEL
+	t.check(c.econ_works_want()[r] == 48, "setup: a rocket on order wants 48 steel: %s" % [c.econ_works_want()])
+	# [reserve, store, what the office may still sell]
+	for row in [[10, 48, 0], [10, 90, 42], [300, 300, 0], [300, 320, 0], [300, 400, 100]]:
+		e.gov.set_reserve(r, row[0])
+		t.check(_office(s, r, row[1]) == row[2], "reserve %d, %d in store: %d may go, not %d" % [row[0], row[1], row[2], _office(s, r, row[1])])
+		var left := _left(s, r, row[1])
+		t.check(left >= maxi(48, row[0]) and (left < int(row[1])) == (int(row[2]) > 0), "and of %d the office leaves %d (reserve %d)" % [row[1], left, row[0]])
+	_office(s, r, 200)
+	e.gov.auto_reserve(r)
+	var auto: int = e.gov.reserve[r]
+	t.check(_office(s, r, maxi(48, auto)) == 0 and _left(s, r, maxi(48, auto)) == maxi(48, auto), "on Auto (%d) nothing under it is sold" % auto)
+
+## `n` of good r in the public store: how much of it the office may sell.
+static func _office(s, r: int, n: int) -> int:
+	var c = s.colony
+	c.stock[r] = n
+	c.cit.pub[r] = n
+	c.cit_host._need_tick = -1
+	return c.econ.gov.office_above(c.econ, c, r)
+
+## The same store after twelve rounds of the office at twice the usual price, all it offered bought each time.
+static func _left(s, r: int, n: int) -> int:
+	var c = s.colony
+	var e = c.econ
+	var g: int = DE.good_of_res(r)
+	e.market.withdraw(DE.ACC_GOV, g, 1000000)
+	_office(s, r, n)
+	e.gov.arrears_on = 0
+	e.market.prices[g] = maxi(int(e.market.prices[g]), int(e.market.ref_cost[g]) * 2)
+	for i in 12:
+		e.gov._state_office(e, c, r)
+		e.market.withdraw(DE.ACC_GOV, g, 1000000)
+	return c.econ_stock(r)
+
 ## The pad's concrete and steel, and the goods of a rocket once one is ordered.
 func test_space_plants_pad_asks(t) -> void:
 	var s = PadT._town(0)

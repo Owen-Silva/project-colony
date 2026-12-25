@@ -327,6 +327,7 @@ func phone_page_w() -> float:
 
 func fit_phone() -> void:
 	_phone_sig = _sig.hash()
+	var off := EconPhone.put_off
 	var w := phone_page_w()
 	if _tight:
 		for lever in school_ctl:
@@ -339,6 +340,8 @@ func fit_phone() -> void:
 		for i in 4:
 			if EconPhone.fit(c, w) == 0:
 				break
+	if EconPhone.put_off != off:
+		_phone_sig = 0            # a row whose button is held folds at the next look after it is let go
 	WholeRows.note(page_col)
 
 # --- Open / close ------------------------------------------------------------------------------------------------

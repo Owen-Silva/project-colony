@@ -17,6 +17,7 @@ const Hud = preload("res://ui/hud.gd")
 const ChunkRenderer = preload("res://game/chunk_renderer.gd")
 const Bench = preload("res://game/bench.gd")
 const Prewarm = preload("res://game/prewarm.gd")   # lane prewarm
+const Backup = preload("res://game/server_backup.gd")   # lane save-safe: undo_restore
 const World = preload("res://sim/world.gd")
 const ColonyView = preload("res://game/colony_view.gd")
 const BridgeLayer = preload("res://game/bridge_layer.gd")
@@ -611,7 +612,8 @@ func _reset_view() -> void:
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
 
-func _set_zoom(z: float) -> void:
+## goal: the zoom a camera glide ends at (z is one step of it); left out: z is a jump.
+func _set_zoom(z: float, goal := -1.0) -> void:
 	var was := zoom
 	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
 	if zoom <= ZOOM_MIN + 0.001 and (was > ZOOM_MIN + 0.001 or _zoom_floor_at < 0.0):
@@ -621,7 +623,7 @@ func _set_zoom(z: float) -> void:
 	camera.zoom = Vector2(zoom, zoom)
 	# >= 1x: nearest (crisp art pixels); < 1x: mipmapped strategy view (no shimmer).
 	world_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	chunks.set_zoom(zoom)
+	chunks.set_zoom(zoom, clampf(goal, ZOOM_MIN, ZOOM_MAX) if goal > 0.0 else -1.0)
 	colony_view.set_zoom(zoom)
 
 ## Lane qol (Owen 12-06: "when you zoom out to the max you can see more then loads in on the map"): one more
@@ -1784,8 +1786,13 @@ func _on_new_world(id: String) -> void:
 		await get_tree().process_frame
 		_land_new_world(id)
 		card.queue_free()
+		if load_error != "":
+			hud.toast(load_error)
 		return
 	_land_new_world(id)
+	if load_error != "":
+		hud.toast(load_error)
+		return
 	_open_landing_laws()
 
 ## Lane exchange-start: a plain full-screen card over everything while the game is busy for a few seconds.
@@ -1811,9 +1818,14 @@ func _busy_card(text: String) -> CanvasLayer:
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not
 ## (nothing landed when the meta is gone). The Landing laws card is the single-player caller's (never in MP).
 func _land_new_world(id: String) -> String:
+	load_error = ""
 	var meta: Dictionary = world_store.world_meta(id)
 	if meta.is_empty():
 		return "world not found"
+	var held: Dictionary = WorldLock.take(world_store.world_dir(id), "game")   # lane save-safe: before anything is written
+	if not held.is_empty():
+		load_error = busy_line(held)
+		return load_error
 	# Lane cit-bal: new worlds land with self-running citizens unless the player turned them off (/citizens off).
 	start_new_game(int(meta.get("seed", 0)), int(meta.get("difficulty", Defs.Difficulty.CHILL)), land_citizens(meta, prefs.citizens),
 		Sim.GEN_GAME, 1 if prefs.jobs else 0)   # lane v021-J2: the jobs setting
@@ -1838,7 +1850,9 @@ func _open_landing_laws() -> void:
 ## Play an existing world from the world list.
 func play_world(id: String) -> bool:
 	# Lane sm2-lock: never open a world another process has (a server, or another game): two writers of one save.
-	var held: Dictionary = WorldLock.holder(world_store.world_dir(id)) if id != "" else {}
+	# Lane save-safe: the lock is taken before anything there is read or repaired, so of two games only one does it.
+	var dir: String = world_store.world_dir(id) if id != "" else ""
+	var held: Dictionary = WorldLock.take(dir, "game")
 	if not held.is_empty():
 		load_error = busy_line(held)
 		if title != null and title.visible and title.current_page() == "worlds" and title.has_method("world_busy"):
@@ -1846,17 +1860,22 @@ func play_world(id: String) -> bool:
 		else:
 			hud.toast("Load failed: " + load_error)
 		return false
+	var undone: Dictionary = Backup.undo_restore(dir) if dir != "" else {"note": "", "error": ""}
 	var u = Universe.new()
-	var err: String = world_store.load_sim(id, u)
+	var err: String = undone.error if undone.error != "" else world_store.load_sim(id, u)
 	load_error = err
 	if err != "":
+		if id != _lock_id:
+			WorldLock.release(dir, "game")
 		hud.toast("Load failed: " + err)
 		return false
 	HostColony.jobs_after_load(u.home, prefs != null and prefs.jobs)   # lane v021-J2: the jobs setting on a disk load
 	_stop_other_server(id)   # lane prewarm
 	_attach(u)
 	_enter_world(id, world_store.world_meta(id))
-	var note: String = world_store.load_note
+	var told: String = undone.note if undone.note != "" else String(world_store.undo_notes.get(id, ""))   # lane bid-order
+	world_store.undo_notes.erase(id)
+	var note: String = world_store.load_note if world_store.load_note != "" else told
 	if note == "":
 		hud.toast("Welcome back to " + planet_name)
 	else:
@@ -3218,6 +3237,9 @@ func host_world(id: String) -> void:
 			_host_failed("That world is gone. Pick another one.")
 			return
 		var serr := _land_new_world(id)
+		if load_error != "":   # (another process has it: nothing landed)
+			_host_failed(load_error)
+			return
 		if serr != "":
 			_host_back_to_title()
 			_host_failed("Could not save the new world (%s), so it was not hosted." % serr)
@@ -3348,7 +3370,7 @@ func _lock_world(id: String) -> void:
 		return
 	_lock_id = id
 	var held: Dictionary = WorldLock.take(world_store.world_dir(id), "game")
-	if not held.is_empty():   # (play_world checked first: only a race, or a new world a server opened by hand)
+	if not held.is_empty():   # (play_world and _land_new_world took it already: never)
 		print("Project Colony: world '%s' is also held by process %d" % [id, int(held.get("pid", 0))])
 
 func _unlock_world() -> void:

@@ -422,6 +422,7 @@ func test_flights_a_ship_off_a_pad_is_taken_apart(t) -> void:
 	t.check(u.fleet.rows.is_empty() and _here(u, 0) == [0], "down, the hero is home: %s" % [u.fleet.rows])
 	t.check(Census.diff(was, _count(u)).is_empty(), "all it was built of is in storage: %s" % [Census.diff(was, _count(u))])
 	t.check(u.home.events.any(func(e): return e.begins_with(Flights.APART.get_slice("%", 0)) and e.ends_with(Flights.APART_IN)), "and he is told: %s" % [u.home.events])
+	t.check(u.home.events.any(func(e): return e.contains("8 engines")), "engines are counted: %s" % [u.home.events])
 
 func test_flights_parts_wait_for_room(t) -> void:
 	var u = _home_off_a_pad(t)[0]

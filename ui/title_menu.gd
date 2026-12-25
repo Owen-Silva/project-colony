@@ -112,6 +112,7 @@ var survival_start := "fresh"
 var _sv_start_box: HBoxContainer
 var _sv_start_buttons: Array = []
 const DevBuild = preload("res://game/dev_build.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const SURVIVAL_STARTS := ["fresh", "city"]
 const SURVIVAL_START_NAMES := ["New landing", "Developed city (everything built)"]
 const CITY_TEXT := "Dev: a citizens city with every tech you can research, a launch pad, every early building, ~420 colonists (2,100 citizens) and the stock exchange open after its econ years. Stocks are finite (two weeks). Takes a few seconds to build."
@@ -1325,6 +1326,7 @@ var _join_label: Label                 # the hint line: the hint or Connecting..
 var _join_claim: LineEdit              # optional claim code (the host's "Move to new PC"): main.join_world reads claim_text()
 var _recent_box: VBoxContainer
 var _recent_empty: Label
+var _hosts_wait := false               # refresh_hosts() waits for a held button
 var _recent_preview = null             # preview_recent(list): shown instead of the file (shot tools)
 var _mp_panel: Control                 # the Multiplayer GamePanel (its width follows the ui scale: _fit_multiplayer)
 var _mp_lists: Array = []              # the page's ScrollContainers (Rejoin, Host): whole rows, bar beside the rows
@@ -1769,9 +1771,20 @@ func is_running(id: String) -> bool:
 	return id != "" and _running.has(id)
 
 ## The Host list again (main: after Stop server finished, or a server started / stopped while the page is open).
+## Never under a held button: new rows would take its click. Then it is done as soon as the button is let go.
 func refresh_hosts() -> void:
-	if _host_list != null:
-		_refresh_host_list()
+	if _host_list == null:
+		return
+	if is_inside_tree() and EUI.held(_host_list):
+		if not _hosts_wait:
+			_hosts_wait = true
+			get_tree().process_frame.connect(_hosts_again, CONNECT_ONE_SHOT)
+		return
+	_refresh_host_list()
+
+func _hosts_again() -> void:
+	_hosts_wait = false
+	refresh_hosts()
 
 ## The primary button: Host the selected world, or Join it when it runs as a server.
 func host_selected() -> bool:
@@ -1838,13 +1851,14 @@ func saved_pvp(id: String) -> bool:
 ## in main (net.set_pvp after start_host). A world another process holds is left alone (a running server is joined
 ## as it is: its own setting stands; any other holder makes main refuse).
 func save_pvp_for_server(id: String) -> void:
-	if store == null or id == "" or host_pvp == saved_pvp(id):
+	if store == null or id == "":
 		return
-	if not WorldLock.holder(store.world_dir(id)).is_empty():
-		return
-	var wm = WorldMp.new()
-	wm.open(_mp_path(id))
-	wm.set_setting("pvp", host_pvp)
+	store.write_into(id, func() -> bool:   # lane bid-order: a cut-off restore is undone before mp.json is read and written
+		if host_pvp == saved_pvp(id):
+			return true
+		var wm = WorldMp.new()
+		wm.open(_mp_path(id))
+		return wm.set_setting("pvp", host_pvp))
 
 func set_host_pvp(on: bool) -> void:
 	host_pvp = on

@@ -74,6 +74,11 @@ static func amount(n: int, r: int) -> String:
 	var nm := String(RES_NAMES[r]) if r >= 0 and r < RES_NAMES.size() else "goods"
 	return "%d %s" % [n, SINGULAR.get(nm, nm) if n == 1 else nm]
 
+## The same for a line a player reads: "8 engines". Stage 4 engines are counted things; `amount` keeps "8 engine" because
+## the town's own lines (Citizens._goods_words) are saved and hashed with it.
+static func counted(n: int, r: int) -> String:
+	return amount(n, r) + ("s" if r == Res.ENGINE and n != 1 else "")
+
 static var _one_re: RegEx = null
 
 ## The same rule for a finished line: "You pay 1 logs a day" -> "You pay 1 log a day". For lines the world saves and
@@ -863,19 +868,19 @@ const BUILDINGS_LEVELS := {
 	"cement_works":      {"name": "Cement works", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "cement", "wood": false, "power_use": 6, "nuisance": true,
 		"craft": {"ins": [[Res.STONE, 3], [Res.COAL, 1]], "out": Res.CONCRETE, "out_n": 2, "ticks": 150},
-		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power."},
+		"cat": "Industry", "desc": "Burns stone with coal into concrete (3 stone + 1 coal = 2 concrete). Needs power. Building it takes bricks (a kiln makes them)."},
 	"glassworks":        {"name": "Glassworks", "size": Vector2i(2, 2), "cost": [0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0], "cap": 2, "build": 600,
 		"tech": "glassmaking", "wood": false, "power_use": 6,
 		"craft": {"ins": [[Res.STONE, 2], [Res.COAL, 1]], "out": Res.GLASS, "out_n": 1, "ticks": 150},
-		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power."},
+		"cat": "Industry", "desc": "Melts sand from stone into glass (2 stone + 1 coal = 1 glass). Needs power. Building it takes bricks (a kiln makes them)."},
 	"electronics_plant": {"name": "Electronics plant", "size": Vector2i(2, 2), "cost": [0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 5, 0, 0], "cap": 2, "build": 600,
 		"tech": "electronics", "wood": false, "power_use": 20, "wears": true,
 		"craft": {"ins": [[Res.PARTS, 1], [Res.GLASS, 1]], "out": Res.ELECTRONICS, "out_n": 1, "ticks": 300},
-		"cat": "Industry", "desc": "Makes electronics from parts and glass. Needs power. The glass comes from a Glassworks."},
+		"cat": "Industry", "desc": "Makes electronics from parts and glass. Needs power. Building it takes concrete (a cement works makes it) and glass (a glassworks does)."},
 	"alloy_foundry":     {"name": "Alloy foundry", "size": Vector2i(2, 2), "cost": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 10, 0, 5, 0], "cap": 2, "build": 600,
 		"tech": "space_alloys", "wood": false, "power_use": 40, "wears": true, "nuisance": true,
 		"craft": {"ins": [[Res.STEEL, 2], [Res.PARTS, 1]], "out": Res.ALLOY, "out_n": 1, "ticks": 360},
-		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power."},
+		"cat": "Industry", "desc": "Forges space alloy from steel and parts. Needs a lot of power. Building it takes concrete (a cement works makes it) and electronics (an electronics plant does)."},
 }
 
 ## BUILDINGS_LEVELS kinds the town itself may place, once their own research is done (Tech.kind_unlocked).

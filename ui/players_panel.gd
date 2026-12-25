@@ -378,6 +378,7 @@ func _fit_tall() -> void:
 func _fit_phone() -> void:
 	if not phone:
 		return
+	var off := EconPhone.put_off
 	var k := float(maxi(GameTheme.ui_scale, 1))
 	GameTheme.set_min(panel, Vector2(root.get_viewport().get_visible_rect().size.x / k - 2.0 * PHONE_MARGIN, 0))
 	var w := panel.custom_minimum_size.x - panel.get_theme_stylebox(&"panel").get_minimum_size().x
@@ -386,6 +387,8 @@ func _fit_phone() -> void:
 		for i in 4:
 			if EconPhone.fit(c, w - (page_scroll.get_v_scroll_bar().get_combined_minimum_size().x + GameTheme.px(BAR_GAP) if c == _page else 0.0)) == 0:
 				break
+	if EconPhone.put_off != off:
+		_late = true                      # a row whose button is held folds when it is let go
 	_size_phone()
 	WholeRows.note(_page)
 

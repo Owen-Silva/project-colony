@@ -203,6 +203,16 @@ func withdraw(seller_acct: int, g: int, qty: int) -> int:
 	sup_tot[g] -= x
 	return x
 
+## What `from` still has on offer (bp of it) is `to`'s from now on (a closing account). Nothing comes to the market or leaves it.
+func hand_over(from: int, to: int, bp: int = DE.BP) -> void:
+	for g in DE.G:
+		var x: int = F.mulbp(offered(from, g), bp)
+		if x <= 0 or from == to:
+			continue
+		withdraw(from, g, x)
+		_consign(to, g, x)
+		added_d[g] -= x
+
 ## Buy up to qty units of g now for buyer_acct in category cat (DE.CAT_*); the buyer pays the seller(s) through the
 ## ledger and never goes below zero (the treasury and the foreign account may). Household buys also pay the retail
 ## margin and sales tax at checkout. Returns units bought.
@@ -221,6 +231,14 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
 		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
+
+## A closing company's bids: none of them is cleared any more.
+func drop_bids(buyer_acct: int) -> void:
+	var out := PackedInt64Array()
+	for i in range(0, bq.size(), 4):
+		if bq[i + 1] != buyer_acct:
+			out.append_array(bq.slice(i, i + 4))
+	bq = out
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:

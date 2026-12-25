@@ -519,7 +519,7 @@ func _leg(sim, from: int, to: int, res: int, n: int, w: Dictionary, v: int, good
 	if goods:
 		var free: int = Letters.gift_free(col, res)
 		if free < n:
-			out.why = ("You have " if own else at_start + " has ") + "%s, the deal needs %d." % [Defs.amount(free, res), n]
+			out.why = ("You have " if own else at_start + " has ") + "%s, the deal needs %d." % [Defs.counted(free, res), n]
 			return out
 	var mode := int(w.mode)
 	var tr = sim.get("transport")

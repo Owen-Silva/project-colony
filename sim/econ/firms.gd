@@ -972,16 +972,22 @@ func _plan(e, fid: int, si: int, g: int, ctx: PackedInt64Array, rule: bool = tru
 func _finish_liq(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var m = e.market
-	for g in DE.G:
-		m.take_filled(acct, g)
-	var off: int = m.offered(acct, s_g[kind[fid]])
-	if off > 0:
-		m.withdraw(acct, s_g[kind[fid]], off)
+	_resell(m, acct)
+	m.hand_over(acct, DE.ACC_GOV, gov_bp[fid])   # as its money (_pay_out): the state's stake to the treasury,
+	m.hand_over(acct, owner_pool[fid])       # the rest to the pool (its own goods left the market with the bankruptcy: these it had bought)
 	_settle(e, fid, acct)
 	if e.ledger.close_firm(fid):
 		status[fid] = DE.FS_FREE
 		free.append(fid)
 		_dirty = true
+
+## Lane firm-goods: goods a closing company paid for and never took in go back on the market, for its account while that is
+## open and then for the one that founded it. (They vanished before. A service cannot be stored: it is gone.)
+func _resell(m, acct: int) -> void:
+	for g in DE.G:
+		var x: int = m.take_filled(acct, g)
+		if x > 0 and not DE.GOOD_SERVICE[g]:
+			m.supply_add(acct, g, x)
 
 ## Bankruptcy money: an overdraft is an unpaid loan (booked as one, then written off with the rest: the bank's loss
 ## rate and loan pricing see it), the loan is repaid from cash and the rest written off, what is left goes to the
@@ -1034,6 +1040,11 @@ func _bankrupt(e, fid: int, cause: int, gone := false) -> void:
 	proj_val[fid] = 0
 	if p >= 0:
 		e.construction.cancel(p, DE.Cause.BANKRUPTCY)
+	# Lane firm-goods: its bids and its signed contracts end with it. Its number goes to the next company within a day,
+	# and until the contract's own hour of the day that one bought and worked for a site it never signed.
+	m.drop_bids(acct)
+	e.contracts.firm_gone(fid)
+	_resell(m, acct)
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
 	occ.erase(fid)

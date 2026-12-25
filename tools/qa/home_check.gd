@@ -68,6 +68,8 @@ class Watch:
 	var keep_floor := false
 	var gold_low := -1            # the least the treasury held at any full hour
 	var gold0 := 0
+	var lack_h := 0               # hours in which an open public site missed more of a building material than the store held
+	var lack := {}                # building material -> [those hours, hours the store held less than one building's worth]
 	var stock_low := {}           # building material -> the least the public store held at any full hour
 	var open := {}                # public building id * 16 + the level it grows to (0 = being built) -> tick first seen
 	var built: Array[int] = []    # hours each finished one took
@@ -344,6 +346,23 @@ class Watch:
 				"none" if waits.is_empty() else ",".join(waits), x.grown, str(x.got).replace(" ", ""),
 				str(reached(int(x.tick), to)).replace(" ", ""), x.real])
 
+	## Lane firm-goods: does the state itself miss a material for a public site? (The host's count is thrown away after.)
+	func _lacks(c) -> void:
+		var h = c.cit_host
+		var any := false
+		for r in Defs.RES_COUNT:
+			var need: int = 0 if int(Defs.MEAL_VALUE[r]) > 0 else int(h._site_need(0, r))
+			var one: int = 0 if int(Defs.MEAL_VALUE[r]) > 0 else int(h._build_floor(r))
+			if need <= 0 and one <= 0:
+				continue
+			var row: Array = lack.get(Defs.RES_IDS[r], [0, 0])
+			row[0] += int(int(c.cit.pub[r]) < need)
+			row[1] += int(int(c.cit.pub[r]) < one)
+			lack[Defs.RES_IDS[r]] = row
+			any = any or int(c.cit.pub[r]) < need
+		lack_h += int(any)
+		h._need_tick = -1
+
 	## Treasury, building materials and public sites, once an hour. Reads only.
 	func _town(s, c) -> void:
 		var gold: int = int(c.econ.ledger.bal(DE.ACC_GOV))
@@ -352,6 +371,7 @@ class Watch:
 		gold_low = gold if gold_low < 0 else mini(gold_low, gold)
 		for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
 			stock_low[r] = mini(int(stock_low.get(r, 1 << 40)), int(c.cit.pub[r]))
+		_lacks(c)
 		var now := {}
 		var kinds := {}
 		for b in c.buildings:
@@ -576,6 +596,7 @@ class Watch:
 				c.cit.pub[Defs.Res.PLANKS], str(stock_low.values()), built.size(),
 				float(hours) / 24.0 / maxi(1, built.size()), float(0 if built.is_empty() else built.max()) / 24.0, open.size(),
 				str(waiting), c.idle_count()])
+			print("HC LACK %s site_hours=%d by_good[site,one_building]=%s" % [tag, lack_h, str(lack).replace(" ", "")])
 			late_end(s)
 			firms_end(s, c)
 			var kinds := {}

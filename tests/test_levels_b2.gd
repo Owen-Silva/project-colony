@@ -318,7 +318,7 @@ func test_lvb2_plant_without_fuel_keeps_its_workers(t) -> void:
 		w.task = {}
 		w.wait = 0
 		c._think_worker(w, b)
-		t.check(w.task.is_empty() and int(w.wait) == 90, "L%d: the operator stays at his place (wait %d, task %s)" % [lv, int(w.wait), str(w.task)])
+		t.check(w.task.is_empty() and int(w.wait) == 60, "L%d: the operator stays at his place (wait %d, task %s)" % [lv, int(w.wait), str(w.task)])
 		b.workers = 1
 		t.check(PowerScr.gen_output(c, b, 50) == int(Levels.GEN[lv]), "L%d gives its power without coal: %d" % [lv, PowerScr.gen_output(c, b, 50)])
 		# Raised while a stoker was on his way, at work, or called off in mid-cycle: no error, no coal lost.
@@ -332,7 +332,7 @@ func test_lvb2_plant_without_fuel_keeps_its_workers(t) -> void:
 		_set_lv(c, b, lv)
 		Industry.arrive_craft(c, go)
 		Industry.finish_craft(c, at)
-		t.check(go.task.is_empty() and at.task.is_empty() and int(b.inp[R.COAL]) == 10 - took and int(b.fuel) == 0, "L%d: both are free again" % lv)
+		t.check(go.task.is_empty() and at.task.is_empty() and int(b.inp[R.COAL]) == 10 - took and int(b.fuel) > 0, "L%d: both are free again, and the coal of the finished cycle is fuel" % lv)
 		Industry.release_craft(c, off)
 		t.check(took > 0 and int(b.inp[R.COAL]) == 10, "L%d: the coal of a called off cycle is back (%d taken)" % [lv, took])
 

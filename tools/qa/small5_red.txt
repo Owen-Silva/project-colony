@@ -1,0 +1,18 @@
+sim/citizens/host_colony.gd 0dec39e54 test_crew_wage test_crew_wage_worked_out_mine_has_no_places
+sim/econ/econ.gd 0dec39e54 test_reserve_cap test_rescap_auto_again
+sim/econ/commands_econ.gd 0dec39e54 test_econ_l7 test_l7_reserve_auto_hands_back errors
+sim/defs.gd 0dec39e54 test_plant_cards test_plant_cards_name_what_they_need
+sim/tech.gd 0dec39e54 test_plant_cards test_plant_cards_name_what_they_need
+ui/news_room.gd 0dec39e54 test_news_view scene_test_news_view_a_bar_and_a_finger_reach_the_end errors
+ui/econ/food_chain.gd f7eac1cb9 test_ui_words test_ui_words_reason_is_of_the_mill_they_can_reach
+sim/econ/econ.gd f7eac1cb9 test_reserve_cap test_rescap_save
+sim/citizens/host_colony.gd ad7e07647 test_crew_wage test_crew_wage_worked_out_mine_lets_its_workers_go
+sim/econ/government.gd ad7e07647 test_reserve_cap test_rescap_told_by_what_he_holds
+ui/news_room.gd ad7e07647 test_news_view scene_test_news_view_a_cut_off_button_leaves_the_finger
+sim/defs.gd ad7e07647 test_plant_cards test_plant_cards_say_the_material
+sim/tech.gd ad7e07647 test_plant_cards test_plant_cards_say_the_material
+sim/citizens/host_colony.gd,sim/industry.gd,ui/contract.gd,ui/colony_hud.gd,ui/bldg_crew.gd ad7e07647 test_kept_input test_kept_input_every_workshop
+sim/industry.gd ad7e07647 test_kept_input test_kept_input_every_workshop
+ui/bldg_crew.gd ad7e07647 test_kept_input scene_test_kept_input_card
+ui/econ/page_levers.gd 92269b1e2 test_econ_ui scene_test_econ_ui_reserve_text_whole_beside_auto
+ui/news_room.gd 7cac78eb8 test_news_view scene_test_news_view_scrolls_only_what_is_hidden

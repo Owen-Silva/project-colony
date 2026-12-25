@@ -116,6 +116,7 @@ var _hover_sp := Vector2.INF
 var _hover_t := 0.0
 var _tip_sp := Vector2.INF
 var _pin_t := 0.0
+var _tip_dock := Rect2()           # where the Build dock stood when the tooltip was placed (_dock_rect)
 
 func setup(m) -> void:
 	main = m
@@ -829,6 +830,11 @@ func _hover(delta: float) -> void:
 		_pin_t = 0.0
 		_hide_tip()
 		return
+	if tip_layer.visible and _in_the_way():
+		_pin_t = 0.0
+		_hover_t = 0.0                 # a pointer still over the world gets it again, beside the dock
+		_hide_tip()
+		return
 	var sp: Vector2 = main._mouse_pos()
 	if _pin_t > 0.0:
 		_pin_t -= delta
@@ -847,11 +853,30 @@ func _hover(delta: float) -> void:
 	_hover_t += delta
 	if _hover_t < HOVER_S or _hover_t - delta >= HOVER_S:
 		return
-	if _covered() or main.get_viewport().gui_get_hovered_control() != null:
+	if _covered() or _on_panel():
 		return
 	var hit := hover_at(sp)
 	if not hit.is_empty():
 		_show_tip(hit.text, sp, hit.what, int(hit.get("own", -2)))
+
+## The pointer is on a panel or a button. The Build dock is asked by its place too: it can come up (key 1) under a still
+## mouse, and the viewport names no control under the pointer until the mouse moves.
+func _on_panel() -> bool:
+	return main.get_viewport().gui_get_hovered_control() != null or _dock_rect().has_point(main._mouse_pos())
+
+## The pointer is on a panel or a button now, or the Build dock came up (key 1) or grew under the tooltip.
+func _in_the_way() -> bool:
+	if _on_panel():
+		return true
+	var d := _dock_rect()
+	return d != _tip_dock and d.intersects(Rect2(tip.position, tip.get_combined_minimum_size()))
+
+## The Build dock's place on the screen, no area while it is not showing.
+func _dock_rect() -> Rect2:
+	var bm = main.get("build_mode")
+	if bm == null or not bm.active or not bm.ui.visible or bm.dock == null or not bm.dock.visible:
+		return Rect2()
+	return bm.dock.get_global_rect()
 
 ## A dialog, the map or a full screen is up: no world tooltip (one already showing goes). Build and Command mode
 ## are world modes and keep their tooltips; so does the More popup.
@@ -1014,7 +1039,11 @@ func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 	# look-lk5b #3 (QA 12-10: a family-plan thought card over the Woodcutter panel title): the card (layer 7) never
 	# sits on an open HUD panel (building panel, minimap, resource bar, bottom cluster, menu bar, badge, clock card,
 	# COMMAND card). Once per show: no per-frame cost. The market bubbles draw on CitizenLabels (layer 2), under them.
-	tip.position = tip_spot(p, sp, sz, vp, _tag_keep_outs())
+	var keep := _tag_keep_outs()
+	_tip_dock = _dock_rect()
+	if _tip_dock.has_area():
+		keep.append(_tip_dock)
+	tip.position = tip_spot(p, sp, sz, vp, keep)
 
 ## Where a tooltip of size sz goes for cursor sp (look-lk5b #3): p (the usual spot) when it covers none of the keep-out
 ## rects, else the first free corner around the cursor, else the least covered spot. Always on screen.

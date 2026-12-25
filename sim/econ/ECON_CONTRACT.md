@@ -326,7 +326,7 @@ freight.port_of(co) -> int                              # the port it was founde
 freight.check() -> Array                                # F1 escrow == open bookings, F2 no company/family cash < 0
 market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
 market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
-market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry)
+market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry); what a site does not need goes back in for the work
 market.consumer_price(g) -> int ; market.sales_tax_bp() -> int   # price x (1 + retail margin + sales tax) ; the tax rate
 market.why_price(g) -> Array ; market.price_ago(g, days_ago) -> int   # top causes of g's last moves ; closing price days ago
 market.clear_b2b_hour(h) ; market.update_prices_day(d)
@@ -364,7 +364,7 @@ construction.capacity_h() -> int ; construction.status(pid) -> Dictionary ; cons
 gov.pay(to_acct, amt, tag, cause) -> int ; gov.collect(from_acct, amt, tag, cause) -> int ; gov.revenue(tag) -> int (this year)
 gov.state_stock_sell(g, qty) -> int ; gov.state_stock_buy(g, qty) -> int
 gov.set_tax(which: String, cls: int, bp) ; gov.set_benefit(n) ; gov.set_min_wage(n) ; gov.set_pub_wage(cls, n)
-gov.set_jobs(bldg, n) ; gov.set_reserve(r, n) ; gov.set_subsidy(g, bp) ; gov.privatize(bldg) -> String ; gov.nationalize(fid) -> String
+gov.set_jobs(bldg, n) ; gov.set_reserve(r, n) ; gov.auto_reserve(r) ; gov.set_subsidy(g, bp) ; gov.privatize(bldg) -> String ; gov.nationalize(fid) -> String
 gov.day_payroll_tax(d) ; gov.day_close(d)
 # contracts.gd (L4)
 contracts.post(spec: Dictionary) -> int (cid) ; contracts.bids(cid) -> Array ; contracts.award(cid, fid) -> String
@@ -466,7 +466,7 @@ ranges ("" = OK); `CE.normalize(cmd)` recasts int fields after JSON (so L1b need
 | `econ_nationalize` | `fid` | >= 0 | `gov.nationalize` |
 | `econ_buy_shares` / `econ_sell_shares` | `fid`, `n` shares | n > 0 | `exchange.buy_shares` / `sell_shares` |
 | `econ_set_directive` | `fid`, `d` Dictionary (L5 defines) | Dictionary | `exchange.set_directive` |
-| `econ_set_reserve` | `good` Defs res id String, `n` units | known res, n >= 0 | `gov.set_reserve` |
+| `econ_set_reserve` | `good` Defs res id String, `n` units | known res, n >= 0; n -1 = automatic again | `gov.set_reserve`, `gov.auto_reserve` |
 | `econ_set_subsidy` | `good` DE good id String, `bp` | known good, 0..5000 | `gov.set_subsidy` |
 | `econ_hire_official` | `role` DE.ROLE_IDS id, `cand` candidate id | known role, cand >= 0 | `officials.hire` |
 | `econ_fire_official` | `role` | known role | `officials.fire` (control returns to the player at once) |
