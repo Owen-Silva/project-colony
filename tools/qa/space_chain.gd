@@ -101,6 +101,8 @@ class ChainPlayer extends S3.S3Player:
 	var seen_st := 0
 	var seen_pool := 0
 	var seen_ch := PackedInt64Array()
+	var cap_res := false          # --reserve=cap: lane reserve-cap's cause proof, see _cap4
+	var cap_was := {}             # good -> the reserve the charter set
 	var broke := 0               # companies gone bankrupt since the charter
 	var broke_st := {}           # company -> true while it is being wound up
 	var until := "alive"
@@ -595,6 +597,8 @@ class ChainPlayer extends S3.S3Player:
 			_post4()
 		_crew4()
 		_sign4()
+		if cap_res:
+			_cap4()
 		_build4()
 		_poles4()
 		_upgrade4()
@@ -739,6 +743,24 @@ class ChainPlayer extends S3.S3Player:
 		said["charter"] = no
 		if no == "":
 			s.enqueue(CE.charter(s.tick))
+
+	## The proof of lane reserve-cap, step 1: from the charter on he orders the state's reserve of every building material
+	## down to one building's worth (the most a building he can order now costs), never up past what the charter set.
+	func _cap4() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c) or not _may("cap", 30):
+			return
+		var gov = c.econ.gov
+		var did := ""
+		for r in gov._build_res():
+			if not cap_was.has(r):
+				cap_was[r] = int(gov.reserve[r])
+			var n: int = mini(int(cap_was[r]), int(c.cit_host._build_floor(r)))
+			if n != int(gov.reserve[r]):
+				did += " %s=%d->%d" % [Defs.RES_IDS[r], int(gov.reserve[r]), n]
+				s.enqueue(CE.set_reserve(s.tick, String(Defs.RES_IDS[r]), n))
+		if did != "":
+			say("CAP seed=%d %s%s" % [seed_v, clock4(s.tick), did])
 
 	# --- Building ---
 
@@ -1139,6 +1161,7 @@ func _initialize() -> void:
 	p.posting = _arg("post", "0") == "1"
 	p.no_space = _arg("space", "1") == "0"
 	p.want_kind = _arg("planet", "").to_upper()
+	p.cap_res = _arg("reserve", "") == "cap"
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.give_min = maxi(p.stuck_min, int(_arg("give_up", "200")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
