@@ -125,7 +125,7 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 		m.build_mode.camera_px(Vector2.ZERO, 1.0)
 		var card_bottom: float = m.hud_survival.card_rect().end.y
 		t.check(panel.position.y == card_bottom + 4 * GameTheme.ui_scale, "%s: no space reserved for warnings" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## A storm warning opens (the clock card grows, the dock's list gets shorter) and closes again: the rows stay where they
@@ -177,7 +177,7 @@ func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 		_sort(panel)
 		panel.follow_clock(20)
 		t.check(bar.max_value <= bar.page and panel._clock_shift == 0, "%s: a short list keeps no shift" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## Lane click-1222: the pointer rests on a chip while the clock card changes. The dock stays under it, so the click hits
@@ -213,7 +213,7 @@ func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
 			for i in ceili(m.build_mode.AIM_S / m.build_mode.REFRESH_S) + 1:
 				m.build_mode.camera_px(Vector2.ZERO, 1.0)
 			t.check(panel.position.y == top, "%s: a resting pointer holds it for %d s only" % [what, m.build_mode.AIM_S])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 static func _storm_at(m, on: bool) -> void:
@@ -256,7 +256,7 @@ func scene_test_ui_left_command_goals_and_tower_hint(t) -> void:
 		t.check(tip.layer > goals.layer, "%s: citizen hover above goal cards" % vp)
 		goals._show("panel")
 		t.check(tip.layer < goals.layer, "%s: modal choice stays above the hover" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## In a phone-shaped window the COMMAND card reaches over the left column: the Goals button starts below it.
@@ -281,7 +281,7 @@ func scene_test_ui_left_goals_below_command_in_a_narrow_window(t) -> void:
 		t.check(meet or vp.x >= 393, "%s: the columns meet: Goals %s, COMMAND %s" % [vp, goals.placed, cmd])
 		t.check(not goals.placed.grow(3 * GameTheme.ui_scale - 0.5).intersects(cmd), "%s: Goals %s clear of COMMAND %s" % [vp, goals.placed, cmd])
 		t.check(not meet or goals.placed.position.y >= cmd.end.y + 3 * GameTheme.ui_scale, "%s: Goals %s below COMMAND %s" % [vp, goals.placed, cmd])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## The desk is opened again under the card, banner and news as they stand now (join-wait: an open desk does not move, so
@@ -331,7 +331,7 @@ func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
 			counts[what] += int(tops[0] != tops[1])
 		m.sim.colony.stock[Defs.Res.LOGS] = logs
 		desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	for what: String in counts:
 		t.check(counts[what] >= 1, "%s changes where a desk opens (%d of 4 sizes)" % [what, counts[what]])
 	GameTheme.ui_scale = keep
@@ -376,7 +376,7 @@ func scene_test_open_desk_stays_when_a_notice_comes_or_goes(t) -> void:
 			t.check(desk.root.size == Vector2(SIZES[1]) and desk.panel.position.y == desk._top_px(k, desk.panel.position.x),
 				"a bigger window: the desk is placed again (%s in %s)" % [desk.panel.get_global_rect(), desk.root.size])
 		desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	t.check(lower >= 2, "opened under a line the desk starts lower (%d of 4 sizes)" % lower)
 	GameTheme.ui_scale = keep
 
@@ -389,7 +389,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		var desk = m.civ_desk
 		t.check(desk != null and desk.is_open(), "%s: L opens the desk" % vp)
 		if desk == null:
-			m.get_parent().queue_free()
+			m.get_parent().free()
 			continue
 		var plain := 0.0
 		for storm in [false, true]:
@@ -459,7 +459,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		m.hud.toast(SHORT)
 		_settle(m)
 		t.check(not m.hud.toast_over and m.hud.toast_box.get_parent() == m.hud.root, "%s: the desk closed: the news is back in the HUD" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## Tiles to the side of the hero for the pins of the two tests below: a pin closer than four tiles has no name and no
@@ -494,7 +494,7 @@ func scene_test_nits2_pins_stand_whole_below_the_bar(t) -> void:
 				seen += 1
 				t.check(r.position.y >= bar, "%s: a waypoint %d tiles up: %s is under the bar, which ends at %.0f" % [vp, up, r, bar])
 		t.check(seen >= 8, "%s: pins and names were drawn (%d)" % [vp, seen])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## Lane nits-2: five waypoints on one tile just under the bar: the first ones take the free spots beside the pin, and the
@@ -533,7 +533,7 @@ func scene_test_nits2_crowded_names_stay_out_of_the_bar(t) -> void:
 						crowded += 1
 			mk._k_cam = cam
 		t.check(crowded > 0, "%s: the names had no room above their pins at %d places" % [vp, crowded])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## The words of `n` a player can see: labels and buttons with text, cut to the lists they scroll in.
@@ -607,7 +607,7 @@ func scene_test_nits2_news_covers_no_words_of_the_desk(t) -> void:
 		m.hud.drop_toast(LONG)
 		t.check(not strip.visible, "%s: the news ended: the strip is gone" % vp)
 		desk.close()                     # freed later than the next game starts: an open desk would hold its news and goals
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
 
@@ -671,7 +671,7 @@ func scene_test_a14_news_moves_nothing_on_the_desk(t) -> void:
 					t.check(not tr.intersects(w[1]), "%s %s: the news %s covers '%s' %s" % [vp, pg, tr, w[0], w[1]])
 			m.hud.drop_toast(LONG)
 		desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	t.check(stood > 0, "the news stood on the desk at some size")
 	GameTheme.ui_scale = keep
 
@@ -724,7 +724,7 @@ func scene_test_a14_close_is_44_px_on_a_phone(t) -> void:
 		else:
 			t.check(desk.close_btn.custom_minimum_size.y == 15.0 * GameTheme.ui_scale or vp.x == 1024, "%s: Close asks for %s" % [vp, desk.close_btn.custom_minimum_size])
 		desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 static func _layer(n: Node) -> int:
@@ -767,7 +767,7 @@ func scene_test_card_lies_over_the_hero_bars(t) -> void:
 		m.deselect()
 		_settle(m, [], true)
 		t.check(hp.is_visible_in_tree() and not card.visible, "%s: closed: Health is there" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 const ALL_SIZES := [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1024, 768), Vector2i(1280, 720), Vector2i(1920, 1080)]
@@ -816,7 +816,7 @@ func scene_test_a16_build_list_ends_above_the_squad_buttons(t) -> void:
 			elif step == "hidden":
 				t.check(d.end.y == full, "%s: no buttons: the list is as long as before: %s, was %s" % [vp, d.end.y, full])
 			t.check(dock.scroll.size.y >= 26.0 * GameTheme.ui_scale, "%s %s: a row fits in the list's window %s" % [vp, step, dock.scroll.size])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## An open building card lies over the squad buttons too; without a card they are there as before.
@@ -834,7 +834,7 @@ func scene_test_card_lies_over_the_squad_buttons(t) -> void:
 		m._process(0.3)
 		m.squad_chips.refresh()
 		t.check(m.squad_chips.strip_rects().size() >= 3, "%s: and brings them back" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## The M map with a squad and a building panel open: the ARMY panel stands under the building panel when it fits there,
@@ -967,7 +967,7 @@ func scene_test_ui_left_placed_tip_covers_nothing(t) -> void:
 					free.append(q)
 		t.check(free.size() >= 2, "%s: free tiles by the hero: %d" % [vp, free.size()])
 		if free.size() < 2:
-			m.get_parent().queue_free()
+			m.get_parent().free()
 			continue
 		var p: Vector2i = free[free.size() / 2]
 		m.mouse_override = m.tile_to_screen(p)
@@ -1013,7 +1013,7 @@ func scene_test_ui_left_placed_tip_covers_nothing(t) -> void:
 		note = bl.hover_rect()
 		t.check(not note.intersects(m.wp_markers._marks[0]) and not note.intersects(tip.get_global_rect()),
 			"%s: the land note %s, the label %s, the tip %s" % [vp, note, m.wp_markers._marks[0], tip.get_global_rect()])
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## nits-1224 (look-1223 #14): a waypoint pinned at the screen edge behind the goal cards moves out with its words.
@@ -1032,7 +1032,7 @@ func scene_test_ui_left_edge_pin_clear_of_goal_cards(t) -> void:
 		mk._process(0.016)
 		if not mk.has_method("off_card"):
 			t.check(false, "%s: edge pins do not know the goal cards" % vp)
-			m.get_parent().queue_free()
+			m.get_parent().free()
 			continue
 		t.check(mk._k_goals == gr, "%s: the markers know the cards %s (%s)" % [vp, gr, mk._k_goals])
 		var safe: Rect2 = mk._safe_rect(Vector2(vp))
@@ -1048,7 +1048,7 @@ func scene_test_ui_left_edge_pin_clear_of_goal_cards(t) -> void:
 			t.check(q == q.clamp(safe.position, safe.end), "%s: the pin stays in the free part of the screen: %s" % [vp, q])
 		print("SAY ui-left goal pins %s: cards %s safe %s, %d of 60 edge spots were behind them" % [vp, gr, safe, n])
 		t.check(n > 0, "%s: some edge spots were behind the cards" % vp)
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## nits-1224 (look-1223 #23): long news with the desk open in multiplayer keeps a normal wide shape, off the minimap,
@@ -1090,7 +1090,7 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 			for r: Rect2 in m.hud_colony.side_rects():
 				t.check(not tr.intersects(r), "%s: the news %s and the right column %s" % [vp, tr, r])
 		desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 ## v032-join: one-line news on the desk on a phone: the narrow width tried beside the desk stayed on the label, so its
@@ -1118,7 +1118,7 @@ func scene_test_ui_left_short_news_words_in_their_box(t) -> void:
 		hud._fit_toast_width(4000.0 * k, k)
 		t.check(l.size.x >= l.get_combined_minimum_size().x, "%s: back on one line the label is as wide as its words (%s, %s)" % [vp, l.size.x, l.get_combined_minimum_size().x])
 		m.civ_desk.close()
-		m.get_parent().queue_free()
+		m.get_parent().free()
 	GameTheme.ui_scale = keep
 
 # --- Lane own-levers: the Home pin lay over "Your land" ---------------------------------------------------------------
