@@ -129,3 +129,44 @@ func _hint(t, m, _s, _pad: int) -> void:
 				t.check(not box.visible or not r.intersects(b.get_global_rect()), "%s: the card %s is off %s %s" % [vp, r, b.name, b.get_global_rect()])
 			t.check(not box.visible or UL._inside(r, vp), "%s: the card %s is on the screen" % [vp, r])
 	_alone(m)
+
+# --- 4: Close and the tabs of Diplomacy -------------------------------------------------------------------------------
+
+## The height a button's box is drawn at: its own, and what the box draws outside (less than nothing: inside).
+static func _drawn(b: Button) -> float:
+	var sb := b.get_theme_stylebox(&"normal")
+	return b.size.y + sb.expand_margin_top + sb.expand_margin_bottom
+
+func scene_test_small3_diplomacy_head_is_flat(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var ul := UL.new()
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320), Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var m = ul._main_at(t, vp)
+		m.hud_survival.close_help()
+		m.open_diplomacy()
+		var desk = m.civ_desk
+		_desk_frames(ul, m, desk)
+		var phone: bool = mini(vp.x, vp.y) < 600
+		var tabs: Array = [desk.tab_players, desk.tab_letters, desk.tab_civs].filter(func(b): return b.is_visible_in_tree())
+		t.check(not tabs.is_empty(), "%s: setup: the tabs show" % vp)
+		for b: Button in tabs:
+			print("SAY small3 head %s: '%s' %s, Close %s drawn %s" % [vp, b.text, b.size, desk.close_btn.size, _drawn(desk.close_btn)])
+			t.check(b.size.y <= b.get_combined_minimum_size().y + 1.0, "%s: '%s' is no taller than it asks: %s" % [vp, b.text, b.size])
+			t.check(absf(_drawn(desk.close_btn) - _drawn(b)) <= 1.0, "%s: Close is drawn %s high, '%s' %s" % [vp, _drawn(desk.close_btn), b.text, _drawn(b)])
+			t.check(b.size.y < b.size.x, "%s: '%s' is wider than tall: %s" % [vp, b.text, b.size])
+		if phone:
+			t.check(desk.close_btn.size.x >= 44.0 and desk.close_btn.size.y >= 44.0, "%s: a thumb still has 44 x 44 px: %s" % [vp, desk.close_btn.size])
+			(m.get_parent() as SubViewport).size = Vector2i(1280, 720)
+			_desk_frames(ul, m, desk)
+		t.check(not desk.close_btn.has_theme_stylebox_override(&"normal"), "%s: on a big window Close has the theme's own box" % vp)
+		t.check(desk.tab_players.size_flags_vertical == Control.SIZE_FILL, "%s: and the tabs stand as before" % vp)
+		desk.close()
+		m.get_parent().free()
+	GameTheme.ui_scale = keep
+
+static func _desk_frames(ul, m, desk) -> void:
+	for i in 4:
+		ul._settle(m, [desk.root], true)
+		desk._process(0.016)
+		UL._scaled(m)
+		UL._sort(desk.root)
