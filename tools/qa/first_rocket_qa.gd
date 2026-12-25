@@ -12,6 +12,8 @@ const Pad = preload("res://sim/space/pad.gd")
 const Power = preload("res://sim/power.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DevBuild = preload("res://game/dev_build.gd")
+const Prewarm = preload("res://game/prewarm.gd")
+const LandingCover = preload("res://game/landing_cover.gd")
 
 const NODES := ["electronics", "space_alloys", "rocketry", "space_flight"]
 const GEN := "coal_generator"
@@ -53,6 +55,7 @@ func note(t: String) -> void:
 	print("ROCKET note " + t)
 
 func _end() -> void:
+	await qa.shot("99-end")
 	check("the walk came to its end", finished)
 	print("ROCKET summary: %d pass, %d fail" % [passes, fails])
 	print("ROCKET GATE %s" % ("OK" if fails == 0 and passes > 0 else "BAD"))
@@ -268,10 +271,23 @@ func _world() -> bool:
 		return false
 	return await _ready()
 
+## Is one of the two "Loading world..." covers still up? They eat every key and click.
+func _covered() -> bool:
+	for n in main.find_children("*", "Node", true, false):
+		if n.get_script() == LandingCover:
+			return true
+	for n in main.get_children():
+		if n.get_script() == Prewarm and n.cover != null and is_instance_valid(n.cover):
+			return true
+	return false
+
 func _ready() -> bool:
 	if not check("the world is there", await qa.until(func(): return main.sim != null and main.sim.colony != null and not main.title.visible, 180.0)):
 		return false
 	await qa.wait(3.0)
+	if not check("the loading picture goes away", await qa.until(func(): return not _covered(), 180.0)):
+		return false
+	await qa.wait(1.0)
 	await qa.esc_clear()
 	return true
 
@@ -448,6 +464,7 @@ func _city() -> void:
 			await qa.wait(3.0)
 		await qa.tap(KEY_1)
 		await qa.wait(1.0)
+		check("1 opens the Build list, %s" % when, main.build_mode.active)
 		var row = qa.node("Row_" + Pad.KIND)
 		note("Developed city %s: %s; stage %s; launch pad %s; people %d; generators %d" % [when, _tech(), main.sim.colony.tech.sandbox,
 			"no row" if row == null else "LOCKED '%s'" % main.build_mode.dock._lock_of(Pad.KIND) if main.build_mode.dock.is_locked(Pad.KIND) else "open",
@@ -463,4 +480,4 @@ func _run() -> void:
 		await _city()
 	else:
 		await _walk()
-	_end()
+	await _end()
