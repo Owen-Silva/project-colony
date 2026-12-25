@@ -1011,8 +1011,8 @@ func far_spot(id: int, world, i: int) -> Vector2i:
 		return _far[id][i]
 	return _find_from(world, i)
 
-static func _find_from(world, i: int) -> Vector2i:
-	return Landing.find(world, Sim.Defs.WORLD_W * i / STARTS, Sim.Defs.WORLD_H / 2).spot
+static func _find_from(world, i: int, stop = null) -> Vector2i:
+	return Landing.find(world, Sim.Defs.WORLD_W * i / STARTS, Sim.Defs.WORLD_H / 2, stop).spot
 
 ## The slow half of _look(id) on a worker thread, for a window that must not wait (game/landing_search.gd); look_take()
 ## brings it in. null = nothing slow is left.
@@ -1027,9 +1027,12 @@ func look_ahead(id: int):
 	var from := int(b.seed)
 	var params: Dictionary = (b.params as Dictionary).duplicate(true)
 	Sim.warm_ground()
+	var stop = rd.stop                             # (not rd itself: it would hold its own job and never be let go)
 	rd.make(func():
-		var made: Dictionary = Sim.planet_ground(from, params)
-		made["far"] = range(STARTS).map(func(i): return _find_from(made.world, i))
+		var made: Dictionary = Sim.planet_ground(from, params, stop)
+		if stop.on:                                # the world was left: nobody takes this
+			return {}
+		made["far"] = range(STARTS).map(func(i): return _find_from(made.world, i, stop))
 		return made)
 	return rd
 
