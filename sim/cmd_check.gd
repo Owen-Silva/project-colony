@@ -29,6 +29,7 @@ const CHEAT_ARGS := 2          # the longest cheats take two words: "give logs 5
 #   L a list of such whole numbers   P a list of points [x, y]   D a dictionary (econ checks its insides itself)
 # A new command type needs a row here: tests/test_v031_fuzz.gd fails without it.
 const MAX_NUM := 1 << 53       # whole numbers a JSON double carries exactly
+const MAX_IN_LIST := 1 << 31   # every id list becomes 32-bit numbers: a larger one would be cut to somebody else's id
 const MAX_SHORT := 64          # letters: a name of a thing (a soldier class, a good, a research node)
 const MAX_LONG := 8192         # letters: a letter's text, a waypoint's name, a courier's route (each cut by its handler)
 const T_BROKEN := "Can't do that: the order is broken."
@@ -196,7 +197,7 @@ static func num_list(v) -> bool:
 
 static func all_whole(v) -> bool:
 	for e in v:
-		if not whole(e, -MAX_NUM, MAX_NUM):
+		if not whole(e, -MAX_IN_LIST, MAX_IN_LIST - 1):
 			return false
 	return true
 
