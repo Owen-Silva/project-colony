@@ -116,7 +116,9 @@ Every apply_* validates fully and changes nothing on refusal. Each returns a rea
 - `func vessel(id: int) -> Dictionary`, `func vessels_of(pid: int) -> Array`. Vessel record: `id, pid, kind, line,
   home (port id), at (port id when docked, 0 at sea), to (port id of the leg), st (Vessel.ST_LOADING / ST_SAILING /
   ST_UNLOADING / ST_SLEEPING), t0, t1, pts (leg polyline), tpt, hold (Array RES_COUNT), hero (pid + 1 or 0), wait
-  (reason code of a wait, 0 none), w0 (tick the vessel started waiting)`.
+  (reason code of a wait, 0 none), w0 (tick the vessel started waiting)`. Only while it is at sea after its line was
+  deleted: `fp` (the port it left; saved and hashed when there). A vessel turned back at sea (wait != 0) may have a
+  `pts` that turns between two waypoints, or a t0 before the tick it left: read its place only through Vessel.
 - `static Vessel.pos_of(v: Dictionary, tick: float) -> Vector2` view position in tiles (x wrapped to [0, WORLD_W)),
   analytic, exact after a load. `Vessel.heading_of(v, tick) -> Vector2` unit direction. `Vessel.sub_of(v, tick: int)
   -> Vector2i` integer SUB position (sim use). Docked vessels sit on their port's berth.

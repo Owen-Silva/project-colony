@@ -298,6 +298,7 @@ func remove_port(sim, bid: int) -> void:
 		var v: Dictionary = vessels[vid]
 		if v.has("go") and dead_lines.has(int(v.line)):
 			v.erase("go")                                   # taken off the line already: the line's end is not its own
+			_keep_from(v)
 			v.line = 0
 		var on_dead := dead_lines.has(int(v.line))
 		var mine := on_dead or int(v.at) == pid_ or int(v.to) == pid_ or int(v.home) == pid_
@@ -315,6 +316,11 @@ func remove_port(sim, bid: int) -> void:
 		_arm_feed(now)
 	version += 1
 	_refresh_due()
+
+## Its line goes while it is at sea: it keeps the port it left ("fp"), for _adrift_back. One already turned back needs none.
+func _keep_from(v: Dictionary) -> void:
+	if int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and lines.has(int(v.line)):
+		v["fp"] = _other(lines[int(v.line)], int(v.to))
 
 ## A vessel lost (its port destroyed): hold back to stock, a hero aboard lands nearby.
 func _lose(sim, v: Dictionary, now: int) -> void:
@@ -521,6 +527,7 @@ func apply_line_del(sim, p: int, cmd: Dictionary) -> int:
 		if int(v.line) != lid:
 			continue
 		if int(v.st) == Vessel.ST_SAILING:
+			_keep_from(v)
 			v.line = 0                                 # finishes the leg, unloads, then goes
 			v.erase("go")
 		elif ports.has(int(v.at)):
@@ -931,6 +938,7 @@ func _arrive(sim, v: Dictionary, now: int) -> void:
 	v.at = to
 	v.to = 0
 	v.t0 = now
+	v.erase("fp")
 	if v.has("go"):                            # taken off its line under way: from here it has none
 		v.erase("go")
 		v.line = 0
@@ -1405,10 +1413,12 @@ func _adrift(v: Dictionary) -> bool:
 	return int(v.st) == Vessel.ST_SAILING and int(v.wait) == 0 and not lines.has(int(v.line))
 
 ## The way of a vessel without a line is closed: back to the port it left; that one gone too = lost, cargo to stock.
+## (An older save does not say which: the first of its player's at that berth.)
 func _adrift_back(sim, v: Dictionary, now: int) -> void:
+	var from := int(v.get("fp", 0))
 	for id in _sorted(ports):
 		var p: Dictionary = ports[id]
-		if int(id) != int(v.to) and int(p.pid) == int(v.pid) and p.berth == v.pts[0]:
+		if int(id) != int(v.to) and int(p.pid) == int(v.pid) and p.berth == v.pts[0] and (from == 0 or int(id) == from):
 			_turn_back(sim, v, {"a": int(id), "b": int(v.to), "v": v.kind}, Lines.R_BLOCKED, now)
 			return
 	_lose(sim, v, now)
@@ -1589,6 +1599,8 @@ func canonical() -> Array:
 			a.append_array([-4, int(v.fl)])           # v023-freight3: its freight line (only in chartered towns)
 		if v.has("go"):
 			a.append(-5)                              # taken off its line, still under way (else never there)
+		if v.has("fp"):
+			a.append_array([-6, int(v.fp)])           # its line gone under way: the port it left (else never there)
 	for r in arrivals:
 		a.append_array([int(r.id), int(r.pid), int(r.n), int(r.port), r.tile.x, r.tile.y, int(r.t1)])
 		if r.has("nc"):
@@ -1666,6 +1678,8 @@ func to_dict() -> Dictionary:
 			vs[vs.size() - 1]["uw"] = v.uw          # v023-freight4: absent until a crew wait counted unmet demand
 		if v.has("go"):
 			vs[vs.size() - 1]["go"] = 1             # absent unless taken off its line under way
+		if v.has("fp"):
+			vs[vs.size() - 1]["fp"] = v.fp          # absent unless its line went under way
 	var ar: Array = []
 	for r in arrivals:
 		var rd := {"id": r.id, "pid": r.pid, "n": r.n, "port": r.port, "tile": [r.tile.x, r.tile.y], "t1": r.t1}
@@ -1717,6 +1731,8 @@ func from_dict(_sim, d: Dictionary) -> void:
 			vessels[id]["uw"] = int(v.uw)
 		if v.has("go"):
 			vessels[id]["go"] = 1
+		if v.has("fp"):
+			vessels[id]["fp"] = int(v.fp)
 	arrivals = []
 	for r in d.get("arrivals", []):
 		var t := _ints(r.tile)
