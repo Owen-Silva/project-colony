@@ -271,6 +271,7 @@
 4421 test_levels_place.gd
 1698 test_levels_sim.gd
 2334 test_levels_view.gd alone
+6000 test_light_first.gd
 10355 test_lockstep.gd
 25735 test_lockstep_det.gd
 24996 test_look_fix.gd
