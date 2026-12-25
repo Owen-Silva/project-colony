@@ -9,14 +9,22 @@ extends Node
 ## Lane prewarm2: so this node pays all of it at world load, behind a COVER: a full-screen still of the last frame the
 ## player saw (the title / the create screen), frozen on top of everything while the real screens draw under it at
 ## full alpha (the 2D renderer draws every item; nothing is culled under an opaque one). One stage per drawn frame:
-##   0  (the world's first frame)  REAL Build mode at the hero zoom (build_mode.enter: the brass frame + dock AND the
+##   WAIT  a planet's land is still being painted (chunk_renderer's landing bake): nothing is warmed yet. See below.
+##   0  REAL Build mode at the hero zoom (build_mode.enter: the brass frame + dock AND the
 ##      world-space build-zone preview, whose outline draw state is its own compile; its enter glide is held)
-##   1  the world at FAR_ZOOM, Build still on   (the < 1x band, mipmapped: what Build's enter lands on)
-##   2+ Build left (instant, its own zoom restore), the map (world hidden, as a real open) until its region queue is
+##   1  the world at MID_ZOOM, Build still on   (the 1..1.5x band the glide crosses, and the first zoom out)
+##   2  the world at FAR_ZOOM, Build still on   (the < 1x band, mipmapped: what Build's enter lands on)
+##   3+ Build left (instant, its own zoom restore), the map (world hidden, as a real open) until its region queue is
 ##      empty (MAP_MIN..MAP_MAX frames)
 ##   then the zoom and the map are put back and the cover goes: the first frame the player sees is the normal hero
-##   view, already compiled. (The 1..1.5x band the glide crosses measured warm already: 104 ms on s7, no stage.)
+##   view, already compiled.
 ##   No Build mode to enter (title up, no sim): stage 0 shows only build_mode.ui, as before.
+## Lane small-4 (WAIT): the stages used to run from the world's first frame, while the bake was out and the view still
+## drew the stand-in plains. They warmed the wrong land: the planet's own material was drawn below 1.5x for the first
+## time on the player's press (llvmpipe, empty caches: 1.35 s for Build or Command, 1.24 s for the first zoom out). So
+## the node waits until the planet's land is in and complete (the landing cover's own end, and its own time cap), and
+## the stand-in land is not drawn meanwhile: compiling it costs seconds and nobody sees it. At the end the landing
+## cover takes over once more for its fade.
 ## While Build is on under the cover its _input is off (keys and clicks reach nothing hidden); the cover eats clicks.
 ## View only: no sim state, no commands (Build's enter/leave send none; the menu registry reads build_mode.is_active),
 ## so replay and hashes cannot move. The camera zoom is not
@@ -30,18 +38,19 @@ extends Node
 ## turns the whole thing off (perf A/B only; unset = shipped behaviour).
 ## Round 3 probe (removed): also warming the menu press path (bar SlotSelected + name bubble) left the cold s7 Build
 ## open at ~466 ms vs ~465 without (draw ~430 ms either way): the residual is not the bar; it is Build's own first frame.
-## Lane prewarm7 (the SWATCH): what stage 1 cannot warm by itself is a draw state that is not on screen at load: the
+## Lane prewarm7 (the SWATCH): what the FAR_ZOOM stage cannot warm by itself is a draw state that is not on screen at load: the
 ## llvmpipe probe (tools/perf/spike_soak.gd's draw-class inventory) found the cold Build open's new classes, all at the
 ## < 1x filter: the tunic shader on the art atlas (citizens with a crest), objects.gdshader on the atlas (object rows
 ## still queued at load; decor is off at that zoom), the crew sash (an NPOT mipmapped strip, no material), and the
 ## citizen labels layer's own draws (tags: rects, leader lines, the pixel fonts; bubbles: polygons, atlas icons; a
-## banner at the parent filter). So stage 1 also draws one tiny, near-transparent SWATCH of each of those classes at
-## the screen centre (under the cover, the world and the labels layer each), and it is freed before stage 2's frame.
+## banner at the parent filter). So the FAR_ZOOM stage also draws one tiny, near-transparent SWATCH of each of those classes at
+## the screen centre (under the cover, the world and the labels layer each), and it is freed before the map's frame.
 ## Nothing of it is ever seen (the cover is on top, and it is gone before the cover goes). COLONY_PREWARM_SWATCH=0
 ## turns it off (perf A/B only); a string of part letters keeps only those parts (probe attribution; SWATCH_PARTS
 ## lists them; unset = all). COLONY_PREWARM_LOG=1 prints what the swatch put and its build ms (the probe sets it).
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
+const MID_ZOOM := 1.0          # (every zoom from 1 to chunk_renderer.OFFSCREEN_ZOOM shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
 const MAP_MAX := 10            # ... and at most (while map_view.regions still has chunks to blit)
 const COVER_LAYER := 100       # above every game layer (title 20, Build 5, map 3)
@@ -62,6 +71,7 @@ static var force := false         # tests: prewarm on the headless display too
 var main
 var stage := -1                   # -1 = not started; see the table above; DONE_STAGE = finished
 const DONE_STAGE := 99
+const WAIT := -2                  # the cover is up, the planet's land is not in yet
 var map_frames := 0
 var cover: CanvasLayer = null
 var _f0 := 0                      # Engine.get_frames_drawn() when the current stage was set up
@@ -73,7 +83,10 @@ var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll bea
 var _over := false
 var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
-var _swatch: Array = []           # stage 1's swatch roots (the world one, the labels one); freed after that frame
+var bar: ProgressBar = null       # ... with the landing bake's progress, as on the landing cover
+var _waited := false              # there was a landing to wait for
+var _land_off := false            # the renderer skips the world (its nodes stay as they are)
+var _swatch: Array = []           # the FAR_ZOOM stage's swatch roots (the world one, the labels one); freed after that frame
 static var _sash_tex: ImageTexture = null   # the swatch's NPOT mipmapped strip stand-in (made once)
 
 ## One swatch piece that draws as the labels layer does (citizen_view._draw: tag boxes, leader lines, the two pixel
@@ -100,10 +113,38 @@ func _init(p_main) -> void:
 	name = "Prewarm"
 	process_priority = -1000   # before main._process: a zoom set here is the one main lays the chunks out for
 
-## Stage 0 (main calls it right after add_child): the cover, then the Build screen. Safe to call with parts missing.
+## Main calls it right after add_child: the cover, then stage 0, or the wait for the planet's land before it.
 func start() -> void:
 	done = true
 	_put_cover()
+	if _landing():
+		_waited = true
+		stage = WAIT
+		_draw_land(false)
+		return
+	_begin()
+
+## A landing's loading cover is up and stays (the bake is out, or the screen's trees are not in yet).
+func _landing() -> bool:
+	var r = main.get("chunks")
+	if r == null or not is_instance_valid(r) or r.get("cover") == null:
+		return false
+	var c = r.cover
+	return is_instance_valid(c) and not c.is_queued_for_deletion() and not c.fading
+
+## Skip the world in the renderer only: no node changes, so main and the views under it notice nothing. (The ground
+## is drawn in a viewport of its own at the hero zoom, so it needs its own switch.)
+func _draw_land(on: bool) -> void:
+	if on != _land_off:
+		return
+	_land_off = not on
+	for n in [main.get("world_root"), main.get("chunks")]:
+		if is_instance_valid(n) and n is CanvasItem:
+			RenderingServer.canvas_item_set_visible(n.get_canvas_item(), on and n.visible)
+
+## Stage 0: the Build screen. Safe to call with parts missing.
+func _begin() -> void:
+	_draw_land(true)
 	var bm = main.get("build_mode")
 	if bm != null and bm.has_method("enter") and not bm.is_active():
 		bm.enter()
@@ -171,6 +212,17 @@ func _put_label() -> void:
 	cover.add_child(dark)
 	cover.add_child(label)
 	cover.add_child(LandingCover.note(sz))
+	bar = LandingCover.new_bar()
+	cover.add_child(bar)
+	LandingCover.place_bar(bar, sz)
+	_sync_bar()
+
+func _sync_bar() -> void:
+	if bar == null or stage != WAIT:
+		return                       # (the land is in: the bar stays full)
+	var f: float = main.chunks.bake_progress()
+	bar.value = f if f >= 0.0 else 1.0
+	bar.visible = true
 
 ## While the cover is up every key press stops here (this node is main's last child: it sees input before main and
 ## its other children). Releases go on (main's held keys, a Tab list's hold). Clicks / wheel: the still eats them.
@@ -181,10 +233,20 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _process(_d: float) -> void:
-	if stage < 0 or stage == DONE_STAGE:
+	if stage == -1 or stage == DONE_STAGE:
 		return
 	if label == null and cover != null and Time.get_ticks_msec() - _t0 >= LABEL_MS:
 		_put_label()
+	if stage == WAIT:
+		if main.get("playing") == false:
+			done = false                 # back at the title before the land was in (the host left): the next world warms
+			finish()
+			queue_free()
+			return
+		_sync_bar()
+		if not _landing():
+			_begin()
+		return
 	if Engine.get_frames_drawn() <= _f0:
 		return                       # the current stage has not been drawn yet
 	step()
@@ -196,27 +258,35 @@ func step() -> void:
 	_f0 = Engine.get_frames_drawn()
 	match stage:
 		0:
+			_zoom_to(MID_ZOOM)
+			stage = 1
+		1:
 			_zoom_to(FAR_ZOOM)
 			_sync_labels()
 			_put_swatch()
-			stage = 1
-		1:
+			stage = 2
+		2:
 			_drop_swatch()
 			_leave_build()
 			_put_zoom_back()
 			_sync_labels()
 			_put_build_back()
 			_open_map()
-			stage = 2
+			stage = 3
 			map_frames = 0
-		2:
+		3:
 			map_frames += 1
 			var mv = main.get("map_view")
 			var busy: bool = mv != null and mv.visible and not mv.regions.pending.is_empty()
 			if map_frames >= MAP_MAX or (map_frames >= MAP_MIN and not busy) or not _map:
-				finish()
+				_end()
 		_:
-			finish()
+			_end()
+
+func _end() -> void:
+	finish()
+	if _waited and main.get("chunks") != null and is_instance_valid(main.chunks):
+		main.chunks.cover_landing()   # the same loading screen again, for its fade
 
 func _steering() -> bool:
 	var bm = main.get("build_mode")
@@ -244,7 +314,7 @@ func _zoom_to(z: float) -> void:
 	main._set_zoom(z)
 
 ## Lane prewarm6: the citizen labels layer (CitizenView: crests, ghosts, bubbles, tunics) takes world_root's filter
-## in its own _process, which runs before this node's, so on stage 1's frame it still drew nearest and its < 1x
+## in its own _process, which runs before this node's, so on the FAR_ZOOM stage's frame it still drew nearest and its < 1x
 ## (mipmapped) draw state was first compiled on the player's glide (s7 llvmpipe: ~165 ms of the cold Build open, with
 ## every world_root child hidden). Copy it now, as that _process would on the next frame.
 func _sync_labels() -> void:
@@ -252,7 +322,7 @@ func _sync_labels() -> void:
 	if cv != null and main.world_root != null:
 		cv.texture_filter = main.world_root.texture_filter
 
-## Lane prewarm7: the swatch (see the header) for stage 1's frame. Null-safe: a missing part only skips its pieces.
+## Lane prewarm7: the swatch (see the header) for the FAR_ZOOM stage's frame. Null-safe: a missing part only skips its pieces.
 func _put_swatch() -> void:
 	_drop_swatch()
 	var parts := OS.get_environment("COLONY_PREWARM_SWATCH")
@@ -360,7 +430,7 @@ func _put_zoom_back() -> void:
 		# The player entered Build / command mode on one of these frames: it keeps its camera, but its way back
 		# (leave() restores the zoom it found at enter) goes to the player's zoom, not this node's.
 		for cm in [main.get("build_mode"), main.get("command")]:
-			if cm != null and cm.has_method("is_active") and cm.is_active() and "_restore_zoom" in cm and is_equal_approx(float(cm._restore_zoom), FAR_ZOOM):
+			if cm != null and cm.has_method("is_active") and cm.is_active() and "_restore_zoom" in cm and (is_equal_approx(float(cm._restore_zoom), FAR_ZOOM) or is_equal_approx(float(cm._restore_zoom), MID_ZOOM)):
 				cm._restore_zoom = _zoom0
 	_zoom0 = -1.0
 
@@ -387,6 +457,7 @@ func finish() -> void:
 		return
 	_over = true
 	stage = DONE_STAGE
+	_draw_land(true)
 	_drop_swatch()
 	_leave_build()
 	_put_zoom_back()
@@ -400,6 +471,7 @@ func finish() -> void:
 		cover.queue_free()
 	cover = null
 	label = null
+	bar = null
 
 func _exit_tree() -> void:
 	finish()   # (freed early: a quit to the title inside the prewarm frames)

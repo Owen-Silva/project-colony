@@ -5,6 +5,9 @@ extends "res://tools/qa/frame_ab.gd"
 ##   ladder  everything hidden at the press; when the glide has ended the canvas items come back one draw class at a
 ##           time, two frames each: first frame minus second = what that class costs the first time it is drawn
 ##   key:N   the longest frame of the first and the second press on number key N (letters work too: key:Y)
+##   crew    the same for the Works crew page (Government on key 6 first, then a click on its tab)
+##   film    a small picture whenever the screen has changed, from the world's first frame to two seconds after the
+##           loading covers went (film_*.png, FILM lines): does anything flash up?
 ## Always: the prewarm's stages, and when each loading cover went (ms since the world was made).
 
 const PrewarmS := preload("res://game/prewarm.gd")
@@ -23,6 +26,38 @@ var log_all := false
 func _initialize() -> void:
 	super()
 	RenderingServer.frame_pre_draw.connect(_hide_now)
+
+var film_n := 0
+var film_end := 0
+var film_last: Image = null
+
+func _film() -> void:
+	if mode != "film" or t_make == 0 or film_end < 0:
+		return
+	var up: bool = pw_cover or land_cover
+	if up:
+		film_end = 0
+	elif film_end == 0:
+		film_end = Time.get_ticks_msec() + 2000
+	elif Time.get_ticks_msec() > film_end:
+		film_end = -1
+		return
+	var img: Image = root.get_texture().get_image()
+	if img == null or img.is_empty():
+		return
+	img.resize(480, 270, Image.INTERPOLATE_BILINEAR)
+	img.convert(Image.FORMAT_RGB8)
+	var most := 0
+	if film_last != null:
+		var a := img.get_data()
+		var b := film_last.get_data()
+		for i in range(0, a.size(), 97):
+			most += int(absi(a[i] - b[i]) > 12)
+	if film_last == null or most > 25:
+		film_last = img
+		film_n += 1
+		img.save_png(qa.out.path_join("film_%03d.png" % film_n))
+		print("FILM %03d t=%d prewarm=%s landing=%s stage=%d changed=%d" % [film_n, Time.get_ticks_msec() - t_make, pw_cover, land_cover, pw_stage, most])
 
 func _ab_frame() -> void:
 	var now := Time.get_ticks_usec()
@@ -50,6 +85,7 @@ func _ab_frame() -> void:
 		pw_cover = pw != null
 		was_bake = main.chunks.bake_pending()
 		print("COVER t=%d prewarm=%s landing=%s bake_pending=%s" % [Time.get_ticks_msec() - t_make, pw_cover, land_cover, was_bake])
+	_film()
 	if log_n > 0:
 		log_n -= 1
 		if log_all or cur[0] > 200.0:
@@ -167,6 +203,10 @@ func _tour() -> void:
 	var key: int = KEY_1
 	if mode.begins_with("key:"):
 		key = OS.find_keycode_from_string(mode.substr(4))
+	if mode == "crew":
+		key = KEY_6
+		await qa.tap(key)
+		await qa.wait(2.0)
 	log_all = true
 	log_n = 40 if mode in ["trace", "again"] else 0
 	if mode == "ladder":
@@ -176,7 +216,13 @@ func _tour() -> void:
 	for ph: String in ["open1", "close1", "open2"]:
 		ab_phase = ph
 		print("PRESS %s" % ph)
-		await qa.tap(key)
+		if mode == "crew":
+			var g = main.cit_ui.gov
+			var id := "laws" if ph == "close1" else "crew"
+			await qa.click(g.tab_buttons[id])
+			print("CREW page %s visible=%s" % [id, g.pages[id].is_visible_in_tree()])
+		else:
+			await qa.tap(key)
 		await qa.wait(2.5 if ph == "open1" else 1.5)
 		opened.append(reg.open_slot())
 		if ph == "open1":
