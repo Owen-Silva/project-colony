@@ -593,7 +593,8 @@ static func run(seed: int, days: int, verbose: bool, real: bool = true) -> Dicti
 				r.bm1 = now
 				# a barracks-sized draw on the public store, taken past the office's reserve (lane fs-econ-3: since workshops
 				# no longer cut the state's reserve, a 15 draw from a full store left it over the reserve and nothing to buy)
-				var keep: int = int(e.gov.reserve[Defs.Res.STONE])
+				# (lane reserve-cap: past what counts of it, or there is again nothing to buy)
+				var keep: int = int(e.gov.reserve_kept(e, c, Defs.Res.STONE))
 				r.stone_used = c.stock_take(Defs.Res.STONE, maxi(15, int(c.stock[Defs.Res.STONE]) - keep + 15))
 			if d == 5:
 				r.born_d5 = int(e.entry.born)

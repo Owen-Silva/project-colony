@@ -347,7 +347,7 @@ func _build_goods(body: VBoxContainer) -> void:
 	_lock_row(right, rh, "reserve", "econ_set_reserve")
 	_lever(right, "reserve", "Reserve", "econ_set_reserve", func(v): return EUI.num(v), RES_STEP, 0, RES_HI,
 		func(v): return CE.set_reserve(tick(), String(DE.GOOD_IDS[picked]), v), _fx_reserve,
-		"The state office keeps this many in the colony's stock: it sells only the surplus and buys when short.")
+		"The state office sells only what is above this. Workshops and families leave a number you set yourself alone.")
 
 func _build_effect() -> void:
 	var c := EUI.card(self)
@@ -1076,7 +1076,7 @@ func _fx_reserve(v: int) -> Array:
 		return ["-", "%s can't be stored." % String(DE.GOOD_NAMES[picked]), "Reserves are for goods the colony keeps in stock."]
 	if v == old:
 		return ["keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
-			"It sells only the surplus and buys when stock falls below the reserve."]
+			"It sells only what is above the reserve, and buys up to a number you set yourself."]
 	var dv := v - old
 	return ["%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))], "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
 		EUI.num(old), EUI.num(v), "buys" if dv > 0 else "releases", EUI.num(absi(dv)), nm, money(absi(dv) * _price(picked))],
