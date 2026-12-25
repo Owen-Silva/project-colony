@@ -670,6 +670,26 @@ func test_craft_a_fighter_starts_no_town(t) -> void:
 		t.check(u.population(0, to) < 0, "%s: no town there" % n)
 		t.check(kind == Ships.Kind.TRANSPORT or not Rig._said(u.home, Manifest.E_FOUND), "%s: and no word of colonists" % n)
 
+## Goods alone, told to land out of orbit, and his town there falls meanwhile: the ship goes back up into orbit and he is told
+## once. (On its way from another planet it waits over the place instead: Flights.NO_TOWN.)
+func test_craft_goods_alone_go_back_up(t) -> void:
+	var g := _game()
+	var u = g[0]
+	var to: int = g[2]
+	u.open_body(to)
+	var at: Vector2i = u.good_spots(to, 0)[0]
+	var r := _over(u, Ships.Kind.TRANSPORT, to)
+	r["load"] = {"goods": [[Defs.Res.LOGS, 5]]}
+	r.ph = Ships.Ph.WAY
+	r.t0 = u.tick
+	r.t1 = u.tick
+	r.at = [at.x, at.y]
+	r["down"] = 1
+	Flights.fly(u)
+	t.check(int(r.ph) == Ships.Ph.ORBIT and not r.has("down") and r.at == [], "back up in orbit: %s" % [r])
+	t.check(r.load == {"goods": [[Defs.Res.LOGS, 5]]} and u.population(0, to) < 0, "with its goods, and no town there: %s" % [r.load])
+	t.check(u.home.events.any(func(e): return String(e).begins_with(Manifest.E_FOUND)), "he is told why: %s" % [u.home.events.slice(-2)])
+
 func test_craft_a_trip_out_of_orbit(t) -> void:
 	var g := _game()
 	var u = g[0]

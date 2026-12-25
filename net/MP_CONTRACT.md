@@ -1059,7 +1059,8 @@ PLAYER command `diplo {op, ...}`: a player's agreements with the planet's own ci
 - **Command:** a command may carry `body`, a planet id. None = home; an unknown planet, a fraction, a text or a list = the
   command is dropped. Pause, speed, joins, leaves, names, difficulty and the war setting reach every planet, awake or asleep.
 - **New PLAYER commands:** `space_load`, `space_unload`, `space_launch`, `space_land`, `space_name` (builders in
-  `sim/commands.gd`). Numbers must be whole; every refusal is one event to the sender and changes nothing.
+  `sim/commands.gd`). Numbers must be whole; every refusal is one event to the sender and changes nothing. `space_unload` {pad,
+  want: {goods: [[res, n], ...]}} takes off only these goods; without `want` it takes off everything.
 - **A full town** (over `POP_MAX`): the hero lands alone, everybody and everything else stays in the ship, which waits and lands by
   itself once there is room. `space_launch` with `pad` = minus the id of a ship that waits over a planet sends it on; send it
   with no `body`. It always has the fuel for that.

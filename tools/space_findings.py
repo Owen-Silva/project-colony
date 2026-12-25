@@ -66,13 +66,13 @@ OLD = [
     ("c1", "who is born or comes while a planet sleeps is dated from its first day", S, "p.colony.tick = maxi(0, tick - 1)", "pass", "test_space_books", "test_the_ages_of_who_came_asleep"),
     ("n1", "a player without a town names and steers other players' ships", M, "if pid >= 0 and int(r.pid) != pid:", "if false:", N, "test_space_orders_without_a_colony_beside_ships"),
     ("n2", "a player without a town unloads other players' ships", FL, "if int(r.pid) == pid and int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", "if int(r.ph) == Ships.Ph.LOADING and int(r.from) == body and", N, "test_space_orders_without_a_colony_beside_ships"),
-    ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\ttell(u, pid, body, why)', "if false:\n\t\ttell(u, pid, body, why)", N, "test_space_orders_without_a_colony"),
+    ("n3", "a refused ship order says nothing", FL, 'if why != "":\n\t\trefuse(u, pid, body, why)', "if false:\n\t\trefuse(u, pid, body, why)", N, "test_space_orders_without_a_colony"),
     # the space opening (lane space-open, items 2 to 5 and 7)
     ("o2a", "a rocket with no pad stays whole for ever", "sim/space/flights.gd", 'if int(r.get("pad", 0)) < 0 and int(r.get("apart", 0)) == 0:', 'if false:', "test_space_flights", "test_flights_a_ship_off_a_pad_is_taken_apart"),
     ("o2b", "its last parts are lost when the town has no room", "sim/space/flights.gd", "\t\tif left > 0:\n\t\t\treturn\n", "", "test_space_flights", "test_flights_parts_wait_for_room"),
     ("o3", "a lost pad takes the way home with it", "sim/space/flights.gd", 'if b == null and int(r.get("fuel", 0)) > 0:', 'if false:', "test_space_flights", "test_flights_a_lost_pad_leaves_the_way_home"),
     ("o4a", "Launch does not say who stays behind", "game/space_ui.gd", "_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))", "_launch(pad, here())", "test_space_orders_ui", "scene_test_space_stay_behind"),
-    ("o4b", "Send home does not say who stays behind", "game/space_ui.gd", "_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))", "send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))", "test_space_orders_ui", "scene_test_space_stay_behind"),
+    ("o4b", "Send home does not say who stays behind", "game/space_ui.gd", "\t\telif _can_go_back(r):\n\t\t\t_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))", "\t\telif _can_go_back(r):\n\t\t\tsend_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1))", "test_space_orders_ui", "scene_test_space_stay_behind"),
     ("o5", "the load window does not say what is short", "ui/load_screen.gd", "\t_short = short_line(plan)\n", "", "test_space_orders_ui", "scene_test_space_pack_says_short"),
     ("o7", "no goal card for faster research", "sim/goals.gd", "\tif econ != null and econ.chartered():\n\t\treturn 4\n", "", "test_goals", "scene_test_goals_faster_research_by_the_choose_button"),
     # the second repair round of the wiring (lane space-wire-2)
@@ -100,7 +100,7 @@ OLD = [
     ("p2 home", "a plant sent home goes on asking", "sim/colony.gd", " or _sent_home(b):", ":", "test_space_plants", "test_space_plants_town_asks"),
     ("p2 pad", "a rocket on order asks for nothing", "sim/colony.gd", "elif b.kind == Pad.KIND and Pad.busy(b):", "elif false:", "test_space_plants", "test_space_plants_pad_asks"),
     # half the crew stood free for a site that waits for goods nobody makes (lane space-open)
-    ("k1 hold", "an open site holds half the crew whatever it waits for", "sim/citizens/host_colony.gd", "if _public_site_work() else 0", "if _public_site_open() else 0", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
+    ("k1 hold", "an open site holds half the crew whatever it waits for", "sim/citizens/host_colony.gd", "if _public_site_open() and (not _space_town() or _public_site_work()):", "if _public_site_open():", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
     ("k1 store", "goods in the store hold nobody for the site", "sim/citizens/host_colony.gd", "avail_up(b, r) if up else avail_for(b, r)) > 0:", "0) > 0:", "test_space_hold", "test_crew_works_while_a_site_waits_for_glass"),
     ("k1 build", "nobody is held to build a site that has it all", "sim/citizens/host_colony.gd", "\treturn not waits", "\treturn false", "test_space_hold", "test_a_site_hands_can_serve_still_holds_half"),
     # the ground against ships overhead, and shells from above (lane orbit-4)

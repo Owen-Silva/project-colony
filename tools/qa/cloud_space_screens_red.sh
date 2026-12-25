@@ -23,7 +23,7 @@ CUTS = {
 	"rename": ("scene_test_space_rename_ship", "ui/waypoint_dialog.gd", "_named.call(nm)", "pass"),
 	"strip": ("scene_test_space_strip_knows_the_panel", "game/main.gd", "squad_chips.beside.append(hud_colony.panel)", "pass"),
 	"ahead": ("scene_test_space_change_place", "game/space_ui.gd", "Bake.begin_for(world)", "pass"),
-	"own": COL + ("_look = BiomeBake.plan_for(_world)", "_look = BiomeBake.current()", "test_landing_colours"),
+	"own": COL + ("_look = BiomeBake.plan_for(_search.world)", "_look = BiomeBake.current()", "test_landing_colours"),
 	"deep": COL + ("if deep[y * N + x] != 0:", "if false:", "test_landing_colours"),
 	"news": ("scene_test_space_news_waits_for_the_screen", "game/space_ui.gd", "main.hud.more_screens = [load_screen, space_map, picker, route_screen]", "pass"),
 	"hintwait": ("scene_test_space_hints_once", "game/space_ui.gd", "main.selected_id != 0 or card.is_open()", "false"),
