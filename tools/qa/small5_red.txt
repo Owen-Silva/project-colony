@@ -15,3 +15,4 @@ sim/citizens/host_colony.gd,sim/industry.gd,ui/contract.gd,ui/colony_hud.gd,ui/b
 sim/industry.gd ad7e07647 test_kept_input test_kept_input_every_workshop
 ui/bldg_crew.gd ad7e07647 test_kept_input scene_test_kept_input_card
 ui/econ/page_levers.gd 92269b1e2 test_econ_ui scene_test_econ_ui_reserve_text_whole_beside_auto
+ui/news_room.gd 7cac78eb8 test_news_view scene_test_news_view_scrolls_only_what_is_hidden

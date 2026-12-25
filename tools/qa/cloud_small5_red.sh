@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lane small-5, cloud only (it breaks the tree it runs in): every script parsed, the red proofs of tools/qa/small5_red.txt,
-# then two proofs that take out one line. Judge by "LEFT RED PROOFS red=17 of 17" and "S5 LINE PROOFS red=2 of 2".
+# then two proofs that take out one line. Judge by "LEFT RED PROOFS red=18 of 18" and "S5 LINE PROOFS red=2 of 2".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64

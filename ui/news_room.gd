@@ -4,12 +4,14 @@ extends Control
 ## of the part above it, so no word of the page moves and the news covers none.
 ## Most pages give their lists a set height, so nothing in them can shrink by itself: _hold() puts such a part in a box
 ## that shows less of it while the strip is open. The wheel, a scroll bar in the page's edge and a finger still reach
-## the end of the part, and the page's own sums (_fit) see the same page as before.
+## the end of the part, and the page's own sums (_fit) see the same page as before. Only what is really hidden scrolls:
+## a list with three short rows in a tall box stays where it is when the news covers none of them (Hold.foot).
 ## A page that can make its own list shorter does that instead (`fit`): the list keeps its sideways bar in view.
 ## The button the player holds, or pressed a moment ago, stays in view when the strip opens or grows (_keep).
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const BAR_W := 8                     # art px, as every list's bar (the page's edge is 11)
+const LOOK_S := 0.25                 # how often an open strip looks whether its page became longer or shorter
 const JUST_MS := 3000                # a button pressed this short a time ago is still looked at (the news is often its answer)
 
 var _holds: Array[Hold] = []
@@ -24,6 +26,7 @@ var _lists: Array[ScrollContainer] = []   # the lists round it
 var _box: Hold                       # the box a finger drags, where the finger was, and the lists of the box under it
 var _y := 0.0
 var _under: Array[ScrollContainer] = []
+var _wait := 0.0                     # till the next look at how long the parts are
 
 ## The strip of the page `panel`, right under `part` (a child of a BoxContainer). `less`: what gives up the height, for a
 ## part that does not take the height that is left (SIZE_EXPAND). `fit`: the page's own sums, for a page that makes room by
@@ -84,9 +87,16 @@ func take() -> void:
 	if _fit.is_valid():
 		_fit.call()
 
-func _process(_dt: float) -> void:
-	if visible:
-		_place()
+func _process(dt: float) -> void:
+	if not visible:
+		return
+	_wait -= dt
+	for box in _holds:
+		if box.less > 0.0 and (box.moved or _wait <= 0.0) and box.is_visible_in_tree():
+			box.measure()
+	if _wait <= 0.0:
+		_wait = LOOK_S
+	_place()
 
 ## Each box's bar stands right of the box, in the page's edge, on none of its words and on no list's own bar.
 func _place() -> void:
@@ -219,10 +229,46 @@ class Hold extends Container:
 	var down := 0.0          # how far the part is scrolled up in the box
 	var keep := Rect2()      # what stays in view, in the part (no area: nothing)
 	var bar := VScrollBar.new()
+	var foot := 0.0          # where the last thing in the part ends, in the part
+	var moved := false       # laid out since the last look: what is inside gets its places after the box
 
-	## How much of the part does not show.
+	## How much of the part does not show. Empty room under its last row is not counted.
 	func over() -> float:
-		return part.size.y - size.y
+		return foot - size.y
+
+	## The page's rows can change while the news is up.
+	func measure() -> void:
+		moved = false
+		var y := clampf(_end(part) - part.global_position.y, 0.0, part.size.y)
+		if y != foot:
+			foot = y
+			_show_bar()
+			if down > maxf(0.0, over()):
+				queue_sort()
+
+	## The lower edge (on the screen) of the last thing that shows in `c`. A box that only lays out others is as long as
+	## they are, not as tall as it was made; a list cuts them off at its own edge.
+	static func _end(c: Control) -> float:
+		if not c.visible or (c is Label and c.text == ""):
+			return -INF
+		var own := c.get_global_rect().end.y
+		var plain := c.get_class() == "Control" or (c is Container and not c is PanelContainer)
+		if not plain or c.has_method(&"_draw") or not c.get_signal_connection_list(&"draw").is_empty():
+			return own
+		if c is ScrollContainer and c.get_h_scroll_bar().visible:
+			return own
+		var y := -INF
+		for k in c.get_children():
+			if k is Control:
+				y = maxf(y, _end(k))
+		return minf(y, own) if c.clip_contents or c is ScrollContainer else y
+
+	func _show_bar() -> void:
+		bar.set_block_signals(true)      # the bar follows the box here, not the box the bar
+		bar.max_value = maxf(foot, size.y)
+		bar.page = size.y
+		bar.value = down
+		bar.set_block_signals(false)
 
 	## Scroll to `y`; false = it stands there already.
 	func to(y: float) -> bool:
@@ -257,16 +303,14 @@ class Hold extends Container:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_SORT_CHILDREN and part != null:
 			var h := maxf(size.y, part.get_combined_minimum_size().y)
+			part.size = Vector2(size.x, h)
+			foot = h if less <= 0.0 else clampf(_end(part) - part.global_position.y, 0.0, h)
+			moved = true
 			if keep.has_area():
 				down = maxf(down, minf(keep.end.y - size.y, keep.position.y))
-			down = clampf(down, 0.0, h - size.y)
+			down = clampf(down, 0.0, maxf(0.0, over()))
 			part.position = Vector2(0.0, -down)
-			part.size = Vector2(size.x, h)
-			bar.set_block_signals(true)      # the bar follows the box here, not the box the bar
-			bar.max_value = h
-			bar.page = size.y
-			bar.value = down
-			bar.set_block_signals(false)
+			_show_bar()
 
 	func _gui_input(e: InputEvent) -> void:
 		var b := e as InputEventMouseButton

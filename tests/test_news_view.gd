@@ -332,7 +332,94 @@ func scene_test_news_view_a_cut_off_button_leaves_the_finger(t) -> void:
 	m.get_parent().queue_free()
 
 static func _at_end(box: Control, part: Control) -> bool:
-	return absf(part.get_global_rect().end.y - box.get_global_rect().end.y) < 0.6
+	return absf(_foot(part) - box.get_global_rect().end.y) < 0.6
+
+## Where the last thing a player can see in `part` ends, on the screen: a word, a button, a frame, a picture. What a list
+## cuts off ends at the list's edge. (A part can be taller than what stands in it: that room is empty.)
+static func _foot(part: Control) -> float:
+	var low := part.global_position.y
+	for c: Control in [part] + part.find_children("*", "Control", true, false):
+		if not c.is_visible_in_tree():
+			continue
+		var sideways: bool = c is ScrollContainer and c.get_h_scroll_bar().visible
+		var ink: bool = c.text != "" if c is Label else not (c is Container or c.get_class() == "Control") or c is PanelContainer
+		if not (ink or sideways or c.has_method(&"_draw") or not c.get_signal_connection_list(&"draw").is_empty()):
+			continue
+		var y := c.get_global_rect().end.y
+		var p: Control = c
+		while p != part:
+			p = p.get_parent()
+			if p.clip_contents or p is ScrollContainer:
+				y = minf(y, p.get_global_rect().end.y)
+		low = maxf(low, y)
+	return minf(low, part.get_global_rect().end.y)
+
+const THREE := [Vector2i(1280, 720), Vector2i(393, 852), Vector2i(320, 568)]
+
+## small-5: only what the news hides can be scrolled to. A page whose rows all end above the news stands still, with no
+## bar (Army with no Barracks has three short rows in a tall box); a longer one stops with its last row at the box's edge.
+func scene_test_news_view_scrolls_only_what_is_hidden(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var still := 0
+	var moves := 0
+	for vp: Vector2i in THREE:
+		var m = ph._game(t, vp)
+		ph._calm(m)
+		for pg: Array in ph._pages(m):
+			var scr = pg[1]
+			(pg[2] as Callable).call()
+			_quiet(m, scr)
+			m.hud.toast(UL.LONG, [], 600000)
+			_calm(m, scr)
+			var strip: Control = scr.panel.find_child("NewsRoom", true, false)
+			for box: Control in scr.panel.find_children("*Hold", "Container", true, false):
+				var part: Control = box.get("part")
+				if part == null or not box.is_visible_in_tree() or box.less <= 0.0:
+					continue
+				var who := "%s %s" % [vp, pg[0]]
+				_hidden(t, strip, box, part, scr, who)
+				if box.bar.visible:
+					moves += 1
+				else:
+					still += 1
+				if pg[0] != "Army" or box.bar.visible:
+					continue
+				# rows that come and go while the news is up: only the list is laid out anew, the strip looks by itself
+				var more := ColorRect.new()
+				more.custom_minimum_size = Vector2(20, 3000)
+				scr.body.add_child(more)
+				UL._sort(scr.scroll)
+				strip._process(1.0)
+				_hidden(t, strip, box, part, scr, who + ", longer")
+				t.check(box.bar.visible, "%s: a longer list has a bar" % who)
+				scr.body.remove_child(more)
+				more.free()
+				UL._sort(scr.scroll)
+				strip._process(1.0)
+				UL._sort(box)
+				_hidden(t, strip, box, part, scr, who + ", short again")
+			_quiet(m, scr)
+			if scr.is_open():
+				scr.close()
+		m.get_parent().queue_free()
+	print("SAY news-view only what is hidden: %d parts stood still, %d scrolled" % [still, moves])
+	t.check(still >= 1 and moves >= 1, "both kinds were seen: %d stood still, %d scrolled" % [still, moves])
+	GameTheme.ui_scale = keep
+
+func _hidden(t, strip, box: Control, part: Control, scr, who: String) -> void:
+	var top := box.global_position.y
+	var hidden := maxf(0.0, _foot(part) - part.global_position.y - box.size.y)
+	box.to(100000.0)
+	UL._sort(scr.root)
+	strip._place()
+	var went := top - part.global_position.y
+	print("SAY news-view hidden %s: box %d of %d, hidden %d, scrolls %d, bar %s" % [who, box.size.y, part.size.y, hidden, went, box.bar.visible])
+	t.check(absf(went - hidden) < 0.6, "%s: the news hides %d, the page scrolls %d" % [who, hidden, went])
+	t.check(box.bar.visible == (hidden > 0.5), "%s: a bar only for what is hidden (%d): %s" % [who, hidden, box.bar.visible])
+	t.check(hidden <= 0.5 or _at_end(box, part), "%s: the last row stands at the box's edge" % who)
+	box.to(0.0)
+	UL._sort(scr.root)
+	strip._place()
 
 func scene_test_news_view_a_bar_and_a_finger_reach_the_end(t) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -350,7 +437,7 @@ func scene_test_news_view_a_bar_and_a_finger_reach_the_end(t) -> void:
 			var strip: Control = scr.panel.find_child("NewsRoom", true, false)
 			for box: Control in scr.panel.find_children("*Hold", "Container", true, false):
 				var part: Control = box.get("part")
-				if part == null or not box.is_visible_in_tree() or part.size.y - box.size.y < 1.0:
+				if part == null or not box.is_visible_in_tree() or _foot(part) - part.global_position.y - box.size.y < 1.0:
 					continue
 				var who := "%s %s" % [vp, pg[0]]
 				tried[pg[0]] = int(tried.get(pg[0], 0)) + 1
