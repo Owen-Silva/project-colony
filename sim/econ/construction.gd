@@ -387,11 +387,12 @@ func work_hour(h: int) -> void:
 			nb_q.append(q)
 	if mat_turn:
 		var mb: Array = _matb[h % MAT_EVERY_H]
+		var made := {}
 		for p in mb:
 			if not _live(p) or not bool(p.approved):
 				continue
 			var py := _payer(p)
-			if _materials(e, p, py, h):
+			if _materials(e, p, py, h, made):
 				bids.append(int(p.pid) * PY_SPAN + py)
 	_bidders = bids
 	_cb_pid = nb_pid
@@ -463,11 +464,12 @@ func _stall_scan(e, h: int, pc: int) -> void:
 	for p in projects:
 		if not _live(p) or int(p.owner) < DE.ACC_FIRM or not bool(p.approved):
 			continue   # a project waiting for its permit is not stalled (approve restarts its clock)
-		var at: int = int(p.last_h) + STALL_D * DE.HOURS_PER_DAY
-		if h >= at:
+		# Looked at when its STALL_D days are over and then once a day, at that same hour: its turn comes from last_h alone,
+		# so a scan that comes early (the lists were rebuilt, a world was loaded, a friend joined) decides nothing.
+		var late: int = h - int(p.last_h) - STALL_D * DE.HOURS_PER_DAY
+		if late >= 0 and late % DE.HOURS_PER_DAY == 0:
 			due.append(p)
-		else:
-			nxt = mini(nxt, at)
+		nxt = mini(nxt, h - late if late < 0 else h + DE.HOURS_PER_DAY - late % DE.HOURS_PER_DAY)
 	_stall_at = nxt
 	# Idle STALL_D days with a payer who cannot buy a builder-hour: given up. One who can waits in the builders' queue
 	# (or for its materials) up to QUEUE_D days, then gives up for the shortage.
@@ -478,8 +480,6 @@ func _stall_scan(e, h: int, pc: int) -> void:
 				cancel(int(p.pid), DE.Cause.CREDIT_TIGHT)
 			elif h >= int(p.last_h) + QUEUE_D * DE.HOURS_PER_DAY:
 				cancel(int(p.pid), DE.Cause.SHORTAGE)
-			else:
-				_stall_at = mini(_stall_at, h + DE.HOURS_PER_DAY)   # look again tomorrow
 
 ## Last hour's builder-hour bids, grouped by payer (pid order within a payer): each payer takes its "constr" fills once
 ## and shares them in pid order up to each project's bid. Builder-hours that arrive are progress (the stall clock
@@ -588,12 +588,16 @@ func _take_fills(e, h: int) -> void:
 					_row_sync(p)
 				if mixed and int(p.owner) != py:
 					capex -= (x0 - x) * pr
+			if x > 0:                           # bought for its work (inputs, the town's store): left there for that
+				m._fill(py, g, x)
+				capex -= x * pr
 			if capex > 0 and py >= DE.ACC_FIRM:
 				e.firms.note_capex(py - DE.ACC_FIRM, capex)
 
 ## Materials: bid what is missing; a material the colony cannot supply at all is made do with builder-hours.
 ## Returns true when a bid went out.
-func _materials(e, p: Dictionary, py: int, h: int) -> bool:
+## `made`: what _made_rate_h answered in this pass already (lane firm-goods: a walk over all producers, once per good).
+func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
 	var m = e.market
 	var pc: int = maxi(1, m.prices[_cg])
 	var bid := false
@@ -602,7 +606,7 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 		var miss: int = int(mt[1]) - int(mt[2])
 		if miss <= 0:
 			continue
-		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g) == 0:
+		if h - int(p.h0) >= MAKE_DO_H and m.supply(g) == 0 and _made_rate_h(e, g, made) == 0:
 			var extra: int = (miss * m.prices[g] + pc - 1) / pc
 			mt[1] = int(mt[2])
 			p.work_h = int(p.work_h) + extra
@@ -741,12 +745,15 @@ func _makes_for(si: int, g: int) -> bool:
 	return false
 
 ## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
-func _made_rate_h(e, g: int) -> int:
+func _made_rate_h(e, g: int, made: Dictionary) -> int:
+	if made.has(g):
+		return made[g]
 	var fm = e.firms
 	var t := 0
 	for si in fm.s_g.size():
 		if int(fm.s_g[si]) == g:
 			t += fm.sector_rate_h(si)
+	made[g] = t
 	return t
 
 func _finish(e, p: Dictionary, h: int) -> void:

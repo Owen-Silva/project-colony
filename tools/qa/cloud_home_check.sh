@@ -35,7 +35,7 @@ one() {   # log tree args...
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|LACK|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
@@ -57,6 +57,32 @@ if [[ " $WHAT " == *" range "* ]]; then
 		i=$((i + 1)); d=/tmp/tree$i; off=${x#*!}; [ "$off" = "$x" ] && off=""; x=${x%%!*}; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
 		git worktree add -q "$d" "${x%%[-+]*}" || { bad=$((bad + 1)); continue; }
 		for f in ${off//!/ }; do      # base!rule = that commit with this rule of citizens.gd switched off
+			if [ "$f" = left ]; then      # base!left = it prints what a payer's sites leave of the goods he bought (lane firm-goods)
+				sed -i 's/^\t\t\tif capex > 0 and py >= DE.ACC_FIRM:$/\t\t\tif x > 0:\n\t\t\t\tprint("HC LEFT h=%d py=%d kind=%s good=%d units=%d mills=%d" % [h, py, ps[0].kind, g, x, x * pr])\n&/' "$d/sim/econ/construction.gd"
+				[ "$(grep -c "HC LEFT" "$d/sim/econ/construction.gd")" = 1 ] || { echo "TREE BAD $x!left"; bad=$((bad + 1)); }
+				x+="_left"; continue
+			fi
+			if [ "$f" = sales ]; then     # base!sales = it prints what the state sells on the market, units and mills (lane firm-goods)
+				sed -i 's/^\t\trecv\[j\] = out\[j\] \* p$/&\n\t\tif a[j] == DE.ACC_GOV and out[j] > 0:\n\t\t\tprint("HC SOLD good=%d units=%d mills=%d" % [g, out[j], recv[j]])/' "$d/sim/econ/market.gd"
+				[ "$(grep -c "HC SOLD" "$d/sim/econ/market.gd")" = 1 ] || { echo "TREE BAD $x!sales"; bad=$((bad + 1)); }
+				x+="_sales"; continue
+			fi
+			if [ "$f" = gone ]; then      # base!gone = the economy's hash every hour before its sites are worked, and every site given up (lane firm-goods)
+				cn="$d/sim/econ/construction.gd"
+				sed -i -e 's/^func work_hour(h: int) -> void:$/&\n\tprint("HC HOUR h=%d econ=%d" % [h, econ().state_hash()])/' \
+					-e '/^func cancel(pid: int, cause: int) -> void:$/,/^\tp.end_h = e.h$/s/^\tp.end_h = e.h$/&\n\tprint("HC GONE h=%d pid=%d kind=%s owner=%d cause=%d idle=%d" % [e.h, pid, p.kind, p.owner, cause, int(e.h) - int(p.last_h)])/' "$cn"
+				[ "$(grep -c "HC HOUR" "$cn")" = 1 ] && [ "$(grep -c "HC GONE" "$cn")" = 1 ] || { echo "TREE BAD $x!gone"; bad=$((bad + 1)); }
+				x+="_gone"; continue
+			fi
+			if [ "$f" = grow ]; then      # base!grow = every day what a home could grow with, each full home asked, and every death (lane firm-goods)
+				hg="$d/sim/citizens/home_growth.gd"; hc="$d/sim/citizens/host_colony.gd"
+				sed -i -e 's/^\tvar big: PackedInt32Array = fams\[1\]$/&\n\tprint("HC GDAY day=%d people=%d big=%d running=%d stats=%s" % [int(c.host.cit_day()), people, big.size(), int(c.host.cit_upgrades_running()), str(c._stats).replace(" ", "")])/' \
+					-e 's/^\tvar spare: Dictionary = offer\[1\]$/&\n\tprint("HC GOFFER day=%d room=%d money=%s steps=%s spare=%s store=%d above=%d" % [int(c.host.cit_day()), room, str(money), str(steps), str(spare), int(c.host.c.econ_stock(3)), int(c.host.c.econ.gov.office_above(c.host.c.econ, c.host.c, 3))])/' \
+					-e 's/^\t\tif not steps.has(at):$/\t\tif at >= 0:\n\t\t\tprint("HC GHOME day=%d family=%d n=%d level=%d share=%d price=%d couple=%s" % [int(c.host.cit_day()), h, n, at, n * int(money[0]) \/ int(money[1]), int(steps[at][0]) if steps.has(at) else -1, _couple(c, h)])\n&/' "$hg"
+				sed -i 's/^func died(a: Dictionary, cause: String) -> void:$/&\n\tprint("HC DIED day=%d id=%d age=%d cause=%s" % [int(sim.tick) \/ 18000, int(a.id), (int(sim.tick) - int(a.get("born", 0))) \/ 18000, cause])/' "$hc"
+				[ "$(grep -c "HC G[A-Z]* day" "$hg")" = 3 ] && [ "$(grep -c "HC DIED" "$hc")" = 1 ] || { echo "TREE BAD $x!grow"; bad=$((bad + 1)); }
+				x+="_grow"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
@@ -99,6 +125,19 @@ for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
 	grep -aE "^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
+	[[ "$f" == *_sales* ]] && awk -F'[ =]' -v n="${f##*/}" '/^HC SOLD/{u[$4]+=$6;m[$4]+=$8;U+=$6;M+=$8} END{o="HC SOLDSUM " n " units=" U+0 " mills=" M+0 " by_good=";for(g in u)o=o g ":" u[g] "u," m[g] "m;";print o}' "$f"
+	[[ "$f" == *_left* ]] && python3 - "$f" <<'PY'
+import re, sys
+from collections import Counter
+u, m, n = Counter(), Counter(), Counter()
+for l in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    if l.startswith("HC LEFT"):
+        d = dict(re.findall(r"(\w+)=(\S+)", l))
+        k = (d["kind"] if int(d["py"]) != 0 else "STATE:" + d["kind"], int(d["good"]))
+        u[k] += int(d["units"]); m[k] += int(d["mills"]); n[k] += 1
+print("HC LEFTSUM %s times=%d units=%d mills=%d by_kind_good=%s" % (sys.argv[1].split("/")[-1], sum(n.values()), sum(u.values()), sum(m.values()),
+    " ".join("%s/%d:%dx,%du,%dm" % (k[0], k[1], n[k], u[k], m[k]) for k in sorted(u))))
+PY
 done
 if [[ " $WHAT " == *" late "* ]]; then
 	python3 - "$OUT" <<'PY' || bad=$((bad + 1))

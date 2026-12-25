@@ -174,8 +174,8 @@ class TConstructionD extends TConstruction:
 		var t := Time.get_ticks_usec(); super(e, h, pc); P.add("k._stall_scan", Time.get_ticks_usec() - t)
 	func _finish(e, p: Dictionary, h: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, p, h); P.add("k._finish", Time.get_ticks_usec() - t)
-	func _materials(e, p: Dictionary, py: int, h: int) -> bool:
-		var t := Time.get_ticks_usec(); var r := super(e, p, py, h); P.add("k._materials", Time.get_ticks_usec() - t); return r
+	func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
+		var t := Time.get_ticks_usec(); var r := super(e, p, py, h, made); P.add("k._materials", Time.get_ticks_usec() - t); return r
 	func _reindex() -> void:
 		var t := Time.get_ticks_usec(); super(); P.add("k._reindex", Time.get_ticks_usec() - t)
 class TGovD extends TGov:
@@ -222,7 +222,7 @@ const HASH_SKIP := {}
 
 func _install(e, detail: bool) -> void:
 	# Same order as Econ._init's _mods: currency, market, labor, households, gov, bank, firms, entry, zoning,
-	# construction, contracts, news, stats, exchange, fx, officials.
+	# construction, contracts, news, stats, exchange, fx, officials, freight, notables (all of them, or to_dict fails).
 	e.market = TMarket.new(); e.labor = TLabor.new(); e.households = THouseholds.new(); e.bank = TBank.new()
 	e.stats = TStats.new(); e.exchange = TExchange.new(); e.fx = TFx.new(); e.news = TNews.new()
 	if detail:
@@ -232,7 +232,7 @@ func _install(e, detail: bool) -> void:
 		e.gov = TGov.new(); e.firms = TFirms.new(); e.entry = TEntry.new(); e.construction = TConstruction.new()
 		e.contracts = TContracts.new(); e.officials = TOfficials.new()
 	e._mods = [e.currency, e.market, e.labor, e.households, e.gov, e.bank, e.firms, e.entry, e.zoning, e.construction,
-		e.contracts, e.news, e.stats, e.exchange, e.fx, e.officials]
+		e.contracts, e.news, e.stats, e.exchange, e.fx, e.officials, e.freight, e.notables]
 	for m in e._mods:
 		m.bind(e)
 		m.reset()
