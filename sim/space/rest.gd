@@ -682,4 +682,6 @@ static func _books(b, empty_ok: bool) -> bool:
 		for k in ["stock", "make", "use"]:
 			if not _wholes(t.get(k)) or t[k].size() != Defs.RES_COUNT:
 				return false
+		if not _wholes(t.get("dep", [])) or t.get("dep", []).size() % 4 != 0:
+			return false
 	return true

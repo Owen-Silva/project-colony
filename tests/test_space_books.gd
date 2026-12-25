@@ -8,6 +8,7 @@ const Books = preload("res://sim/space/books.gd")
 const Families = preload("res://sim/families.gd")
 const Levels = preload("res://sim/levels.gd")
 const Charter = preload("res://tests/test_citizens_charter.gd")
+const Rest = preload("res://sim/space/rest.gd")
 
 const SEED := 4242
 
@@ -245,6 +246,104 @@ func test_a_day_in_the_books(t) -> void:
 	for i in 3:
 		Books.day(bk)
 	t.check(int(town.kids) == 2 * K and int(town.pop) == 14 * K, "children come while there is food and a free bed at home")
+
+## A town with a mine on each of these deposits, so much left in each. -> {"s", "ore", "ids"} ({} = no such land here).
+static func _mines(left: Array) -> Dictionary:
+	var s = Charter._town(SEED)
+	_run(s, 300)
+	var c = s.colony
+	var by := {}
+	for d in s.world.deposits_in_rect(c.home.x - 800, c.home.y - 200, 1600, 400):
+		if int(d.kind) != Defs.Deposit.SALTPETER:
+			var l: Array = by.get(int(d.kind), [])
+			l.append(int(d.id))
+			by[int(d.kind)] = l
+	for kind in [Defs.Deposit.IRON, Defs.Deposit.COAL, Defs.Deposit.OIL]:
+		var ids: Array = by.get(kind, [])
+		if ids.size() < left.size():
+			continue
+		ids = ids.slice(0, left.size())
+		ids.sort()
+		for i in range(ids.size() - 1, -1, -1):           # the last one is built first: the order must come from the numbers
+			var m: Dictionary = c._new_building("mine", c.home.x, c.home.y - 20 - 3 * i)
+			c._add_building(m)
+			m.done = true
+			m["dep"] = ids[i]
+			m["ore"] = int(Defs.DEPOSIT_RES[kind])
+			c.mined[ids[i]] = int(s.world.deposit(ids[i]).amount) - int(left[i])
+		return {"s": s, "ore": int(Defs.DEPOSIT_RES[kind]), "ids": ids}
+	return {}
+
+## A sleeping town digs no more ore than there is, and what it dug is gone from the ground when it wakes.
+func test_no_more_ore_than_the_ground_holds(t) -> void:
+	var m := _mines([30, 50])
+	t.check(not m.is_empty(), "two deposits of one ore near seed %d (test setup)" % SEED)
+	if m.is_empty():
+		return
+	var c = m.s.colony
+	var ore: int = m.ore
+	var had: int = c.stock[ore]
+	t.check(int(c.storage_free()) >= 300, "room for all of it (test setup): %d" % int(c.storage_free()))
+	t.check(int(c.deposit_left(m.ids[0])) == 30 and int(c.deposit_left(m.ids[1])) == 50, "30 and 50 left (test setup)")
+	for old in [false, true]:                               # old = the books of a save from before they knew the deposits
+		for days in [1, 2, 10]:
+			var bed: Dictionary = Books.sleep(m.s)
+			var town: Dictionary = bed.books.towns[0]
+			town.still = 0
+			town.eat = 0
+			town.grow = 0
+			town.make[ore] = 20 * Books.K
+			if old:
+				town.erase("dep")
+			var bk: Dictionary = Books.from_save(JSON.parse_string(JSON.stringify(bed.books)))
+			t.check(Rest._books(JSON.parse_string(JSON.stringify(bk)), false) and Books.books_hash(bk) == Books.books_hash(bed.books), "the books save and load")
+			var w = Books.wake(String(bed.text), bk, days * Defs.DAY_TICKS).sim
+			var dug: int = mini(80, 20 * days)
+			var what := "%d days%s" % [days, ", older books" if old else ""]
+			t.check(int(w.colony.stock[ore]) == had + dug, "%s: %d dug (got %d)" % [what, dug, int(w.colony.stock[ore]) - had])
+			var one: int = 30 - int(w.colony.deposit_left(m.ids[0]))
+			var two: int = 50 - int(w.colony.deposit_left(m.ids[1]))
+			t.check(one == mini(30, dug) and two == dug - one, "%s: the first deposit gave %d, the second %d" % [what, one, two])
+			var told := 0
+			for e in w.colony.events:
+				told += int(String(e).contains("deposit is used up"))
+			told += int(not w.colony.ways.is_empty())
+			t.check((told > 0) == (dug >= 30), "%s: the player hears of an empty deposit only when one is empty (%d)" % [what, told])
+			_run(w, 300)
+			var back = Sim.new()
+			t.check(SaveSystem.from_json(SaveSystem.to_json(w, 1), back) == "" and back.state_hash() == w.state_hash(), "%s: it plays, saves and loads" % what)
+
+## No mine, no ore; and a full store leaves the ore in the ground.
+func test_ore_needs_a_mine_and_a_place(t) -> void:
+	var m := _mines([500])
+	t.check(not m.is_empty(), "a deposit near seed %d (test setup)" % SEED)
+	if m.is_empty():
+		return
+	var ore: int = m.ore
+	for what in ["full", "gone"]:
+		var bed: Dictionary = Books.sleep(m.s)
+		var town: Dictionary = bed.books.towns[0]
+		var had: int = int(town.stock[ore])
+		town.still = 0
+		town.eat = 0
+		town.make[ore] = 20 * Books.K
+		if what == "full":
+			var all := 0
+			for r in Defs.RES_COUNT:
+				all += int(town.stock[r])
+			town.cap = all + 7 * Books.K
+			town.room = 0
+		else:
+			for b in m.s.colony.buildings:
+				if b.kind == "mine":
+					b.done = false
+			town["dep"] = Books._open_town(m.s.colony, [], {}).get("dep", [])
+		for i in 5:
+			Books.day(bed.books)
+		var got: int = (int(town.stock[ore]) - had) / Books.K
+		t.check(got == (7 if what == "full" else 0), "%s: %d came in" % [what, got])
+		if what == "full":
+			t.check(town.get("dep") == [m.ids[0], ore, 493 * Books.K, 7 * Books.K], "only what found room left the ground: %s" % str(town.get("dep")))
 
 func test_200_sleeps_keep_the_memory_flat(t) -> void:
 	Sim.citizens_new_worlds = true
