@@ -16,6 +16,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")   # v0.2.4 LV-B2: a public building's workers at its level
 const LevelsGrowth = preload("res://sim/levels_growth.gd")   # v0.2.4 LV-CIT: desirability for the upgrade trigger
 const Look = preload("res://sim/look.gd")   # lane look-pure: a step and a panel keep separate per-tick answers
+const Pad = preload("res://sim/space/pad.gd")   # lane space-test: what a rocket being built still takes
 const ECON_SCALE := 5            # = Colony.ECON_SCALE (contract rule 5: colony.gd is not preloaded here)
 
 ## Commons (hand gathering, no building): the good -> the building kind whose tiles and radius rules it borrows.
@@ -110,6 +111,11 @@ var _need_far2 := [{}, {}]
 var _need_far: Dictionary:
 	get: return _need_far2[Look.on]
 	set(v): _need_far2[Look.on] = v
+## derived with _need (lane space-test): res -> the part of the public need that rockets being built still take
+var _need_pad2 := [{}, {}]
+var _need_pad: Dictionary:
+	get: return _need_pad2[Look.on]
+	set(v): _need_pad2[Look.on] = v
 ## derived (lane brick-first): the sim tick _mk_need was counted for; -1 whenever _need is counted anew (never saved)
 var _mk_tick2 := PackedInt64Array([-1, -1])
 var _mk_tick: int:
@@ -1648,6 +1654,8 @@ func avail_for(b: Dictionary, r: int) -> int:
 	if have <= 0 or not b.done:
 		return have
 	var keep: int = _site_need(own, r)
+	if String(b.kind) == "launch_pad" and own == 0:
+		keep -= int(_need_pad.get(r, 0))     # what is kept for the rocket is kept for this pad
 	if cit.chartered:
 		# Lane fs-econ-3 (qa-1216 #7; fs_econ s23: the town's mason is family 3's firm, and after the charter held()
 		# is the one public store for every owner, so it cut the stone the state's tenders bought (store 115 -> 0 on
@@ -1706,6 +1714,9 @@ func _build_floor(r: int) -> int:
 		for cat in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_ARMY, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS,
 				Defs.BUILDINGS_OUTPOST, Defs.transport_rows()]:
 			kinds.append_array(cat.keys())
+		# Lane space-test: the launch pad and the plants for its goods, once researched (never in a world without space).
+		kinds.append_array(Defs.BUILDINGS_SPACE.keys())
+		kinds.append_array(Defs.SPACE_PLANTS)
 		for kind in kinds:
 			var d: Dictionary = Defs.bdef(String(kind))
 			if not bool(d.get("buildable", true)) or (tk != null and not tk.kind_unlocked(String(kind))):
@@ -1725,17 +1736,28 @@ func _site_need(own: int, r: int) -> int:
 		_need.clear()
 		_need_up.clear()
 		_need_far.clear()
-		_count_need(_need, _need_up, _need_far)
+		_need_pad.clear()
+		_count_need(_need, _need_up, _need_far, _need_pad)
 	if _need.is_empty():
 		return 0
 	return int(_need.get(own * Defs.RES_COUNT + r, 0))
 
 ## Counts that into need (owner * RES_COUNT + good -> units), up_need (the public level ups' part of it) and far_need (the
-## public things nobody can walk to just now). Reads only.
-func _count_need(need: Dictionary, up_need: Dictionary, far_need: Dictionary) -> void:
+## public things nobody can walk to just now). Lane space-test: a rocket being built on the town's pad holds back what it
+## still takes, as a site does; pad_need is that part of need. Reads only.
+func _count_need(need: Dictionary, up_need: Dictionary, far_need: Dictionary, pad_need: Dictionary) -> void:
 	var col = c
 	for s in col.buildings:
 		if s.done:
+			if s.has("rk") and int(s.get("own", 0)) == 0 and int(s.get("eo", 0)) <= 0 and Pad.busy(s):
+				var off: bool = col._skip_unreachable(s)
+				for e in Pad.to_go(s):
+					var more: int = int(e[1]) - int(s.inp[e[0]])
+					if more > 0 and off:
+						far_need[e[0]] = int(far_need.get(e[0], 0)) + more
+					elif more > 0:
+						need[e[0]] = int(need.get(e[0], 0)) + more
+						pad_need[e[0]] = int(pad_need.get(e[0], 0)) + more
 			continue
 		var far: bool = col._skip_unreachable(s)
 		var so := int(s.get("own", 0)) * Defs.RES_COUNT
@@ -2623,7 +2645,7 @@ func cit_public_need(r: int) -> int:
 func cit_public_need_now(r: int) -> int:
 	var need := {}
 	var far_need := {}
-	_count_need(need, {}, far_need)
+	_count_need(need, {}, far_need, {})
 	return int(need.get(r, 0)) + int(far_need.get(r, 0))
 
 ## Lane first-hour: units of good r on the way to site bid (citizens.site_lacks: the view, and the store's sale).
