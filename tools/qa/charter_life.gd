@@ -4,7 +4,7 @@ extends SceneTree
 ## --days=N more. Every day one "CL DAY" line (people, weddings, homes grown, births, public places filled) and the town
 ## log's lines on weddings and homes; on day 3 a new public farm is finished with nobody in it, and "CL NEW" says each
 ## day who works there. Pictures: overview, People and town. Ends with "CL SUMMARY ... errors=N".
-## --fair=1: as a real new game lands (wage jobs on), with 12 single people, four empty public homes, three warehouses
+## --fair=1: wage jobs off as in every new game (ui_prefs.gd; --jobs=1 = on), a works crew of 12 places, 12 single people, four empty public homes, three warehouses
 ## instead of a store 60 times too full, and the public food filled up to FED meals every day by this script.
 ##   godot --path . --resolution 1280x720 -s tools/qa/charter_life.gd --no-title --seed=424242 -- --out=shots --days=16
 
@@ -35,6 +35,7 @@ var out := "shots"
 var days := 16
 var wall := 1500.0
 var fair := false
+var jobs := false
 var shots := 0
 var fresh := 0                      # the new public farm
 var seen := {}                      # town log lines already printed
@@ -49,6 +50,8 @@ func _initialize() -> void:
 			days = int(a.substr(7))
 		elif a == "--fair=1":
 			fair = true
+		elif a == "--jobs=1":
+			jobs = true
 		elif a.begins_with("--wall="):
 			wall = float(a.substr(7))
 	DirAccess.make_dir_recursive_absolute(out)
@@ -144,6 +147,7 @@ func _fair_town() -> void:
 		if not Defs.FOOD_EAT_ORDER.has(r):
 			c.stock_take(r, mini(int(c.cit.pub[r]), int(c.stock[r]) - (KEEP_HOME if homes.has(r) else KEEP)))
 	_feed()
+	T._send(s, {"type": "cit_crew", "slots": 12, "pay": int(c.cit.gov.crew_pay)})   # as the goal card asks
 	print("CL FAIR jobs=%s people=%d places=%d crew=%d" % [c.cit.jobs_on, c.population(), c.cit.crew_places(), c.cit.crew_ids().size()])
 
 ## The fair town never runs out of public food: this scene asks about weddings and hiring, not about farming.
@@ -159,7 +163,7 @@ func _feed() -> void:
 
 func _go() -> void:
 	await _wait(4.0)
-	HostColony.jobs_new_worlds = fair
+	HostColony.jobs_new_worlds = jobs
 	s = T._town(T.SEED)
 	HostColony.jobs_new_worlds = false
 	if fair:
