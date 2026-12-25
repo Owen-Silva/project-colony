@@ -63,6 +63,7 @@ var tk_sum := 0
 var tk_n := 0
 var tk_max := 0
 var produced0 := []
+var people0 := 0
 var hunger0 := 0
 var pantry0 := []
 var stuck := {}                         # order key -> first day seen waiting
@@ -131,6 +132,10 @@ func run() -> int:
 			for g in Levels.gate_techs(k, lv):
 				c.tech.done[g] = true
 	c.tech.done["power"] = true
+	if made.get("missed", []).size() > 20:   # no room on this map: such a city has no farms and no works
+		say("END seed=%d side=%s FAIL the city did not fit: %d buildings missing" % [seed_v, side, made.missed.size()])
+		return 1
+	people0 = int(c.population())
 	say("START seed=%d side=%s families=%d people=%d buildings=%d missed=%s L6=%s L7=%s setup_ms=%d" % [seed_v, side, fams,
 		e.households.pop_total(), c.buildings.size(), str(made.get("missed", [])).left(120), c.tech.level_unlocked(6),
 		c.tech.level_unlocked(7), Time.get_ticks_msec() - t0])
@@ -749,6 +754,36 @@ func _hour() -> void:
 			watch.append({"id": id, "kind": b.kind, "lv": lv, "left": 24, "brown": 0, "off": 0, "was": short_nets.has(net), "beds": _beds_free()})
 
 
+## Who lives here, who came and went since the start, and why couples have no child (families.gd's own words).
+func _people() -> void:
+	var fm = c.families
+	var used := {}
+	var able := {}
+	var ages := {}
+	for a in c.agents:
+		var hid := int(a.get("sh", 0))
+		add(ages, "%03d" % (int(fm.age_days(a, int(c.tick))) / 12 * 12))
+		if hid != 0:
+			used[hid] = int(used.get(hid, 0)) + 1
+			if int(a.get("ls", 0)) == 0:
+				able[hid] = int(able.get(hid, 0)) + 1
+	var couples := 0
+	for hid in able:
+		couples += int(able[hid]) / 2
+	var full := 0
+	var homes := 0
+	for hid in used:
+		var b = c.building(hid)
+		if b != null and int(Levels.row(b).get("beds", 0)) > 0:
+			homes += 1
+			full += 1 if int(used[hid]) >= int(Levels.row(b).beds) else 0
+	var now: int = c.population()
+	say("D %s colonists=%d at_start=%d born=%d came=%d old_age=%d other_deaths_or_left=%d stages=%s couples=%d no_child_because=%s expecting=%d lived_in_homes=%d full_homes=%d pull=%d policy=%s ages=%s stats=%s" % [tag(),
+		now, people0, fm.births_total, fm.migrants_total, fm.deaths_old_total,
+		people0 + fm.births_total + fm.migrants_total - fm.deaths_old_total - now, _d(fm.bands(c)), couples,
+		_d(fm.couples_stopped(c)), fm.pending_births(), homes, full, fm.pull_score(), fm.policy, _d(ages), _d(c.cit.stats())])
+
+
 func _mark() -> void:
 	produced0 = c.produced.duplicate()   # Array(x) of an Array is the same array, no copy: made was always 0
 	pantry0 = Array(c.cit.pantry_eaten)  # (a packed array: this one is a copy)
@@ -787,6 +822,7 @@ func _report() -> void:
 		fg += int(e.market.supply_ema[DE.good(g)])
 		fsold += int(e.market.sales_ema[DE.good(g)])
 	var beds := int(e.households.beds)
+	_people()
 	say("P %s people=%d colonists=%d beds=%d empty_pct=%.1f map_beds=%d meals_store=%d store_days=%.1f made_pp=%.2f missed_pp=%.2f pantry_pp=%.2f market_in_pp=%.2f market_sold_pp=%.2f hungry=%d power=%d/%d nets=%d brown_h=%d/%d low=%d%% idle=%d storage=%d/%d" % [
 		tag(), ep, pop, beds, 100.0 * (beds - ep) / maxi(1, beds), c.housing_capacity(), c.food_meals(),
 		c.food_meals() / maxf(1.0, pop * 5.0), _meals(c.produced, produced0) / dd / maxi(1, pop),
