@@ -212,3 +212,58 @@ func test_light_first_nobody_without_need(t) -> void:
 	two["fuel"] = 0
 	_pass(h)
 	t.check(int(w[1].workers) == 1, "and with that one cold somebody comes: %d" % int(w[1].workers))
+
+## _dark, but the public food is gone and `crew` crew members are at jobs: one at the station, the next at a mason. A
+## public farm wants one person, and nobody is free. [colony, station, farm, mason, sim]
+static func _hungry(t, crew: int) -> Array:
+	var w := _dark(t)
+	var s = w[3]
+	var c = w[0]
+	var h = c.cit_host
+	for b in c.buildings:
+		if b.done and h._state_staffs(b):
+			c.set_workers(int(b.id), 0)
+			h.held[int(b.id)] = 0
+	h.held.erase(int(w[1].id))
+	var left := crew
+	for aid in h.cit.crew_ids().duplicate():
+		if h._free_crew(c.agent(int(aid))):
+			left -= 1
+			if left < 0:
+				h.cit.set_job(int(aid), CitT.DC.Job.NONE, 0)
+	var mason := BrickT._add(s, "mason", BrickT._spot(s, 2, 2))
+	var farm := BrickT._add(s, "farm", BrickT._spot(s, 4, 4))
+	c.set_workers(int(farm.id), 0)
+	h.held[int(farm.id)] = 1
+	c.set_workers(int(w[1].id), 1)
+	c.set_workers(int(mason.id), crew - 1)
+	h.held[int(mason.id)] = crew - 1
+	for r in Defs.FOOD_EAT_ORDER:
+		h.cit.pub[int(r)] = 0
+	h.cit.gov.crew_pay = 5
+	c.power.refresh(c)
+	t.check(h.food_low() and _free(h) == 0 and int(w[1].workers) == 1 and int(farm.workers) == 0 and int(mason.workers) == crew - 1 and h._light_first(w[1]),
+		"setup: food low, %d free, station %d, farm %d, mason %d" % [_free(h), int(w[1].workers), int(farm.workers), int(mason.workers)])
+	return [c, w[1], farm, mason, s]
+
+## Food comes before light: with nobody else at work the station's last worker goes to the farm, and stays there; the next
+## free crew member goes to the station.
+func test_light_first_food_takes_the_last(t) -> void:
+	var w := _hungry(t, 1)
+	var h = w[0].cit_host
+	for i in 4:
+		_pass(h)
+		t.check(int(w[2].workers) == 1 and int(w[1].workers) == 0, "pass %d: he works at the farm (farm %d, station %d)" % [i, int(w[2].workers), int(w[1].workers)])
+	CrewT.new()._crew(w[4], 1)
+	t.check(_free(h) == 1 and h.food_low(), "setup: one more crew member, free, and food still low")
+	for i in 4:
+		_pass(h)
+		t.check(int(w[2].workers) == 1 and int(w[1].workers) == 1, "then pass %d: both have one (farm %d, station %d)" % [i, int(w[2].workers), int(w[1].workers)])
+
+func test_light_first_food_takes_another_first(t) -> void:
+	var w := _hungry(t, 2)
+	var h = w[0].cit_host
+	for i in 4:
+		_pass(h)
+		t.check(int(w[2].workers) == 1 and int(w[3].workers) == 0 and int(w[1].workers) == 1,
+			"pass %d: the mason's goes (farm %d, mason %d, station %d)" % [i, int(w[2].workers), int(w[3].workers), int(w[1].workers)])

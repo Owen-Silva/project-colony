@@ -1343,8 +1343,8 @@ func _light_first(b: Dictionary) -> bool:
 	return not ins.is_empty() and c.power.short_without(c, b)
 
 ## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped. Never the
-## last worker of a coal station whose grid needs it (lane power-coal).
-func _busiest(skip_food: bool):
+## last worker of a coal station whose grid needs it (lane power-coal), unless last_light.
+func _busiest(skip_food: bool, last_light := false):
 	var most = null
 	var most_n := 0
 	for b in c.buildings:
@@ -1352,7 +1352,7 @@ func _busiest(skip_food: bool):
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
-			if n > 0 and (most == null or n >= most_n) and not (int(b.workers) == 1 and _light_first(b)):
+			if n > 0 and (most == null or n >= most_n) and (last_light or int(b.workers) != 1 or not _light_first(b)):
 				most = b
 				most_n = n
 	return most
@@ -1372,6 +1372,8 @@ func _food_first(free: int) -> int:
 			if moved:
 				break
 			var most = _busiest(true)
+			if most == null:
+				most = _busiest(true, true)      # food comes before light: nobody else, so a coal station's last worker
 			if most == null:
 				break
 			var had := int(most.workers)
