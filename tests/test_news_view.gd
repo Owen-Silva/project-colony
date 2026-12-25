@@ -3,6 +3,7 @@ extends RefCounted
 ## Research: its sideways bar and every card can still be got at. Every phone page: the button the player holds, or
 ## pressed a moment ago, stays in view, and the click still counts. Pressed with a real mouse button.
 ## Red proof: ui/news_room.gd and ui/tech_screen.gd as they were before the lane turn both tests red.
+## small-5: the end of every page can be got at with the page's scroll bar alone and with a finger alone too.
 
 const GameTheme = preload("res://ui/game_theme.gd")
 const UL = preload("res://tests/test_ui_left.gd")
@@ -170,4 +171,109 @@ func scene_test_news_view_a_held_button_stays_in_view(t) -> void:
 					scr.close()
 		m.get_parent().queue_free()
 	t.check(tried >= 10, "news stood on the page %d times" % tried)
+	GameTheme.ui_scale = keep
+
+const FOOT_VIEWS := [Vector2i(568, 320), Vector2i(393, 852), Vector2i(320, 568), Vector2i(1280, 720)]
+
+## A spot in `box` where nothing takes the finger itself, as low or as high as there is one.
+func _bare(m, box: Control, low: bool) -> Vector2:
+	var r := _seen(box)
+	for i in 24:
+		var y := r.size.y * (i + 0.5) / 24.0
+		for x: float in [0.5, 0.25, 0.75, 0.05, 0.95, 0.4, 0.6]:
+			var at := r.position + Vector2(r.size.x * x, r.size.y - y if low else y)
+			_mouse(m, at)
+			var c: Node = m.get_viewport().gui_get_hovered_control()
+			while c != null and c != box and not (c is BaseButton or c is Range or c is LineEdit):
+				c = c.get_parent()
+			if c == box:
+				return at
+	return Vector2.INF
+
+func _finger(m, a: Vector2, b: Vector2, btn := MOUSE_BUTTON_NONE, down := false) -> void:
+	var e: InputEventMouse = InputEventMouseMotion.new() if btn == MOUSE_BUTTON_NONE else InputEventMouseButton.new()
+	if btn != MOUSE_BUTTON_NONE:
+		(e as InputEventMouseButton).button_index = btn
+		(e as InputEventMouseButton).pressed = down
+	else:
+		(e as InputEventMouseMotion).relative = b - a
+	e.device = InputEvent.DEVICE_ID_EMULATION           # what the engine makes of a touch
+	e.position = b
+	e.global_position = b
+	m.get_viewport().push_input(e, true)
+
+## Drag until the part stops moving; true = it showed its end (or its top) then.
+func _finger_to(m, scr, box: Control, part: Control, end: bool) -> bool:
+	for turn in 60:
+		var was := part.global_position.y
+		var a := _bare(m, box, end)
+		if a == Vector2.INF:
+			return false
+		var b := a + Vector2(0.0, -box.size.y * 0.6 if end else box.size.y * 0.6)
+		_finger(m, a, a, MOUSE_BUTTON_LEFT, true)
+		for i in 4:
+			_finger(m, a.lerp(b, i / 4.0), a.lerp(b, (i + 1) / 4.0))
+			UL._sort(scr.root)
+		_finger(m, b, b, MOUSE_BUTTON_LEFT, false)
+		if part.global_position.y == was:
+			break
+	return _at_end(box, part) if end else absf(part.global_position.y - box.global_position.y) < 0.6
+
+static func _at_end(box: Control, part: Control) -> bool:
+	return absf(part.get_global_rect().end.y - box.get_global_rect().end.y) < 0.6
+
+func scene_test_news_view_a_bar_and_a_finger_reach_the_end(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var tried := {}
+	for vp: Vector2i in FOOT_VIEWS:
+		var m = ph._game(t, vp)
+		ph.ul._squads(t, m)
+		ph._calm(m)
+		for pg: Array in ph._pages(m):
+			var scr = pg[1]
+			(pg[2] as Callable).call()
+			_quiet(m, scr)
+			m.hud.toast(UL.LONG, [], 600000)
+			_calm(m, scr)
+			var strip: Control = scr.panel.find_child("NewsRoom", true, false)
+			for box: Control in scr.panel.find_children("*Hold", "Container", true, false):
+				var part: Control = box.get("part")
+				if part == null or not box.is_visible_in_tree() or part.size.y - box.size.y < 1.0:
+					continue
+				var who := "%s %s" % [vp, pg[0]]
+				tried[pg[0]] = int(tried.get(pg[0], 0)) + 1
+				t.check(not _at_end(box, part), "%s: setup: its end is not in view" % who)
+				# the bar: in the page, on no part of the box, off the news, and dragged with the mouse
+				var bars := strip.find_children("*", "VScrollBar", true, false).filter(func(b): return b.is_visible_in_tree())
+				t.check(bars.size() == 1, "%s: %d bars for the part that gives way" % [who, bars.size()])
+				if bars.size() == 1:
+					var bar: VScrollBar = bars[0]
+					var r := bar.get_global_rect()
+					t.check(scr.panel.get_global_rect().encloses(r), "%s: the bar %s is in the page %s" % [who, r, scr.panel.get_global_rect()])
+					t.check(not r.grow(-0.5).intersects(box.get_global_rect()), "%s: the bar %s is off the words %s" % [who, r, box.get_global_rect()])
+					t.check(not r.intersects(m.hud.toast_box.get_global_rect()), "%s: the bar is off the news" % who)
+					for end: bool in [true, false]:
+						var x := r.get_center().x
+						var y := r.position.y + r.size.y * (bar.value + bar.page * 0.5) / bar.max_value
+						var to := r.end.y + r.size.y if end else r.position.y - r.size.y
+						_mouse(m, Vector2(x, y))
+						t.check(m.get_viewport().gui_get_hovered_control() == bar, "%s: the mouse is on the bar, not on %s" % [who, m.get_viewport().gui_get_hovered_control()])
+						_mouse(m, Vector2(x, y), MOUSE_BUTTON_LEFT, true)
+						_mouse(m, Vector2(x, to))
+						_mouse(m, Vector2(x, to), MOUSE_BUTTON_LEFT, false)
+						UL._sort(scr.root)
+						var good := _at_end(box, part) if end else absf(part.global_position.y - box.global_position.y) < 0.6
+						t.check(good, "%s: the bar brings the %s: part %s in %s" % [who, "end" if end else "top", part.get_global_rect(), box.get_global_rect()])
+				# a finger
+				var spot := _bare(m, box, true)
+				print("SAY news-view %s: %s shows %d of %d, bars %d, bare spot %s" % [who, box.name, box.size.y, part.size.y, bars.size(), spot])
+				t.check(spot != Vector2.INF, "%s: there is a bare spot for a finger" % who)
+				t.check(_finger_to(m, scr, box, part, true), "%s: a finger brings the end: part %s in %s" % [who, part.get_global_rect(), box.get_global_rect()])
+				t.check(_finger_to(m, scr, box, part, false), "%s: a finger brings the top back: part %s in %s" % [who, part.get_global_rect(), box.get_global_rect()])
+			_quiet(m, scr)
+			t.check(strip.find_children("*", "VScrollBar", true, false).all(func(b): return not b.is_visible_in_tree()), "%s %s: no bar is left behind" % [vp, pg[0]])
+			if scr.is_open():
+				scr.close()
+		m.get_parent().queue_free()
+	t.check(tried.size() >= 5, "pages with a part that gave way: %s" % str(tried))
 	GameTheme.ui_scale = keep
