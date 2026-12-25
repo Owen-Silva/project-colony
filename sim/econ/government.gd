@@ -605,6 +605,17 @@ func set_reserve(r: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 			reserve_own.erase(r)
 		_policy(News.POL_RESERVE, cause, old, reserve[r], r)
 
+## small-5: reserve r is the town's own number again, by the charter's rule (Colony.econ_reserve_auto): reserve_kept
+## counts it like the charter's, and a player's number no longer stands for good.
+func auto_reserve(r: int, cause: int = DE.Cause.PLAYER) -> void:
+	if r < 0 or r >= reserve.size():
+		return
+	var hst = econ().host()
+	var old: int = reserve[r]
+	reserve_own.erase(r)
+	reserve[r] = maxi(0, int(hst.econ_reserve_auto(r, _is_bres(r)))) if hst != null and hst.has_method("econ_reserve_auto") else 0
+	_policy(News.POL_RESERVE, cause, old, reserve[r], r)
+
 ## Lane reserve-cap (space-032 seeds 5 and 7: the charter's reserve of a building material is all the public store held
 ## that day, workshops and research huts never went under it, and two towns of twelve stood still for good): what counts of
 ## good r's reserve. One the player set himself: all of it. The charter's: at most one building's worth (host
@@ -1591,12 +1602,47 @@ func to_dict() -> Dictionary:
 		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d), "owed_i": owed_i, "paid_bp": paid_bp,
 		"q_bonds": q_bonds, "bond_dir": bond_dir, "int_due_q": int_due_q, "stop_q": stop_q, "restructures": restructures,
 		"restruct_h": restruct_h}.merged({"keep_cash": keep_cash} if keep_cash != 0 else {}).merged(
-		{"reserve_own": _own_list()} if not reserve_own.is_empty() else {})
+		{"reserve_own": _own_list()} if not reserve_own.is_empty() or not _own_guess().is_empty() else {})
 
 func _own_list() -> Array:
 	var out: Array = reserve_own.keys()
 	out.sort()
 	return out
+
+## small-5: the goods whose reserve the player changed last, read from the news the save keeps (the last NEWS_RING
+## things), oldest first. A save from v0.3.0 to v0.3.2 does not say whose a number is, but it has this; a change that has
+## left the news is told by _own_guess's second look, or stays the town's.
+func _own_by_news() -> Array:
+	var news = econ().news
+	var by := {}
+	for i in news.count:
+		var j: int = posmod(news.head - news.count + i, DE.NEWS_RING) * DE.NEWS_FIELDS
+		if news.ring[j + 2] == DE.NewsKind.POLICY_CHANGE and news.ring[j + 3] == News.POL_RESERVE:
+			by[int(news.ring[j + 7])] = [int(news.ring[j + 4]), int(news.ring[j + 6])]
+	var out: Array = []
+	for r in reserve.size():
+		if by.has(r) and by[r][0] == DE.Cause.PLAYER and by[r][1] == reserve[r]:
+			out.append(r)
+	return out
+
+## The goods whose reserve is the player's by all that a save without `reserve_own` tells, sorted: by the news, and those he
+## holds from a minister (officials.holds: he overruled one on it and has not handed it back). to_dict writes an empty
+## list where this would guess wrong (after Auto). A module on its own, with no economy round it, has nothing to tell by.
+func _own_guess() -> Array:
+	if econ() == null:
+		return []
+	var out := _own_by_news()
+	for r in reserve.size():
+		if not out.has(r) and econ().officials.held_by("reserve:" + String(Defs.RES_IDS[r])) >= 0:
+			out.append(r)
+	out.sort()
+	return out
+
+## After the whole economy is loaded (econ.from_dict; the news and the officials come after this module).
+func loaded(d: Dictionary) -> void:
+	if not d.has("reserve_own"):
+		for r in _own_guess():
+			reserve_own[r] = true
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -1640,7 +1686,7 @@ func snapshot_part() -> Dictionary:
 	return {"tax": {"income": tax[0], "profit": tax[1], "sales": tax[2], "land": tax[3], "income_cls": tax_cls.duplicate()},
 		"benefit": benefit, "min_wage": min_wage, "pub_wage": pub_wage.duplicate(),
 		"cash": e.ledger.bal(DE.ACC_GOV), "debt": e.ledger.loan(DE.ACC_GOV), "payroll_day": public_payroll_day(),
-		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "subsidy": subsidy.duplicate(),
+		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "reserve_own": _own_list(), "subsidy": subsidy.duplicate(),
 		"pub_jobs": pub_jobs.duplicate(true)}
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L4 bodies.

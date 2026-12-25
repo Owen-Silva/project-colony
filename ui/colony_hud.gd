@@ -2143,9 +2143,9 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		lines.insert(int(fire > 0), dry)              # why it stands still: read without scrolling
 		if st == "worn":
 			lines.append("Status: worn")
-	elif S3_STATUS.has(st) or st.begins_with("waiting for "):
+	elif S3_STATUS.has(st) or st.begins_with("waiting for ") or st.begins_with("the town "):
 		# ("no deposit" already has its own line above with the step)
-		if st == "target reached":
+		if st == "target reached" or st.begins_with("the town "):
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
 		elif st != "no power" and st != "low power":     # the power line above says it already
 			lines.append("Status: " + status_words(c, b, st))
@@ -2193,7 +2193,7 @@ static func target_lines(c, b: Dictionary) -> Array:
 	if kept != "" and Contract.left_for(c, b) != "":
 		return ["Status: leaves the %s" % kept]      # the whole sentence stands with its crew (bldg_crew.gd)
 	if kept != "":
-		return ["Status: the town saves its %s" % kept]
+		return ["Status: " + String(c.cit_host.rest_status(b))]
 	return ["Status: paused, town has enough"]
 
 ## Called every frame while building: only real changes touch the controls (re-adding the colour

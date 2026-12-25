@@ -5979,6 +5979,12 @@ func econ_build_want(r: int) -> int:
 func econ_build_floor(r: int) -> int:
 	return int(cit_host._build_floor(r)) if cit_host != null else 0
 
+## small-5: the reserve of r the town sets itself, by the charter's rule (the charter's inputs, Government.reset_to): two of
+## each food a person; of a building material (`bres`) what the public store holds, and one building's worth at least.
+func econ_reserve_auto(r: int, bres: bool) -> int:
+	var n: int = agents.size() * 2 if Defs.FOOD_EAT_ORDER.has(r) else 0
+	return maxi(n, maxi(econ_build_floor(r), int(cit.public_stock(r)))) if bres and cit != null else n
+
 ## v0.3.1: what the town needs from the market so that its level ups get finished, per resource; empty when nothing
 ## waits (then every other number stays what it was). Bricks, concrete and glass for open level ups and for sites that
 ## take them; the goods of a town kiln, cement works or glassworks that is still a site; and for each of those that

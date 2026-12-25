@@ -317,17 +317,21 @@ static func wait_lines(c, cost: Array, got: Array, who := "Waits") -> Array:
 static func saved_input(c, b: Dictionary) -> String:
 	if int(b.get("target", 0)) > 0 or c.cit == null or c.cit_host == null or c.cit_host.firm_rests(b):
 		return ""
-	var r: int = c.cit_host.input_kept(b)
+	var r: int = c.cit_host.rests_for(b)
 	return String(Defs.RES_NAMES[r]).to_lower() if r >= 0 else ""
+
+## The whole sentence for b's card: which input it waits for and what the player can do (small-5), "" = not why it rests.
+static func saved_say(c, b: Dictionary) -> String:
+	return "" if saved_input(c, b) == "" else String(c.cit_host.kept_say(b, int(c.cit_host.rests_for(b))))
 
 ## Lane brick-first: public workshop b rests so that the town's kiln, cement works or glassworks gets its input: the whole
 ## sentence, "" = that is not why it rests.
 static func left_for(c, b: Dictionary) -> String:
 	if saved_input(c, b) == "":
 		return ""
-	var r: int = c.cit_host.input_kept(b)
+	var r: int = c.cit_host.rests_for(b)
 	var kind: String = c.cit_host.kept_for(b, r)
-	if kind == "":
+	if kind == "" or int(c.cit.held(0, r)) <= 0:      # none there: nothing to leave
 		return ""
 	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
 	return "Leaves the %s for the %s: public buildings are waiting for %s." % [String(Defs.RES_NAMES[r]).to_lower(),
@@ -345,8 +349,9 @@ static func maker_line(c, kind: String) -> String:
 				if b.kind == kind and int(b.get("own", 0)) == 0 and not b.has("eo"):
 					var st := String(c.building_status(b))
 					if st == "target reached":
-						var kept := saved_input(c, b)
-						return "Your %s stands still: the town %s." % [nm, "saves its %s for building" % kept if kept != "" else "has enough %s" % good]
+						return "Your %s stands still: the town has enough %s." % [nm, good]
+					if st.begins_with("the town saves "):
+						return "Your %s stands still: %s for building." % [nm, st]
 					if st != "":
 						return "Your %s stands still: %s." % [nm, st]
 					return "Your %s has no workers." % nm if int(b.workers) <= 0 else "Your %s makes %s." % [nm, good]
