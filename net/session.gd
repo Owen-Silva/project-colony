@@ -78,7 +78,11 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 22                   # 22: v0.3.3: only the last 16 cancelled contracts stay in the history, a block built behind a ship no
+const PROTO := 24                   # 24: the version after v0.3.3: a town that was away counts its absence to the second and ages its people
+										#    by it (lane small-7: saved key "rest_left" in families), a company's own builders go home while
+										#    a site lacks goods and are asked back when they come (lane site-order), and boats and trading
+										#    ships stop at a way that was closed (lane ships-1224). 23 is the orbit tree
+										# 22: v0.3.3: only the last 16 cancelled contracts stay in the history, a block built behind a ship no
 										#    longer turns it back, Allow on a player's request that has run out does nothing, and workers of a
 										#    power station of level 6 or 7 no longer stop at a missing recipe (all lane small-rules): the same
 										#    turns give other results on 20. 21 is the space line that took in v0.3.2
