@@ -76,6 +76,8 @@ func test_homepl_office_sells_above_it(t) -> void:
 	t.check(int(got[0]) > 0 and int(got[1]) > 0, "600 past the number: the state offers (%d) and the site gets planks (%d)" % got)
 
 ## What stays for company sites, good by good: nothing waits, less waits than the office could sell, more waits than that.
+## (Lane firm-goods: up to a tenth past its number the office sells nothing, so nothing stays. This test had 1 and 250
+## units stay there, for companies that never got them.)
 func test_homepl_claim(t) -> void:
 	var p: Array = GrowT.new()._real(400)
 	var c = p[0].colony
@@ -94,12 +96,33 @@ func test_homepl_claim(t) -> void:
 			if own:
 				CapT._player(t, c, r, rsv)
 			var to := _sells_to(c, r)
-			for row in [[-to, 0], [-1, 0], [0, 0], [1, 1], [250, 250], [first + WAITS, first + WAITS], [first + WAITS + 500, first + WAITS]]:
+			for row in [[-to, 0], [-1, 0], [0, 0], [1, 0], [to / 10, 0], [to / 10 + 1, to / 10 + 1], [first + WAITS, first + WAITS], [first + WAITS + 500, first + WAITS]]:
 				FirstT._hold(c, r, to + int(row[0]))
 				var spare := {r: 0}
 				h._less_company_sites(e, spare)
 				t.check(-int(spare[r]) == int(row[1]), "reserve %d%s, store %+d past %d: %d stay for companies, wanted %d" % [rsv,
 					" (the player's)" if own else "", row[0], to, -int(spare[r]), row[1]])
+
+## 330 in store, a number of 300: the office sells none of the 30, so the homes leave none of them.
+func test_homepl_band(t) -> void:
+	var s = BrickT._asking()
+	var c = s.colony
+	var e = c.econ
+	var r: int = R.PLANKS
+	var g: int = DE.good_of_res(r)
+	CapT._room(c)
+	e.gov.arrears_on = 0
+	e.market.withdraw(DE.ACC_GOV, g, 1000000)
+	e.market.prices[g] = maxi(int(e.market.prices[g]), int(e.market.ref_cost[g]) * 2)
+	_company_site(e, [[g, WAITS]])
+	CapT._player(t, c, r, 300)
+	t.check(_sells_to(c, r) == 300, "setup: its number is %d" % _sells_to(c, r))
+	for row in [[330, 0], [331, 31]]:
+		FirstT._hold(c, r, row[0])
+		t.check(int(e.gov.office_above(e, c, r)) == int(row[1]), "%d in store: companies can be sold %d of it, wanted %d" % [row[0], e.gov.office_above(e, c, r), row[1]])
+		e.gov._state_office(e, c, r)
+		if int(row[1]) == 0:
+			t.check(int(e.market.offered(DE.ACC_GOV, g)) == 0, "and the office offers none: %d" % e.market.offered(DE.ACC_GOV, g))
 
 ## The home itself, with a company site that waits for far more than there is.
 func test_homepl_home_grows(t) -> void:
@@ -118,7 +141,7 @@ func test_homepl_home_grows(t) -> void:
 		wants.append([DE.good_of_res(r), WAITS])
 	_company_site(e, wants)
 	# [reserve, set by the player, units past what must stay (-1 = one short of the step), does the home grow]
-	for row in [[5000, false, -1, false], [5000, false, 0, true], [700, true, 0, false], [700, true, WAITS * 2, true]]:
+	for row in [[5000, false, -1, false], [5000, false, 0, true], [700, true, 0, true], [700, true, 100, false], [700, true, WAITS * 2, true]]:
 		var note: Array = []
 		for r in goods:
 			if bool(row[1]):

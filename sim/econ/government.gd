@@ -1176,7 +1176,7 @@ func _state_office(e, hst, r: int) -> void:
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
 		m.bid(DE.ACC_GOV, g, maxi(div, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
-	elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
+	elif _past_band(stock, tgt):
 		if m.price(g) < int(m.ref_cost[g]):
 			var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
 			if back2 > 0:
@@ -1211,14 +1211,22 @@ func host_div(e, g: int) -> int:
 func _sells_to(r: int, div: int, want: int) -> int:
 	return maxi(reserve[r] * div, want)
 
+## The office sells only from a band above that number on (lane firm-goods: one line for it and for office_above).
+func _past_band(stock: int, tgt: int) -> bool:
+	return stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP)
+
 ## Lane home-planks: units of the public store past that number, all that companies can ever be sold of it. What companies
 ## wait for beyond that comes from the market, so nobody has to leave it in the store for them.
+## Lane firm-goods: 0 inside the band. With 330 in store and a number of 300 the homes left 30 for companies that the
+## office never put on sale: both waited for good.
 func office_above(e, hst, r: int) -> int:
 	var g: int = DE.good_of_res(r)
 	if g < 0:
 		return 0
 	var div := host_div(e, g)
-	return maxi(0, int(hst.econ_stock(r)) * div - _sells_to(r, div, _build_want(e, hst, r))) / div
+	var stock: int = int(hst.econ_stock(r)) * div
+	var tgt := _sells_to(r, div, _build_want(e, hst, r))
+	return (stock - tgt) / div if _past_band(stock, tgt) else 0
 
 ## Lane fs-fix-econ #1 (R7): what the public works want on hand of building material r (host econ_build_want: one
 ## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
