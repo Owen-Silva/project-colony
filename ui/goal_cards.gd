@@ -73,6 +73,7 @@ var _hold_sig := ""
 var _open_views := 0
 var _chip := Rect2()                         # the multiplayer chip where the column was last placed under it
 var _command := Rect2()
+var _line := Rect2()                         # the red line under the top bar, likewise (space-small-3)
 var _collapsed := false
 var _folded := false                         # the cards folded by themselves (after day 2, not opened since)
 var _opened: Array = []                      # stands in for main.prefs.goals_open where there are no prefs
@@ -140,9 +141,10 @@ func _process(delta: float) -> void:
 	refresh()
 
 ## Something the column stands clear of changed: refresh now, not at the next beat. (The multiplayer chip grew over
-## the cards when "Waiting for ..." turned back into "Hosting: invite code ...", for up to REFRESH_S.)
+## the cards when "Waiting for ..." turned back into "Hosting: invite code ...", for up to REFRESH_S; the Goals button lay
+## over the first letters of a fresh "No food left ..." as long.)
 func _stale() -> bool:
-	return _view_mask() != _open_views or _chip_rect() != _chip or _command_rect() != _command
+	return _view_mask() != _open_views or _chip_rect() != _chip or _command_rect() != _command or _line_rect() != _line
 
 # ---- state ----
 
@@ -197,6 +199,7 @@ func refresh() -> void:
 	_open_views = views
 	_chip = _chip_rect()
 	_command = _command_rect()
+	_line = _line_rect()
 	if _hidden_now():
 		_show("")
 		return
@@ -753,6 +756,10 @@ func _command_rect() -> Rect2:
 	if main != null and "hud" in main and main.hud != null and main.hud.has_method("_command_card_rect"):
 		return main.hud._command_card_rect()
 	return Rect2()
+
+func _line_rect() -> Rect2:
+	var hs = main.get("hud_survival") if main != null else null
+	return hs.banner_rect() if hs != null and is_instance_valid(hs) else Rect2()
 
 ## The multiplayer chip ("Hosting: invite code ..."), empty in single player.
 func _chip_rect() -> Rect2:

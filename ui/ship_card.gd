@@ -85,7 +85,7 @@ func _write(l: Label, t: String) -> void:
 		l.text = t
 
 func _place() -> void:
-	var tops: Array = [_hud.top_rect(), _hud.badge_rect()]
+	var tops: Array = [_hud.top_rect()] + _hud.badge_rects()
 	var mm = _hud._extra
 	if mm != null and mm.is_visible_in_tree():
 		tops.append(mm.get_global_rect())

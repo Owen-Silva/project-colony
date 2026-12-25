@@ -34,6 +34,7 @@ const TOP_MOST := 0.35        # the desk never starts lower than this part of th
 const MAP_ART := 116.0        # the minimap's column on the right
 const LEFT_ART := 142.0
 const CLOSE_ART := 15.0       # EUI.button's own height
+const CLOSE_BOXES: Array[StringName] = [&"normal", &"hover", &"pressed", &"focus", &"disabled"]
 const LIVE_S := 0.5
 const PACT_REST_MS := 2000
 const AGO_TICKS := LettersView.HOUR_TICKS       # the "N game hours ago" words move on once a game hour
@@ -101,6 +102,8 @@ var _pact_rest := 0           # msec a pact button was pressed (0 = none)
 var _read_asked := {}
 var _scroll_to := -1
 var _scroll_n := 0
+var _slim := 0.0              # its box is drawn this many px in from its top and bottom
+var _slim_of: StyleBox = null  # and made from this one
 var _least := 0.0             # Close is at least this many screen px each way
 var news: Control            # the strip news stands in while it is on the desk
 var _below := false           # letters may have come in under the part of the thread the player is reading
@@ -561,9 +564,12 @@ func _place() -> void:
 		_least = least
 		phone.anew()
 		GameTheme.set_min(close_btn, Vector2(least / k, maxf(CLOSE_ART, least / k)))
+		for b: Button in [tab_players, tab_letters, tab_civs]:      # beside the taller Close the tabs keep their own height
+			b.size_flags_vertical = Control.SIZE_SHRINK_CENTER if least > 0.0 else Control.SIZE_FILL
 	if _open:
 		phone.place(narrow, w * k)
 		_news_slot()
+		_slim_close()
 	var top := _held_top(k, x * k)
 	var at := Vector2(x * k, top)
 	var sz := Vector2(w * k, minf(tall * k, root.size.y - top - EDGE_ART * k))
@@ -574,6 +580,27 @@ func _place() -> void:
 	var b = _hud_banner()
 	if b != null:
 		_veil(b, _open and b.visible and Rect2(at, sz).intersects(b.get_global_rect()))
+
+## space-small-3: on a phone Close keeps its 44 x 44 px for a thumb, but its wood is only as tall as the tabs beside it: a
+## square block stood in the header. The boxes are the theme's own, drawn `_slim` px in from the top and the bottom.
+func _slim_close() -> void:
+	var cut := 0.0
+	if _least > 0.0:
+		cut = maxf(0.0, floorf((close_btn.get_combined_minimum_size().y - tab_players.get_combined_minimum_size().y) / 2.0))
+	var from := panel.get_theme_stylebox(&"normal", &"GameButton")
+	if cut == _slim and (cut == 0.0 or from == _slim_of):
+		return
+	_slim = cut
+	_slim_of = from
+	for n: StringName in CLOSE_BOXES:
+		var had := panel.get_theme_stylebox(n, &"GameButton")
+		var b: StyleBox = had.duplicate() if cut > 0.0 else null
+		if b is StyleBoxTexture or b is StyleBoxFlat:
+			b.expand_margin_top -= cut
+			b.expand_margin_bottom -= cut
+			close_btn.add_theme_stylebox_override(n, b)
+		else:
+			close_btn.remove_theme_stylebox_override(n)
 
 ## A14: news on the desk moved the rows under the pointer down. Its strip is now taken from the end of the part that can
 ## give up height (a list, the empty stretch of a form, a phone's page): what stands over it and the buttons under it

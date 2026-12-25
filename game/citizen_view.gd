@@ -580,7 +580,7 @@ func _tag_keep_outs() -> Array:
 		out.append(hc.top_rect())
 		out.append(hc.bottom_rect())
 		out.append(hc.menu_bar_rect())
-		out.append(hc.badge_rect())
+		out.append_array(hc.badge_rects())
 		out.append_array(hc.side_rects())
 	var hs = main.get("hud_survival")
 	if hs != null:
@@ -1029,13 +1029,13 @@ func _show_tip(text: String, sp: Vector2, what: String, head := -2) -> void:
 	# QA 12-10: the Speed/Zoom badge (hud layer 10) printed over a tooltip (layer 7) shown near the minimap.
 	# Placed once per show, so it costs nothing per frame: drop below the badge, else sit left of it.
 	var hc = main.get("hud_colony")
-	if hc != null and hc.has_method("badge_rect"):
-		var b: Rect2 = hc.badge_rect()
-		if b.size.x > 0.0 and Rect2(p, sz).intersects(b):
-			if b.end.y + 4.0 + sz.y <= vp.y:
-				p.y = b.end.y + 4.0
-			else:
-				p.x = maxf(0.0, b.position.x - sz.x - 4.0)
+	if hc != null and hc.has_method("badge_rects"):
+		for b: Rect2 in hc.badge_rects():
+			if b.size.x > 0.0 and Rect2(p, sz).intersects(b):
+				if b.end.y + 4.0 + sz.y <= vp.y:
+					p.y = b.end.y + 4.0
+				else:
+					p.x = maxf(0.0, b.position.x - sz.x - 4.0)
 	# look-lk5b #3 (QA 12-10: a family-plan thought card over the Woodcutter panel title): the card (layer 7) never
 	# sits on an open HUD panel (building panel, minimap, resource bar, bottom cluster, menu bar, badge, clock card,
 	# COMMAND card). Once per show: no per-frame cost. The market bubbles draw on CitizenLabels (layer 2), under them.
