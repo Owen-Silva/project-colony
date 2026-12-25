@@ -398,6 +398,7 @@ func scene_test_rescap_auto_news_says_the_towns_rules(t) -> void:
 func test_rescap_auto_told_once(t) -> void:
 	var s = BrickT._asking()
 	var gov = s.colony.econ.gov
+	FirstT._hold(s.colony, R.PLANKS, 40)           # the rule asks for what the store holds: some
 	gov.auto_reserve(R.PLANKS)
 	var rule: int = gov.reserve[R.PLANKS]
 	gov.set_reserve(R.PLANKS, rule + 7)
@@ -434,3 +435,18 @@ func test_rescap_auto_news_is_never_guessed_his(t) -> void:
 	t.check(_find_gov(s.to_dict()).get("reserve_own") == [], "all back on Auto: the save has an empty list, as before")
 	gov.set_reserve(R.PLANKS, 50)
 	t.check(gov._own_by_news() == [int(R.PLANKS)], "set by him again, it is his again: %s" % str(gov._own_by_news()))
+	# his number can be the very one the rules ask for: only the line of Auto tells that it is his no more
+	FirstT._hold(s.colony, R.PLANKS, 40)
+	gov.auto_reserve(R.PLANKS)
+	var rule: int = gov.reserve[R.PLANKS]
+	gov.set_reserve(R.PLANKS, rule + 7)
+	gov.set_reserve(R.PLANKS, rule)
+	t.check(rule > 0 and gov._own_by_news() == [int(R.PLANKS)], "%d, set by him: his" % rule)
+	gov.auto_reserve(R.PLANKS)
+	t.check(int(gov.reserve[R.PLANKS]) == rule and gov._own_by_news() == [], "%d by the rules: not his: %s" % [rule, str(gov._own_by_news())])
+	d = JSON.parse_string(JSON.stringify(s.to_dict()))
+	t.check(_find_gov(d).get("reserve_own") == [], "the save says that nothing is his")
+	_find_gov(d).erase("reserve_own")
+	var e = Sim.new()
+	e.from_dict(d)
+	t.check(e.colony.econ.gov._own_list() == [], "without that list too: %s" % str(e.colony.econ.gov._own_list()))
