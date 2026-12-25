@@ -324,7 +324,7 @@ freight.port_of(co) -> int                              # the port it was founde
 freight.check() -> Array                                # F1 escrow == open bookings, F2 no company/family cash < 0
 market.withdraw(seller_acct, g, qty) -> int             # take back up to qty unsold units; returns units taken back
 market.bid(buyer_acct, g, qty, cat) -> void             # queue a B2B bid (inputs, construction, gov, export) for slot 2
-market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry)
+market.take_filled(buyer_acct, g) -> int                # units delivered by cleared bids since the last call (clears the entry); what a site does not need goes back in for the work
 market.consumer_price(g) -> int ; market.sales_tax_bp() -> int   # price x (1 + retail margin + sales tax) ; the tax rate
 market.why_price(g) -> Array ; market.price_ago(g, days_ago) -> int   # top causes of g's last moves ; closing price days ago
 market.clear_b2b_hour(h) ; market.update_prices_day(d)

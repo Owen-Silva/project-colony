@@ -588,6 +588,9 @@ func _take_fills(e, h: int) -> void:
 					_row_sync(p)
 				if mixed and int(p.owner) != py:
 					capex -= (x0 - x) * pr
+			if x > 0:                           # bought for its work (inputs, the town's store): left there for that
+				m._fill(py, g, x)
+				capex -= x * pr
 			if capex > 0 and py >= DE.ACC_FIRM:
 				e.firms.note_capex(py - DE.ACC_FIRM, capex)
 
