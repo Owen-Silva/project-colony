@@ -710,11 +710,15 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 func may_deal(a: int, b: int) -> bool:
 	if lead != null:
 		return lead.relations.may_deal(a, b)
-	if has_town(a) and has_town(b):
+	if (has_town(a) and has_town(b)) or men_between(a, b):
 		return true
-	if came_away != 0 and _ok(a) and _ok(b) and came_away & (_came_bit(a, b) | _came_bit(b, a)) != 0:
-		return true
-	return came_pair(a, b) or pact_of(a, b) != 0 or offer_of(a, b) != 0 or offer_of(b, a) != 0
+	return pact_of(a, b) != 0 or offer_of(a, b) != 0 or offer_of(b, a) != 0
+
+## Did soldiers of one of them come down from orbit against the other, on whatever planet that is awake?
+func men_between(a: int, b: int) -> bool:
+	if lead != null:
+		return lead.relations.men_between(a, b)
+	return came_pair(a, b) or (came_away != 0 and _ok(a) and _ok(b) and came_away & (_came_bit(a, b) | _came_bit(b, a)) != 0)
 
 func _offer_set(from: int, to: int, kind: int, until: int) -> void:
 	var o := (from * PLAYERS + to) * S_N

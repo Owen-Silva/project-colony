@@ -717,7 +717,7 @@ func _pact_pressed(op: String, kind: int) -> void:
 func _fallen(p: int) -> bool:
 	if not LettersView.player_ok(sim, p):
 		return true
-	return bool(sim.players[p].defeated) and (sim.relations == null or not sim.relations.may_deal(me, p))
+	return bool(sim.players[p].defeated) and (sim.relations == null or not sim.relations.men_between(me, p))
 
 func _thread() -> void:
 	if pid < 0:
