@@ -714,6 +714,7 @@ func step_zoom(zoom_in: bool) -> void:
 func _exit_tree() -> void:
 	HostColony.adopt_old_saves = false
 	_unlock_world()   # lane sm2-lock
+	ColonyView.SpaceView.settle()
 
 func _process(delta: float) -> void:
 	_now += delta

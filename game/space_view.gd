@@ -69,6 +69,13 @@ static func finish() -> void:
 		for n: String in SpaceArt.frames(b):
 			_frames.add_frame(b, _tex[n])
 
+## Wait for a worker that still draws: one alive when the program ends runs a script that is gone by then (game/main.gd calls
+## it as it closes). Nothing is lost: a later ready() draws again.
+static func settle() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
 static func _draw_all() -> void:
 	var out := {}
 	var moving: Array = ["rocket.down"]
