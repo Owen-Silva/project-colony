@@ -38,6 +38,42 @@ func _ms(t0: int) -> float:
 func _say(what: String) -> void:
 	print("LANDO ", what)
 
+## ui/landing_picker.gd _process() once more, with a clock in it: [measure_ahead, chunks, longest chunk, textures, line].
+func _parts(pk) -> Array:
+	var out := [0.0, 0.0, 0.0, 0.0, 0.0]
+	pk._look_on()
+	if pk._world == null:
+		return out
+	var t0 := Time.get_ticks_usec()
+	if not pk._known and MapView.measure_ahead(pk._look, pk._work):
+		pk._known = true
+		pk._pal = MapView.palette_of(pk._look)
+		for c: Vector2i in pk._tex:
+			pk._stale[c] = true
+	out[0] = _ms(t0)
+	for c: Vector2i in pk._chunks_in_view():
+		if pk._tex.has(c) and not pk._stale.has(c):
+			continue
+		pk._stale.erase(c)
+		var t := Time.get_ticks_usec()
+		var im: Image = pk._chunk(c)
+		out[1] += _ms(t)
+		out[2] = maxf(out[2], _ms(t))
+		t = Time.get_ticks_usec()
+		pk._tex[c] = ImageTexture.create_from_image(im)
+		out[3] += _ms(t)
+		pk.ground.queue_redraw()
+		if Time.get_ticks_usec() - t0 > pk.BUDGET_USEC:
+			return out
+	var i: int = pk.lines.find("")
+	if i >= 0:
+		var t := Time.get_ticks_usec()
+		pk.lines[i] = pk.place_line(pk._world, pk.spots[i], pk._mine)
+		pk._rows[i].text = "%d. %s" % [i + 1, pk.lines[i]]
+		pk._say()
+		out[4] = _ms(t)
+	return out
+
 ## Opens the window on planet `to` and drives it by hand, one _process() a frame.
 func _look_at(what: String, to: int) -> void:
 	var su = main.space_ui
@@ -71,7 +107,7 @@ func _look_at(what: String, to: int) -> void:
 	var sum := 0.0
 	var top := 0.0
 	var quiet := 0
-	while n < 2000 and quiet < 30:
+	while n < 400 and quiet < 30:
 		await process_frame
 		n += 1
 		tm.us = 0
@@ -81,14 +117,14 @@ func _look_at(what: String, to: int) -> void:
 		var had: int = pk._tex.size()
 		var lines: int = pk.lines.count("")
 		var t := Time.get_ticks_usec()
-		pk._process(0.016)
+		var own := _parts(pk)
 		var ms := _ms(t)
 		sum += ms
 		top = maxf(top, ms)
 		if ms > 12.0:
-			_say("%s: frame %d %.1f ms: search %s %.1f, ground is there %.1f, may a ship land %.1f, own %.1f (%d pictures, %d lines, known %s)" % [
+			_say("%s: frame %d %.1f ms: search %s %.1f, ground is there %.1f, may a ship land %.1f, own %.1f (%d pictures, %d lines, known %s), measure %.1f chunks %.1f (longest %.1f) textures %.1f line %.1f" % [
 				what, n, ms, tm.kind, tm.us / 1000.0, part.found / 1000.0, part.check / 1000.0,
-				ms - (tm.us + part.found + part.check) / 1000.0, pk._tex.size() - had, lines - pk.lines.count(""), pk._known])
+				ms - (tm.us + part.found + part.check) / 1000.0, pk._tex.size() - had, lines - pk.lines.count(""), pk._known] + own)
 		quiet = quiet + 1 if not pk.looking() and pk._known and pk._stale.is_empty() and not pk.lines.has("") else 0
 	_say("%s: %d frames, %.1f ms in all, longest %.1f, quiet %s" % [what, n, sum, top, quiet >= 30])
 	_rec_off("%s (window driven by hand)" % what)
@@ -156,12 +192,23 @@ func _run() -> void:
 	await qa.wait(4.0)
 	_idle_ms = _rec_off("quiet town")
 	var to: int = uni.target()
-	_say("recipes ready %s, loaded %s, async %s, pending %s" % [Bake.recipes_ready(), Bake._recipes != null, main.chunks.async_bake, main.chunks.bake_pending()])
+	# "cold": nobody asked for the biome recipes yet, as in space_flight_qa.gd. Else they are loaded, as after the title screen.
+	var cold: bool = "--cold" in OS.get_cmdline_user_args()
+	_say("== %s, asked for %d recipes, loaded %s, async %s, pending %s" % ["cold" if cold else "after the title", Bake._preloading.size(), Bake._recipes != null, main.chunks.async_bake, main.chunks.bake_pending()])
+	if not cold:
+		var t0 := Time.get_ticks_usec()
+		Bake.preload_recipes()
+		_say("preload_recipes() %.1f" % _ms(t0))
+		await qa.until(func(): return Bake.recipes_preloaded(), 20.0)
+	print("LANDO where %d, ready %s" % [uni.where(main.me), "-" if cold else str(Bake.recipes_ready())])
 	await _look_at("nobody there", to)
 	for p in [Bake._pending] + Bake._orphans + [Bake._current]:
 		if p != null:
 			_say("parts: planet %s plan_ms %.1f, jobs %d" % [p.keys, p.plan_ms, p.jobs.size()])
 	_body_parts(to)
+	if cold:
+		_end()
+		return
 	var at: Vector2i = uni.good_spots(to, main.me)[0]
 	Fly._do(uni, Commands.space_load(0, int(pad.id), {"people": Fly._people(uni, 3), "goods": [[Defs.Res.BREAD, 40]]}))
 	Fly._do(uni, Commands.space_launch(0, int(pad.id), to, at.x, at.y))
