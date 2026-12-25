@@ -16,12 +16,24 @@ for r in $(seq 1 "${SP_REPS:-2}"); do
 		L=shots/sprites/win-$S-$r.log
 		LOADS=()
 		if [ $S = town-load ]; then
-			for i in $(seq 1 $(( $(nproc) * 2 ))); do ( while :; do :; done ) & LOADS+=($!); done
+			# Native processes above normal priority: Git Bash loops did not slow the game at all (frames 174 against 176).
+			for i in $(seq 1 $(( $(nproc) * 2 ))); do
+				python -c "import ctypes, time
+k = ctypes.windll.kernel32
+k.GetCurrentProcess.restype = ctypes.c_void_p
+k.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+if not k.SetPriorityClass(k.GetCurrentProcess(), 0x8000): print('LOAD priority not set')
+e = time.time() + 230
+while time.time() < e:
+    f = time.time() + 0.02 + 0.03 * (hash(str(e)) % 3)
+    while time.time() < f: pass
+    time.sleep(0.02)" & LOADS+=($!)
+			done
 		fi
 		timeout -k 20 240 "$G" --path . --rendering-method gl_compatibility --resolution 1280x720 -- --bench="${SP_SECS:-22}" --seed=77 \
 			--worldgen=2 --update-url=http://127.0.0.1:9/none --bench-downtown=60 --bench-local=day --bench-sky=clear --bench-sprites >$L 2>&1
 		[ ${#LOADS[@]} -gt 0 ] && { kill "${LOADS[@]}"; wait "${LOADS[@]}" 2>/dev/null; }
-		echo "== $S win run $r"
+		echo "== $S win run $r loads=${#LOADS[@]} cores=$(nproc)"
 		grep -aE "^SPRITES|^BENCH (start|result|prof)|^OpenGL|SCRIPT ERROR|Parse Error|Error calling" $L | cut -c1-420
 		grep -aqE "SCRIPT ERROR|Parse Error|Error calling method" $L && bad=1
 		grep -aqE "^SPRITES frames=[1-9]" $L || { echo "no SPRITES lines"; tail -15 $L; bad=1; }
