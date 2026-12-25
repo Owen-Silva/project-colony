@@ -19,6 +19,8 @@ CUTS = {
  "wakes_rested": ("sim/space/universe.gd", "\t\t\t\tp.colony.families.wake(p.colony, s._on_the_road(p.colony))", "\t\t\t\tpass"),
  "online_rested": ("sim/sim.gd", "home.families.wake(home, _on_the_road(home))", "pass"),
  "one_look": ("sim/colony.gd", "\t_out_left -= 1\n", "\t_out_left -= 2\n"),
+ "light_shared": ("sim/citizens/host_colony.gd", "\nvar _grid_ids2 := [{}, {}]", "\nstatic var _grid_ids2 := [{}, {}]"),
+ "light_late": ("sim/citizens/host_colony.gd", "\t\tfree = _light_fill(free)\n", "\t\tpass\n"),
  "weather_stays": ("game/colony_view.gd", "\tambient.live_weather = sim.weather_on ", "\tpass "),
  "biome_stays": ("game/chunk_renderer.gd", "\telif Ambient.view_biome != 0:\n\t\tAmbient.view_biome = 0\n", ""),
  # Rows of small7_red.txt (4) and small8_red.txt (1) that cloud_left_red.sh cannot prove here: it puts whole old files back, and
@@ -68,6 +70,8 @@ born_age test_planets_rules test_planets_ages_in_a_town_that_rests
 wakes_rested test_planets_rules test_planets_rest_ends_for_a_planet_that_slept
 online_rested test_planets_rules test_planets_rest_only_when_he_is_offline
 one_look test_planets_rules test_planets_shut_in_people_walk_out
+light_shared test_planets_rules test_planets_light_first
+light_late test_planets_rules test_planets_light_first
 weather_stays test_planets_rules scene_test_planets_weather_of_the_world_i_see
 biome_stays test_planets_rules scene_test_planets_weather_of_the_world_i_see
 courier_out test_small7_age test_small7_courier_home_the_same_day

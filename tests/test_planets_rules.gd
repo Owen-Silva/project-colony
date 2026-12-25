@@ -21,6 +21,7 @@ const WO = preload("res://tests/test_way_out.gd")
 const CI = preload("res://tests/test_closed_in.gd")
 const CO = preload("res://tests/test_closed_off.gd")
 const Small9 = preload("res://tests/test_small9.gd")
+const LF = preload("res://tests/test_light_first.gd")
 const Town = preload("res://tests/test_space_orders_ui.gd")
 const R := Defs.Res
 const DAY := Defs.DAY_TICKS
@@ -223,6 +224,55 @@ func test_planets_swimming(t) -> void:
 	t.check(at.x >= 0, "setup: room for one more at home")
 	Small9._swim(u.home, true)
 	t.check(MeView.swim_why(u.home, 0) == Small9.SWIM and not _build(u, 0, at) and u.home.events.has(Small9.SWIM), "home again: he swims here: %s" % [u.home.events])
+
+# --- Light before the reserve (power-coal): each planet's station, coal and people are its own ------------------------
+
+## What a town holds and who works where: [goods, public goods, buildings, people].
+static func _books(s) -> String:
+	var c = s.players[0].colony
+	return str([Array(c.stock), Array(c.cit.pub), c.buildings.map(func(b): return [int(b.id), int(b.workers), int(b.get("fuel", 0)), Array(b.inp), int(b.get("pw", 0))]),
+		c.agents.map(func(a): return [int(a.id), int(a.b), int(a.x), int(a.y)])])
+
+static func _at(c, id: int) -> int:
+	return c.agents.filter(func(a): return int(a.b) == id).size()
+
+## The same town twice, the same ids and the same tick. The planet's company shop has a worker and no power, home's shop
+## is empty: the planet's grid needs its coal station, home's does not, and in both the kiln waits for the coal.
+func test_planets_light_first(t) -> void:
+	var h := LF._makers(t)
+	var p := LF._makers(t)
+	h[0].set_workers(int(h[2].id), 0)
+	var g := _join(WO._loaded(h[3]), p[3])
+	var u = g[0]
+	var there = u.bodies[g[1]]
+	var gen: Dictionary = p[1]
+	var id := int(gen.id)
+	var need := int(p[5])
+	t.check(id == int(h[1].id) and int(u.home.tick) == int(there.tick), "setup: station %d and %d, tick %d and %d" % [id, int(h[1].id), int(u.home.tick), int(there.tick)])
+	for i in 2:                                 # home asks first, as in a step; then once more, from what is known this tick
+		var a: int = u.home.colony.cit_host.avail_for(u.home.colony.building(id), R.COAL)
+		var b: int = there.colony.cit_host.avail_for(gen, R.COAL)
+		t.check(a <= 0, "asked %d: home's station leaves the coal for the kiln: %d" % [i + 1, a])
+		t.check(b == need, "asked %d: the planet's may burn it: %d of %d" % [i + 1, b, need])
+	_quiet(u.home)
+	var alone = WO._loaded(u.home)              # home in a world of its own
+	alone.afar = u.home.afar.duplicate()
+	t.check(_books(alone) == _books(u.home), "setup: the copy is the same town")
+	var most := 0
+	var n := 0
+	while n < 3000 and int(p[2].get("pw", 0)) <= 0:
+		u.step()
+		alone.step()
+		n += 1
+		most = maxi(most, _at(there.colony, id))
+		if n % 50 == 0 and _books(alone) != _books(u.home):
+			t.check(false, "home is another town than alone after %d ticks" % n)
+			return
+	var coal: int = there.colony.stock[R.COAL]
+	print("planets light: %d ticks, coal %d of %d, fuel %d, at the station %d" % [n, coal, need, int(gen.get("fuel", 0)), most])
+	t.check(int(p[2].get("pw", 0)) > 0, "the planet's shop has power after %d ticks" % n)
+	t.check(coal < need and most == 1, "from its own coal and by one of its own people: %d of %d left, %d there" % [coal, need, most])
+	t.check(_books(alone) == _books(u.home), "home is the same as alone after %d ticks" % n)
 
 # --- People walled in, and buildings nobody can get into (closed-in, closed-off) --------------------------------------
 
