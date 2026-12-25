@@ -303,7 +303,7 @@ func scene_test_farzoom_first_frame_has_both_kinds(t) -> void:
 		t.check(smooth.call() == (1 if spell < 2 else 0), "far view %d: %d smooth tiles in its first frame" % [spell + 1, smooth.call()])
 		t.check(r._fhold.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "far view %d: the others are not exact" % (spell + 1))
 		if spell < 2:
-			t.check(r._far_rect(r._first).has_point(c), "far view %d: the smooth tile is not the one in the middle of the screen" % (spell + 1))
+			t.check(r._first != null and r._far_rect(r._first).has_point(c), "far view %d: the smooth tile is not the one in the middle of the screen" % (spell + 1))
 		r._first_f = -1                            # (the runner does not wait for frames: as if one had passed)
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
 		t.check(smooth.call() == 0, "far view %d: a smooth tile stays" % (spell + 1))
@@ -423,7 +423,7 @@ func scene_test_farzoom_hidden_tiles_have_a_limit(t) -> void:
 		var px0: int = px.call()
 		stand.call(1)
 		var n1: int = r._fpool.size() + r._ftiles.size()
-		t.check(n1 >= n0 - ChunkRenderer.FAR_LET_GO and n1 < n0, "%s: %d of %d let go in one frame" % [size, n0 - n1, n0])
+		t.check(n1 >= n0 - 2 and n1 < n0, "%s: %d of %d let go in one frame" % [size, n0 - n1, n0])
 		stand.call(300)
 		var side := 2 * (ChunkRenderer.FAR_MARGIN + ChunkRenderer.FAR_TILE)
 		var one: float = (size.x + side) * (size.y + side)
@@ -451,6 +451,14 @@ func scene_test_farzoom_the_title_keeps_no_pictures(t) -> void:
 		m.call(way)
 		t.check(m.chunks._ftiles.is_empty() and m.chunks._fpool.is_empty() and m.chunks._fback.is_empty(), way + ": %d + %d tiles are kept" % [m.chunks._ftiles.size(), m.chunks._fpool.size()])
 		m.queue_free()
+
+## The earlier tiles by their place, counted anew: what _fgrid has to be.
+static func _places(r) -> Dictionary:
+	var grid := {}
+	for ft in r._fback:
+		var at: Dictionary = grid.get_or_add(ft.px / ft.z, {})
+		at[ft.key] = at.get(ft.key, 0) + 1
+	return grid
 
 ## What _far_covered() has to answer: the question put to every earlier tile, one after the other.
 static func _covered(r, q: Rect2) -> bool:
@@ -496,13 +504,9 @@ func scene_test_farzoom_asks_only_the_tiles_under_it(t) -> void:
 			z = goal if i == 6 else lerpf(z, goal, 0.4)
 			c += Vector2(37.0, -11.0)
 			r.set_zoom(z, goal)
-			var grid := {}
-			for ft in r._fback:
-				var side: float = ft.px / ft.z
-				if not grid.has(side):
-					grid[side] = {}
-				grid[side][ft.key] = grid[side].get(ft.key, 0) + 1
-				twice += int(grid[side][ft.key] > 1)
+			var grid := _places(r)
+			for side in grid:
+				twice += grid[side].values().filter(func(m): return m > 1).size()
 			stale += int(grid != r._fgrid)
 			most = maxi(most, r._fback.size())
 			var tw: float = r.far_tile_px() / r._tz
@@ -521,6 +525,24 @@ func scene_test_farzoom_asks_only_the_tiles_under_it(t) -> void:
 	t.check(yes > 500 and no > 500 and most > 60 and twice > 0, "this proves nothing: %d covered, %d not, %d tiles, twice %d" % [yes, no, most, twice])
 	t.check(wrong == 0, "%d of %d answers are not those of a walk over all earlier tiles" % [wrong, yes + no])
 	t.check(stale == 0, "in %d frames the places were not those of the earlier tiles" % stale)
+	# a 4K screen has more of them than FAR_BACK_MAX lets stay: the oldest go when the wheel turns
+	size = Vector2(3840, 2160)
+	r.set_zoom(0.25)
+	r.update_view(c.x, c.y, size / 0.25)
+	var gone := 0
+	stale = 0
+	z = 0.25
+	for goal: float in [0.5, 0.25, 0.7, 0.3]:
+		z += 0.01
+		var had: int = r._fback.size() + r._ftiles.values().filter(func(ft): return ft.last >= 0).size()
+		r.set_zoom(z, goal)
+		gone += had - r._fback.size()
+		stale += int(_places(r) != r._fgrid)
+		r.update_view(c.x, c.y, size / z)
+		stale += int(_places(r) != r._fgrid)
+	print("  farzoom earlier tiles on a 4K screen: %d over the limit went" % gone)
+	t.check(gone > 100, "4K: only %d tiles went, this proves nothing" % gone)
+	t.check(stale == 0, "4K: %d times the places were not those of the earlier tiles" % stale)
 	r.far_close()
 	t.check(r._fgrid.is_empty(), "closed: %d sides are kept" % r._fgrid.size())
 	r.get_parent().queue_free()
