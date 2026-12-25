@@ -91,7 +91,7 @@ OLD = [
     ("W4", "the first good place is not the end of the look", C, "\treturn units >= enough\n", "\treturn true\n", "test_way_out", "test_a_poor_deposit_gives_way_to_a_richer_one"),
     ("W5", "how far a better one is looked for", C, "+ OUT_ON)\n", "+ 2 * OUT_ON)\n", "test_way_out", "test_how_far_a_better_place_is_looked_for"),
     ("W6", "all land seen: not 'explore'", C, "\tif e == 2:\n\t\tn[\"all\"] = 1\n", "\tif false:\n\t\tn[\"all\"] = 1\n", "test_way_out", "test_all_land_seen_and_nobody_sells"),
-    ("W7", "unseen land nobody gets to", C, "\t\tif not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():\n", "\t\tif true:\n", "test_way_out", "test_unseen_land_counts_only_if_one_gets_there"),
+    ("W7", "unseen land nobody gets to", C, "\t\tif dark and (not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty()):\n", "\t\tif dark:\n", "test_way_out", "test_unseen_land_counts_only_if_one_gets_there"),
     ("W8", "who sells it", C, "\t\tn[\"buy\"] = _way_seller(r)\n", "\t\tn[\"buy\"] = 0\n", "test_way_out", "test_all_land_seen_and_somebody_sells"),
     ("W9", "an outpost whose quarry is dry is spent", C, "(_op_bare(id) or (mined.has(id)", "(false or (mined.has(id)", "test_way_out", "test_the_used_up_outpost_is_the_one_to_give_up"),
     ("W10", "one whose quarry digs is not", C, "\t\tif e.done and not busy.has(id) and (_op_bare(id) or (mined.has(id) and not rock.has(\"low\"))) and", "\t\tif e.done and", "test_way_out", "test_the_used_up_outpost_is_the_one_to_give_up"),
