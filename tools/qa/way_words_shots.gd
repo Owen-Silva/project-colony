@@ -70,7 +70,7 @@ func _run() -> void:
 	# 2: the banner, no rock near home, with the direction (the longest of all)
 	c.tech.unlock_all()
 	for r in [R.LOGS, R.PLANKS, R.FOOD]:
-		TW._set_town(c, r, 200)
+		TW._set_town(c, r, 90)                       # the store is not full: its banner goes first
 	TW._set_town(c, R.STONE, 0)
 	print("WW SITE %s" % (cp._build(s, "mason", true) > 0))
 	c.rock = edge.duplicate()
@@ -110,6 +110,9 @@ func _run() -> void:
 		c.set_workers(mill, i + 1)
 	c.set_workers(int(mine.id), 0)
 	c.cit_host.held.erase(int(mine.id))
+	print("WW PANEL with jobs '%s' card '%s'" % [c.cit_host.pub_staff_why(int(mine.id)), c.way_card(R.COAL)])
+	c.cit_jobs = false                             # a mine asks for a qualification with jobs on: a longer reason, left out
+	print("WW PANEL without '%s'" % c.cit_host.pub_staff_why(int(mine.id)))
 	await _card(gen, "No coal in the store. Your outpost's mine has no workers: free crew are kept for building.", "5_card_empty")
 	print("WW DONE %dx%d shots=%d" % [size.x, size.y, qa.shots.size()])
 	quit()
@@ -119,6 +122,8 @@ func _banner(want: String, shot: String) -> void:
 	h._short_good = R.STONE
 	h._short_from = main.sim.tick - 1000
 	await qa.wait(1.0)
+	main.hud.clear_news()
+	await qa.wait(0.5)
 	var l: Label = h.banner_label
 	var whole: bool = h.banner.is_visible_in_tree() and l.text.ends_with(want) and l.get_visible_line_count() == l.get_line_count() \
 			and root.get_visible_rect().encloses(h.banner.get_global_rect()) and h.banner.get_global_rect().grow(1).encloses(l.get_global_rect())
@@ -127,6 +132,7 @@ func _banner(want: String, shot: String) -> void:
 
 ## The card's first line, read without scrolling.
 func _card(id: int, want: String, shot: String) -> void:
+	main.hud.clear_news()
 	main.select_building(id)
 	await qa.wait(0.6)
 	var hc = main.hud_colony
