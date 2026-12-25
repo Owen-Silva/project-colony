@@ -139,6 +139,7 @@ func scene_test_mp_host_new_world_sky_turned_on(t) -> void:
 	t.check(_serve(t, m, id) == "sun off, weather off", "the server runs it with the plain sky")
 	t.check(m.play_world(id) and m.net == null, "opened in the game")
 	m.sim.paused = false
+	m.sim.step()   # past tick 0: that is a weather epoch boundary (WD.EPOCH), where /weather on starts at once
 	for line in ["/sun on", "/weather on"]:
 		m.console.submit(line)
 	for i in 3:
