@@ -89,7 +89,7 @@ func _in_list(c: Control) -> bool:
 		sc = sc.get_parent()
 	if sc == null:
 		return true
-	for i in 80:
+	for i in 200:
 		var view: Rect2 = QA.rect_of(sc as Control).intersection(Rect2(Vector2.ZERO, Vector2(root.size)))
 		var r: Rect2 = QA.rect_of(c)
 		if r.position.y >= view.position.y - 1.0 and r.end.y <= view.end.y + 1.0:
@@ -138,7 +138,15 @@ func _place(kind: String, t: Vector2i) -> Dictionary:
 		if not check("the Build list has a row %s" % kind, row != null and not main.build_mode.dock.is_locked(kind),
 				"no row" if row == null else row.tooltip_text.replace("\n", " / ")):
 			return {}
-		await _in_list(row)
+		var dock = main.build_mode.dock
+		var chip = qa.node("Cat_" + String(dock._cat_of.get(kind, "")))
+		if chip != null:                    # the word at the top of the list ("Transport"): as a player goes there
+			await qa.click(chip)
+			await qa.wait(0.3)
+		var from: int = dock.scroll.scroll_vertical
+		var seen := await _in_list(row)
+		note("the list: %s, word %s, at %d, then the wheel to %d of %d, row whole %s" % [kind, dock._cat_of.get(kind, ""), from,
+			dock.scroll.scroll_vertical, int(dock.scroll.get_v_scroll_bar().max_value - dock.scroll.get_v_scroll_bar().page), seen])
 		await qa.click(row)
 		await qa.wait(0.3)
 	if not check("%s is in the hand" % kind, main.build_kind == kind, "'%s'" % main.build_kind):
