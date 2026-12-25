@@ -5,6 +5,7 @@ extends SceneTree
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const DevCity = preload("res://sim/dev_city.gd")
+const Commands = preload("res://sim/commands.gd")
 const ShutIn = preload("res://sim/shut_in.gd")
 
 func _ms(c, bs: Array) -> float:
@@ -24,10 +25,17 @@ func _row(what: String, v: Array, extra := "") -> void:
 	print("SHUT BENCH %s n=%d mean=%.3f p99=%.3f max=%.3f ms, sum %.1f %s" % [what, v.size(), sum / maxi(1, v.size()), v[int((v.size() - 1) * 0.99)], v[-1], sum, extra])
 
 func _initialize() -> void:
+	Sim.citizens_new_worlds = true
 	var s = Sim.new()
 	s.new_game(4242)
+	Sim.citizens_new_worlds = false
+	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
 	DevCity.setup_new(s, DevCity.FAMILIES, false)
 	var c = s.colony
+	if c.buildings.size() < 300:
+		print("SHUT BENCH BAD: a town of %d buildings" % c.buildings.size())
+		quit(1)
+		return
 	var kinds := {}
 	for r in 3:
 		var v: Array = []

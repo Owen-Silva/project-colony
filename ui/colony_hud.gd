@@ -1602,8 +1602,10 @@ func show_building(sim, id: int) -> void:
 	if b == null:
 		panel.visible = false
 		return
-	if auto.building_id != id or not panel.visible or Time.get_ticks_msec() - _way_at >= WAY_MS:
+	var mark: bool = c.is_unreachable(b)
+	if auto.building_id != id or not panel.visible or mark != _way_mark or Time.get_ticks_msec() - _way_at >= WAY_MS:
 		_way_at = Time.get_ticks_msec()
+		_way_mark = mark
 		_way_word = ShutIn.status(c, b)
 	if auto.building_id != id or not panel.visible:
 		auto.show_building(sim, id)      # a fresh open: forgets clicks still in flight
@@ -1864,9 +1866,11 @@ static func alert_line(sim, b: Dictionary, st := "?") -> String:
 ## the flag) gives a way there; a road only speeds walking (Defs.ROAD_SPEED_PCT) and makes no new way.
 const UNREACH_STEP := "Clear a path or build a bridge to it."
 
-## Lane closed-off: the red line's status word, asked when the panel opens and then once a second, not at every refresh.
+## Lane closed-off: the red line's status word, asked when the panel opens, when the town's own mark
+## comes or goes, and else once a second, not at every refresh.
 const WAY_MS := 900              # refresh() comes every 250 ms: the fourth one asks
 var _way_at := 0
+var _way_mark := false
 var _way_word := ""
 const SHUT_LINE := "Nobody can get in: buildings stand all round it.\nTake one of them away to open a way."
 
