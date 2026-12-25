@@ -143,8 +143,12 @@ func _far_town(t, n: int, mill_n: int) -> Dictionary:
 	t.check(_at(w, "op") == 0 and _at(w, "far") == 0 and _at(w, "mill") == mill_n, "nobody at the outpost, %d at the woodcutter" % mill_n)
 	return w
 
+## (An empty store has no row, as store_take leaves it; a loaded game drops an empty one, so it would be another game.)
 func _lay(w: Dictionary, n: int) -> void:
-	w.c.building(w.op)["ostore"] = {R.STONE: n} if n > 0 else {}
+	if n > 0:
+		w.c.building(w.op)["ostore"] = {R.STONE: n}
+	else:
+		w.c.building(w.op).erase("ostore")
 
 ## Water all round building bid, three tiles off it, and rock inside with it: nobody walks there any more (as with its
 ## bridge gone), and it is not for want of rock that nobody digs. The bridge that goes is a building change, which is when
