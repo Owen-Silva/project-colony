@@ -160,7 +160,7 @@ func add_port(sim, pid: int, kind: int, bid: int, berth: Vector2i, land: Vector2
 	if ob > 0:                                  # v0.2.3 outposts: in an own claim = an outpost-side port, fed by its store
 		ports[id]["ob"] = ob
 		ports[id].side = 0
-		_arm_feed(_now(sim) if sim != null else 0)
+		_arm_feed((_now(sim) if sim != null else 0) - 1)     # this tick's step is still to come, as after a load
 	version += 1
 	_refresh_due()
 	return id

@@ -73,8 +73,8 @@ Optional key `ob` (v0.2.3): the outpost building id when this is a claim port (b
   the buffer stays with the port and the feed finds an empty store.
 - `func outpost_of_port(port_id: int) -> int` the `ob` of a port, 0 = an ordinary port.
 - Saving / hashing: `ob` is saved and hashed only when present, so worlds without claim ports keep their save and
-  hash. The feed tick (`feed_at`) is derived (the first OUTPOST_FEED_T multiple after the last tick run) and never
-  saved or hashed; `next_due` counts it while claim ports exist.
+  hash. The feed tick (`feed_at`) is derived (the first OUTPOST_FEED_T multiple after the last tick run, so a port
+  made on a feed tick is fed by that tick's own `step`) and never saved or hashed; `next_due` counts it while claim ports exist.
 
 ## 3. Commands (lane D: sim/commands.gd SCOPE PLAYER, dispatch in sim.gd `_apply`)
 
