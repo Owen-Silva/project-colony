@@ -19,6 +19,7 @@ const TLines = preload("res://sim/transport/lines.gd")   # v0.2.3 polish: the bo
 const Sun = preload("res://sim/sun.gd")   # lane sun-l6: the local clock while the real sun is on
 const WeatherChip = preload("res://ui/weather_chip.gd")   # lane sun-l6
 const UiArt = preload("res://ui/theme/ui_art.gd")   # swim lane: the Breath bar's own bubble medallion + blue fill
+const ShutIn = preload("res://sim/shut_in.gd")   # lane closed-off: is there a way in
 
 var clock_bar: Control
 var clock_label: Label
