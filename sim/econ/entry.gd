@@ -58,7 +58,6 @@ const STOCK_SPREAD_D := 30           # input on offer (a stock, not a flow) coun
 const STAFF_GATE_BP := 7500         # a sector whose producers fill under 75 % of their posts gets no entrant (blocked 3; not a food in short supply: meal_short)
 const BOOK_MAX_D := 30               # builders booked more than 30 days ahead: few non-builders are founded (builders self-build)
 const BOOKED_ENTRIES := 1            # ... one entrant a quarter besides builders
-const FOUND_BRAKE_D := 0             # no company site is started while its main material is wanted for more days than this (0 = no brake)
 
 var last_q := -1
 var gap := PackedInt64Array()        # per sector, units/day, as of the last quarter
@@ -644,8 +643,6 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 		bought += 1
 		return maxi(1, eq)
 	var lvl: int = int(ev[1])
-	if FOUND_BRAKE_D > 0 and _held(e, si, e.construction.materials_for(kind_s, lvl), FOUND_BRAKE_D):
-		return 0
 	var fid2: int = fm.create(kind_s, cellk, own)
 	if fid2 < 0:
 		return 0
@@ -668,44 +665,6 @@ func _enter(e, si: int, ev: PackedInt64Array, cellk: int, pool: int) -> int:
 	e.news.log(DE.NewsKind.FIRM_OPEN, fid2, cause, 0, si, lvl)
 	born += 1
 	return maxi(1, eq2)
-
-## Lane firm-goods, the founding brake (FOUND_BRAKE_D): is a new site of sector si held back? Yes while the open sites miss
-## more of the material it needs most than the market gets in `days` days (supply_ema; none known yet = no). Never the
-## makers of that good, the makers of what those need, and so on, and never homes. Asked once per founding or expansion.
-func _held(e, si: int, mats: Array, days: int) -> bool:
-	var fm = e.firms
-	if si == fm._house_si():
-		return false
-	var g := -1
-	var top := 0
-	for mt in mats:
-		if int(mt[1]) > top:
-			top = int(mt[1])
-			g = int(mt[0])
-	if g < 0 or int(e.market.supply_ema[g]) <= 0:
-		return false
-	var miss := 0
-	for p in e.construction.projects:
-		if e.construction._live(p):
-			for mt in p.mats:
-				if int(mt[0]) == g:
-					miss += maxi(0, int(mt[1]) - int(mt[2]))
-	if miss <= int(e.market.supply_ema[g]) * days:
-		return false
-	var chain: Array[int] = [g]
-	var i := 0
-	while i < chain.size():
-		for sj in fm.s_g.size():
-			if int(fm.s_g[sj]) != chain[i]:
-				continue
-			if sj == si:
-				return false
-			for k in int(fm.s_nin[sj]):
-				var gi: int = fm.s_in_g[sj * DE.MAX_INPUTS + k]
-				if not chain.has(gi):
-					chain.append(gi)
-		i += 1
-	return true
 
 ## v0.2.4 LV-C: the highest level research lets a sector-si building stand at on the map (host.econ_level_max of its
 ## level kind); sectors with no level ladder, or a host without the hook, keep the economy's own DE.level_max.
@@ -947,8 +906,6 @@ func _exp_run(e) -> void:
 				_held_news(e, fid, si, gz, lv)
 			continue
 		var kind_s := String(DE.SECTORS[si].kind)
-		if FOUND_BRAKE_D > 0 and _held(e, si, e.construction.expansion_materials(kind_s, lv, lv + 1), FOUND_BRAKE_D):
-			continue
 		var capex: int = maxi(1, e.construction.expansion_cost(kind_s, lv, lv + 1))
 		var acct := DE.ACC_FIRM + fid
 		var need: int = capex - maxi(0, lg.bal(acct) - fm.reserve(fid))
