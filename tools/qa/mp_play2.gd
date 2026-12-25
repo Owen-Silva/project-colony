@@ -133,13 +133,14 @@ func _host_letter(to_pid: int) -> void:
 	var t0 := Time.get_ticks_msec()
 	var last_note := 0
 	# lane fs-fix-ui: Send closes the dialog at once; the road is found in the background (is_routing)
+	note("dialog closed %d ms after the click on Send" % (Time.get_ticks_msec() - t0) if not wd.is_open() else "the dialog is still open after the click on Send")
 	while (wd.is_open() or wd.is_routing()) and wd.route_error == "" and Time.get_ticks_msec() - t0 < 300000:
 		await qa.frames(1)
 		if Time.get_ticks_msec() - last_note > 30000:
 			last_note = Time.get_ticks_msec()
 			note("send: %d s, reason '%s'" % [int((last_note - t0) / 1000.0), wd.reason_label.text])
 			await shot("p2_host_finding_road_%d" % int((last_note - t0) / 1000.0))
-	note("send took %.1f s (dialog open %s, route_error '%s')" % [(Time.get_ticks_msec() - t0) / 1000.0, wd.is_open(), wd.route_error])
+	note("the road was found and the letter sent after %.1f s (dialog open %s, route_error '%s')" % [(Time.get_ticks_msec() - t0) / 1000.0, wd.is_open(), wd.route_error])
 	await qa.wait(2.0)
 	var n1 := _letters_n()
 	check("Send closes the dialog and a letter exists in the sim", "closed, letters %d -> %d" % [n0, n0 + 1],
