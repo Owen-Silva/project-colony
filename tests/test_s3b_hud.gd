@@ -524,6 +524,11 @@ func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
 	var hc = m.hud_colony
 	var h: Vector2i = s.hero_tile()
 	var b := _building(s, "machine_shop", posmod(h.x + 20, Defs.WORLD_W), h.y + 40)
+	# closed-off: the mark alone, on open land, is no red line any more; water all round it is (test_uifix_hud does the same)
+	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+		for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+			if not Rect2i(int(b.x), int(b.y), int(b.w), int(b.h)).has_point(Vector2i(x, y)):
+				s.world.set_tile(x, y, Defs.Terrain.WATER)
 	b["wear"] = 90
 	b["fire"] = 12
 	c.power.refresh(c)
@@ -550,7 +555,10 @@ func _unpowered_shop_clear(t, m, vp: Vector2i) -> bool:
 	for w: Control in [hc._title, hc._alert, hc._hint]:
 		t.check(not w.visible or pr.encloses(w.get_global_rect()), "%s: %s outside the panel %s" % [vp, w.get_global_rect(), pr])
 	if scrolls:
-		t.check(ib.size.y >= ColonyHud.GameTheme.px(ColonyHud.INFO_MIN) - 0.5, "%s: details squeezed to %s" % [vp, ib.size])
+		# small-9: the reason stands above the details now, so the two together are at least INFO_MIN, and one line scrolls
+		var read: float = ib.size.y + hc._why.size.y + ColonyHud.GameTheme.px(2)
+		t.check(read >= ColonyHud.GameTheme.px(ColonyHud.INFO_MIN) - 0.5 and ib.size.y >= ColonyHud.GameTheme.px(ColonyHud.INFO_LINE) - 0.5,
+			"%s: details squeezed to %s, reason %s" % [vp, ib.size, hc._why.size])
 		t.check(ib.get_v_scroll_bar().max_value >= full - 0.5, "%s: can't scroll to the last line" % vp)
 	else:
 		t.check(ib.size.y >= full - 0.5, "%s: details cut with no scroll bar" % vp)
