@@ -11,6 +11,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const WorldLock = preload("res://game/world_lock.gd")
 const Backup = preload("res://game/server_backup.gd")
 const App = preload("res://tests/test_server_app.gd")
+const TitleMenu = preload("res://ui/title_menu.gd")
 const OTHER := 999999999       # "we are another process": the test's own lock is then somebody else's live one
 const DEAD := 1073741823       # no such process
 
@@ -655,3 +656,79 @@ func scene_test_save_safe_4_the_next_start_undoes_it(t) -> void:
 		s.net.log_lines = false
 	App._drop_server(t, sm)
 	_done()
+
+## Lane bid-order: the title page writes into a world whose restore was cut off. The restore is undone first, so the name goes
+## into the meta.json of now and the next start finds the world of now whole.
+func test_save_safe_4_renamed_after_a_cut_off_restore(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var id: String = w[0]
+	var dir: String = w[1]
+	var meta := _text(dir + "meta.json")
+	for real: bool in [true, false]:
+		if real:
+			_cut_real(dir, w[2], meta)
+		else:
+			_cut_restore(dir, w[2])
+		t.check(FileAccess.file_exists(dir + Backup.JOURNAL), "setup: a restore was cut off")
+		t.check(st.rename_world(id, "New"), "real files %s: renamed" % real)
+		t.check(not FileAccess.file_exists(dir + Backup.JOURNAL) and not FileAccess.file_exists(WorldLock.path(dir)), "real files %s: the restore is cleared away and nobody holds the world" % real)
+		var u := Backup.undo_restore(dir)
+		t.check(u.error == "" and u.note == "", "real files %s: nothing is left for the next start (%s)" % [real, u])
+		t.check(_tick(dir + "world.json") == 40 and String(st.world_meta(id).name) == "New", "real files %s: the world of now under its new name (tick %d, '%s')" % [real, _tick(dir + "world.json"), st.world_meta(id).name])
+	_done()
+
+## Refused, and not a file touched: another process has the world; or the undoing can not be finished now.
+func test_save_safe_4_not_renamed_while_it_may_not_be(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var id: String = w[0]
+	var dir: String = w[1]
+	_cut_restore(dir, w[2])
+	var was := _all(dir)
+	WorldLock.own_pid = OTHER
+	_other_takes(dir)
+	t.check(not st.rename_world(id, "New"), "somebody else has the world: refused")
+	t.check(int(WorldLock.read(dir).get("pid", 0)) == OS.get_process_id(), "and he keeps it")
+	_lock_reset()
+	DirAccess.remove_absolute(WorldLock.path(dir))
+	t.check(_all(dir) == was and FileAccess.file_exists(dir + Backup.JOURNAL), "no file changed: %s" % str(DirAccess.get_files_at(dir)))
+	t.check(WorldLock.take(dir, "game").is_empty() and st.rename_world(id, "Mine"), "a world this game holds: renamed")
+	t.check(int(WorldLock.read(dir).get("pid", 0)) == OS.get_process_id() and WorldLock.release(dir, "game"), "and it still holds it")
+	_cut_restore(dir, w[2])
+	_put(dir + "meta.json" + Backup.BEFORE, "{cut")
+	var meta := _text(dir + "meta.json")
+	WorldStore.gate = func(op: String, _from: String, _to: String) -> bool: return op != "copy"
+	t.check(not st.rename_world(id, "New"), "the undoing can not be finished: refused")
+	WorldStore.gate = Callable()
+	t.check(_text(dir + "meta.json") == meta and FileAccess.file_exists(dir + Backup.JOURNAL) and not FileAccess.file_exists(WorldLock.path(dir)), "the name is as it was, restore.json stays, nobody holds the world")
+	t.check(st.rename_world(id, "New") and _tick(dir + "world.json") == 40, "room again: renamed, the world of now")
+	_done()
+
+## The page's PvP switch, written before a server starts on the world.
+func test_save_safe_4_pvp_after_a_cut_off_restore(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var id: String = w[0]
+	var dir: String = w[1]
+	_cut_restore(dir, w[2])
+	_put(dir + "world.json", w[2][5])
+	_put(dir + "mp.json", A_MP)      # (the backup's had gone in)
+	_put(dir + Backup.JOURNAL, "{cut")
+	var m = TitleMenu.new()
+	m.store = st
+	m.host_pvp = not m.saved_pvp(id)
+	var on: bool = m.host_pvp
+	m.save_pvp_for_server(id)
+	t.check(m.saved_pvp(id) == on and _text(dir + "mp.json").contains("NOW"), "the switch is in the mp.json of now: %s" % _text(dir + "mp.json"))
+	var u := Backup.undo_restore(dir)
+	t.check(u.error == "" and u.note == "" and _tick(dir + "world.json") == 40 and String(st.world_meta(id).name) == "Now", "and the world is the one of now (tick %d, %s)" % [_tick(dir + "world.json"), u])
+	t.check(not FileAccess.file_exists(WorldLock.path(dir)), "nobody holds it: the server can start")
+	m.free()
+	_done()
+
+static func _all(dir: String) -> Dictionary:
+	var out := {}
+	for f in DirAccess.get_files_at(dir):
+		out[f] = FileAccess.get_md5(dir + f)
+	return out
