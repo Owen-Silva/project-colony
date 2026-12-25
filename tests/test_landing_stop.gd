@@ -66,6 +66,17 @@ func test_a_stopped_planet_hands_back_nothing(t) -> void:
 	stop.on = true
 	t.check(Sim.planet_ground(b.seed, b.params, stop).is_empty(), "nothing to read by mistake")
 
+## A planet like home ends right after the draws, with no search behind them that would look at the flag.
+func test_stopped_in_the_draws_hands_back_nothing(t) -> void:
+	Sim.warm_ground()
+	var c := Counted.new()
+	var whole: Dictionary = Sim.planet_ground(424242, {}, c)
+	t.check(not Landing.is_away(whole.world.gen) and c.n >= 3, "setup: a planet like home, looked at %d times" % c.n)
+	for most: int in [1, c.n - 2]:                 # on at the first draw, and at the last
+		var s := Counted.new()
+		s.most = most
+		t.check(Sim.planet_ground(424242, {}, s).is_empty(), "on after %d looks: nothing to read by mistake" % most)
+
 func test_the_flag_is_never_set_while_somebody_can_take_the_answer(t) -> void:
 	var rd = Books.Reader.new()
 	var stop = rd.stop

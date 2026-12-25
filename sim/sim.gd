@@ -641,6 +641,8 @@ static func planet_ground(world_seed: int, params: Dictionary, stop = null) -> D
 	if stop != null and stop.on:
 		return {}
 	var p0 := Player.land_point(world_seed, 0, w.gen, stop)
+	if stop != null and stop.on:
+		return {}
 	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
 	if not Landing.is_away(w.gen):
 		return out

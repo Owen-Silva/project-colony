@@ -24,6 +24,14 @@ if [ -n "$OLD" ]; then
 		bash tools/qa/cloud_space_tests.sh "$2" | tee tests.txt
 		grep -q "TESTS GATE OK" tests.txt || bad=1
 	fi
+	echo "== red: no look after the draws"
+	sed -i '/Player.land_point(world_seed, 0, w.gen, stop)/{n;N;d}' sim/sim.gd
+	git diff --quiet -- sim/sim.gd && { echo "nothing taken out"; bad=1; }
+	COLONY_TEST_ONLY=test_landing_stop timeout 900 $G --headless --path . -s tests/run_tests.gd > red0.log 2>&1
+	grep -aE "^FAIL|^  \\[|[0-9]+ passed|SCRIPT ERROR|Parse Error" red0.log | cut -c1-300 | head -20
+	grep -aqE "on after [0-9]+ looks: nothing to read" red0.log && echo "RED PROOF DRAWS OK" || { echo "no red: the draws"; bad=1; }
+	grep -aqE "SCRIPT ERROR|Parse Error" red0.log && { echo "red for the wrong reason"; bad=1; }
+	git checkout -q -- sim/sim.gd
 	F="game/landing_search.gd sim/sim.gd sim/player.gd sim/space/books.gd sim/space/landing.gd sim/space/universe.gd"
 	git checkout -q "$OLD" -- $F || bad=1
 	mv tests/test_landing_stop.gd test_landing_stop.away       # it names what the old files do not have
