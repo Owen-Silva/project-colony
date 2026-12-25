@@ -24,3 +24,5 @@ sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_two_asked_on_one_tick
 sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_islet_is_no_pocket
 sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_ids_an_hour_apart
 sim/colony.gd 109bf2563 test_closed_in test_closed_in_pocket_of_two_idle_by_day
+sim/colony.gd b36d7776a test_closed_in test_closed_in_cut_off_waits_for_nobody
+sim/colony.gd b36d7776a test_closed_in test_closed_in_crate_yard_is_no_pocket

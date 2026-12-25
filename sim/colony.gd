@@ -2534,9 +2534,10 @@ func _ask_due(a: Dictionary) -> bool:
 	var id: int = a.id
 	return tick % (OUT_ASK + id / OUT_ASK) == id % OUT_ASK
 
-## Is all the open ground he can walk to at most OUT_POCKET tiles, with an own building beside it? Stops at the next tile.
-## (The walking code's own tile test: a gate, a bridge or a road is open ground. Corners need both sides open.)
-func _in_pocket(a: Dictionary) -> bool:
+## Is all the open ground he can walk to at most `most` tiles, with an own building beside it and not the crate (_way_out
+## finds nothing there)? Stops at the next tile. (The walking code's own tile test: a gate, a bridge or a road is open
+## ground. Corners need both sides open.)
+func _in_pocket(a: Dictionary, most := OUT_POCKET) -> bool:
 	var q := PackedInt32Array([Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)])
 	var own := false
 	var i := 0
@@ -2549,10 +2550,21 @@ func _in_pocket(a: Dictionary) -> bool:
 			if not world.passable(x + d.x, y + d.y):
 				own = own or _own_roof(nk)
 			elif not q.has(nk):
-				if q.size() >= OUT_POCKET:
+				if q.size() >= most:
 					return false
 				q.append(nk)
-	return own
+	if not own or buildings.is_empty():
+		return false
+	var ring := _ring_goals(_crate_of(_agent_tile(a)))
+	for k: int in q:
+		if ring.has(k):
+			return false
+	return true
+
+## Where the way out has to lead: on an island claim to its outpost, else to the crate.
+func _crate_of(p: Vector2i) -> Dictionary:
+	var ob = building(claim_op_at(p)) if op_count() > 0 else null
+	return buildings[0] if ob == null else ob
 
 ## A tile of one of this colony's own buildings or sites that stands on land (a dock on water is no way out; walls,
 ## another colony's buildings and civ towns neither).
@@ -2579,8 +2591,7 @@ func _climb_out(a: Dictionary) -> bool:
 func _way_out(p: Vector2i) -> Array:
 	if buildings.is_empty():
 		return []
-	var ob = building(claim_op_at(p)) if op_count() > 0 else null   # on an island claim: to its outpost, else the crate
-	var hb: Dictionary = buildings[0] if ob == null else ob
+	var hb := _crate_of(p)
 	var ring := _ring_goals(hb)
 	var start := Defs.tkey(p.x, p.y)
 	var from := {start: -1}            # tile key -> the tile before it
@@ -5471,7 +5482,8 @@ func _go(a: Dictionary) -> void:
 	if path == null or path.is_empty():   # no way, or his work is next to him: he may stand in a gap that was built shut
 		shut = _shut_in(a)
 		var n := int(a.get("pf", 0)) + 1 - PF_HOME
-		if shut or (path == null and n >= 0 and n % OUT_AGAIN == 0):
+		# (Asked before his turn: who is only cut off, by water or a wall, never waits for a look somebody else took.)
+		if shut or (path == null and n >= 0 and n % OUT_AGAIN == 0 and _in_pocket(a, Defs.REACH_FLOOD_TILES)):
 			if _out_left <= 0:
 				return           # (not his turn: the same walk is tried again next tick)
 			if _climb_out(a):

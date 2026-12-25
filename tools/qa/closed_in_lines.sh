@@ -28,8 +28,10 @@ line "asked in bed" asked_on_his_tick 'elif not a.inside:       # lane closed-in
 line "more than one look a tick" two_asked_on_one_tick 'if _ask_due(a) and _out_left > 0 and' 'if _ask_due(a) and'
 line "pocket of 9" nine_tiles_nobody_asked 'const OUT_POCKET := 8 ' 'const OUT_POCKET := 9 '
 line "pocket of 7" pocket_of_eight 'const OUT_POCKET := 8 ' 'const OUT_POCKET := 7 '
-line "no building beside the pocket" islet_is_no_pocket $'\t\t\t\tq.append(nk)\n\treturn own' $'\t\t\t\tq.append(nk)\n\treturn true'
+line "no building beside the pocket" islet_is_no_pocket 'if not own or buildings.is_empty():' 'if buildings.is_empty():'
 line "one hour length for all" ids_an_hour_apart 'tick % (OUT_ASK + id / OUT_ASK)' 'tick % OUT_ASK'
+line "cut off waits for a turn" cut_off_waits_for_nobody ' and _in_pocket(a, Defs.REACH_FLOOD_TILES)):' '):'
+line "crate yard counts as a pocket" crate_yard_is_no_pocket $'\t\tif ring.has(k):\n\t\t\treturn false' $'\t\tif false:\n\t\t\treturn false'
 git show 109bf2563:sim/colony.gd > sim/colony.gd; run old; git checkout -q -- sim
 echo "without the rule: $(grep -h "nine tiles:" red_line_old.log)"
 echo "CLOSED LINES caught=$ok of $n"

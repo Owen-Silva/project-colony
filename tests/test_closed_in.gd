@@ -653,6 +653,43 @@ func test_closed_in_islet_is_no_pocket(t) -> void:
 		f[0].world.set_tile(p.x, p.y, T.WATER)
 	t.check(_closed(f[1], a) and not f[1]._in_pocket(a), "water on four sides")
 
+## No way to where he is sent, but open ground all round: he goes on as ever on the tick somebody else looked for a way
+## out. (He waited a tick for his turn: the town recording parted at tick 54000 with nobody shut in.)
+func test_closed_in_cut_off_waits_for_nobody(t) -> void:
+	var f := _field()
+	var c = f[1]
+	var a = _stand(c, f[2])
+	if not c.has_method("_ask_out"):
+		t.check(false, "nobody looks")
+		return
+	a["pf"] = 2
+	a.task = {"k": "wander", "s": "go", "t": Defs.tkey(c.home.x, c.home.y)}   # (under the crate: no way there)
+	c._out_left = 0
+	c._paths_left = 4
+	c._go(a)
+	t.check(int(a.get("pf", 0)) == 3, "his third failed search counts on this tick (pf %d)" % int(a.get("pf", 0)))
+
+## The crate's own yard is no pocket: nothing to look for, and nobody else waits for it.
+func test_closed_in_crate_yard_is_no_pocket(t) -> void:
+	var f := _field()
+	var c = f[1]
+	if not c.has_method("_in_pocket"):
+		t.check(false, "no look at all")
+		return
+	var ring: Array = c._ring_goals(c.buildings[0]).keys()
+	ring.sort()
+	var q := Vector2i(-1, -1)
+	for k: int in ring:
+		for d: Vector2i in N4:
+			if q.x < 0 and int(f[0].world.blocked.get(Defs.tkey(posmod(k % Defs.WORLD_W + d.x, Defs.WORLD_W), k / Defs.WORLD_W + d.y), 0)) == int(c.buildings[0].id):
+				q = Defs.key_tile(k)
+	var a = _stand(c, q)
+	for d: Vector2i in N4:
+		var p := _to(q, d)
+		if c.world.passable(p.x, p.y):
+			f[0].world.set_tile(p.x, p.y, T.WATER)
+	t.check(q.x >= 0 and _closed(c, a) and not c._in_pocket(a), "one tile beside the crate, water round it")
+
 ## Two whose ids are 750 apart ask on different ticks after the first hour: one who looks in vain holds up nobody.
 func test_closed_in_ids_an_hour_apart(t) -> void:
 	var f := _field()
