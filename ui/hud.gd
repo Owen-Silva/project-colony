@@ -1217,7 +1217,7 @@ func open_windows() -> Array:
 	if par == null:
 		return []
 	var let = par.get("letters_ui")
-	var n := par.get_child_count() + (1000 * let.get_child_count() if let is Node else 0) + (100000 if is_instance_valid(players_panel) else 0)
+	var n: int = par.get_child_count() + (1000 * let.get_child_count() if let is Node else 0) + (100000 if is_instance_valid(players_panel) else 0)
 	if n != _win_scan or _win_nodes.any(func(c): return not is_instance_valid(c)):
 		_win_scan = n
 		_win_nodes = par.get_children() + (let.get_children() if let is Node else [])
