@@ -42,6 +42,7 @@ const KINDS := [STEPS, [
 	{"name": "Fuel", "in": [[R.FUEL, 5]], "n": 12, "ticks": 300},
 ]]
 const NAMES := ["Rocket", "Space fighter", "Platform"]
+const PRESS := ["Load", "Load", "Go up"]           # the button that comes first when it is ready: a platform carries nothing
 const IN_CAP := 10                                # goods of one kind the pad holds for the crew
 
 const E_BAD := "That order makes no sense."
@@ -277,8 +278,7 @@ static func finish(c, b: Dictionary) -> void:
 	if int(b.rk.s) == FUEL_STEP:
 		c._event("The %s is built. The crew is filling it with fuel." % NAMES[kind_of(b)].to_lower())
 	elif int(b.rk.s) == STEPS.size() and not b.rk.has("q"):   # q: a ship on a route (flights.gd)
-		c._event("The %s is ready on the launch pad. Right-click the pad, then press %s." % [NAMES[kind_of(b)].to_lower(),
-			"Go up" if kind_of(b) == Ships.Kind.PLATFORM else "Load"])      # (a platform carries nothing)
+		c._event("The %s is ready on the launch pad. Right-click the pad, then press %s." % [NAMES[kind_of(b)].to_lower(), PRESS[kind_of(b)]])
 
 ## A crew member dropped its bundle: the goods go back into the pad's buffer.
 static func release(b: Dictionary) -> void:
