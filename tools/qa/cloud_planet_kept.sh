@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A planet keeps its looks (game/art/biome_bake.gd): the tests named in $1 (commas), then the red proof: test_planet_kept
-# against the file as it was at commit $2. Needs --fetch-depth 0. Judge by "KEPT GATE OK|BAD".
+# against the file as it was at commit $2, and the tests named in $3 (commas) on that whole commit. Needs --fetch-depth 0. Judge by "KEPT GATE OK|BAD".
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 bad=0
@@ -35,4 +35,11 @@ for w in "no hole in the first picture" "the trees have the bigger budget" "the 
 	grep -aq "$w" red2.log || { echo "no red: $w"; bad=1; }
 done
 git checkout -q -- game/chunk_renderer.gd
+if [ -n "${3:-}" ]; then   # tests (commas) on the whole old commit: what failed there already
+	git checkout -q "$2" -- game ui sim net tests || bad=1
+	for f in ${3//,/ }; do
+		COLONY_TEST_ONLY=$f timeout 900 "$G" --headless --path . -s tests/run_tests.gd > base.log 2>&1
+		grep -aE "^FAIL|^  \\[|[0-9]+ passed" base.log | cut -c1-200 | head -14 | sed "s/^/base $f: /"
+	done
+fi
 echo "KEPT GATE $([ $bad = 0 ] && echo OK || echo BAD)"

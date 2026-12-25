@@ -198,6 +198,8 @@ func scene_test_first_picture_has_all_its_ground(t) -> void:
 	r.budget_usec = 0
 	t.root.add_child(r)
 	r.objects = ObjectLayer.new()
+	r.objects.ysort = Node2D.new()                 # (main.gd gives it its own)
+	t.root.add_child(r.objects.ysort)
 	t.root.add_child(r.objects)
 	for w in [w1, w2]:
 		r.setup(w)
@@ -225,6 +227,7 @@ func scene_test_first_picture_has_all_its_ground(t) -> void:
 	r.update_view(at.x, at.y, VIEW)
 	t.check(r.cover != null and r.cover.covering(), "land not made yet: the cover hides it")
 	r.clear()
+	r.objects.ysort.queue_free()
 	r.objects.queue_free()
 	r.queue_free()
 	Bake.reset()

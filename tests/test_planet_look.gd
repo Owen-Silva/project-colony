@@ -75,7 +75,9 @@ func scene_test_planet_look_chunks_follow_the_world(t) -> void:
 		r.setup(w)
 		t.check(r.planet.biomes == w.biome_set() and r.planet.pal == w.planet_pal(), "the ground is baked for this world (seed %d)" % w.gen.seed)
 		t.check(is_same(Bake.current(), r.planet), "and it is the one installed")
-	# In the background, and back again before it is done.
+	# In the background, and back again before it is done. (Two planets keep their looks: two others let `away` go.)
+	for w in [home, same]:
+		r.setup(w)
 	r.async_bake = true
 	r.setup(away)
 	t.check(r.bake_pending(), "the other palette bakes in the background")
