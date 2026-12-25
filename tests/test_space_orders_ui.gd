@@ -989,6 +989,41 @@ func _pad_buttons(t, m, _s, pad: int) -> void:
 		for b: Button in [hc.pad_row.load_btn, hc.pad_row.where_btn, hc.pad_row.launch_btn]:
 			t.check(b.is_visible_in_tree() and seen.grow(0.5).encloses(b.get_global_rect()), "%s: '%s' %s shows in %s without scrolling" % [vp, b.text, b.get_global_rect(), seen])
 
+## Lane space-test-5: a rocket is being built and the crew sleeps, the longest panel. Its lower edge cuts no button in two.
+func scene_test_space_pad_no_button_cut(t) -> void:
+	_with_town(t, "space_pad_cut/", _no_button_cut)
+
+func _no_button_cut(t, m, s, pad: int) -> void:
+	var b: Dictionary = s.colony.building(pad)
+	s.colony.set_workers(pad, 4)
+	b["rk"] = {"s": 1, "n": 5}
+	b["pw"] = 1
+	var crew: Array = s.colony.agents.filter(func(a): return int(a.b) == pad)
+	t.check(not crew.is_empty(), "setup: the pad has a crew")
+	for a in crew:
+		a["task"] = {"k": "shelter", "s": "go"}
+	m.select_building(pad)
+	m._process(0.016)
+	var hc = m.hud_colony
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(320, 568)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_look_sized(m)
+		hc._mid_box.scroll_vertical = 0
+		_look(m)
+		t.check(hc.pad_row.why.text.begins_with("The crew is asleep"), "setup: %s: '%s'" % [vp, hc.pad_row.why.text])
+		var box: Rect2 = hc._mid_box.get_global_rect()
+		var n := 0
+		for c: Control in hc._mid.find_children("*", "BaseButton", true, false):
+			if not c.is_visible_in_tree():
+				continue
+			n += 1
+			var r := c.get_global_rect()
+			var whole: bool = r.end.y <= box.end.y + 0.5
+			var below: bool = r.position.y >= box.end.y - 0.5
+			t.check(whole or below, "%s: '%s' (%s) is whole or below the edge at %d" % [vp, c.get("text"), r, int(box.end.y)])
+		t.check(n > 0 and box.size.y >= GameTheme.px(hc.MID_MIN), "%s: %d buttons, the part is %d high" % [vp, n, int(box.size.y)])
+		print("space pad: %s: the middle part is %d high, its details %d, %d buttons" % [vp, int(box.size.y), int(hc._mid.size.y), n])
+
 ## At night the whole crew sleeps: the panel says why the rocket stands still, and by day it says nothing.
 func scene_test_space_pad_crew_asleep(t) -> void:
 	var s = PadTest._town(4)
