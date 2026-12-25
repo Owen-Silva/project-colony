@@ -325,10 +325,10 @@ static func _pick_rects(scr) -> Array:
 func scene_test_small6_class_arrows_fit_a_finger(t) -> void:
 	var keep: int = GTheme.ui_scale
 	var s = AS._with_squad(SEED)[0]
-	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852)]:
+	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(844, 390)]:
 		var at := _squads_at(t, s, vp)
 		var scr = at[1]
-		for turn in 3:                       # as it opens, then after each press: the list is made anew
+		for turn in ArmyScreen.B.CLASSES.size():                       # as it opens, then after each press: the list is made anew
 			var tap := GTheme.px(Phone.TAP_ART)
 			var list: Rect2 = scr.scroll.get_global_rect()
 			var rects := _pick_rects(scr)
@@ -339,6 +339,8 @@ func scene_test_small6_class_arrows_fit_a_finger(t) -> void:
 				t.check(rects[i].position.x >= list.position.x and rects[i].end.x <= list.end.x, "%s press %d: %s lies in the list %s" % [vp, turn, rects[i], list])
 				for j in i:
 					t.check(not rects[i].intersects(rects[j]), "%s press %d: %s and %s side by side" % [vp, turn, rects[j], rects[i]])
+			for c: Control in Phone.parts(AS._find(scr, "PickRow")).get_children():
+				t.check(not c.is_visible_in_tree() or c.get_global_rect().end.x <= list.end.x, "%s press %d: %s %s ends in the list %s" % [vp, turn, c.name, c.get_global_rect(), list])
 			for w: Array in UL._words(scr.panel):
 				t.check(w[1].end.x <= vp.x and w[1].position.x >= 0, "%s press %d: '%s' %s is not pushed out" % [vp, turn, w[0], w[1]])
 			var was: String = (AS._find(scr, "PickName") as Button).text
