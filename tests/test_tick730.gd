@@ -85,8 +85,8 @@ func test_short_walk_never_contradicts_the_count(t) -> void:
 	var yes := 0
 	var none := 0
 	var bad := 0
-	for i in 80:
-		var wet := rng.randf_range(0.0, 0.6)
+	for i in 240:
+		var wet := rng.randf_range(0.0, 0.9)
 		var hard := rng.randf_range(0.002, 0.08)
 		for y in range(-R, R + 1):
 			for x in range(-R, R + 1):
@@ -98,6 +98,6 @@ func test_short_walk_never_contradicts_the_count(t) -> void:
 		yes += int(near)
 		none += int(n == 0)
 		bad += int(near and n == 0)
-	t.check(bad == 0, "%d of 80 grounds: 'some' where the count is 0" % bad)
-	t.check(yes >= 20, "it settles many of them (%d of 80)" % yes)
-	t.check(none >= 5, "and some have none (%d of 80)" % none)
+	t.check(bad == 0, "%d of 240 grounds: 'some' where the count is 0" % bad)
+	t.check(yes >= 60, "it settles many of them (%d of 240)" % yes)
+	t.check(none >= 15, "and some have none (%d of 240)" % none)
