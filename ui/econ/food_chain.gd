@@ -106,8 +106,8 @@ static func _crew_why(c, kind: String) -> String:
 		return ""
 	var first := ""
 	for r: Dictionary in c.cit_host.pub_staff_rows():
-		if r.kind != kind or int(r.staff) > 0:
-			continue
+		if r.kind != kind or int(r.staff) > 0 or _no_way(c, c.building(int(r.id))):
+			continue                     # the line is about a mill they can reach (_why): that one's row
 		if int(r.want) <= 0:
 			return ""
 		if first == "":

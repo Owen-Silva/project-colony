@@ -441,6 +441,40 @@ func scene_test_ui_words_advisor_says_what_holds_the_crew(t) -> void:
 	t.root.remove_child(scr)
 	scr.free()
 
+## small-5: two mills without workers. One stands on an outpost nobody can get to, its staffing at 0; the line is about the
+## other one, so the reason is that one's too ("Add some." stood there while its + was grey).
+class TwoMills extends RefCounted:
+	var cit_host = self
+	var sim = null
+	var pid := 0
+	var port_host = null
+	var rows: Array = []
+	func pub_staff_rows() -> Array:
+		return rows
+	func building(id: int):
+		return {"id": id, "kind": "mill", "x": id * 10, "y": 10, "w": 2, "h": 2} if id < 90 else {"id": id, "kind": "outpost"}
+	func claim_op(b: Dictionary) -> int:
+		return 90 if int(b.id) == 2 else 0
+	func _cut_off(x: int, _y: int, _size: Vector2i) -> bool:
+		return x == 20
+
+func test_ui_words_reason_is_of_the_mill_they_can_reach(t) -> void:
+	var FC = load("res://ui/econ/food_chain.gd")
+	var c := TwoMills.new()
+	t.check(FC._no_way(c, c.building(2)) and not FC._no_way(c, c.building(1)), "setup: only mill 2 is out of reach")
+	var busy := {"id": 1, "kind": "mill", "staff": 0, "want": 2, "why": "All crew are busy: add crew places above."}
+	var far := {"id": 2, "kind": "mill", "staff": 0, "want": 0, "why": ""}
+	c.rows = [busy, far]
+	t.check(FC._crew_why(c, "mill") == busy.why, "the far one is stopped: '%s'" % FC._crew_why(c, "mill"))
+	far.want = 2
+	far.why = "The crew cannot reach it."
+	c.rows = [far, busy]
+	t.check(FC._crew_why(c, "mill") == busy.why, "the far one comes first: '%s'" % FC._crew_why(c, "mill"))
+	busy.want = 0
+	busy.why = ""
+	t.check(FC._crew_why(c, "mill") == "", "the near one is stopped by the player: + works")
+	c.cit_host = null                     # it holds itself
+
 ## Every sentence fits the Advisor's row uncut, with a big number.
 func test_ui_words_bread_lines_fit(t) -> void:
 	var FC = load("res://ui/econ/food_chain.gd")
