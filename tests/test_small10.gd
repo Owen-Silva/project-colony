@@ -175,6 +175,35 @@ func scene_test_small10_wide_as_built(t) -> void:
 				t.check(other.is_empty() and now.size() == first[page].size(), "%s: wide again, but not as before: %s" % [page, other.slice(0, 3)])
 	r[1].free()
 
+## The rows of Select World and of Multiplayer's Host list say all of their words, a tag beside a long name too, and the
+## list opens on its picked row. (From 720 px high a long name still ends in a dot, as it was built.)
+func scene_test_small10_world_rows_say_it_all(t) -> void:
+	for vp: Vector2i in SIZES.slice(0, 3):
+		var r := _menu(t, vp)
+		var m = r[0]
+		var box: Dictionary = m.store.create_world("Another world with a long name", 7, Defs.Difficulty.CHILL, "")
+		box["world_type"] = "sandbox"          # (its tag stands beside the name)
+		m.store.save_meta(box)
+		for page: String in ["worlds", "multiplayer"]:
+			_show(m, page)
+			var rows: Dictionary = m._rows if page == "worlds" else m._host_rows
+			t.check(rows.size() == 5, "%s %s: %d rows" % [vp, page, rows.size()])
+			for b: Button in rows.values():
+				var br := b.get_global_rect()
+				for l: Label in b.find_children("*", "Label", true, false):
+					var lr := l.get_global_rect()
+					var f := l.get_theme_font("font")
+					var need := 0.0
+					for part in (l.text.split(" ", false) if l.autowrap_mode != TextServer.AUTOWRAP_OFF else [l.text]):
+						need = maxf(need, f.get_string_size(part, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x)
+					t.check(need <= lr.size.x + 0.5 and lr.size.y >= l.get_combined_minimum_size().y - 0.5, "%s %s: '%s' is cut: needs %d, has %s" % [vp, page, l.text, need, lr.size])
+					t.check(br.grow(0.5).encloses(lr), "%s %s: '%s' at %s runs out of its row %s" % [vp, page, l.text, lr, br])
+			if page == "worlds":
+				var pick: Control = rows[m._selected]
+				var list: Rect2 = m._list_scroll.get_global_rect()
+				t.check(pick.get_global_rect().position.y >= list.position.y - 0.5, "%s: the list opens with its picked row %s cut at the top %s" % [vp, pick.get_global_rect(), list])
+		r[1].free()
+
 # --- point 5: the decoration and the real weather ---------------------------------------------------------------
 
 func _decor(t, biome: int, live: bool) -> Node2D:
