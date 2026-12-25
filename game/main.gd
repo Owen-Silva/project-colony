@@ -714,6 +714,7 @@ func step_zoom(zoom_in: bool) -> void:
 func _exit_tree() -> void:
 	HostColony.adopt_old_saves = false
 	_unlock_world()   # lane sm2-lock
+	ColonyView.SpaceView.settle()
 
 func _process(delta: float) -> void:
 	_now += delta
@@ -2403,7 +2404,8 @@ func badge_zoom() -> float:
 		return map_view.zoom_readout()
 	return zoom
 
-## How the sim's answers to my own order begin (a refusal): said at once, in front of waiting news.
+## How the sim's answers to my own order begin (a refusal): said at once, in front of waiting news. Those of the space
+## part are in sim.answers, however they begin.
 const ANSWERS := ["Can't ", "You can't ", "No free job at", "No free ground", "No way out", "No charter: "]
 var _said_world := 0             # the universe whose news the HUD is telling (instance id)
 
@@ -2417,7 +2419,7 @@ func _say_events() -> void:
 			continue
 		var raw := String(sim.events[i])
 		var text: String = Contract.hide_unmet(sim, raw)     # ui-left: never a civ I have not met
-		if not answered and ANSWERS.any(func(a): return raw.begins_with(a)):
+		if not answered and (raw in sim.answers or ANSWERS.any(func(a): return raw.begins_with(a))):
 			answered = true
 			hud.toast(text)
 		else:
@@ -2445,6 +2447,7 @@ func _update_hud() -> void:
 		_say_events()
 		sim.events.clear()
 		sim.event_to.clear()   # (Sim.event: the parallel recipient list)
+		sim.answers.clear()
 	hud.set_status(status_text(sim.paused, sim.speed, badge_zoom()))
 	hud_colony.refresh(sim, selected_id)
 	hud_survival.refresh(sim)

@@ -2,6 +2,7 @@ extends RefCounted
 ## Lane orbit-5: the screen for ships in orbit (ui/orbit_view.gd) in the real main. Ships are put up by hand; what the sim
 ## would refuse is a stand-in (orbit.why_fn), so these tests hold whatever the sim's own rules are.
 
+const DropSearch = preload("res://game/drop_search.gd")
 const Commands = preload("res://sim/commands.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Orbit = preload("res://sim/space/orbit.gd")
@@ -250,14 +251,30 @@ func scene_test_orbit_view_drop_places(t) -> void:
 				var at: Vector2i = pk.spots[i]
 				t_.check(_round_it(s.world, at) == [0, false], "place %d %s: no tree, water or rock round it, %s" % [i + 1, at, _round_it(s.world, at)])
 				t_.check(Orbit.Drops.error(s, 0, at.x, at.y) == "", "place %d: '%s'" % [i + 1, Orbit.Drops.error(s, 0, at.x, at.y)])
-				t_.check(String(pk.lines[i]).begins_with("Open ground."), "place %d says '%s'" % [i + 1, pk.lines[i]])
+				t_.check(String(pk.lines[i]).begins_with("Open ground"), "place %d says '%s'" % [i + 1, pk.lines[i]])
 				t_.check(seen or not String(pk.lines[i]).contains("Kai"), "a town I have not seen: '%s'" % pk.lines[i])
+			print("SPACETIDY drop places, his town seen %s: %s %s" % [seen, pk.spots, pk.lines])
+			for i in pk.lines.size():
+				t_.check(pk.lines.count(pk.lines[i]) == 1, "seen %s: two places read '%s'" % [seen, pk.lines[i]])
+			if not seen and not pk.spots.is_empty():
+				_far_places(t_, g, s, pk.spots[0])
 			if seen and not pk.spots.is_empty():
 				var far: int = LandingPicker.tile_dist(pk.spots[0], town)
-				t_.check(far <= 90 and pk.lines[0] == "Open ground. Kai's town %d steps away." % far, "the first place, %d from his town: '%s'" % [far, pk.lines[0]])
+				t_.check(far <= 90 and pk.lines[0].begins_with("Open ground, %d steps " % far) and pk.lines[0].ends_with(" of Kai's town."), "the first place, %d from his town: '%s'" % [far, pk.lines[0]])
 				t_.check(pk.spot == pk.spots[0] and pk.line_lbl.text == "Your soldiers can land here. " + pk.lines[0], "it is picked: '%s'" % pk.line_lbl.text)
 				_in_the_woods(t_, s, pk)
 			pk.close())
+
+## Places with no town near, as on a planet with much open ground: each says where it lies from place 1, so no two read the same.
+## Red without "place 1" in DropSearch.line(): all say "Open ground.".
+func _far_places(t, g, s, one: Vector2i) -> void:
+	var look = DropSearch.new(g.u, g.to, 0, null)
+	look.world = s.world
+	look.spots = [one]
+	t.check(look.line(one) == "Open ground.", "place 1 says '%s'" % look.line(one))
+	for q in [[Vector2i(0, -40), "40 steps north"], [Vector2i(700, 0), "700 steps east"], [Vector2i(-30, 30), "30 steps south-west"], [Vector2i(-Defs.WORLD_W + 50, 50), "50 steps south-east"]]:
+		var says: String = look.line(Vector2i(posmod(one.x + q[0].x, Defs.WORLD_W), one.y + q[0].y))
+		t.check(says.ends_with(", %s of place 1." % q[1]), "a place %s from place 1 says '%s'" % [q[0], says])
 
 ## A tile I pick myself under trees is allowed, and the window says what it is: a wood of 25 trees beside the first place.
 func _in_the_woods(t, s, pk) -> void:
@@ -269,7 +286,7 @@ func _in_the_woods(t, s, pk) -> void:
 			for ox in range(-2, 3):
 				s.world.set_tile(posmod(at.x + ox, Defs.WORLD_W), at.y + oy, Defs.Terrain.FOREST)
 		pk.pick(at)
-		t.check(pk.why == "" and pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods."), "in the woods: '%s'" % pk.line_lbl.text)
+		t.check(pk.why == "" and pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods, "), "in the woods: '%s'" % pk.line_lbl.text)
 		return
 	t.check(false, "no tile beside the first place will do")
 

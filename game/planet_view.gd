@@ -372,6 +372,7 @@ func other_news() -> void:
 				_late.append(line)
 		s.events.clear()
 		s.event_to.clear()
+		s.answers.clear()
 	var up: String = main.hud.toast_text()
 	if _said != "" and up != _said:
 		if now - _said_ms < READ_MS and up != "":

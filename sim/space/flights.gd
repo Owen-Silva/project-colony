@@ -121,7 +121,7 @@ static func order(u, cmd: Dictionary) -> void:
 	var why := E_BAD
 	if (body >= 0 and Routes.on(standing(u, pid, body, whole(cmd.get("pad"))))) \
 			or (ty == "space_launch" and Routes.on(waiting(u, pid, whole(cmd.get("pad"))))):
-		tell(u, pid, body, Routes.E_BUSY)
+		refuse(u, pid, body, Routes.E_BUSY)
 		return
 	match ty:
 		"space_route":
@@ -137,7 +137,7 @@ static func order(u, cmd: Dictionary) -> void:
 		"space_name":
 			why = _name(u, pid, whole(cmd.get("ship")), cmd.get("name"))
 	if why != "":
-		tell(u, pid, body, why)
+		refuse(u, pid, body, why)
 
 ## Universe.left: players whose orders came to nothing while they were out of the game. Back in it each hears it once,
 ## BACK_WAIT ticks later: the world he gets as he joins holds no lines, so one said at once would be gone.
@@ -155,10 +155,15 @@ static func remind(u) -> void:
 
 ## A line for one player: on planet `body` when it is awake, else where his hero is, else at home.
 static func tell(u, pid: int, body: int, text: String) -> void:
+	_teller(u, pid, body).event(text, pid)
+
+## The same for the answer to an order that is refused (Sim.answer).
+static func refuse(u, pid: int, body: int, text: String) -> void:
+	_teller(u, pid, body).answer(text, pid)
+
+static func _teller(u, pid: int, body: int):
 	var s = u.bodies.get(body)
-	if s == null:
-		s = u.bodies.get(u.where(pid), u.home)
-	s.event(text, pid)
+	return s if s != null else u.bodies.get(u.where(pid), u.home)
 
 # --- A ship on the ground ----------------------------------------------------------------------------------------------
 

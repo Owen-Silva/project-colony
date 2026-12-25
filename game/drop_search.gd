@@ -65,7 +65,8 @@ func step() -> void:
 			spots = _inner.spots.filter(func(at: Vector2i) -> bool: return Drops.error(s, _pid, at.x, at.y) == "")
 	done = done or spots.size() >= MOST
 
-## "Open ground. Kai's town 40 steps away." / "In the woods."
+## "Open ground, 40 steps north of Kai's town." / "In the woods, 12 steps east of place 1.": with no town near, places far from
+## each other would all read the same. Place 1 itself says only what it is.
 func line(at: Vector2i) -> String:
 	var trees := 0
 	var shut := false
@@ -73,14 +74,25 @@ func line(at: Vector2i) -> String:
 		for ox in range(-ROOM, ROOM + 1):
 			trees += int(world.tile(at.x + ox, at.y + oy) == Defs.Terrain.FOREST)
 			shut = shut or not world.passable(at.x + ox, at.y + oy)
-	var out := "In the woods." if trees >= WOODS else ("Water or rock close by." if shut else ("A few trees." if trees > 0 else "Open ground."))
+	var out := "In the woods" if trees >= WOODS else ("Water or rock close by" if shut else ("A few trees" if trees > 0 else "Open ground"))
 	var near := {}
 	for t: Dictionary in _towns:
 		if near.is_empty() or Defs.tile_dist(at, t.at) < Defs.tile_dist(at, near.at):
 			near = t
-	if not near.is_empty() and Defs.tile_dist(at, near.at) <= SEEN_FROM:
-		out += " %s town %d steps away." % [near.name, Defs.tile_dist(at, near.at)]
-	return out
+	if near.is_empty() or Defs.tile_dist(at, near.at) > SEEN_FROM:
+		near = {"at": spots[0], "name": "place 1"} if not spots.is_empty() else {}
+	if near.is_empty() or near.at == at:
+		return out + "."
+	var far := Defs.tile_dist(at, near.at)
+	return "%s, %d %s %s of %s." % [out, far, "step" if far == 1 else "steps", way(near.at, at), near.name]
+
+## The way from tile `a` to tile `b` in words, over the map's edge where that is shorter: "north", "south-west".
+static func way(a: Vector2i, b: Vector2i) -> String:
+	var dx := posmod(b.x - a.x + Defs.WORLD_W / 2, Defs.WORLD_W) - Defs.WORLD_W / 2
+	var dy := b.y - a.y
+	var ns := "" if absi(dy) * 12 < absi(dx) * 5 else ("north" if dy < 0 else "south")     # 5 : 12 = the edge between two of eight ways
+	var ew := "" if absi(dx) * 12 < absi(dy) * 5 else ("west" if dx < 0 else "east")
+	return ns + ("-" if ns != "" and ew != "" else "") + ew
 
 func _see_towns(s) -> void:
 	var me = s.player(_pid) if s != null else null
@@ -97,7 +109,7 @@ func _see_towns(s) -> void:
 			continue
 		var at: Vector2i = p.colony.center(p.colony.buildings[0])
 		if me.explore.is_explored(at.x, at.y):
-			_towns.append({"at": at, "name": "Your" if pid == _pid else DealWords.sim_name(_uni.home, pid) + "'s", "n": 0})
+			_towns.append({"at": at, "name": ("your" if pid == _pid else DealWords.sim_name(_uni.home, pid) + "'s") + " town", "n": 0})
 
 func _round_town(s, t: Dictionary) -> void:
 	var far := Drops.FAR + STEP * _ring

@@ -967,7 +967,7 @@ static func order(u, cmd: Dictionary) -> void:
 		return
 	var no := refusal(u, pid, cmd)
 	if no != "":
-		Flights.tell(u, pid, u.body_of(cmd) if cmd.has("body") or cmd.has("pad") else -1, no)
+		Flights.refuse(u, pid, u.body_of(cmd) if cmd.has("body") or cmd.has("pad") else -1, no)
 		return
 	match String(cmd.type):
 		"orbit_go":
@@ -985,7 +985,7 @@ static func order(u, cmd: Dictionary) -> void:
 			var s = u.bodies[int(r.to)]
 			var left := Drops.lift(s, pid, Drops.row_at(s, pid, int(cmd.x), int(cmd.y)), r.load)       # all or nothing
 			if left != "":
-				Flights.tell(u, pid, int(r.to), left)
+				Flights.refuse(u, pid, int(r.to), left)
 
 ## Into its place in a list that is always in order.
 static func _add(list: Array, e: Dictionary, by_keys: Array) -> void:
@@ -999,7 +999,7 @@ static func _go(u, pid: int, cmd: Dictionary) -> void:
 	if _grounded(u, pid, cmd):
 		var left := Flights.up(u, pid, cmd)
 		if left != "":
-			Flights.tell(u, pid, u.body_of(cmd) if cmd.has("pad") else -1, left)
+			Flights.refuse(u, pid, u.body_of(cmd) if cmd.has("pad") else -1, left)
 		return
 	var r: Dictionary = u.fleet.ship(int(cmd.ship))
 	leaves(u, r)

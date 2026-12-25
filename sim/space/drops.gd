@@ -352,6 +352,13 @@ func bag(us) -> Bag:
 				return Bag.new(r)
 	return null
 
+## The same for soldiers of pid who came down against `foe` (his town fell to them): the first of them with room.
+func bag_against(pid: int, foe: int) -> Bag:
+	for r: Dictionary in rows:
+		if int(r.pid) == pid and int(r.foe) == foe and Manifest.goods_in(r) < Manifest.MAX_GOODS:
+			return Bag.new(r)
+	return null
+
 ## The men of row r eat what they robbed once their packs are a day short: whole goods only, never more than the packs hold.
 static func eat(sim, r: Dictionary) -> void:
 	if not r.has("goods"):

@@ -471,7 +471,7 @@ static func _road_ok(u, s, cmd: Dictionary) -> bool:
 	var p = s.player(pid)
 	if p == null or p.colony == null or CourierRoute.land_ok(s.world, p.colony.home, cmd.route) == "":
 		return true
-	Flights.tell(u, pid, -1, E_ROAD)
+	Flights.refuse(u, pid, -1, E_ROAD)
 	return false
 
 ## What each player's town there did meanwhile. The newest wake of a planet replaces the one before.
@@ -522,7 +522,7 @@ static func hold(u, id: int, cmd: Dictionary) -> void:
 	if why == "":
 		why = Flights.cap_error(u, pid, id)
 	if why != "":
-		Flights.tell(u, pid, -1, why)
+		Flights.refuse(u, pid, -1, why)
 		return
 	n.held.append(cmd.duplicate())
 	if int(n.wake) < 0:
