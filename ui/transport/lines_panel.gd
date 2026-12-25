@@ -36,6 +36,7 @@ const WATER_ROUTE := "res://sim/transport/water_route.gd"
 const WIDE := 230                    # art px on a wide screen
 const MARGIN := 10                   # art px kept free left and right on a narrow one
 const PLAN_USEC := 3000              # planner budget a frame
+const CHECK_AGAIN := 3               # _check_through
 const PENDING_TICKS := 60
 const RED := Color(0.62, 0.12, 0.1)
 const DIRS := [2, 0, 1]              # Way picker index -> dir
@@ -72,6 +73,8 @@ var _check = null                    # TradeWay.CheckJob: the planned way being 
 var _check_of = null                 # the plan it belongs to
 var _check_ver: Array = []           # ... and the water (TradeWay._ver_of) its answer is for
 var _check_done := false
+var _check_vk := 0                  # ... the vessel kind it is for
+var _check_again := 0               # ... and how often it began again because the water changed under it
 var _sent_until := -1
 var _sent_lines := 0
 var _add_sent := {}                  # line id -> [tick the wait ends, vessels it had, word]: "Add/Remove boat" pressed, not yet done
@@ -471,12 +474,30 @@ func _restate() -> void:
 func _followed(vk: int) -> int:
 	if sim.transport.water != load(WATER_ROUTE):
 		return Lines.check_route(sim.world, sim.transport.water, vk, route_pts)
-	if _check == null or _check_of != _plan or _check_ver != TradeWay._ver_of(sim.world):
-		_check = TradeWay.CheckJob.new(sim.world, route_pts, vk)
-		_check_of = _plan
-		_check_ver = TradeWay._ver_of(sim.world)
-		_check_done = false
+	if _check == null or _check_of != _plan or (_check_done and _check_ver != TradeWay._ver_of(sim.world)):
+		_check_again = 0
+		_check_vk = vk
+		_begin_check(route_pts)
 	return int(_check.rc) if _check_done else TradeWay.UNKNOWN
+
+func _begin_check(pts: Array) -> void:
+	_check = TradeWay.CheckJob.new(sim.world, pts, _check_vk)
+	_check_of = _plan
+	_check_ver = TradeWay._ver_of(sim.world)
+	_check_done = false
+
+## The check is through. Water that changed meanwhile may have closed a stretch it had already passed: it begins again, and
+## after CHECK_AGAIN times (water that never rests) the whole way is asked once, so the answer is always for the water of now.
+func _check_through() -> void:
+	if _check_ver != TradeWay._ver_of(sim.world):
+		if _check_again < CHECK_AGAIN:
+			_check_again += 1
+			_begin_check(_check.pts)          # route_pts is empty until the answer is there
+			return
+		_check.rc = Lines.check_route(sim.world, sim.transport.water, _check_vk, _check.pts)
+		_check_ver = TradeWay._ver_of(sim.world)
+	_check_done = true
+	_restate()
 
 func _precheck(pa: Dictionary, pb: Dictionary, vk: int, vd: Dictionary) -> int:
 	if pa.is_empty() or pb.is_empty():
@@ -629,9 +650,7 @@ func _process(_dt: float) -> void:
 		if _plan.done:
 			_restate()
 	elif _plan != null and _check != null and _check_of == _plan and not _check_done and _check.step(TradeWay.CHECK_US):
-		_check_done = true
-		_check_ver = TradeWay._ver_of(sim.world)      # water changed meanwhile: not followed for ever, the sim judges the command
-		_restate()
+		_check_through()
 	if _sent_until >= 0 and (int(sim.tick) >= _sent_until or sim.transport.lines_of(pid).size() != _sent_lines):
 		_sent_until = -1
 		_restate()                        # berths, line count and stock moved

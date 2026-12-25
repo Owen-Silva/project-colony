@@ -193,7 +193,8 @@ static func water_of(world) -> Array:
 ## asked again and again: Trade._check_water, Transport.line_check). A ship's answer hangs on the points and on which
 ## tiles are water only, so a remembered answer is always the fresh one. `ok` = points -> answer, `seen` = the water_of
 ## it was made for; the caller owns both and never saves or hashes them. At most `keep` routes, then it starts afresh.
-static func check_kept(world, water, vkind: int, pts: Array, seen: Array, ok: Dictionary, keep: int) -> int:
+## `legs` (leg_memo.gd, or null): the caller's legs, so that after an edit only those near it are followed again.
+static func check_kept(world, water, vkind: int, pts: Array, seen: Array, ok: Dictionary, keep: int, legs = null) -> int:
 	if vkind != DT.V_SHIP or water != WaterRoute:         # a plane costs nothing; a test's own water is always asked
 		return check_route(world, water, vkind, pts)
 	var ver := water_of(world)
@@ -203,8 +204,14 @@ static func check_kept(world, water, vkind: int, pts: Array, seen: Array, ok: Di
 		seen.assign(ver)
 		ok.clear()
 	if not ok.has(pts):
-		ok[pts.duplicate()] = check_route(world, water, vkind, pts)
+		ok[pts.duplicate()] = check_legs(world, water, vkind, pts, legs)
 	return int(ok[pts])
+
+## check_route with a ship's legs remembered in `legs`: the same code (last_bad and last_deck are not set).
+static func check_legs(world, water, vkind: int, pts: Array, legs) -> int:
+	if legs == null or vkind != DT.V_SHIP or water != WaterRoute or water_of(world).is_empty():
+		return check_route(world, water, vkind, pts)
+	return legs.ask(world, pts, int(DT.vdef(vkind).get("range", 0)))
 
 ## Fallback water validator (no water_route.gd yet): every tile along every leg must be WATER (terrain_peek only, so
 ## a bridge deck, GRAVEL, blocks it); length over max_len = R_FAR. Deep water is never refused (no draught model).
