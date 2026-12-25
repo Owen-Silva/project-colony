@@ -335,11 +335,11 @@ func test_closed_in_at_night(t) -> void:
 	t.check(night, "the evening call")
 	var a = _stand(c, f[2])
 	_poles(c, f[2], N4, 4)
-	_out(t, s, c, a, "at night")
+	_out(t, s, c, a, "at night", 2 * HOUR)
 
 ## Shut in by the building he works in. `fuel` full: he only waits by it and never tries a walk (pf 0), as the power
 ## station workers of town 2 did for 13 days.
-func _stoker(t, fuel: bool) -> void:
+func _stoker(t, fuel: bool) -> void:   # (two hours: who never walks is asked once an hour, then he has to get out)
 	var f := _field()
 	var s = f[0]
 	var c = f[1]
@@ -352,7 +352,7 @@ func _stoker(t, fuel: bool) -> void:
 	t.check(_closed(c, a) and c._ring_goals(c.building(id)).has(Defs.tkey(g.x, g.y)), "shut in beside his own generator")
 	var n := -1
 	var pf := 0
-	for i in HOUR:
+	for i in 2 * HOUR:
 		if fuel:
 			c.building(id)["fuel"] = Defs.GEN_FUEL_MAX
 		s.step()
@@ -360,7 +360,7 @@ func _stoker(t, fuel: bool) -> void:
 		if a.path.is_empty() and _home_way(c, a):
 			n = i + 1
 			break
-	t.check(n > 0, "out within one game hour (task %s, pf %d, wait %d)" % [a.task, int(a.get("pf", 0)), int(a.wait)])
+	t.check(n > 0, "out within two game hours (task %s, pf %d, wait %d)" % [a.task, int(a.get("pf", 0)), int(a.wait)])
 	t.check(int(a.b) == id, "still his job")
 	if fuel:
 		t.check(pf == 0, "without one failed search (%d)" % pf)
@@ -510,6 +510,167 @@ func test_closed_in_on_an_island(t) -> void:
 			x0 = posmod(p.x - int(d[2].x), Defs.WORLD_W)
 			break
 	t.check(out and x0 >= 76 and x0 <= 100, "out of the gap, on the island (column %d)" % x0)
+
+## A closed row of n tiles west of g, poles on every side but g's east one: the tiles.
+func _row(c, g: Vector2i, n: int) -> Array:
+	var l: Array = []
+	for i in n:
+		var q := _to(g, Vector2i(-i, 0))
+		_poles(c, q, [N4[2], N4[3]] + ([N4[1]] if i == n - 1 else []), 3)
+		l.append(q)
+	return l
+
+## A pocket of n tiles, his work next to him and never a walk (a full generator): [sim, colony, person, tiles]
+func _pocket_worker(t, n: int) -> Array:
+	var f := _field(Vector2i(14, 6))
+	var c = f[1]
+	var g: Vector2i = f[2]
+	var id: int = c.place_checked("coal_generator", posmod(g.x + 1, Defs.WORLD_W), g.y)
+	c.debug_complete(id)
+	c.building(id)["fuel"] = Defs.GEN_FUEL_MAX
+	var a = _stand(c, g)
+	a.b = id
+	var l := _row(c, g, n)
+	var free := 0
+	for q in l:
+		free += 1 if c.world.passable(q.x, q.y) else 0
+	t.check(free == n and not _home_way(c, a), "a closed pocket of %d tiles (%d free)" % [n, free])
+	return [f[0], c, a, l, id]
+
+func _pocket_worker_out(t, n: int) -> void:
+	var f := _pocket_worker(t, n)
+	var a = f[2]
+	var out := -1
+	var pf := 0
+	for i in 2 * HOUR:
+		f[1].building(f[4])["fuel"] = Defs.GEN_FUEL_MAX
+		f[0].step()
+		pf = maxi(pf, int(a.get("pf", 0)))
+		if a.path.is_empty() and _home_way(f[1], a):
+			out = i + 1
+			break
+	t.check(out > 0, "pocket of %d, his work next to him: out within two game hours (tick %d, task %s, wait %d)" % [n, out, a.task, int(a.wait)])
+	t.check(pf == 0 and int(a.b) == int(f[4]), "without one failed search (%d), still his job" % pf)
+
+func test_closed_in_pocket_of_two_work_beside(t) -> void:
+	_pocket_worker_out(t, 2)
+
+func test_closed_in_pocket_of_eight(t) -> void:
+	_pocket_worker_out(t, 8)
+
+## Nine free tiles are no pocket: nobody looks for a way out. The line "nine tiles" is the same without the rule
+## (tools/qa/closed_in_lines.sh prints both; the red proofs run this file with the old rule).
+func test_closed_in_nine_tiles_nobody_asked(t) -> void:
+	var f := _pocket_worker(t, 9)
+	var looks := 0
+	for i in 3 * HOUR:
+		f[1].building(f[4])["fuel"] = Defs.GEN_FUEL_MAX
+		f[0].step()
+		looks += 1 if f[1].get("_out_left") == 0 else 0
+	print("closed_in nine tiles: hash %d at tick %d" % [f[0].state_hash(), f[0].tick])
+	t.check(looks == 0 and f[3].has(_tile(f[1], f[2])), "three hours, %d looks for a way out, he stands on %s" % [looks, _tile(f[1], f[2])])
+
+## Idle by day in a pocket of two, no job and nothing to do.
+func test_closed_in_pocket_of_two_idle_by_day(t) -> void:
+	var f := _field()
+	var a = _stand(f[1], f[2])
+	_row(f[1], f[2], 2)
+	_poles(f[1], f[2], [N4[0]], 1)
+	t.check(not _closed(f[1], a) and not _home_way(f[1], a), "two tiles, no way home")
+	_out(t, f[0], f[1], a, "idle by day", 2 * HOUR)
+
+## The evening call finds him in a pocket of two: no way to a bed, he sits it out there, and is out in two hours.
+func test_closed_in_pocket_of_two_at_night(t) -> void:
+	var f := _field()
+	var s = f[0]
+	var c = f[1]
+	for i in Defs.DAY_TICKS:
+		s.step()
+		if c.night_call:
+			break
+	t.check(c.night_call, "the evening call")
+	var a = _stand(c, f[2])
+	_row(c, f[2], 2)
+	_poles(c, f[2], [N4[0]], 1)
+	_out(t, s, c, a, "pocket of two at night", 2 * HOUR)
+	t.check(c.night_call, "still night")
+
+## His hour comes on one tick: he is asked then, waiting or not, in the open night too, but never out of a bed.
+func test_closed_in_asked_on_his_tick(t) -> void:
+	for what: String in ["waits", "has just looked for work", "no bed anywhere", "sits the night out", "in bed"]:
+		var f := _field()
+		var s = f[0]
+		var c = f[1]
+		var night := not (what in ["waits", "has just looked for work"])
+		for i in Defs.DAY_TICKS:
+			if int(c.tick) >= 400 and (not night or c.night_call):
+				break
+			s.step()
+		var id: int = c.place_checked("coal_generator", posmod(f[2].x + 1, Defs.WORLD_W), f[2].y)
+		c.debug_complete(id)
+		c.building(id)["fuel"] = Defs.GEN_FUEL_MAX
+		var a = _stand(c, f[2])
+		a.b = id
+		_row(c, f[2], 2)
+		a.id = (int(c.tick) + 1) % HOUR
+		if what == "waits" or what == "no bed anywhere":
+			a.wait = 5
+		if night:
+			a.task = {"k": "shelter", "s": "go"} if what == "no bed anywhere" else {"k": "shelter", "s": "go", "w": true}
+			a.inside = what == "in bed"
+		s.step()
+		var went: bool = String(a.task.get("s", "")) == "out"
+		t.check(c.night_call == night and went == (what != "in bed"), "%s: %s (night %s)" % [what, "walks out" if went else "stays", c.night_call])
+
+## Two asked on the same tick: one looks, the other keeps for his next hour.
+func test_closed_in_two_asked_on_one_tick(t) -> void:
+	var f := _field()
+	var s = f[0]
+	var c = f[1]
+	while int(c.tick) < 400:
+		s.step()
+	var a = _stand(c, f[2])
+	var b = _stand(c, f[2], 1)
+	_row(c, f[2], 2)
+	_poles(c, f[2], [N4[0]], 1)
+	a.id = int(c.tick) + 1
+	b.id = a.id + HOUR
+	a.wait = 2 * HOUR                  # (only the hour's question can move them)
+	b.wait = 2 * HOUR
+	s.step()
+	t.check(String(a.task.get("s", "")) == "out" and b.task.is_empty(), "one started (%s, %s)" % [a.task, b.task])
+	_out(t, s, c, b, "the other", 2 * HOUR)
+
+## Open water all round and no building beside him: that is no pocket between buildings.
+func test_closed_in_islet_is_no_pocket(t) -> void:
+	var f := _field()
+	var a = _stand(f[1], f[2])
+	if not f[1].has_method("_in_pocket"):
+		t.check(false, "no look at all")
+		return
+	for d: Vector2i in N4:
+		var p := _to(f[2], d)
+		f[0].world.set_tile(p.x, p.y, T.WATER)
+	t.check(_closed(f[1], a) and not f[1]._in_pocket(a), "water on four sides")
+
+## Two whose ids are 750 apart ask on different ticks after the first hour: one who looks in vain holds up nobody.
+func test_closed_in_ids_an_hour_apart(t) -> void:
+	var f := _field()
+	var c = f[1]
+	if not c.has_method("_ask_due"):
+		t.check(false, "nobody asks")
+		return
+	var hits := [[], []]
+	for i in 6 * HOUR:
+		c.tick = i
+		for j in 2:
+			var a := {"id": 7 + j * 750}
+			if c._ask_due(a):
+				hits[j].append(i)
+	var both := 0
+	for i in hits[0]:
+		both += 1 if hits[1].has(i) else 0
+	t.check(hits[0].size() == 6 and hits[1].size() >= 5 and both <= 1, "asks %s and %s, %d together" % [hits[0], hits[1], both])
 
 ## Beside buildings with one side open the look says no.
 func test_closed_in_open_side_is_no_gap(t) -> void:

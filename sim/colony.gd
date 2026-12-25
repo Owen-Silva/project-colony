@@ -54,6 +54,8 @@ const PF_WAIT := 150             # ... and each failed walk past that waits this
 const PF_WAIT_MAX := 600
 const OUT_MAX := 6               # lane closed-in: a colonist shut in climbs over at most this many building tiles to get out
 const OUT_AGAIN := 16            # ... and a pocket of more than one tile is looked at again every 16th failed search
+const OUT_POCKET := 8            # ... an idle one asks once a game hour if he stands in a closed pocket of at most this many tiles
+const OUT_ASK := Defs.DAY_TICKS / 24
 const OUT_TRIES := 3             # ... and at most this many pieces of open ground are tried as the way out
 const D4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 const WANDER_R := 6              # the reach square round the crate the wander pick reads (picks are home +- 4)
@@ -2436,6 +2438,8 @@ func _tick_agent(a: Dictionary) -> void:
 	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
 	if w > 0:
 		a.wait = w - 1
+		if t.is_empty() or t.k == "shelter":   # lane closed-in: idle, or no roof for the night
+			_ask_out(a)
 		return
 	if not a.path.is_empty():
 		_move(a)
@@ -2444,11 +2448,7 @@ func _tick_agent(a: Dictionary) -> void:
 		_think(a)
 		t = a.task
 		if t.is_empty():
-			if a.wait > 0 and _shut_in(a):   # lane closed-in (wait 0: the idle budget is spent)
-				if _out_left <= 0:
-					a.wait = 0       # another one looks for a way out this tick: he asks again next tick
-				elif not _climb_out(a):
-					a.wait = PF_WAIT_MAX
+			_ask_out(a)              # lane closed-in
 			return
 	if t.get("mv", false):
 		t.mv = false
@@ -2456,6 +2456,8 @@ func _tick_agent(a: Dictionary) -> void:
 	elif t.get("w", false):
 		if t.k != "shelter":     # (sitting it out: _work's first line)
 			_work(a)
+		elif not a.inside:       # lane closed-in: he found no way to a bed and sits the night out where he is
+			_ask_out(a)
 	else:
 		_go(a)
 
@@ -2521,15 +2523,45 @@ func _shut_in(a: Dictionary) -> bool:
 		own = own or _own_roof(Defs.tkey(x + d.x, y + d.y))
 	return own
 
+## Someone with nothing to do asks once a game hour if he stands in a closed pocket, and walks out if there is a way.
+## Whose hour it is follows from the tick and his id, so nothing is kept: up to 750 ids never ask two in one tick, and
+## ids 750 apart have hours of 750, 751, 752, ... ticks: one who looks in vain never holds up the same other for good.
+func _ask_out(a: Dictionary) -> void:
+	if _ask_due(a) and _out_left > 0 and _in_pocket(a):
+		_climb_out(a)
+
+func _ask_due(a: Dictionary) -> bool:
+	var id: int = a.id
+	return tick % (OUT_ASK + id / OUT_ASK) == id % OUT_ASK
+
+## Is all the open ground he can walk to at most OUT_POCKET tiles, with an own building beside it? Stops at the next tile.
+## (The walking code's own tile test: a gate, a bridge or a road is open ground. Corners need both sides open.)
+func _in_pocket(a: Dictionary) -> bool:
+	var q := PackedInt32Array([Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)])
+	var own := false
+	var i := 0
+	while i < q.size():
+		var x := q[i] % Defs.WORLD_W
+		var y := q[i] / Defs.WORLD_W
+		i += 1
+		for d: Vector2i in D4:
+			var nk := Defs.tkey(x + d.x, y + d.y)
+			if not world.passable(x + d.x, y + d.y):
+				own = own or _own_roof(nk)
+			elif not q.has(nk):
+				if q.size() >= OUT_POCKET:
+					return false
+				q.append(nk)
+	return own
+
 ## A tile of one of this colony's own buildings or sites that stands on land (a dock on water is no way out; walls,
 ## another colony's buildings and civ towns neither).
 func _own_roof(k: int) -> bool:
 	return _by_id.has(int(world.blocked.get(k, 0))) and Defs.is_passable(world.tile(k % Defs.WORLD_W, k / Defs.WORLD_W))
 
 ## Starts the walk out if there is one. The load stays in his hands, his job and his orders stay his.
-## One look per colony and tick (a wall of houses round a square shuts in many at once): the callers ask _out_left first,
-## the others come on the next ticks in the order of `agents`, which is saved. Who has looked in vain waits PF_WAIT_MAX
-## from his own tick, so later looks stay apart too.
+## One look per colony and tick (a wall of houses round a square shuts in many at once): the callers ask _out_left first.
+## A walk that has to wait for its turn is tried again next tick, in the order of `agents`, which is saved (_go).
 func _climb_out(a: Dictionary) -> bool:
 	_out_left -= 1
 	var way := _way_out(_agent_tile(a))
@@ -5391,11 +5423,6 @@ func _go(a: Dictionary) -> void:
 			var b = _refuge(a)
 			if b == null:
 				a.wait = 30
-				if _shut_in(a):      # lane closed-in
-					if _out_left <= 0:
-						a.wait = 0   # (not his turn: next tick)
-					elif not _climb_out(a):
-						a.wait = PF_WAIT_MAX
 				return
 			t.dest = b.id
 			if is_housing_kind(b.kind):

@@ -16,3 +16,11 @@ sim/colony.gd 109bf2563 test_closed_in test_closed_in_half_by_a_friend
 sim/colony.gd 82207dd74 test_closed_in test_closed_in_crowd_gets_out_one_by_one
 sim/colony.gd 82207dd74 test_closed_in test_closed_in_crowd_looks_one_by_one
 sim/colony.gd 109bf2563 test_closed_in test_closed_in_full_store_sets_load_down
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_pocket_of_two_work_beside
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_pocket_of_eight
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_pocket_of_two_at_night
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_asked_on_his_tick
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_two_asked_on_one_tick
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_islet_is_no_pocket
+sim/colony.gd 4ef9c2bca test_closed_in test_closed_in_ids_an_hour_apart
+sim/colony.gd 109bf2563 test_closed_in test_closed_in_pocket_of_two_idle_by_day

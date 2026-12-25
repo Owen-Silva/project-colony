@@ -7,6 +7,7 @@ extends RefCounted
 ##   CLOSED COST sum gaps= out= way_mid_us= way_max_us= look_max_us= plain_mid_us= plain_max_us=  (plain: ticks with nobody shut in)
 ##   CLOSED COST twin mid_us= max_us= twin_mid_us= twin_max_us= more_mid_us= more_max_us= over300=<gaps>   (dearest tick until he
 ##     is out, against the same town loaded from its save with the same poles on the same tick and nobody shut in)
+##   CLOSED COST ask people= mid_us= max_us=   (the question asked once a game hour, of everybody where he stands)
 ##   CLOSED COST none look_us= way_us=      (a gap in the middle of a 15 x 15 block: no way out, asked every 600 ticks)
 
 const Defs = preload("res://sim/defs.gd")
@@ -33,6 +34,11 @@ func run(s) -> void:
 		var u := Time.get_ticks_usec()
 		s.step()
 		plain.append(Time.get_ticks_usec() - u)
+	var asks := PackedInt64Array()     # the hour's question (_in_pocket) of everybody where he stands
+	for a in c.agents:
+		asks.append(_time(func(): c._in_pocket(a)))
+	asks.sort()
+	print("CLOSED COST ask people=%d mid_us=%d max_us=%d" % [asks.size(), asks[asks.size() / 2], asks[-1]])
 	for dy in range(-20, 21):
 		for dx in range(-20, 21):
 			if gaps >= 30:
@@ -61,7 +67,7 @@ func run(s) -> void:
 			a.task = {}
 			a.wait = 0
 			gaps += 1
-			var look := _time(func(): c._shut_in(a))
+			var look := _time(func(): c._in_pocket(a))
 			var way := _time(func(): c._way_out(g))
 			look_max = maxi(look_max, look)
 			ways.append(way)
