@@ -80,6 +80,16 @@ func test_rescap_workshops(t) -> void:
 		_player(t, c, r, 0)
 		t.check(int(h._state_keep(r)) == 0, "%s: and so does his 0" % what)
 
+## A hut with nothing to research takes no goods: the dearest topic open to this town is not known yet.
+static func _topic(c) -> void:
+	var best := ""
+	for n: Dictionary in c.tech.nodes():
+		var id := String(n.id)
+		if c.tech._known(id) and c.tech._stage_ok(id) and c.tech._missing_req(id) == "" and (best == "" or c.tech.cost(id) > c.tech.cost(best)):
+			best = id
+	c.tech.done.erase(best)
+	c.tech.queue_add(best)
+
 ## Played: the goods come into the building, or never do.
 func test_rescap_played(t) -> void:
 	for row in SHOPS:
@@ -90,9 +100,8 @@ func test_rescap_played(t) -> void:
 			var r: int = row[1]
 			var b := FirstT._shop(s, row[0])
 			_room(c)
-			c.tech.done.erase("electronics")       # a hut with nothing to research takes no goods
-			c.tech.queue_add("electronics")
-			t.check(c.tech.current == "electronics", "setup: a topic is set: '%s'" % c.tech.current)
+			_topic(c)
+			t.check(c.tech.current != "", "setup: a topic is set")
 			if own:
 				_player(t, c, r, BIG)
 			else:
