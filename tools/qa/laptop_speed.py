@@ -13,6 +13,13 @@ Last line: LAPTOP SPEED OK|BAD runs=N script_errors=N minutes=M    (BAD only = a
 What it promises: the game gets its own empty user folder under <out>; no sound; the update check goes to a dead local
 address and Discord status is off; only the process started here is ended, through its own handle; the machine is kept
 awake only while this runs. With --rehearse it does 3 short runs.
+
+Second mode, for scenes where two runs per setting cannot tell a slow game from a slow machine:
+
+    python laptop_speed.py --exe <ProjectColony.exe> --out <folder> --scenes dusk,map [--pairs N] [--minutes 15]
+
+Only these scenes, off and both back to back, in the order off both, both off, off both ...; as many pairs as fit (or N).
+It compares inside each pair and says PASS, FAIL or CANNOT TELL per scene (the rule: judge() below).
 """
 import argparse
 import ctypes
@@ -21,6 +28,7 @@ import os
 import re
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import time
@@ -54,6 +62,10 @@ SCEN = {
 }
 CFG = {"off": [], "sun": ["--bench-sun"], "wx": ["--bench-wx"], "both": ["--bench-sun", "--bench-wx"]}
 REQUIRED = ["day", "rain", "dusk", "map", "town"]
+MIN_PAIRS = 3                 # --scenes: fewer pairs than this never give a PASS or FAIL
+AGREE = 0.75                  # --scenes: this share of the pairs must point the same way
+STEADY = 5.0                  # --scenes: percent the machine's own speed may move before it can spoil an answer
+SPRITES_MIN_MS = 0.1          # --scenes: under this (the map draws none) a percentage of the sprites means nothing
 ERR_RE = re.compile(r"SCRIPT ERROR|Parse Error|Error calling method")
 
 # Cloud checks only: a comma list of pretend facts (battery, lowram, locked, locked_mid). Printed loudly when set.
@@ -251,6 +263,48 @@ def real_roots():
 		return []
 
 
+# ---------------------------------------------------------------- pairs (--scenes)
+
+def pair_diff(off, both):
+	"""One pair: how much worse "both" is than "off", in percent (plus = worse, also for the 1% low)."""
+	pct = lambda k: 100.0 * (both[k] - off[k]) / max(off[k], 1e-6)
+	d = {k: pct(k) for k in ("p50", "p99", "mean", "sim", "tick")}
+	d["low1"] = -pct("low1")
+	d["sprites"] = pct("sprites") if off["sprites"] >= SPRITES_MIN_MS else None
+	# The machine's own speed: parts that sun and weather hardly touch. The cost of one game tick, not "sim" per frame:
+	# the game does 100 ticks a second whatever the frame rate, so a longer frame alone makes "sim" per frame bigger.
+	d["machine"] = statistics.mean([d["tick"]] + ([d["sprites"]] if d["sprites"] is not None else []))
+	return d
+
+
+def judge(pairs):
+	"""[(off, both), ...] -> verdict, why, the medians and the votes.
+	CANNOT TELL: under MIN_PAIRS pairs; or the machine's own speed moved by more than STEADY percent and by more than half
+	as much as the average frame did; or the pairs disagree. FAIL: median 1% low more than LOW_WORSE_MAX percent worse and
+	AGREE of the pairs worse. PASS: median within LOW_WORSE_MAX and AGREE of the pairs within it."""
+	ds = [pair_diff(o, b) for o, b in pairs]
+	n = len(ds)
+	j = {"n": n, "diffs": ds, "med": {}, "worse": {}}
+	for k in ("p50", "p99", "mean", "low1", "sim", "tick", "sprites", "machine"):
+		v = [d[k] for d in ds if d[k] is not None]
+		j["med"][k] = statistics.median(v) if v else None
+		j["worse"][k] = "%d of %d" % (sum(1 for x in v if x > 0), len(v))
+	worse = sum(1 for d in ds if d["low1"] > 0)
+	over = sum(1 for d in ds if d["low1"] > LOW_WORSE_MAX)
+	j["over"] = over
+	if n < MIN_PAIRS:
+		return dict(j, verdict="CANNOT TELL", why="only %d good pairs, it needs %d" % (n, MIN_PAIRS))
+	m = j["med"]
+	if abs(m["machine"]) > STEADY and abs(m["machine"]) > 0.5 * abs(m["mean"]):
+		return dict(j, verdict="CANNOT TELL", why="the machine itself changed speed")
+	if m["low1"] > LOW_WORSE_MAX:
+		if worse >= AGREE * n:
+			return dict(j, verdict="FAIL", why="the 1% low is clearly worse")
+	elif n - over >= AGREE * n:
+		return dict(j, verdict="PASS", why="the 1%% low stays within %.0f%%" % LOW_WORSE_MAX)
+	return dict(j, verdict="CANNOT TELL", why="the pairs disagree")
+
+
 # ---------------------------------------------------------------- the kit
 
 class Stop(Exception):
@@ -277,6 +331,7 @@ class Kit:
 		self.lines = []
 		self.renderer = ""
 		self.overhead = {}
+		self.pairs = {}               # --scenes: scene -> [(off, both, which ran first), ...]
 
 	def say(self, text=""):
 		print(text, flush=True)
@@ -435,6 +490,14 @@ class Kit:
 			r["houses"] = "%s of %s" % dw.groups() if dw else "?"
 			sp = re.search(r"BENCH spike #1 frame=(\d+) ", text)
 			r["first_frame_worst"] = bool(sp and int(sp.group(1)) == 0)
+		if self.a.scenes:
+			pf = re.search(r"BENCH prof \(ms per frame\): (\{.*?\})", text)
+			p99 = re.search(r"BENCH dist ms: .*?p99" + num, text)
+			parts = json.loads(pf.group(1)) if pf else {}
+			if not p99 or "sim" not in parts:
+				r["why"] = "no line with the parts of a frame"
+				return r
+			r.update(p99=float(p99.group(1)), sim=float(parts["sim"]), sprites=float(parts.get("sprites", 0.0)))
 		if r["exit"] != 0:
 			r["why"] = "the game ended with code %s" % r["exit"]
 		elif r["errors"]:
@@ -530,6 +593,83 @@ class Kit:
 		if left_out:
 			self.say("no time left for: " + ", ".join(left_out))
 
+	def plan_pairs(self):
+		"""--scenes: off and both back to back, the first one changing from pair to pair, the scenes taking turns."""
+		scenes, want = self.a.scenes, self.a.pairs
+		self.pairs = {s: [] for s in scenes}
+		w = self.bench("00-warm", scenes[0], "both", MEASURE_MIN - WARMUP_S, 240)
+		self.run_line("warm-up, does not count", w)
+		self.overhead = {s: max(4.0, w["took"] - (MEASURE_MIN - WARMUP_S)) * 1.1 for s in scenes}
+		tried = {s: 0 for s in scenes}
+		i = 0
+		while True:
+			todo = [s for s in scenes if (not want or len(self.pairs[s]) < want) and tried[s] - len(self.pairs[s]) < 3]
+			if not todo:
+				break
+			s = min(todo, key=lambda x: tried[x])
+			left = self.soft() - self.used()
+			seconds = MEASURE_MAX
+			if want:                            # shorter runs when that lets all wanted pairs fit
+				runs = 2 * sum(want - len(self.pairs[x]) for x in todo)
+				seconds = int(max(MEASURE_MIN, min(MEASURE_MAX, left / runs - self.overhead[s])))
+			if 2 * (self.overhead[s] + seconds) > left:
+				self.say("no time left for another whole pair")
+				break
+			tried[s] += 1
+			n = len(self.pairs[s]) + 1
+			order = ("off", "both") if n % 2 else ("both", "off")
+			got = {}
+			for c in order:
+				i += 1
+				r = self.bench("%02d-%s-%s-p%d" % (i, s, c, n), s, c, seconds, min(seconds + 150, max(20, self.hard() - self.used())))
+				r.update(round=n)
+				self.results.append(r)
+				self.overhead[s] = max(3.0, r["took"] - seconds) * 1.1
+				self.run_line("run %d %s %s pair %d" % (i, s, c, n), r)
+				if not r["ok"]:
+					self.say("this pair does not count")
+					break
+				got[c] = r
+			if len(got) == 2:
+				self.pairs[s].append((got["off"], got["both"], order[0]))
+
+	def pairs_table(self):
+		pc = lambda x: "-" if x is None else "%+.0f%%" % x
+		two = lambda a, b, k, f: (f + " > " + f) % (a[k], b[k])
+		row = "%-8s %-5s %15s %15s %13s %15s | %13s %13s %13s"
+		for s in self.a.scenes:
+			pairs = self.pairs.get(s, [])
+			self.say()
+			self.say("%s: off > both, %d pairs. Right of the line: parts that sun and weather hardly touch." % (s, len(pairs)))
+			if not pairs:
+				continue
+			self.say(row % ("pair", "first", "middle ms", "p99 ms", "1% low FPS", "average ms", "sim ms", "sprites ms", "one tick ms"))
+			for n, (o, b, first) in enumerate(pairs, 1):
+				self.say(row % (n, first, two(o, b, "p50", "%.2f"), two(o, b, "p99", "%.2f"), two(o, b, "low1", "%.1f"),
+					two(o, b, "mean", "%.2f"), two(o, b, "sim", "%.2f"), two(o, b, "sprites", "%.2f"), two(o, b, "tick", "%.3f")))
+			j = judge([(o, b) for o, b, _f in pairs])
+			keys = ("p50", "p99", "low1", "mean", "sim", "sprites", "tick")
+			for n, d in enumerate(j["diffs"], 1):
+				self.say(row % (("%d in %%" % n, "") + tuple(pc(d[k]) for k in keys)))
+			self.say(row % (("MEDIAN", "") + tuple(pc(j["med"][k]) for k in keys)))
+			self.say(row % (("worse in", "") + tuple(j["worse"][k] for k in keys)))
+		self.say()
+		self.say("Plus = worse with sun and weather on. sim ms grows with the frame by itself (100 ticks a second), so the "
+			"machine's speed is judged by one tick and the sprites.")
+		for s in self.a.scenes:
+			pairs = self.pairs.get(s, [])
+			if not pairs:
+				self.say("DECISION %s: CANNOT TELL, no good pair" % s)
+				continue
+			j = judge([(o, b) for o, b, _f in pairs])
+			off, both = (statistics.median(p[i]["p50"] for p in pairs) for i in (0, 1))
+			note = ""
+			if off <= FPS60_MS < both:
+				note = " NOTE: off holds 60 FPS and both on does not."
+			self.say("DECISION %s: %s, %s. 1%% low: median %s, worse in %s pairs, over %.0f%% worse in %d of %d. Average frame %s, "
+				"the machine itself %s. Middle %.2f ms with both on, %.2f ms off.%s" % (s, j["verdict"], j["why"], pc(j["med"]["low1"]),
+				j["worse"]["low1"], LOW_WORSE_MAX, j["over"], j["n"], pc(j["med"]["mean"]), pc(j["med"]["machine"]), both, off, note))
+
 	def joined(self, s, c):
 		"""The good runs of one scenario and setting, put together."""
 		g = [r for r in self.results if r["scen"] == s and r["cfg"] == c and r["ok"]]
@@ -579,6 +719,12 @@ class Kit:
 		if self.a.rehearse:
 			good = sum(1 for r in self.results if r["ok"])
 			ok = good == 3
+		elif self.a.scenes:
+			good = sum(1 for r in self.results if r["ok"])
+			short = [s for s in self.a.scenes if len(self.pairs.get(s, [])) < min(MIN_PAIRS, self.a.pairs or MIN_PAIRS)]
+			ok = not short
+			if short:
+				self.say("too few good pairs: " + ", ".join(short))
 		else:
 			need = [(s, c, n) for s in REQUIRED for c in ("off", "both") for n in (1, 2)]
 			have = {(r["scen"], r["cfg"], r["round"]) for r in self.results if r["ok"]}
@@ -601,7 +747,8 @@ class Kit:
 
 	def main(self):
 		os.makedirs(self.out, exist_ok=True)
-		self.say("Project Colony laptop speed test, %s%s" % (time.strftime("%Y-%m-%d %H:%M"), ", rehearsal" if self.a.rehearse else ""))
+		self.say("Project Colony laptop speed test, %s%s" % (time.strftime("%Y-%m-%d %H:%M"), ", rehearsal" if self.a.rehearse else
+			(", pairs of " + ", ".join(self.a.scenes) if self.a.scenes else "")))
 		if FAKE:
 			self.say("TEST ONLY, pretending: " + ", ".join(sorted(FAKE)))
 		if not os.path.isfile(self.a.exe):
@@ -621,7 +768,10 @@ class Kit:
 			self.say("before: CPU %.0f%% busy, %.1f GB RAM free, %s, screen %s" % (cpu_now(), free_gb(), power()[1], lock_state()))
 			self.say("to stop: put a file named STOP in %s" % self.out)
 			self.prove_folder()
-			self.plan()
+			if self.a.scenes:
+				self.plan_pairs()
+			else:
+				self.plan()
 		except Stop as e:
 			self.stopped = str(e)
 		except KeyboardInterrupt:
@@ -640,7 +790,10 @@ class Kit:
 		self.say("the real Project Colony user folder: %d files, %s" % (len(after), "names, sizes and times unchanged" if same else "CHANGED while this ran"))
 		self.say("addresses outside this machine the game talked to: %s" % (", ".join(sorted(self.remote)) or "none seen"))
 		self.say("drawn by: %s" % (self.renderer or "unknown"))
-		self.table()
+		if self.a.scenes:
+			self.pairs_table()
+		else:
+			self.table()
 		return self.finish()
 
 
@@ -651,7 +804,17 @@ def main():
 	ap.add_argument("--minutes", type=float, default=15.0)
 	ap.add_argument("--rehearse", action="store_true")
 	ap.add_argument("--force-ram", action="store_true")
+	ap.add_argument("--scenes", default="", help="only these scenes, in pairs: " + ",".join(SCEN))
+	ap.add_argument("--pairs", type=int, default=0, help="with --scenes: this many pairs per scene (default: as many as fit)")
 	a = ap.parse_args()
+	picked = a.scenes != ""
+	a.scenes = list(dict.fromkeys(x.strip() for x in a.scenes.split(",") if x.strip()))
+	if (picked and not a.scenes) or any(s not in SCEN for s in a.scenes):
+		ap.error("--scenes takes a comma list of: " + ", ".join(SCEN))
+	if a.scenes and a.rehearse:
+		ap.error("--scenes and --rehearse do not go together")
+	if a.pairs < 0 or (a.pairs and not a.scenes):
+		ap.error("--pairs needs --scenes and a number of 1 or more")
 	a.minutes = min(a.minutes, 15.0)
 
 	def brk(_s, _f):

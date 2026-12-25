@@ -108,6 +108,75 @@ class Listener:
 			c.close()
 
 
+def run_of(p50, p99, low1, mean, sim, sprites, tick):
+	return dict(p50=p50, p99=p99, low1=low1, mean=mean, sim=sim, sprites=sprites, tick=tick)
+
+
+def check_judge():
+	"""The PASS / FAIL / CANNOT TELL rule on made-up pairs, and on the laptop's dusk and map pairs of 2026-12-24."""
+	off = run_of(8.0, 16.0, 40.0, 8.0, 0.30, 0.60, 0.30)
+	def pair(low, frame=1.0, machine=1.0):
+		return off, run_of(8.0 * frame, 16.0 * frame, 40.0 * low, 8.0 * frame, 0.30 * frame * machine, 0.60 * machine, 0.30 * machine)
+	dusk = [(run_of(7.83, 18.51, 38.6, 8.72, 0.323, 0.674, 0.3544), run_of(12.12, 25.96, 26.5, 12.19, 0.54, 0.94, 0.4293)),
+		(run_of(7.14, 14.63, 48.8, 7.60, 0.25, 0.59, 0.3086), run_of(8.46, 25.00, 33.4, 9.69, 0.37, 0.76, 0.3702))]
+	mapp = [(run_of(7.14, 16.07, 43.5, 7.89, 0.30, 0.01, 0.3590), run_of(7.91, 17.56, 38.3, 8.51, 0.35, 0.01, 0.3918)),
+		(run_of(6.25, 13.83, 60.3, 6.94, 0.24, 0.00, 0.3253), run_of(7.14, 16.67, 43.3, 8.08, 0.30, 0.00, 0.3624))]
+	for name, pairs, verdict, why in (
+			("sun and weather cost, machine steady", [pair(0.7, 1.3)] * 4, "FAIL", "clearly"),
+			("3 of 4 pairs worse is enough", [pair(0.7, 1.3)] * 3 + [pair(1.1, 1.3)], "FAIL", "clearly"),
+			("2 of 3 pairs worse is not enough", [pair(0.7, 1.3)] * 2 + [pair(1.1, 1.3)], "CANNOT TELL", "disagree"),
+			("no difference", [pair(0.98), pair(1.03), pair(0.95), pair(1.0)], "PASS", "within"),
+			("half the pairs far worse", [pair(0.75), pair(1.05), pair(0.8), pair(1.0)], "CANNOT TELL", "disagree"),
+			("a longer frame alone does not look like a slow machine", [pair(0.7, 1.4)] * 4, "FAIL", "clearly"),
+			("everything slower by the same", [pair(0.7, 1.3, 1.3)] * 4, "CANNOT TELL", "machine"),
+			("a small wobble of the machine does not spoil it", [pair(0.7, 1.05, 1.04)] * 4, "FAIL", "clearly"),
+			("two pairs", [pair(0.7, 1.3)] * 2, "CANNOT TELL", "only 2"),
+			("the laptop's dusk pairs, twice", dusk * 2, "CANNOT TELL", "machine"),
+			("the laptop's map pairs, twice (no sprites there)", mapp * 2, "CANNOT TELL", "machine")):
+		j = kit.judge(pairs)
+		check("rule: " + name, j["verdict"] == verdict and why in j["why"], "%s, %s" % (j["verdict"], j["why"]))
+
+
+def check_pairs(exe):
+	"""--scenes: the order of the runs, the table, the time limit, STOP."""
+	for bad in (["--scenes", "dusk,moon"], ["--pairs", "3"], ["--scenes", "dusk", "--rehearse"]):
+		out, code, t = whole("args-" + str(len(" ".join(bad))), exe, bad)
+		check("refuses the wrong arguments " + " ".join(bad), code == 2 and "error:" in t and os.listdir(out) == ["screen.txt"])
+	out, code, t = whole("pairs", exe, ["--scenes", "dusk,map", "--pairs", "3"], limit=1100)
+	runs = re.findall(r"^run \d+ (\w+) (\w+) pair (\d): middle", t, re.M)
+	want = [(s, c, str(n)) for n in (1, 2, 3) for s in ("dusk", "map") for c in (("off", "both") if n % 2 else ("both", "off"))]
+	check("pairs: off both, both off, off both, the scenes in turns", runs == want, "%d runs" % len(runs))
+	mm = re.search(r"LAPTOP SPEED OK runs=12 script_errors=0 minutes=([\d.]+)", t)
+	check("pairs: OK and inside 15 minutes", code == 0 and bool(mm) and float(mm.group(1)) <= 15.5, mm.group(0) if mm else "")
+	check("pairs: a median and a decision for both scenes", len(re.findall(r"^MEDIAN .*\d%", t, re.M)) == 2
+		and len(re.findall(r"^DECISION (?:dusk|map): (?:PASS|FAIL|CANNOT TELL), ", t, re.M)) == 2)
+	check("pairs: nothing of the first mode is printed", "against off" not in t)
+	check("pairs: result.txt holds it too", "DECISION map" in open(os.path.join(out, "result.txt"), encoding="utf-8").read())
+	check("pairs: clean-up as before", "given back: yes" in t and "times unchanged" in t and "none seen" in t
+		and not any(x.startswith("app-") for x in os.listdir(out)))
+
+	out, code, t = whole("pairs-short", exe, ["--scenes", "dusk", "--minutes", "3.5"])
+	runs = re.findall(r"^run \d+ dusk \w+ pair \d: middle", t, re.M)
+	mm = re.search(r"minutes=([\d.]+)", t)
+	check("pairs: out of time ends on a whole pair, and says it cannot tell", len(runs) % 2 == 0 and "no time left for another whole pair" in t
+		and "CANNOT TELL" in t and bool(mm) and float(mm.group(1)) <= 4.0, "%d runs, %s" % (len(runs), mm.group(0) if mm else ""))
+
+	out, p = begin("pairs-stop", exe, ["--scenes", "dusk"])
+	wait_text(out, "run 1 dusk off", 240)
+	time.sleep(5)
+	t0 = time.time()
+	open(os.path.join(out, "STOP"), "w").close()
+	try:
+		p.wait(30)
+	except subprocess.TimeoutExpired:
+		p.kill()
+	took = time.time() - t0
+	t = text_of(out)
+	print(t)
+	check("pairs: STOP ends everything within 5 s", took <= 5.0 and not games() and "LAPTOP SPEED BAD" in t.splitlines()[-1]
+		and "given back: yes" in t, "%.1f s" % took)
+
+
 def main():
 	if os.environ.get("GITHUB_ACTIONS") != "true":
 		print("this is for the cloud runner only")
@@ -224,6 +293,9 @@ def main():
 
 	out, code, t = whole("lockedmid", exe, ["--rehearse"], "locked_mid")
 	check("a screen locked in the middle gives no number", code == 1 and t.count("SPOILED") == 3 and "DECISION day: no answer" in t)
+
+	check_judge()
+	check_pairs(exe)
 
 	if "quick" not in sys.argv[2:]:
 		out, code, t = whole("full", exe, [], limit=1100)
