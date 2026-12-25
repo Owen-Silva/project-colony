@@ -393,6 +393,11 @@ static func crowded(sim, pid: int, load_: Dictionary) -> bool:
 	return p != null and p.colony != null and (not (load_.get("people", []) as Array).is_empty() or load_.has("squads")) \
 		and p.colony.population() > Defs.POP_MAX
 
+## Is this a load that needs a town, with nobody aboard who can build one? Where his town is gone no tile takes it.
+static func no_founder(load_: Dictionary) -> bool:
+	return (load_.has("people") or load_.has("squads") or load_.has("goods")) \
+		and not (load_.get("people", []) as Array).any(func(e): return Families.can_work(e.a))
+
 ## Would put() land this load here? Read only: "" or why not. It is the whole load or nothing; when it says E_POP and the
 ## hero is aboard, flights.gd lets him out alone.
 static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), how := 0) -> String:
@@ -412,12 +417,8 @@ static func put_error(sim, pid: int, load_: Dictionary, at := Vector2i(-1, -1), 
 		if not rep.ok:
 			return String(rep.why)
 	var c = p.colony if p != null else null
-	var people: Array = load_.get("people", [])
 	if c == null:
-		var town: bool = load_.has("people") or load_.has("squads") or load_.has("goods")
-		if town and not people.any(func(e): return Families.can_work(e.a)):
-			return E_FOUND
-		return ""
+		return E_FOUND if no_founder(load_) else ""
 	if not (load_.has("people") or load_.has("squads") or load_.has("goods")):
 		return ""
 	if how & ROOM == 0 and crowded(sim, pid, load_):

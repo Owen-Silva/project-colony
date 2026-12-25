@@ -171,6 +171,13 @@ func test_space_map_full_town(t) -> void:
 	r["can_go"] = true
 	t.check(SpaceMap.ship_do(r) == "Send it back", SpaceMap.ship_do(r))
 
+## No place can take a ship whose town is gone when nobody aboard can build a new one: no "Pick a place", but why and back.
+func test_space_map_town_gone(t) -> void:
+	var r := {"name": "Ship 1", "phase": 2, "pad": -1, "start": 0, "end": 10, "full": false, "no_town": true, "can_go": true}
+	var said := SpaceMap.ship_line(r, "Vela", 20)
+	t.check(said.contains("nobody aboard can build a new one") and not said.contains("Pick"), said)
+	t.check(SpaceMap.ship_do(r) == "Send it back", SpaceMap.ship_do(r))
+
 ## Where to land: the window is open before its planet is made, then the places of good_spots() come in, in its order.
 func scene_test_space_landing_places_come_in(t) -> void:
 	var g := F._game()

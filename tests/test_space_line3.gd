@@ -71,6 +71,43 @@ static func _found(u, to: int, at: Vector2i) -> bool:
 	F._arrive(u, id)
 	return u.where(0) == 0
 
+## The town is gone while a ship flies there with the hero and goods, or a child: no tile takes it. It says why, waits, and
+## can be sent home, where the hero steps off.
+func test_line3_nobody_aboard_can_build_a_town(t) -> void:
+	for child in [false, true]:
+		var g := RT._two()
+		var u = g[0]
+		var to: int = g[2]
+		var c = u.home.colony
+		var want := {"hero": true}
+		if child:
+			var a: Dictionary = c.agent(F._people(u, 1)[0])
+			a["ls"] = Manifest.Families.CHILD
+			t.check(not Manifest.Families.can_work(a), "setup: a child: %s" % [a])
+			want["people"] = [int(a.id)]
+		else:
+			want["goods"] = [[R.BREAD, 20]]
+		F._do(u, Commands.space_load(0, g[1], want))
+		F._do(u, Commands.space_launch(0, g[1], to))
+		var id: int = u.fleet.rows[-1].id if not u.fleet.rows.is_empty() else 0
+		t.check(id > 0 and int(u.ship(id).phase) == Ships.Ph.WAY, "it flies: %s, %s" % [u.fleet.rows, u.home.events.slice(-2)])
+		if id == 0:
+			continue
+		_gone(u.bodies[to])
+		var was := F._count(u)
+		F._arrive(u, id)
+		var r: Dictionary = u.ship(id)
+		t.check(r.phase_name == "waiting" and r.hero and r.get("no_town", false) and not r.full, "it waits, and no place will do: %s" % [r])
+		var said: Array = u.home.events + u.bodies[to].events
+		t.check(said.any(func(e): return e.contains("nobody on your ship can build")) and not said.any(func(e): return e.contains("Pick")), "he hears why: %s" % [said.slice(-3)])
+		t.check(u.why_launch(0, -id, 0) == "", "it may go home: %s" % u.why_launch(0, -id, 0))
+		F._do(u, Commands.space_launch(0, -id, 0, u.home.colony.home.x, u.home.colony.home.y))
+		if int(u.ship(id).phase) != Ships.Ph.WAY:
+			F._do(u, Commands.space_launch(0, -id, 0))
+		F._arrive(u, id)
+		t.check(u.where(0) == 0 and F._here(u, 0) == [0], "the hero is home: %d %s" % [u.where(0), u.home.events.slice(-2)])
+		t.check(Census.diff(was, F._count(u)).is_empty(), "with all they had: %s" % [Census.diff(was, F._count(u))])
+
 # --- 1: a fuelled ship outlives the town -----------------------------------------------------------------------------
 
 func test_line3_the_crew_outlives_the_town(t) -> void:

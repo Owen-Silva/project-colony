@@ -405,7 +405,7 @@ func _ship_do(id: int) -> void:
 		route_screen.open(main.uni, main.me, id, 0)
 		return
 	if int(r.phase) == 2:
-		if not r.full:
+		if not r.full and not r.no_town:
 			pick_place(int(r.to), id)
 		elif _can_go_back(r):
 			_ask_stay(id, int(r.to), _back(r), func(): send_home(Commands.space_launch(main.uni.tick, -id, _back(r), -1, -1)))
@@ -426,7 +426,7 @@ func _ship_do(id: int) -> void:
 static func on_route(r: Dictionary) -> bool:
 	return not r.route.is_empty() and (int(r.route.on) == 1 or (int(r.phase) == 0 and int(r.pad) > 0))
 
-## Where a ship that waits over a full town can go instead: back over the way it came.
+## Where a ship that waits over a full town, or where his town is gone, can go instead: back over the way it came.
 func _back(r: Dictionary) -> int:
 	return main.uni.target() if int(r.to) == HOME else HOME
 
@@ -634,7 +634,7 @@ func _travel() -> Dictionary:
 	var pick: Dictionary = picks.get(_key(map_pad), {}) if map_pad != 0 else {}
 	var rows: Array = uni.ships(main.me).filter(func(s): return int(s.phase) in [1, 2] or (int(s.phase) == 0 and (int(s.pad) < 0 or not s.route.is_empty())))
 	for r: Dictionary in rows:
-		if r.full:
+		if r.full or r.no_town:
 			r["can_go"] = _can_go_back(r)
 		if on_route(r):
 			r["words"] = Routes.state(uni, uni.fleet.ship(int(r.id)))[0]

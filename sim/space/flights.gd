@@ -40,6 +40,7 @@ const APART_WAIT := " Storage has no room for %d of these. They wait in the ship
 const PAD_LOST := "The launch pad is gone. Your ship still has fuel for the flight home."
 const E_WORLD_CAP := "Too many planets are busy right now. Wait until everybody has left one of them."
 const HERO_ONLY := "The others wait in your ship because the town is full."
+const NO_TOWN := "Your town on %s is gone and nobody on your ship can build a new one. Send the ship back: open the map, then Space map."
 const ALL_WAIT := "Your ship waits over %s because the town there is full. Open the map, then Space map."
 const BACK_WAIT := 90                  # ticks (3 s) between his coming back and the line below
 const E_LEFT := "You left before your ship could do that. Give the order again."
@@ -287,7 +288,7 @@ static func launch_error(u, pid: int, body: int, pad: int, to: int) -> String:
 	if l.has("people") or l.has("squads") or l.has("goods"):
 		var pop: int = u.population(pid, to)
 		if pop < 0:
-			if not people.any(func(e): return Manifest.Families.can_work(e.a)):
+			if Manifest.no_founder(l):
 				return Manifest.E_FOUND
 		elif (not people.is_empty() or l.has("squads")) and pop + _on_the_way(u, pid, to) > Defs.POP_MAX:
 			if not (up and l.has("hero")):   # a full town never keeps a hero in the air: he gets out alone there
@@ -475,6 +476,10 @@ static func _arrive(u, r: Dictionary) -> void:
 	var pid := int(r.pid)
 	var to := int(r.to)
 	var late: int = u.tick - int(r.t1)
+	if not Routes.on(r) and Manifest.no_founder(r.load) and u.population(pid, to) < 0:
+		if late % REMIND == 0 and u.online(pid):   # no place there can take it: not "pick a place"
+			tell(u, pid, -1, NO_TOWN % u.body_name(to))
+		return
 	var at: Vector2i = u.fleet.spot(r)
 	var s = u.bodies.get(to)
 	if s == null:
