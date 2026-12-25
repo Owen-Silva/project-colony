@@ -3,7 +3,7 @@
 # a test. A file that is not listed counts as an average one, and runs alone if it reads a clock (get_ticks_).
 # "alone" = the file checks a time budget: it runs after the parts, with nothing beside it.
 # Made from the "file ms:" lines of a full suite's suite.log (3 parts at once) of 2026-12-24; the five files newer than
-# that run from the first suite with 4 parts. test_site_queue.gd is an estimate.
+# that run from the first suite with 4 parts. test_site_queue.gd, test_bid_order.gd and test_farzoom.gd are estimates.
 20000 built-in
 13040 test_age_away.gd alone
 5324 test_air.gd
@@ -69,6 +69,7 @@
 36323 test_bar_clear.gd
 273 test_barracks_arms.gd
 1034 test_bed_count.gd
+6000 test_bid_order.gd
 49969 test_bio_flash.gd
 22040 test_bioint_bake.gd
 9407 test_bioint_gen.gd
@@ -192,7 +193,7 @@
 653 test_families_view.gd
 48160 test_farm_day.gd
 1711 test_farm_levels.gd
-531 test_farzoom.gd
+6000 test_farzoom.gd
 842 test_fire_safety.gd
 9000 test_firm_gone.gd
 9000 test_firm_goods.gd

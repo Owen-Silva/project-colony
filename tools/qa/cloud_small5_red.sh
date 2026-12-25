@@ -22,6 +22,6 @@ line() { # <file> <sed> <test file> <test>
 		echo "GREEN line $1 -> $4"; grep -E "SCRIPT ERROR|Parse Error" line.log | head -3
 	fi
 }
-line sim/econ/government.gd 's/ or not _own_guess().is_empty()//' test_reserve_cap test_rescap_auto_again
+line sim/econ/government.gd 's/ or not _own_guess(true).is_empty()//' test_reserve_cap test_rescap_auto_again
 line ui/news_room.gd 's/^\(\t*\)if h == less:/\1if h == less or h <= 0.0:/' test_news_view scene_test_news_view_closed_with_news_opens_whole
 echo "S5 LINE PROOFS red=$red of 2"

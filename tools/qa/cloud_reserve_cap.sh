@@ -45,7 +45,7 @@ CASES = [
     ("player_capped_home", G, "if n <= 0 or reserve_own.has(r) or", "if n <= 0 or", GROW, ["test_grow_real_floor"]),
     ("office_buys_back", G, "var short: int = buy - stock - pending", "var short: int = tgt - stock - pending", NEW, ["test_rescap_state_office"]),
     ("office_never_buys_his", G, "maxi(reserve_kept(e, hst, r) * div, want)", "want", NEW, ["test_rescap_state_office"]),
-    ("not_saved", G, "if not reserve_own.is_empty() else {})", "if false else {})", NEW, ["test_rescap_save"]),
+    ("not_saved", G, "if not reserve_own.is_empty() or not _own_guess(true).is_empty() else {})", "if false else {})", NEW, ["test_rescap_save"]),
     ("wheat_capped", G, CAP, "return mini(n, int(hst.econ_build_floor(r)))", NEW, ["test_rescap_other_goods"]),
 ]
 red = errs = 0
