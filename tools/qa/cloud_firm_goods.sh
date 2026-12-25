@@ -54,6 +54,7 @@ CASES = [
     ("B_made", "sim/econ/market.gd", "\t\tadded_d[g] -= x\n", "", W, w("goods_sold_after_it_closed")),
     ("C_band", "sim/econ/government.gd", "/ div if _past_band(stock, tgt) else 0", "/ div if stock > tgt else 0", "test_home_planks", ["test_homepl_claim", "test_homepl_band", "test_homepl_home_grows"]),
     ("E_turn", K, "if late >= 0 and late % DE.HOURS_PER_DAY == 0:", "if late >= 0:", W, w("stall_turn", "stall_same_after_load")),
+    ("F_offer", "sim/econ/contracts.gd", "it.bids = it.bids.filter(func(b): return int(b.fid) != fid)", "pass", W, w("offer_ends")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []

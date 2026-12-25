@@ -18,8 +18,8 @@ func _bids_of(e, acct: int) -> int:
 		n += int(int(e.market.bq[i + 1]) == acct)
 	return n
 
-## A town where builder fid has signed for a public sawmill: [e, planks, fid, contract, its project].
-func _signed(t) -> Array:
+## A town where builder fid offers to build a public sawmill: [e, planks, fid, the tender's number].
+func _tender(t) -> Array:
 	var r := q._town()
 	var e = r[0]
 	var g: int = r[1]
@@ -31,11 +31,16 @@ func _signed(t) -> Array:
 	var ct = e.contracts
 	var cid: int = ct.post({"kind": "build", "budget": int(e.ledger.bal(DE.ACC_GOV)) / 2, "bkind": "sawmill", "cell": -1, "days": 30})
 	t.check(cid >= 0, "setup: posted (%s)" % ct.last_error())
-	ct.bids(cid)
-	var why: String = ct.award(cid, fid)
+	return [e, g, fid, cid]
+
+## The same, and it has signed: [e, planks, fid, contract, its project].
+func _signed(t) -> Array:
+	var a := _tender(t)
+	var ct = a[0].contracts
+	var why: String = ct.award(a[3], a[2])
 	t.check(why == "", "setup: signed (%s)" % why)
-	var it: Dictionary = ct._find(cid)
-	return [e, g, fid, it, int(it.pid)]
+	var it: Dictionary = ct._find(a[3])
+	return [a[0], a[1], a[2], it, int(it.pid)]
 
 ## The hour of the bankruptcy itself: the contract fails, its site ends, its bids go, the rest is tendered without it.
 func test_firmgone_contract_fails_at_once(t) -> void:
@@ -120,6 +125,29 @@ func test_firmgone_late_pay(t) -> void:
 	e.contracts.day(0)
 	t.check(int(e.ledger.bal(DE.ACC_FIRM + now)) == cash and int(e.ledger.bal(OWNERS)) - own == 1000, "the 1000 go to the old one's owners: %+d for them, %+d for the new company" % [
 		int(e.ledger.bal(OWNERS)) - own, int(e.ledger.bal(DE.ACC_FIRM + now)) - cash])
+
+## Its offer for a tender that is still open ends with it: the next company with its number did not make it.
+func test_firmgone_offer_ends(t) -> void:
+	for auto in [false, true]:
+		var a := _tender(t)
+		var e = a[0]
+		var fid: int = a[2]
+		var ct = e.contracts
+		var it: Dictionary = ct._find(a[3])
+		var rows: int = it.bids.size()
+		t.check(it.bids.any(func(b): return int(b.fid) == fid), "setup: it made an offer")
+		e.firms.building_gone(e, LOT, DE.Cause.FIRE)
+		e.firms._finish_liq(e, fid)
+		t.check(q._firm(e, "tavern", a[1], RICH) == fid, "setup: a tavern has its number")
+		e.firms.activate(fid, 1)
+		t.check(it.bids.size() == rows - 1, "only its own offer is gone: %d of %d left" % [it.bids.size(), rows])
+		if auto:
+			ct.auto_on = true
+			it["bd"] = ct._today()                             # (the tender had its hour today)
+			ct.day(0)
+		else:
+			t.check(ct.award(a[3], fid) != "", "the tavern cannot be given the job")
+		t.check(int(it.fid) != fid, "auto %s: the tavern does not build a sawmill (%s)" % [auto, it.state])
 
 # --- Goods it had paid for (B) -------------------------------------------------------------------------------------
 

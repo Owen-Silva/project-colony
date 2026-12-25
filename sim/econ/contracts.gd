@@ -429,13 +429,16 @@ func _work(e, it: Dictionary, today: int) -> void:
 		_fail(e, it, today, _why_firm(e, fid))
 
 ## Company fid went bankrupt (firms._bankrupt): what it had signed fails now, not at the contract's next hour of the day,
-## and what the state still owes it is paid while the account is its own.
+## and what the state still owes it is paid while the account is its own. Its offers end too: an offer names a number,
+## and the next company with that number never made it.
 func firm_gone(fid: int) -> void:
 	var e = econ()
 	var sr := int(e.firms.serial_of(fid))
 	for i in items.size():                       # (the tenders _fail posts for the rest come after these)
 		var it: Dictionary = items[i]
-		if it.state == "awarded" and int(it.fid) == fid and (int(it.serial) == -1 or int(it.serial) == sr):
+		if it.state == "open":
+			it.bids = it.bids.filter(func(b): return int(b.fid) != fid)
+		elif it.state == "awarded" and int(it.fid) == fid and (int(it.serial) == -1 or int(it.serial) == sr):
 			_fail(e, it, _today(), DE.Cause.BANKRUPTCY)
 			var x := _earned(it) - int(it.paid)
 			if x > 0:
