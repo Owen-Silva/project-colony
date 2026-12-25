@@ -136,34 +136,28 @@ static func restore(world_dir: String, name: String, now: int) -> Dictionary:
 		kept = k.name
 	var now_mp := _read(world_dir + MP_FILE)   # {} = none, or unreadable: the backup's goes back as it is
 	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:   # (the world itself last)
-		if FileAccess.file_exists(from + f) and not _put(from + f, world_dir + f):
-			return {"name": name, "kept": kept, "error": "could not write %s" % f}
-		if f == MP_FILE and not _keep_door(world_dir + MP_FILE, now_mp):
+		if f == MP_FILE and not now_mp.is_empty():
+			var back := _read(from + f) if FileAccess.file_exists(from + f) else now_mp
+			if back.is_empty() or not WorldStore._write_atomic(world_dir + f, JSON.stringify(_keep_door(back, now_mp), "\t")):
+				return {"name": name, "kept": kept, "error": "could not write %s" % f}
+		elif FileAccess.file_exists(from + f) and not _put(from + f, world_dir + f):
 			return {"name": name, "kept": kept, "error": "could not write %s" % f}
 	prune(world_dir)
 	return {"name": name, "kept": kept, "error": ""}
 
-## Lane fix-1222: a restore turns back the world, not who may come in. The mp.json just put back gets the invite code of the
-## one it replaced (`was`), and its ban list exactly: everyone banned now stays banned, and nobody else is (a friend forgiven
-## since the backup stays forgiven). With no ban list there, the backup's stays. False = it could not be written.
-static func _keep_door(path: String, was: Dictionary) -> bool:
-	if was.is_empty():
-		return true
-	var d := _read(path)
+## Lane fix-1222: a restore turns back the world, not who may come in. The mp.json put back (d) gets the invite code of the one
+## it replaces (`was`), and its ban list exactly: everyone banned now stays banned, and nobody else is (a friend forgiven
+## since the backup stays forgiven). With no ban list there, the backup's stays. Done before it is written, so a restore cut
+## off halfway never leaves the old door open.
+static func _keep_door(d: Dictionary, was: Dictionary) -> Dictionary:
+	d = d.duplicate()
 	if was.get("code") is String and was.code != "":
 		d["code"] = was.code
 	var banned: Array = d.banned if d.get("banned") is Array else []
 	if was.get("banned") is Array:
 		banned = was.banned.filter(func(k): return k is String)
 	d["banned"] = banned
-	var tmp := path + ".new"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(JSON.stringify(d, "\t"))
-	var wrote := f.get_error() == OK
-	f.close()
-	return wrote and DirAccess.rename_absolute(tmp, path) == OK
+	return d
 
 ## Before a server loads a world: meta.json and mp.json that a crash or a power cut left missing or cut short come back
 ## from their newest good copy (without meta.json there is no world; without mp.json every friend is a stranger who
@@ -174,8 +168,12 @@ static func repair(world_dir: String) -> Array:
 		if good(world_dir + f):
 			continue
 		var from: Array = [world_dir + f + ".tmp"]   # (a crash between writing it and the rename)
+		var near: Array = [world_dir + f + ".old"]   # (the one before it: WorldStore._swap_in)
 		if f == MP_FILE:
-			from.append(world_dir + MP_PREV)
+			near.append(world_dir + MP_PREV)
+			if FileAccess.get_modified_time(near[1]) >= FileAccess.get_modified_time(near[0]):
+				near.reverse()
+		from.append_array(near)
 		for n in names(world_dir):
 			from.append(root(world_dir) + n + "/" + f)
 		for src in from:
@@ -187,6 +185,8 @@ static func repair(world_dir: String) -> Array:
 				DirAccess.rename_absolute(world_dir + f, world_dir + "%s.bad-%d" % [f, int(Time.get_unix_time_from_system())])
 			if _put(src, world_dir + f):
 				notes.append("%s was %s: put back from %s" % [f, was, String(src).trim_prefix(world_dir)])
+				if FileAccess.file_exists(world_dir + f + ".tmp"):
+					DirAccess.remove_absolute(world_dir + f + ".tmp")   # (used up: it must not win over a newer copy later)
 			break
 	return notes
 
@@ -218,10 +218,17 @@ static func _size(path: String) -> int:
 	var f := FileAccess.open(path, FileAccess.READ)
 	return f.get_length() if f != null else -1
 
+## Never a moment without the file or the one before it. The world's own save goes to world.prev.json, as at every save.
 static func _put(src: String, dst: String) -> bool:
 	var tmp := dst + ".new"
 	if DirAccess.copy_absolute(src, tmp) != OK or not good(tmp):
 		return false
-	if FileAccess.file_exists(dst):
-		DirAccess.remove_absolute(dst)
+	if dst.get_file() != WorldStore.SAVE_FILE:
+		return WorldStore._swap_in(tmp, dst)
+	if good(dst):
+		var prev := dst.get_base_dir().path_join(WorldStore.PREV_FILE)
+		if FileAccess.file_exists(prev):
+			DirAccess.remove_absolute(prev)
+		if DirAccess.rename_absolute(dst, prev) != OK:
+			return false
 	return DirAccess.rename_absolute(tmp, dst) == OK

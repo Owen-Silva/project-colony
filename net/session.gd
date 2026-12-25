@@ -1733,6 +1733,8 @@ func deny(cmd: Dictionary, pid := -1) -> String:
 func _answer(op: String, cmd: Dictionary, pid: int) -> String:
 	var k := _ask_key(cmd, pid)
 	if role == "host":
+		if k == "" and pid >= 0:   # a player's request that is no longer there (without a pid the host acts for himself)
+			return ASK_GONE
 		if k != "":
 			if op == "grant":
 				_ask_at.erase(int(_asks[k].pid))   # orders-hard S3: he was heard: the next one need not wait

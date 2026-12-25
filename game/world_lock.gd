@@ -47,7 +47,7 @@ static func take(dir: String, kind: String, port: int = 0) -> Dictionary:
 		return h
 	var l := {"pid": me(), "port": port, "kind": kind, "started": int(Time.get_unix_time_from_system()),
 		"exe": OS.get_executable_path().get_file()}
-	if dir != "" and DirAccess.dir_exists_absolute(dir) and not WorldStore._write_atomic(path(dir), JSON.stringify(l, "\t")):
+	if dir != "" and DirAccess.dir_exists_absolute(dir) and not WorldStore._write_atomic(path(dir), JSON.stringify(l, "\t"), false):
 		push_warning("WorldLock: could not write %s" % path(dir))
 	return {}
 
