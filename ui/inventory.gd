@@ -253,8 +253,12 @@ func _init() -> void:
 	_tip_name.add_theme_color_override("font_color", HEADING)
 	_tip_lock = _label(tv, "", 15)
 	_tip_lock.add_theme_color_override("font_color", LOCK_TEXT)
+	_tip_lock.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_tip_lock.visible = false
 	_tip_cost = _label(tv, "", 15)
+	_tip_cost.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for l: Label in [_tip_lock, _tip_cost]:      # small-9: "Research ... first" on one line made the card wider than the screen
+		GameTheme.set_min(l, (Vector2(250, 0)) / 2.0)
 	_tip_cit = _label(tv, "", 15)
 	_tip_cit.add_theme_color_override("font_color", COST_TEXT)
 	_tip_cit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART     # wraps like the description (never widens the tip)
@@ -948,8 +952,8 @@ func _hover(id: String, t: Control) -> void:
 		_tip_cit.add_theme_color_override("font_color", OwnMarks.FAMILY_TEXT if families_build(id) else OwnMarks.PUBLIC_TEXT)
 	_tip_desc.text = Charter.desc(id, String(e.get("desc", "")), _cit_on)   # lane th-text: no "sign" with citizens
 	_tip_desc.visible = _tip_desc.text != ""
-	tip.reset_size()
 	tip.visible = true
+	_fit_tip()
 	var r := t.get_global_rect()
 	var ms := tip.get_combined_minimum_size()
 	var vp := root.get_viewport_rect().size if root.is_inside_tree() else Vector2(1280, 720)
@@ -957,8 +961,22 @@ func _hover(id: String, t: Control) -> void:
 	var p := Vector2(r.end.x + g, r.position.y)
 	if p.x + ms.x > vp.x - g:
 		p.x = r.position.x - ms.x - g
-	p.y = clampf(p.y, g, vp.y - ms.y - g)
+	if p.x < g:                          # a phone: no room beside the tile, so above it, or below
+		p.x = clampf(r.position.x, g, maxf(g, vp.x - ms.x - g))
+		p.y = r.position.y - ms.y - g
+		if p.y < g and vp.y - r.end.y > r.position.y:
+			p.y = r.end.y + g
+	p.y = clampf(p.y, g, maxf(g, vp.y - ms.y - g))
 	tip.position = p
+
+## The hover card's words at its own width, and its size. A wrapping label counts its lines at the width it has now:
+## at first that was one word wide, and the card kept the height of that.
+func _fit_tip() -> void:
+	var w := maxf(_tip_name.get_combined_minimum_size().x, _tip_desc.custom_minimum_size.x)
+	for l: Label in [_tip_lock, _tip_cost, _tip_cit, _tip_desc]:
+		l.size = Vector2(w, 0)
+		l.update_minimum_size()
+	tip.reset_size()
 
 func _unhover(id: String) -> void:
 	if tiles.has(id) and not (tiles[id] as Control).has_focus():

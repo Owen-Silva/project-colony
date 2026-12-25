@@ -6,6 +6,7 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const HUD = preload("res://tests/test_uifix_hud.gd")
+const Sandbox = preload("res://sim/sandbox.gd")
 const Panels = preload("res://tests/test_panel1222.gd")
 const CH = preload("res://ui/colony_hud.gd")
 
@@ -326,3 +327,70 @@ func scene_test_small9_loading_words_go_first(t) -> void:
 	c.up()
 	t.check(c.label.is_visible_in_tree() and c.bg.modulate.a == 1.0, "a new landing brings the words back")
 	view.free()
+
+# --- the Build page's hover card -------------------------------------------------------------------------------------
+
+## Every tile of the Build page at the five sizes, most of them locked, before the charter and after it (the card has one
+## more line then): the card is wholly on the screen, beside its tile, with all its words and no empty room under them.
+func scene_test_small9_hover_card_of_every_tile(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var hud = HUD.new()
+	for vp: Vector2i in SIZES:
+		var m = hud._main_at(t, vp)
+		hud._settle(m)
+		var inv = m.inventory
+		var view := Rect2(Vector2.ZERO, Vector2(vp))
+		for charter: bool in [false, true]:
+			if charter:
+				t.check(Sandbox.charter(m.sim) == "", "%s: chartered" % vp)
+			inv.open(m.sim)
+			for i in 3:
+				HUD._sort(inv.root)
+			var seen := 0
+			var locked := 0
+			var big := Rect2()
+			var off: Array = []
+			var cut: Array = []
+			var empty: Array = []
+			var over: Array = []
+			for id: String in inv.tiles:
+				var tile: Control = inv.tiles[id]
+				if not tile.is_visible_in_tree():
+					continue
+				inv.scroll.ensure_control_visible(tile)
+				HUD._sort(inv.scroll)
+				inv._hover(id, tile)
+				for i in 2:
+					HUD._sort(inv.tip)
+				var r: Rect2 = inv.tip.get_global_rect()
+				seen += 1
+				locked += int(inv._tip_lock.visible)
+				if r.size.y > big.size.y:
+					big = r
+				if not view.encloses(r):
+					off.append("%s %s" % [id, r])
+				if r.intersects(tile.get_global_rect()):
+					over.append("%s %s, tile %s" % [id, r, tile.get_global_rect()])
+				var last := 0.0
+				for l: Label in inv.tip.find_children("*", "Label", true, false):
+					if not l.is_visible_in_tree():
+						continue
+					var need: Vector2 = l.get_combined_minimum_size()
+					if need.x > l.size.x + 0.5 or need.y > l.size.y + 0.5 or l.get_visible_line_count() < l.get_line_count() \
+							or not r.encloses(l.get_global_rect()):
+						cut.append("%s '%s' %s needs %s" % [id, l.text.left(24), l.get_global_rect(), need])
+					last = maxf(last, l.get_global_rect().end.y)
+				inv.tip.update_minimum_size()
+				var want: float = inv.tip.get_combined_minimum_size().y
+				if r.size.y > want + 0.5 or r.end.y - last > GameTheme.px(12):
+					empty.append("%s %d high, needs %d, last word ends %d before its edge" % [id, r.size.y, want, r.end.y - last])
+			print("SAY small9 hover %s %s: %d tiles, %d locked, highest card %s, off %s, on its tile %s, cut %s, empty %s" % [vp, "charter" if charter else "plain",
+				seen, locked, big, off.slice(0, 3), over.slice(0, 3), cut.slice(0, 3), empty.slice(0, 3)])
+			t.check(seen > 60 and (charter or locked > 30), "%s: %d tiles looked at, %d locked" % [vp, seen, locked])
+			t.check(off.is_empty(), "%s: %d hover cards run off the screen: %s" % [vp, off.size(), off.slice(0, 4)])
+			t.check(over.is_empty(), "%s: %d hover cards lie on their own tile: %s" % [vp, over.size(), over.slice(0, 4)])
+			t.check(cut.is_empty(), "%s: %d texts cut: %s" % [vp, cut.size(), cut.slice(0, 4)])
+			t.check(empty.is_empty(), "%s: %d hover cards with empty room: %s" % [vp, empty.size(), empty.slice(0, 4)])
+			inv.close()
+		m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
