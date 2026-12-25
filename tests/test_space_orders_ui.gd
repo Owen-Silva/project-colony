@@ -23,6 +23,7 @@ const Screens = preload("res://tests/test_uifix_screens.gd")
 const ClicksRig = preload("res://tests/clicks_rig.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const Transport = preload("res://sim/transport/transport.gd")
+const Rest = preload("res://sim/space/rest.gd")
 
 ## As ClicksRig.settle(), with what the game's clock does four times a second: it writes the panels and places the news again.
 static func _look(m) -> void:
@@ -499,6 +500,44 @@ func _pad_home(t, m, _s, pad: int) -> void:
 	if int(u.ship(id).phase) == 1:
 		Fly._arrive(u, id)
 		t.check(u.where(0) == 0, "my hero is home: %d" % u.where(0))
+
+## My second town sleeps when nobody is there to look at it. It is still mine: the button that turns the screen to it stays,
+## and so does the one to the map of space.
+func scene_test_space_a_sleeping_town_keeps_its_button(t) -> void:
+	_with_town(t, "space_sleeper/", _sleeper)
+
+func _sleeper(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to := _settle(u, pad)
+	m._process(0.016)
+	m.hud_colony.panel.hide()
+	m.space_ui.view.place_button(true)
+	t.check(m.space_ui.view.button.visible, "setup: awake, the button is there")
+	Rest.put_to_sleep(u, to)
+	t.check(u.naps.has(to) and not u.bodies.has(to) and u.planets_of(0).has(to), "setup: my town there sleeps: %s" % [u.planets_of(0)])
+	m.space_ui.view.place_button(true)
+	t.check(m.space_ui.view.button.visible, "asleep, the button is still there")
+	# (no pad at home any more and no ship: the town asleep is all he has out there)
+	u.home.player(0).colony.building(pad).done = false
+	t.check(u.ships(0).is_empty(), "setup: no ship of mine: %s" % [u.ships(0)])
+	t.check(m.space_ui.has_space(), "and there is something to look at in space")
+	u.home.player(0).colony.building(pad).done = true
+	m.space_ui.view.button.pressed.emit()
+	for i in 600:                         # (it wakes first)
+		if m.sim == u.bodies.get(to):
+			break
+		u.step()
+		m._process(0.016)
+	t.check(u.bodies.has(to) and m.sim == u.bodies.get(to), "pressed, the screen shows it")
+
+## Two settlers fly to the other planet and found my town there. My hero stays at home. -> the planet
+func _settle(u, pad: int) -> int:
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"people": Fly._people(u, 2)}))
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, u.fleet.next_id - 1)
+	return to
 
 ## Home storage is full when my ship lands on its pad: the goods stay aboard. The pad is filling the next rocket, and
 ## still the panel has the button that takes them off, once there is room.

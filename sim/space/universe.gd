@@ -85,6 +85,10 @@ static func home_of(w):
 func has_away() -> bool:
 	return ids.size() > 1
 
+## The same, with the planets that sleep: they are nobody's to draw, but there is a town to turn to.
+func has_others() -> bool:
+	return ids.size() > 1 or not naps.is_empty()
+
 ## Something of this game is not in any planet's own state: a hero away, a ship.
 func has_state() -> bool:
 	return not away.is_empty() or not fleet.rows.is_empty() or fleet.next_id > 1 or not naps.is_empty()

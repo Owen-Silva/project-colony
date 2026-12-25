@@ -197,7 +197,7 @@ func refresh() -> void:
 	_landings()
 	var own: bool = main.hud_survival.away_card.visible   # one card at a time: my own absence first
 	away.aside(own)
-	if main.uni.has_away():
+	if main.uni.has_others():
 		away.look(main.uni.news(main.me), main.uni.tick, not own and not main._modal() and not main.map_view.visible, here())
 	if view.turning():                    # the flight stays as it is until I see the other planet
 		ships.look()
@@ -600,7 +600,7 @@ func banner(card_) -> void:
 func has_space() -> bool:
 	if main.sim == null:
 		return false
-	if main.uni.has_away() or not main.uni.ships(main.me).is_empty():
+	if main.uni.has_others() or not main.uni.ships(main.me).is_empty():
 		return true
 	var c = main.my_colony()
 	if c == null:

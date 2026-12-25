@@ -395,7 +395,7 @@ func has_late() -> bool:
 
 ## Under the minimap, as wide as it; at its place while it is off. -1 = no button now, else the bottom of it (screen px).
 func place_button(show: bool) -> float:
-	var mine: Array = main.uni.planets_of(main.me) if show and main.uni.has_away() else []
+	var mine: Array = main.uni.planets_of(main.me) if show and main.uni.has_others() else []
 	var mm = main.minimap
 	button.visible = mine.size() > 1 and mm is Control and (mm.visible or not main.hud_colony.panel.visible)
 	if not button.visible:

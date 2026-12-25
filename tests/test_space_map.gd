@@ -269,6 +269,7 @@ class Around:
 	func planets_of(_p): return [0]
 	func body_name(_b): return "There"
 	func has_away(): return false
+	func has_others(): return false
 	func player(_p): return self
 	func my_colony(): return null
 	func toast(m, _parts, _ms): said.append(m)
