@@ -252,6 +252,7 @@ func scene_test_orbit_view_drop_places(t) -> void:
 				t_.check(Orbit.Drops.error(s, 0, at.x, at.y) == "", "place %d: '%s'" % [i + 1, Orbit.Drops.error(s, 0, at.x, at.y)])
 				t_.check(String(pk.lines[i]).begins_with("Open ground"), "place %d says '%s'" % [i + 1, pk.lines[i]])
 				t_.check(seen or not String(pk.lines[i]).contains("Kai"), "a town I have not seen: '%s'" % pk.lines[i])
+			print("SPACETIDY drop places, his town seen %s: %s %s" % [seen, pk.spots, pk.lines])
 			for i in pk.lines.size():                                  # Red without the way and the steps in DropSearch.line()
 				t_.check(pk.lines.count(pk.lines[i]) == 1, "seen %s: two places read '%s'" % [seen, pk.lines[i]])
 			if not seen and pk.lines.size() > 1:
