@@ -151,7 +151,7 @@ static func refusal(cmd: Dictionary) -> String:
 			if not whole(cmd.get("v", 0), -MAX_ID, MAX_ID):
 				return "Can't do that: unknown tax."
 		"orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift":
-			if not _orbit_ok(cmd):
+			if _kinds_ok(cmd) and not _orbit_ok(cmd):   # (a fraction or a text is a broken order, as in every other one)
 				return T_ORBIT
 	return "" if _kinds_ok(cmd) else T_BROKEN
 

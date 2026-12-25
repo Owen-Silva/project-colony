@@ -224,6 +224,8 @@ func test_fuzz_half_a_thing_is_refused(t) -> void:
 				continue
 			n += 1
 			var d: Dictionary = c.duplicate(true)
+			if c.type == "orbit_go" and f != "to":
+				d.erase("pad" if f == "ship" else "ship")   # (a ship that is up or a pad, never both: _orbit_ok)
 			d[f] = 1.5 if row[f] == "I" else [1, 1.5]
 			if CmdCheck.refusal(d) != CmdCheck.T_BROKEN:
 				took.append("%s.%s" % [c.type, f])
