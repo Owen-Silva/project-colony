@@ -46,6 +46,8 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const Player = preload("res://sim/player.gd")
+const Econ = preload("res://sim/econ/econ.gd")
 
 const TURN_HZ := 30
 const TURN_DT := 1.0 / TURN_HZ
@@ -109,7 +111,9 @@ const KEEP_HASHES := 64
 const KEEP_RECS := 4              # windows of slice records kept (the desync report reads one)
 const RESYNC_MAX := 3             # reloads of one player within RESYNC_SPAN turns; the next desync drops them instead
 const RESYNC_SPAN := TURN_HZ * 300   # 5 minutes
-const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
+const IN_PIECES := ["buildings", "agents", "econ"]   # a colony's keys that take more than one slice (the economy: Econ.piece())
+const SLICE_IDS := 32             # buildings / agents per slice (ids lo..lo+31). small-8: 64 full rows of a big town's
+                                  # buildings took 1.2 ms of one turn on a cloud machine; a round over all slices is longer now
 # Always all of them, in this order: a world without a deal, a paper or a pact has the slice too (hash 0), so the list
 # never depends on who made one first. Lane net-slices: every part of Sim.state_array() has a slice here, in a player's
 # "p" slice or in his colony's keys; a new part needs one too (tests/test_net_slices_all.gd names the one forgotten).
@@ -1262,7 +1266,7 @@ func _window_hash(u: int) -> int:
 	return hash(a)
 
 ## The slices, in order: the world's parts, then per player its hero/map/orders ("p<pid>") and its colony's keys
-## ("c<pid>:<key>"; buildings and agents in id ranges "c<pid>:<key>:<i>").
+## ("c<pid>:<key>"; buildings and agents in id ranges, and the economy in its pieces, "c<pid>:<key>:<i>").
 static func slice_names(s) -> Array:
 	var out: Array = WORLD_SLICES.duplicate()
 	for pid in s.players.size():
@@ -1270,12 +1274,32 @@ static func slice_names(s) -> Array:
 		var c = s.players[pid].colony
 		var chunks := maxi(1, ceili(float(c.next_id) / SLICE_IDS))
 		for k in c.canonical_keys():
-			if k == "buildings" or k == "agents":
-				for i in chunks:
+			if k in IN_PIECES:
+				for i in (Econ.pieces() if k == "econ" else chunks):
 					out.append("c%d:%s:%d" % [pid, k, i])
 			else:
 				out.append("c%d:%s" % [pid, k])
 	return out
+
+## small-8: what a player's save keeps that the whole-world hash does not hold (it must not move): the tile his hero is told
+## to dig out, the jobs the works crew left open, the plants nobody goes to for now (each only while there is any), what his
+## look-out counted last, and the households' books that canonical() leaves out.
+static func _seat_more(p) -> Array:
+	var a: Array = []
+	a.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])
+	if p.hero.dig >= 0:
+		a.append(["dig", p.hero.dig])
+	var h = p.colony.cit_host
+	if h == null:
+		return a
+	if not h.posts.is_empty():
+		var ks: Array = h.posts.keys()
+		ks.sort()
+		a.append(["posts", ks.map(func(k): return [k, h.posts[k]])])
+	if not h._commons_skip.is_empty():
+		a.append(["skip", h._commons_skip])
+	a.append(["rest", h.cit.rest_words()])
+	return a
 
 ## slice_names(s)[u % size] without building the list (one name per turn).
 static func slice_pick(s, u: int) -> String:
@@ -1285,7 +1309,7 @@ static func slice_pick(s, u: int) -> String:
 	for p in s.players:
 		var k: PackedStringArray = p.colony.canonical_keys()
 		ks.append(k)
-		total += 1 + k.size() - 2 + 2 * chunks
+		total += 1 + k.size() - 2 + 2 * chunks + (Econ.pieces() - 1 if k.has("econ") else 0)
 	var i := u % total
 	if i < WORLD_SLICES.size():
 		return WORLD_SLICES[i]
@@ -1295,10 +1319,11 @@ static func slice_pick(s, u: int) -> String:
 			return "p%d" % pid
 		i -= 1
 		for k in ks[pid]:
-			if k == "buildings" or k == "agents":
-				if i < chunks:
+			if k in IN_PIECES:
+				var n: int = Econ.pieces() if k == "econ" else chunks
+				if i < n:
 					return "c%d:%s:%d" % [pid, k, i]
-				i -= chunks
+				i -= n
 			else:
 				if i == 0:
 					return "c%d:%s" % [pid, k]
@@ -1343,7 +1368,7 @@ static func slice_hash(s, nm: String) -> int:
 		# Lane net-slices: the parts that had no slice, grouped by meaning, one line each.
 		"w:war":                       # raids, a civilization's war with a colony, fights inside its towns
 			var wa: Array = []
-			var ra: PackedInt32Array = s.raids.canonical() if s.raids != null else PackedInt32Array()
+			var ra: Array = s.raids.live_words() if s.raids != null else []
 			if not ra.is_empty(): wa.append(["raids", ra])
 			if s.civ_war != null and s.civ_war.has_state(): wa.append(["civ_war", s.civ_war.canonical()])
 			if s.town_fight != null and s.town_fight.has_state(): wa.append(["town_fight", s.town_fight.canonical()])
@@ -1354,14 +1379,17 @@ static func slice_hash(s, nm: String) -> int:
 			if s.transport != null and s.transport.has_state(): tr.append(["transport", s.transport.canonical()])
 			return hash(tr) if not tr.is_empty() else 0
 		"w:rules":                     # who is on his way in, and how far his landing search is
-			return hash(s._joining_state()) if not s.joining.is_empty() else 0
+			if s.joining.is_empty(): return 0
+			return hash([s._joining_state(), s.joining.map(func(j): return Player.spread_contents(j["ls"]))])
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
 		return 0
 	var p = s.players[pid]
 	if nm.begins_with("p"):
-		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined])
+		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined] + _seat_more(p))
+	if parts.size() >= 3 and parts[1] == "econ":
+		return p.colony.canonical_part("econ", int(parts[2]), int(parts[2]) + 1).hash()
 	if parts.size() >= 3:
 		var lo := int(parts[2]) * SLICE_IDS
 		var last := int(parts[2]) + 1 >= maxi(1, ceili(float(p.colony.next_id) / SLICE_IDS))

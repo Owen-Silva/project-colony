@@ -348,6 +348,37 @@ func scene_test_prewarm_waits_past_the_covers_time_cap(t) -> void:
 	m.queue_free()
 	Bake.reset()
 
+## Lane small-8: a stage whose frame is never drawn had no time limit: the cover stayed and took every key. After the landing
+## cover's time the world is shown as it is, and what was not warmed is warmed when the next one opens.
+func scene_test_prewarm_no_frame_drawn_has_a_time_cap(t) -> void:
+	for land in [false, true]:
+		var m = _main(t, "nodraw_%s" % land)
+		Bake.reset()
+		m.start_new_game(77, 0, -1, 2)
+		BioFlash._until_swap(t, m)
+		BioFlash._until_down(m, m.chunks.cover)
+		var z0: float = m.zoom
+		Prewarm.done = land                       # (true: only the land is left)
+		Prewarm.ground_done = false
+		Prewarm.force = true
+		m.prewarm()
+		Prewarm.force = false
+		var p = m.get_child(m.get_child_count() - 1)
+		p.step()
+		t.check(p.stage == (Prewarm.LAND_MID if land else 1) and not is_equal_approx(m.zoom, z0), "stage %d, zoom %s" % [p.stage, m.zoom])
+		p._process(0.016)
+		t.check(p.cover != null and not p.is_queued_for_deletion(), "stage %d: it waits for its frame" % p.stage)
+		var at: int = p.stage
+		LandingCover.cap_ms = 0
+		p._process(0.016)
+		LandingCover.cap_ms = LandingCover.CAP_MS
+		t.check(p.cover == null and p.is_queued_for_deletion(), "stage %d: the cover stays though nothing is drawn" % at)
+		t.check(is_equal_approx(m.zoom, z0) and not m.build_mode.is_active() and not m.map_view.visible, "stage %d: the world as it was" % at)
+		t.check(Prewarm.done == land and not Prewarm.ground_done, "stage %d: the next world warms the rest (%s, %s)" % [at, Prewarm.done, Prewarm.ground_done])
+		Prewarm.done = false
+		m.queue_free()
+		Bake.reset()
+
 ## A prewarm that waits for the land when the landing cover reaches its time cap.
 static func _to_the_cap(t, m):
 	var p = _start(m)

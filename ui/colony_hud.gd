@@ -585,10 +585,10 @@ func _charter_changed() -> void:
 	if panel.visible and _upgrade_sim != null and charter.building_id >= 0:
 		show_building(_upgrade_sim, charter.building_id)
 
-func set_hand(kind: String, recent: Array) -> void:
+func set_hand(kind: String, recent: Array, lv := -1, off_lv := -1) -> void:
 	_hand = kind
 	var was: bool = menu_bar.recent_box.visible
-	menu_bar.set_hand(kind, recent)
+	menu_bar.set_hand(kind, recent, lv, off_lv)
 	if menu_bar.recent_box.visible != was:
 		_hotbar_col.reset_size()
 		_hotbar_col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 4 * GameTheme.ui_scale)

@@ -872,6 +872,13 @@ func _i32(a) -> PackedInt32Array:
 			out.append(int(v))
 	return out
 
+## small-8: what the save keeps and canonical() does not show, for the live checkpoints alone (net/lockstep.gd _seat_more).
+func rest_words() -> Array:
+	var out: Array = [_bids, _homes, _works, _deps, _cells, _best_s, _best_x, _best_y, _best_f]
+	for h in _result_keys():
+		out.append([int(h), bool(_results[h]["ok"]), str(_results[h]["kind"])])
+	return out
+
 func canonical() -> Array:
 	var out: Array = [_q_hid.size()]
 	for i in _q_hid.size():

@@ -9,14 +9,18 @@ mkdir -p "$OUT"
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 python3 -u - <<'PY'
 import subprocess, os, re
-L, C, S = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S)}
+L, C, S, R = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/army/raids.gd"
+P = "sim/player.gd"
+Z = "sim/citizens/citizens.gd"
+E = "sim/econ/econ.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R, P, Z, E)}
 T = "test_net_slices_all_"
+G2 = "test_net_slices_saved_"
 MOVES = T + "every_part_moves_its_slice"
 W = "walls.n > 0 or walls.nav_version != 0 or walls.broken != 0"
-def run(name):
+def run(name, only="test_net_slices_all"):
     out = subprocess.run([os.environ["G"], "--headless", "--path", ".", "-s", "tests/run_tests.gd"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY="test_net_slices_all")).stdout.decode("utf-8", "replace")
+        timeout=900, env=dict(os.environ, COLONY_TEST_LOCK="0", COLONY_TEST_ONLY=only)).stdout.decode("utf-8", "replace")
     open(os.environ["OUT"] + "/" + name + ".log", "w").write(out)
     return out
 # name, file, text, text instead, test that must fail, words its message must hold
@@ -28,7 +32,7 @@ CASES = [
     ("town_fight", L, "if s.town_fight != null and s.town_fight.has_state(): wa", "if false: wa", MOVES, "town_fight: w:war moves"),
     ("letters", L, "if s.letters != null and s.letters.has_state(): tr", "if false: tr", MOVES, "letters: w:traffic moves"),
     ("transport", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", MOVES, "transport: w:traffic moves"),
-    ("joining", L, "return hash(s._joining_state()) if not s.joining.is_empty() else 0", "return 0", MOVES, "joining: w:rules moves"),
+    ("joining", L, "if s.joining.is_empty(): return 0", "return 0", MOVES, "joining: w:rules moves"),
     ("supply", L, "if am.is_empty() and s.army != null:", "if false:", MOVES, "supplies without soldiers"),
     ("walls_key", C, "\tif " + W + ":   # lane net-slices: as to_dict()\n\t\tk.append(\"walls\")\n", "", T + "every_colony_key", "canonical_keys() misses"),
     ("walls_part", C, "\t\t\"walls\":\n\t\t\tif " + W + ":\n\t\t\t\tv = walls.to_dict()\n", "", T + "every_colony_key", "canonical_part() misses"),
@@ -38,8 +42,32 @@ CASES = [
     # Not only "it moves": without its line a difference is never found.
     ("letters_unseen", L, "if s.letters != null and s.letters.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a letter: named"),
     ("raids_unseen", L, "if not ra.is_empty(): wa", "if false: wa", T + "found_and_repaired_war", "a raid: named"),
+    ("pinned_unseen", R, "\tif not pinned or is_empty():\n\t\treturn []", "\tif true:\n\t\treturn []", T + "found_and_repaired_pinned_camps", "a sleeping camp: named"),
+    ("next_event", R, "launched, called_off, _next_world, _next_event,\n", "launched, called_off, _next_world,\n", T + "found_and_repaired_pinned_camps", "the next event: named"),
+    ("search_itself", L, ', s.joining.map(func(j): return Player.spread_contents(j["ls"]))])', "])", T + "the_search_itself", "a remembered answer moves w:rules"),
+    ("search_order", P, "\t(d[\"memo\"] as Array).sort()\n", "", T + "the_search_itself", "found in another order"),
+    ("dig", L, "\tif p.hero.dig >= 0:", "\tif false:", T + "found_and_repaired_seat", "a dig: named"),
+    ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
+    ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
+    ("econ_whole", C, "v = econ.to_dict() if hi < 0 else econ.piece(lo)", "v = econ.to_dict()", T + "the_economy_comes_in_pieces", "not its piece 0 alone"),
+    ("econ_piece_lost", E, "return 1 + ceili(float(MOD_KEYS.size()) / PIECE_MODS)", "return ceili(float(MOD_KEYS.size()) / PIECE_MODS)", T + "the_economy_comes_in_pieces", "together they are the save's words"),
+    ("econ_turn_lost", L, " + (Econ.pieces() - 1 if k.has(\"econ\") else 0)", "", T + "the_economy_comes_in_pieces", "each has its turn"),
+    ("econ_handover", E, "\telif not cit_hand.is_empty():\n\t\td[\"cit\"] = cit_hand.duplicate(true)\n", "", T + "the_economy_comes_in_pieces", "together they are the save's words"),
+    # The guard over the save: a value saved and in no slice is named.
+    ("saved_posts", L, "\tif not h.posts.is_empty():", "\tif false:", G2 + "every_key", "citizens.host.posts"),
+    ("saved_seen", L, '\ta.append(["seen", p.explore._b_count, p.explore._a_count, p.explore._next_seen])\n', "", G2 + "every_key", "explore.counts.0"),
+    ("saved_hh", Z, "\t\thh.rest_words(),\n", "", G2 + "every_key", "citizens.hh.alive"),
+    ("saved_barter", Z, "\t\tbarter.rest_words(),\n", "", G2 + "every_key", "citizens.barter.news"),
+    ("saved_planner", Z, "\t\tplanner.rest_words(),\n", "", G2 + "every_key", "citizens.planner.bids"),
+    ("saved_land", Z, "planner.rest_words(),\n\t\tland.rest_words()]", "planner.rest_words()]", G2 + "every_key", "citizens.land.acc"),
+    ("saved_books", Z, "_short, _log, ks.map(", "_short, ks.map(", G2 + "every_key", "citizens.log"),
+    # A key the save writes only sometimes: one it always writes is in every world, so in the test's world too.
+    ("saved_new_key", S, "\td[\"colony_weather\"] = fields\n", "\td[\"colony_weather\"] = fields\n\tif tick < 0:\n\t\td[\"forgotten_key\"] = 1\n", G2 + "the_world_has_every_key", "forgotten_key"),
     ("transport_unseen", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a barge: named"),
 ]
+ONLY = [x for x in os.environ.get("CASE", "").split(",") if x]      # CASE=name,name: only these
+assert all(x in [c[0] for c in CASES] for x in ONLY), ONLY
+CASES = [c for c in CASES if not ONLY or c[0] in ONLY]
 out = run("whole")
 print("whole:", (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
 print("\n".join(re.findall(r"^NET SLICES .*", out, re.M)))
@@ -53,7 +81,7 @@ for name, p, a, b, test, words in CASES:
         assert new.count("\nfunc state_array() -> Array:\n") == 1
         new = new.replace("\nfunc state_array() -> Array:\n", "\nvar forgotten_part := 0\n\nfunc state_array() -> Array:\n")
     open(p, "w", encoding="utf-8", newline="").write(new)
-    out = run(name)
+    out = run(name, "test_net_slices_saved" if test.startswith(G2) else "test_net_slices_all")
     open(p, "w", encoding="utf-8", newline="").write(whole)
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", out))
     said = [x for x in re.findall(r"\[[^\]]*%s\] (.*)" % test, out) if words in x]

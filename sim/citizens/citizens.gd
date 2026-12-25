@@ -2406,6 +2406,16 @@ func _sale_save() -> Dictionary:
 static func _i64(src: Array, n: int) -> PackedInt64Array:
 	return PackedInt64Array(_ints(src, n))
 
+## small-8: what the save keeps and canonical() does not show, for the live checkpoints alone (net/lockstep.gd _seat_more).
+func rest_words() -> Array:
+	var ks: Array = _stats.keys()
+	ks.sort()
+	return [_mk_ids, _mk_to, _mk_offer, _mk_want, _mk_value, _short, _log, ks.map(func(k): return [k, _stats[k]]), _tick,
+		hh.rest_words(),
+		barter.rest_words(),
+		planner.rest_words(),
+		land.rest_words()]
+
 ## Everything a decision depends on, for the replay hash (CITIZENS_CONTRACT 6).
 func canonical() -> Array:
 	var out := [Array(pub), Array(short_days), _acc, _cursor, Array(_evq), Array(_crew), Array(_siting), gov.canonical(),

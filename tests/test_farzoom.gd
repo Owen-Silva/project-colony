@@ -256,6 +256,9 @@ func scene_test_farzoom_a_wide_screen_wheels_in(t) -> void:
 ## glide has ended the new ones come by the clock (180 a second), never more than 9 in a frame; under the glide still 3.
 func scene_test_farzoom_a_slow_machine_catches_up(t) -> void:
 	var r = _make(t)
+	# Every chunk of a view is built in that view's frame, however slow this machine is: one still being built while the
+	# frames below are counted has its tile drawn again at once, on top of the new ones (changed ground does not wait).
+	r.budget_usec = 1 << 30
 	var lefts: Array = []
 	for row: Array in [[60.0, 3], [30.0, 6], [10.0, 9]]:   # frames a second, tiles in a frame
 		r.far_period_fixed = 0
@@ -299,9 +302,247 @@ func scene_test_farzoom_first_frame_has_both_kinds(t) -> void:
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
 		t.check(smooth.call() == (1 if spell < 2 else 0), "far view %d: %d smooth tiles in its first frame" % [spell + 1, smooth.call()])
 		t.check(r._fhold.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST, "far view %d: the others are not exact" % (spell + 1))
+		if spell < 2:
+			t.check(r._first != null and r._far_rect(r._first).has_point(c), "far view %d: the smooth tile is not the one in the middle of the screen" % (spell + 1))
 		r._first_f = -1                            # (the runner does not wait for frames: as if one had passed)
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 0.5)
 		t.check(smooth.call() == 0, "far view %d: a smooth tile stays" % (spell + 1))
 		r.set_zoom(2.0)
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 2.0)
+	r.get_parent().queue_free()
+
+## The wheel 0.5x -> 0.25x, its frames drawn up to number n (from the 3rd on the camera stands at 0.25x).
+static func _wheel_out(r, from: int, to: int) -> int:
+	var holes := 0
+	for i in range(from, to + 1):
+		holes += _glide_frame(r, lerpf(0.5, 0.25, i / 3.0) if i < 3 else 0.25, 0.25)[1]
+	return holes
+
+static func _wheel_ready(r) -> void:
+	r.far_period_fixed = 0
+	r.set_zoom(0.25)
+	_view(r, 0.25)
+	r.set_zoom(0.5)
+	_view(r, 0.5)
+	r.far_period_fixed = 1000000
+	r.far_fps_fixed = 60.0
+
+## Lane small-8: after the wheel the earlier tiles stand in for many frames. Ground that changes meanwhile is drawn next,
+## then the ground beside it, then the rest; still 3 a frame. (Its turn came by the distance from the middle.)
+func scene_test_farzoom_changed_ground_is_drawn_next(t) -> void:
+	for at: int in [1, 4]:                         # before the wheel's first frame (no new tile yet), and after its end
+		var r = _make(t)
+		_wheel_ready(r)
+		var holes: int = _wheel_out(r, 1, at - 1)
+		var hit := Vector2i(23, 12)                 # chunk (11, 6), at the edge of what 0.5x showed
+		t.check(not r._ftiles.has(hit) or r._ftiles[hit].z != 0.25, "at %d: the tile is drawn already, this proves nothing" % at)
+		var w = r.world
+		var x: int = 12 * Defs.CHUNK_SIZE - 3
+		var y: int = 6 * Defs.CHUNK_SIZE + 3
+		w.set_tile(x, y, 1 if w.tile(x, y) != 1 else 2)
+		var came := {}
+		var most := 0
+		for i in range(at, at + 30):
+			var had: Array = r._ftiles.keys()
+			holes += _wheel_out(r, i, i)
+			var new: Array = r._ftiles.keys().filter(func(k): return not had.has(k))
+			for k in new:
+				came[k] = i
+			if i > 3:
+				most = maxi(most, new.size())
+		var own: Array = [Vector2i(22, 12), Vector2i(22, 13), hit, Vector2i(23, 13)].map(func(k): return came.get(k, 0) - at + 1)
+		print("  farzoom edit before frame %d: its four tiles came in frame %s after it, at most %d new ones in a frame" % [at, own, most])
+		t.check(came.has(hit) and own.max() <= 2, "at %d: the changed ground came in frame %s" % [at, own])
+		if at == 4:
+			var beside: int = maxi(came.get(Vector2i(23, 11), 999), came.get(Vector2i(23, 14), 999))
+			var other: int = mini(came.get(Vector2i(18, 12), 0), came.get(Vector2i(18, 13), 0))
+			t.check(beside <= other, "the ground beside it came in frame %d, the far side in %d" % [beside, other])
+		t.check(most <= ChunkRenderer.FAR_GLIDE_TILES and holes == 0, "at %d: %d new tiles in a frame, %d points without ground" % [at, most, holes])
+		t.check(_tiles_exact(r, 0.25) and r._fnew.is_empty(), "at %d: not the tiles of 0.25x in the end" % at)
+		r.get_parent().queue_free()
+
+## Lane small-8: a world left while the earlier zoom's tiles still stood in, and another one opened: the first frame
+## showed the ground of the world before.
+func scene_test_farzoom_a_new_world_shows_no_old_ground(t) -> void:
+	var r = _make(t)
+	_wheel_ready(r)
+	_wheel_out(r, 1, 4)
+	t.check(not r._fback.is_empty() and not r._ftiles.is_empty(), "no earlier tiles: this proves nothing")
+	var old: Array = r._fback.duplicate()
+	r.setup(World.new(6))
+	r.clear()                                      # main._attach, then _reset_view
+	var n0: int = r.far_renders
+	r.update_view(10.5 * ChunkRenderer.CHUNK_PX, 6.5 * ChunkRenderer.CHUNK_PX, Vector2(1280, 720) / 0.25)
+	var shown: int = r._fhold.get_children().filter(func(s): return s.visible).size()
+	t.check(r._fback.is_empty() and shown == r._ftiles.size(), "%d of %d earlier tiles are still shown" % [r._fback.size(), old.size()])
+	t.check(r.far_renders - n0 == r._ftiles.size(), "%d tiles drawn, %d shown" % [r.far_renders - n0, r._ftiles.size()])
+	r.get_parent().queue_free()
+
+## Lane small-8: hidden tiles were kept for good. The wheel out and back again makes none anew, on a small and on a wide
+## screen; what is over the limit goes, two a frame while the camera stands; at the title none is left.
+func scene_test_farzoom_hidden_tiles_have_a_limit(t) -> void:
+	for size: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var r = _make(t)
+		r.far_fps_fixed = 60.0
+		r.far_period_fixed = 1000000
+		var stand := func(n: int) -> void:
+			for i in n:
+				r.update_view(10.5 * ChunkRenderer.CHUNK_PX, 6.5 * ChunkRenderer.CHUNK_PX, size / r.zoom)
+				r.drain_async()
+		var wheel := func(a: float, b: float) -> void:
+			for i in range(1, 12):
+				_glide_frame(r, b if i == 11 else lerpf(a, b, i / 11.0), b, size)
+			stand.call(120)
+			t.check(r._glide_n < 0 and r._fback.is_empty(), "%s: the glide to %sx has not ended" % [size, b])
+		r.set_zoom(1.0)
+		wheel.call(1.0, 0.5)
+		for i in 2:
+			wheel.call(0.5, 0.25)
+			wheel.call(0.25, 0.5)
+		wheel.call(0.5, 1.0)
+		var made: Dictionary = {}
+		for s in r._fhold.get_children():
+			made[s] = true
+		var was: int = made.size()
+		wheel.call(1.0, 0.5)
+		wheel.call(0.5, 0.25)
+		wheel.call(0.25, 0.5)
+		wheel.call(0.5, 1.0)
+		var anew: int = r._fhold.get_children().filter(func(s): return not made.has(s)).size()
+		print("  farzoom %s: %d tiles kept for a glide out and back, %d made anew" % [size, was, anew])
+		t.check(was > 0 and anew == 0, "%s: %d tiles made anew by the same glide" % [size, anew])
+		# more than any glide leaves behind
+		var px := func() -> int: return r._fpool.reduce(func(n: int, ft) -> int: return n + ft.px * ft.px, 0)
+		r.set_zoom(0.5)
+		stand.call(1)
+		for i in 400:
+			r._far_new(Vector2i(1000 + i, 0))
+		r._far_drop()
+		var n0: int = r._fpool.size()
+		var kept: Array = r._fpool.duplicate()
+		var px0: int = px.call()
+		stand.call(1)
+		var n1: int = r._fpool.size() + r._ftiles.size()
+		t.check(n1 >= n0 - 2 and n1 < n0, "%s: %d of %d let go in one frame" % [size, n0 - n1, n0])
+		stand.call(300)
+		var side := 2 * (ChunkRenderer.FAR_MARGIN + ChunkRenderer.FAR_TILE)
+		var one: float = (size.x + side) * (size.y + side)
+		t.check(px.call() <= one + maxf(one, ChunkRenderer.FAR_BACK_MAX * ChunkRenderer.FAR_TILE * ChunkRenderer.FAR_TILE) and px.call() > one, "%s: %d px of %d stay hidden" % [size, px.call(), px0])
+		t.check(kept.filter(func(ft): return is_instance_valid(ft.spr) and not ft.spr.is_queued_for_deletion()).size() == r._fpool.size() + r._ftiles.size(), "%s: a tile was dropped without its picture" % size)
+		r.far_close()
+		t.check(r._fpool.is_empty() and r._ftiles.is_empty() and r._fhold.get_children().all(func(s): return s.is_queued_for_deletion()), "%s: pictures are left at the title" % size)
+		stand.call(1)
+		t.check(r._ftiles.size() > 0 and r._ftiles.values().all(func(ft): return ft.last >= 0), "%s: the next world has its far view" % size)
+		r.get_parent().queue_free()
+
+## Both ways back to the title let the pictures go.
+func scene_test_farzoom_the_title_keeps_no_pictures(t) -> void:
+	for way in ["quit_to_title", "_host_back_to_title"]:
+		var m = load("res://game/main.gd").new()
+		m.show_title = false
+		m.save_dir = t.tmp_dir + "farzoom_saves_%s/" % way
+		m.worlds_dir = t.tmp_dir + "farzoom_worlds_%s/" % way
+		t.root.add_child(m)
+		m.settings.path = t.tmp_dir + "farzoom_%s.cfg" % way
+		m._set_zoom(0.5)
+		m._process(0.016)
+		m._process(0.016)
+		t.check(m.chunks._ftiles.size() > 0, way + ": no far tiles, this proves nothing")
+		m.call(way)
+		t.check(m.chunks._ftiles.is_empty() and m.chunks._fpool.is_empty() and m.chunks._fback.is_empty(), way + ": %d + %d tiles are kept" % [m.chunks._ftiles.size(), m.chunks._fpool.size()])
+		m.queue_free()
+
+## The earlier tiles by their place, counted anew: what _fgrid has to be.
+static func _places(r) -> Dictionary:
+	var grid := {}
+	for ft in r._fback:
+		var at: Dictionary = grid.get_or_add(ft.px / ft.z, {})
+		at[ft.key] = at.get(ft.key, 0) + 1
+	return grid
+
+## What _far_covered() has to answer: the question put to every earlier tile, one after the other.
+static func _covered(r, q: Rect2) -> bool:
+	var left: Array = [q]
+	for ft in r._fback:
+		var c: Rect2 = r._far_rect(ft)
+		var next: Array = []
+		for a: Rect2 in left:
+			var i := a.intersection(c)
+			if not i.has_area():
+				next.append(a)
+				continue
+			next.append_array([Rect2(a.position, Vector2(a.size.x, i.position.y - a.position.y)),
+				Rect2(a.position.x, i.end.y, a.size.x, a.end.y - i.end.y),
+				Rect2(a.position.x, i.position.y, i.position.x - a.position.x, i.size.y),
+				Rect2(i.end.x, i.position.y, a.end.x - i.end.x, i.size.y)].filter(func(b): return b.size.x > 0.02 and b.size.y > 0.02))
+		left = next
+		if left.is_empty():
+			return true
+	return false
+
+## Lane small-8: each new tile asked every earlier tile whether it is still covered (4K: 49 ms in one frame of the wheel).
+## Now it asks the few under it. While the wheel turns this way and that and the camera moves, the answers are the same.
+func scene_test_farzoom_asks_only_the_tiles_under_it(t) -> void:
+	var size := Vector2(1920, 1080)
+	var r = _make(t)
+	r.far_period_fixed = 1000000
+	r.far_fps_fixed = 60.0
+	r.set_zoom(0.25)
+	for i in 120:
+		_glide_frame(r, 0.25, 0.25, size)
+		r.drain_async()
+	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
+	var z := 0.25
+	var yes := 0
+	var no := 0
+	var wrong := 0
+	var stale := 0
+	var most := 0
+	var twice := 0
+	for goal: float in [0.5, 0.25, 0.6, 0.3, 0.8, 0.4, 0.25, 0.7, 0.25, 0.5, 0.25]:
+		for i in 7:
+			z = goal if i == 6 else lerpf(z, goal, 0.4)
+			c += Vector2(37.0, -11.0)
+			r.set_zoom(z, goal)
+			var grid := _places(r)
+			for side in grid:
+				twice += grid[side].values().filter(func(m): return m > 1).size()
+			stale += int(grid != r._fgrid)
+			most = maxi(most, r._fback.size())
+			var tw: float = r.far_tile_px() / r._tz
+			var view := size / z
+			var vis := Rect2(c - view * 0.5, view)
+			for ty in range(floori(vis.position.y / tw) - 1, floori(vis.end.y / tw) + 2):
+				for tx in range(floori(vis.position.x / tw) - 1, floori(vis.end.x / tw) + 2):
+					for q: Rect2 in [Rect2(Vector2(tx, ty) * tw, Vector2(tw, tw)).intersection(vis), Rect2(Vector2(tx + 0.3, ty + 0.6) * tw, Vector2(tw, tw) * 0.8)]:
+						var want := _covered(r, q)
+						yes += int(want)
+						no += int(not want)
+						wrong += int(r._far_covered(q) != want)
+			r.update_view(c.x, c.y, view)
+			r.drain_async()
+	print("  farzoom earlier tiles: asked %d, covered %d, at most %d tiles, one place twice %d times" % [yes + no, yes, most, twice])
+	t.check(yes > 500 and no > 500 and most > 60 and twice > 0, "this proves nothing: %d covered, %d not, %d tiles, twice %d" % [yes, no, most, twice])
+	t.check(wrong == 0, "%d of %d answers are not those of a walk over all earlier tiles" % [wrong, yes + no])
+	t.check(stale == 0, "in %d frames the places were not those of the earlier tiles" % stale)
+	# a 4K screen has more of them than FAR_BACK_MAX lets stay: the oldest go when the wheel turns
+	size = Vector2(3840, 2160)
+	r.set_zoom(0.25)
+	r.update_view(c.x, c.y, size / 0.25)
+	var gone := 0
+	stale = 0
+	z = 0.25
+	for goal: float in [0.5, 0.25, 0.7, 0.3]:
+		z += 0.01
+		var had: int = r._fback.size() + r._ftiles.values().filter(func(ft): return ft.last >= 0).size()
+		r.set_zoom(z, goal)
+		gone += had - r._fback.size()
+		stale += int(_places(r) != r._fgrid)
+		r.update_view(c.x, c.y, size / z)
+		stale += int(_places(r) != r._fgrid)
+	print("  farzoom earlier tiles on a 4K screen: %d over the limit went" % gone)
+	t.check(gone > 100, "4K: only %d tiles went, this proves nothing" % gone)
+	t.check(stale == 0, "4K: %d times the places were not those of the earlier tiles" % stale)
+	r.far_close()
+	t.check(r._fgrid.is_empty(), "closed: %d sides are kept" % r._fgrid.size())
 	r.get_parent().queue_free()

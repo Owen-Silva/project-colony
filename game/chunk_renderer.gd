@@ -94,6 +94,7 @@ const FAR_GLIDE_TILES := 3       # new tiles a frame under a camera glide where 
 const FAR_LATE_HZ := 180.0      # and a second once the glide has ended: a slow machine catches up in fewer frames
 const FAR_LATE_MAX := 9          # (never more than this in one)
 const FAR_BACK_MAX := 96         # earlier tiles kept at most, a small one = a quarter (a fast wheel changes the glide's end again and again)
+const FAR_LET_GO := 2             # hidden tiles over the pool's limit let go a frame (_far_trim)
 const FAR_LAP := 1.0 / 16.0       # px a tile reaches over its right and lower neighbour while the camera scales it (_far_soft)
 const FAR_REFRESH_FRAMES := 3
 const FAR_MAX_HZ := 15.0
@@ -110,6 +111,8 @@ var _ftiles := {}              # unwrapped tile key -> FarTile
 var _fpool: Array = []
 var _tz := 0.5                 # the zoom the far tiles are drawn for: the camera's, or the end of its glide (set_zoom's goal)
 var _fback: Array = []         # FarTiles of the zoom before, shown scaled until the new ones cover them
+var _fgrid := {}               # ... by place: tile side in world px -> {tile key: how many} (_far_grid)
+var _fnew := {}                # chunk key -> 0 its own ground changed, 1 a neighbour's, since _fback stands in: drawn before the rest
 var _soft := false             # the tiles are on screen at another zoom than their own (_far_soft)
 var _spells := 0               # times the far view came on (the first two: _far_first)
 var _first: FarTile            # the smooth one of that frame
@@ -370,6 +373,7 @@ func _switch(p) -> bool:
 func clear() -> void:
 	for k in _live.keys():
 		_release(k)
+	_far_drop()                                    # the earlier zoom's tiles would show the world before this one
 
 func loaded_count() -> int:
 	return _live.size()
@@ -522,6 +526,8 @@ func refresh_dirty() -> void:
 					own = own or (dx == 0 and dy == 0)
 		if hit:
 			_rebuild_terrain(k)
+			if own and not _fback.is_empty():
+				_fnew[k] = 0
 			if own and objects != null:
 				objects.rebuild(k)
 			# A road on a chunk edge changes the joins drawn by the neighbour chunk: every hit chunk
@@ -615,6 +621,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 		_fhold.visible = visible                   # a hidden terrain node (bench A/B) hides its tiles too
 		if visible:
 			_far_update(center_x, center_y, view)
+	_far_trim(view)
 
 func _set_offscreen(on: bool) -> void:
 	if on == offscreen or not is_inside_tree():
@@ -701,6 +708,8 @@ func _far_drop() -> void:
 	for ft: FarTile in _fback:
 		_far_pool(ft)
 	_fback.clear()
+	_fgrid.clear()
+	_fnew.clear()
 
 func _far_free(t: Vector2i) -> void:
 	var ft: FarTile = _ftiles[t]
@@ -720,13 +729,45 @@ func _far_behind() -> void:
 		if _ftiles[t].last < 0:
 			_far_free(t)                           # never drawn
 		else:
+			if _ftiles[t].dirty:                   # (one beside the screen, changed and not drawn again yet)
+				_far_marked(_far_rect(_ftiles[t]))
 			_fback.append(_ftiles[t])
+			_far_grid(_ftiles[t], 1)
 	_ftiles.clear()
 	n = _fback.size() - n                          # the ones on screen until now: all stay
 	var over := _far_back_px() - FAR_BACK_MAX * FAR_TILE * FAR_TILE
 	while over > 0 and _fback.size() > n:
 		over -= _fback[0].px * _fback[0].px
+		_far_grid(_fback[0], -1)
 		_far_pool(_fback.pop_front())
+
+## Hidden tiles keep their pictures for the next glide. Kept: one screen and the earlier tiles of a wheel (all a glide out
+## and back again needs, so it makes none anew); the oldest of the rest go, a few a frame, while the camera stands.
+func _far_trim(view: Vector2) -> void:
+	if _glide_n >= 0 or not _fback.is_empty() or _fpool.is_empty():
+		return
+	var side := 2.0 * (FAR_MARGIN + FAR_TILE)
+	var one := int((view.x * zoom + side) * (view.y * zoom + side))
+	var over := -one - maxi(one, FAR_BACK_MAX * FAR_TILE * FAR_TILE)
+	for ft: FarTile in _fpool:
+		over += ft.px * ft.px
+	for i in FAR_LET_GO:
+		if over <= 0:
+			return
+		over -= _fpool[0].px * _fpool[0].px
+		_far_let_go(_fpool.pop_front())
+
+func _far_let_go(ft: FarTile) -> void:
+	if ft == _first:
+		_first = null
+	ft.spr.queue_free()                            # (its viewport is its child)
+
+## Back at the title: no picture of the world is kept.
+func far_close() -> void:
+	_far_drop()
+	for ft: FarTile in _fpool:
+		_far_let_go(ft)
+	_fpool.clear()
 
 func _far_back_px() -> int:
 	return _fback.reduce(func(sum: int, ft: FarTile) -> int: return sum + ft.px * ft.px, 0)
@@ -751,14 +792,15 @@ func _far_soft(on: bool) -> void:
 
 ## Smooth and exact tiles are two ways to draw, and a renderer makes each at its first use. The far view's first frames are
 ## drawn behind the loading picture: one tile of them is smooth, so that nothing is left to make in the first glide.
-## (Two times: the loading picture shows the far view once without the land.)
-func _far_first(frame: int) -> void:
+## (Two times: the loading picture shows the far view once without the land.) It is the one in the middle of the view:
+## one beside the screen is not drawn, and makes nothing.
+func _far_first(frame: int, mid: Vector2i) -> void:
 	if _first != null and frame != _first_f:
 		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
 		_first = null
-	if _first_f == -2 and not _ftiles.is_empty():
+	if _first_f == -2 and _ftiles.has(mid):
 		_first_f = frame
-		_first = _ftiles.values()[_ftiles.size() / 2]
+		_first = _ftiles[mid]
 		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 ## New tiles for this frame where the earlier ones still stand in: few while the camera glides, then by the clock.
@@ -768,13 +810,41 @@ func far_late_tiles() -> int:
 	var fps := far_fps_fixed if far_fps_fixed > 0.0 else Engine.get_frames_per_second()
 	return clampi(ceili(FAR_LATE_HZ / maxf(fps, 1.0)), FAR_GLIDE_TILES, FAR_LATE_MAX)
 
+## _fback's tiles by their place: a new tile asks only for the few under it (a 4K window asked 416 times over 640 tiles in
+## one frame of the wheel). The same place can be there twice, so it is a count.
+func _far_grid(ft: FarTile, n: int) -> void:
+	var tw := ft.px / ft.z
+	var at: Dictionary = _fgrid.get_or_add(tw, {})
+	var m: int = at.get(ft.key, 0) + n
+	if m > 0:
+		at[ft.key] = m
+		return
+	at.erase(ft.key)
+	if at.is_empty():
+		_fgrid.erase(tw)
+
 ## The earlier tiles show all of world rect r.
 func _far_covered(r: Rect2) -> bool:
+	if not r.has_area():
+		return false
+	var under: Array[Rect2] = []
+	for tw: float in _fgrid:
+		var at: Dictionary = _fgrid[tw]
+		var x0 := floori(r.position.x / tw)
+		var y0 := floori(r.position.y / tw)
+		var x1 := maxi(x0, floori((r.end.x - 0.01) / tw))
+		var y1 := maxi(y0, floori((r.end.y - 0.01) / tw))
+		var all := true
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				if at.has(Vector2i(x, y)):
+					under.append(Rect2(Vector2(x, y) * tw, Vector2(tw, tw)))
+				else:
+					all = false
+		if all:
+			return true                            # tiles of one zoom join without a gap
 	var left: Array[Rect2] = [r]
-	for ft: FarTile in _fback:
-		var c := _far_rect(ft)
-		if not c.intersects(r):
-			continue
+	for c in under:
 		var next: Array[Rect2] = []
 		for a: Rect2 in left:
 			var i := a.intersection(c)
@@ -792,6 +862,21 @@ func _far_covered(r: Rect2) -> bool:
 			return true
 	return false
 
+func _far_marked(r: Rect2) -> void:
+	for cy in range(floori(r.position.y / CHUNK_PX), floori((r.end.y - 0.01) / CHUNK_PX) + 1):
+		for cx in range(floori(r.position.x / CHUNK_PX), floori((r.end.x - 0.01) / CHUNK_PX) + 1):
+			_fnew[Vector2i(cx, cy)] = mini(1, _fnew.get(Vector2i(cx, cy), 1))
+
+## What a waiting tile over world rect r has to show: 0 changed ground, 1 the ground next to it, 2 the same as the
+## earlier tiles do.
+func _far_rank(r: Rect2) -> int:
+	var rank := 2
+	if not _fnew.is_empty():
+		for cy in range(floori(r.position.y / CHUNK_PX), floori((r.end.y - 0.01) / CHUNK_PX) + 1):
+			for cx in range(floori(r.position.x / CHUNK_PX), floori((r.end.x - 0.01) / CHUNK_PX) + 1):
+				rank = mini(rank, _fnew.get(Vector2i(cx, cy), 2))
+	return rank
+
 ## Earlier tiles off the screen, or under new ones all over, go back to the pool.
 func _far_back_done(vis: Rect2) -> void:
 	var tw := far_tile_px() / _tz
@@ -804,6 +889,7 @@ func _far_back_done(vis: Rect2) -> void:
 				for tx in range(floori(see.position.x / tw), floori((see.end.x - 0.01) / tw) + 1):
 					need = need or not _ftiles.has(Vector2i(tx, ty))
 		if not need:
+			_far_grid(_fback[i], -1)
 			_far_pool(_fback[i])
 			_fback.remove_at(i)
 
@@ -876,7 +962,8 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 	var frame := Engine.get_process_frames()
 	var pre := FAR_PREFETCH
 	var moving: Array = []
-	var late: Array = []                           # new ones the earlier tiles still stand in for
+	var late: Array = []                           # new ones the earlier tiles still stand in for: [rank, distance, tile]
+	var mid := vis.get_center() / tw - Vector2(0.5, 0.5)
 	for ty in range(ty0, ty1 + 1):
 		for tx in range(tx0, tx1 + 1):
 			var t := Vector2i(tx, ty)
@@ -888,7 +975,7 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 						continue
 					pre -= 1
 				if ft == null and on and not _fback.is_empty() and _far_covered(Rect2(Vector2(t) * tw, Vector2(tw, tw)).intersection(vis)):
-					late.append(t)
+					late.append([_far_rank(Rect2(Vector2(t) * tw, Vector2(tw, tw))), Vector2(t).distance_squared_to(mid), t])
 					continue
 				if ft == null:
 					ft = _far_new(t)
@@ -896,13 +983,14 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 			elif on and ft.anim and ft.last != frame:
 				moving.append(ft)
 	if not _fback.is_empty():
-		var mid := vis.get_center() / tw - Vector2(0.5, 0.5)
-		late.sort_custom(func(a, b): return Vector2(a).distance_squared_to(mid) < Vector2(b).distance_squared_to(mid))
+		late.sort_custom(func(a, b): return a[0] < b[0] or a[0] == b[0] and a[1] < b[1])
 		for i in mini(late.size(), far_late_tiles()):
-			_far_render(_far_new(late[i]), frame)
+			_far_render(_far_new(late[i][2]), frame)
 		_far_back_done(vis)
+		if _fback.is_empty():
+			_fnew.clear()
 		_far_soft(_tz != zoom or not _fback.is_empty())
-	_far_first(frame)
+	_far_first(frame, Vector2i((vis.get_center() / tw).floor()))
 	if moving.is_empty():
 		return
 	moving.sort_custom(func(a, b): return a.last < b.last)
@@ -929,6 +1017,8 @@ func _far_dirty(r: Rect2) -> void:
 func _far_dirty_chunk(k: Vector2i, pad := 0.0) -> void:
 	if pad == 0.0:
 		_fanim.erase(k)                            # its ids may have changed
+	if not _fback.is_empty() and not _fnew.has(k):
+		_fnew[k] = 1                               # the earlier tiles show it as it was: its new ones come first
 	_far_dirty(Rect2(Vector2(k) * CHUNK_PX, Vector2(CHUNK_PX, CHUNK_PX)).grow(pad))
 
 ## A tile moves when a motion cell under it has water that animates at far zoom.

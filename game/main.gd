@@ -1384,7 +1384,7 @@ func stow_hand() -> void:
 	set_hand("", false)
 
 func _sync_hand() -> void:
-	hud_colony.set_hand(build_kind, recent)
+	hud_colony.set_hand(build_kind, recent, build_lv, int(_hand_lv.get(String(recent[0]), -1)) if not recent.is_empty() else -1)
 	if inventory != null:
 		inventory.hand = build_kind
 		inventory.recent = recent
@@ -2084,6 +2084,7 @@ func quit_to_title() -> void:
 		if scr.is_open():
 			scr.close()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
+	chunks.far_close()
 	title.open()
 
 func _auto_path(i: int) -> String:
@@ -2725,7 +2726,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 		# fs-int (b): the red "overlaps a building" here is the building just placed; say so instead.
 		map_view.ghost = []
 		colony_view.ghost_kind = ""
-		hud_colony.set_tip("Placed %s. Move to place another." % bd.name, mp, true, map_labels() + [_placed_rect(size)])
+		hud_colony.set_tip("Placed %s. Move to place another." % (bd.name if build_lv < 0 else Contract.held_name(build_kind, build_lv)), mp, true, map_labels() + [_placed_rect(size)])
 		return
 	err = refusal_words(err)
 	if map_view.visible:
@@ -2743,7 +2744,7 @@ func _update_ghost_at(mp: Vector2) -> void:
 ## outpost's price is not the usual one (stone-dry).
 func ghost_price(kind: String, lv: int) -> String:
 	if lv >= 0:
-		return "%s (L%d): %s" % [Levels.level_name(kind, lv), lv, ColonyHud.cost_text(Levels.cost(kind, lv))]
+		return "%s: %s" % [Contract.held_name(kind, lv), ColonyHud.cost_text(Levels.cost(kind, lv))]
 	var bd: Dictionary = Defs.bdef(kind)
 	var why := Contract.price_why(sim, kind)
 	return "%s: %s" % [bd.name, ColonyHud.cost_text(Contract.price(sim, kind, bd.cost))] + ("\n" + why if why != "" else "")
@@ -3100,6 +3101,7 @@ func _host_back_to_title() -> void:
 	playing = false
 	world_id = ""
 	_unlock_world()   # lane sm2-lock
+	chunks.far_close()
 	title.open()
 	title.show_page("multiplayer")
 

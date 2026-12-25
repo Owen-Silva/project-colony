@@ -763,16 +763,37 @@ func _check_hour() -> void:
 func to_dict() -> Dictionary:
 	if not _chartered:
 		return {"v": SAVE_V, "chartered": false}
-	var d := {"v": SAVE_V, "chartered": true, "h": h, "phase_next": phase_next, "seed": world_seed,
+	var d := _clock_dict()
+	_mods_into(d, 0, MOD_KEYS.size())
+	if not cit_hand.is_empty():
+		d["cit"] = cit_hand.duplicate(true)      # lane charter-handover: optional (absent = not a citizens charter)
+	return d
+
+func _clock_dict() -> Dictionary:
+	return {"v": SAVE_V, "chartered": true, "h": h, "phase_next": phase_next, "seed": world_seed,
 		"difficulty": difficulty, "charter_tick": charter_tick, "shocks": shocks.duplicate(true),
 		"ledger": ledger.to_dict()}
-	for i in MOD_KEYS.size():
+
+func _mods_into(d: Dictionary, from: int, to: int) -> void:
+	for i in range(from, to):
 		var md: Dictionary = _mods[i].to_dict()
 		if md.is_empty() and (MOD_KEYS[i] == "freight" or MOD_KEYS[i] == "notables"):
 			continue                             # optional key: absent = no carriers / nobody notable yet (older saves hash the same)
 		d[MOD_KEYS[i]] = md
-	if not cit_hand.is_empty():
-		d["cit"] = cit_hand.duplicate(true)      # lane charter-handover: optional (absent = not a citizens charter)
+
+## to_dict() in pieces, for the desync check (net/lockstep.gd: one a turn, as all of it at once takes over 1 ms): 0 = its
+## clock, ledger and handover, then PIECE_MODS modules each.
+const PIECE_MODS := 3
+
+static func pieces() -> int:
+	return 1 + (MOD_KEYS.size() + PIECE_MODS - 1) / PIECE_MODS
+
+func piece(i: int) -> Dictionary:
+	var d := _clock_dict() if i == 0 else {}
+	if i > 0:
+		_mods_into(d, (i - 1) * PIECE_MODS, mini(i * PIECE_MODS, MOD_KEYS.size()))
+	elif not cit_hand.is_empty():
+		d["cit"] = cit_hand.duplicate(true)
 	return d
 
 func from_dict(d0: Dictionary) -> void:
