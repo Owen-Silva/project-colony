@@ -230,3 +230,106 @@ func test_sitequeue_save_load(t) -> void:
 	t.check(int(runs[0][1][3]) < 81, "setup: they do wait: %s" % str(runs[0][1]))
 	t.check(int(runs[0][1][1]) > int(runs[0][1][3]), "the sawmill is ahead of a shop: %s" % str(runs[0][1]))
 	t.check(runs[0][1] == runs[1][1] and runs[0][0] == runs[1][0] and runs[0][2] == runs[1][2], "saved and loaded in the middle of the wait: the same run (%s and %s)" % [str(runs[0][1]), str(runs[1][1])])
+
+## Lane site-order, a site that waits long: LINE_OLD_D days after it was posted it goes before the ones that miss less.
+const OLD_H := Con.LINE_OLD_D * DE.HOURS_PER_DAY
+
+func _aged(e, pid: int, hours: int) -> int:
+	e.construction._by_pid[pid].h0 = int(e.h) - hours
+	return pid
+
+func test_sitequeue_old_big_one(t) -> void:
+	var r := _town()
+	var e = r[0]
+	var g: int = r[1]
+	var a := [_aged(e, _site(e, "tavern", g, 50), OLD_H), _site(e, "shop", g, 10), _site(e, "shop", g, 10)]
+	_offer(e, g, 20)
+	_round(e, a)
+	t.check(_has(e, a) == [20, 0, 0], "it has waited long enough: before the small ones: %s" % str(_has(e, a)))
+	_offer(e, g, 40)
+	_round(e, a)
+	t.check(_has(e, a) == [50, 10, 0], "it stays in front until it has all, then the small ones as before: %s" % str(_has(e, a)))
+
+func test_sitequeue_not_old_yet(t) -> void:
+	var r := _town()
+	var e = r[0]
+	var g: int = r[1]
+	var a := [_aged(e, _site(e, "tavern", g, 50), OLD_H - 1), _site(e, "shop", g, 10), _site(e, "shop", g, 10)]
+	_offer(e, g, 15)
+	_round(e, a)
+	t.check(_has(e, a) == [0, 10, 5], "an hour before that the small ones still go first: %s" % str(_has(e, a)))
+
+func test_sitequeue_one_old_at_a_time(t) -> void:
+	var r := _town()
+	var e = r[0]
+	var g: int = r[1]
+	var a := [_aged(e, _site(e, "tavern", g, 30), OLD_H), _aged(e, _site(e, "tavern", g, 50), OLD_H + 5), _site(e, "shop", g, 10)]
+	_offer(e, g, 55)
+	_round(e, a)
+	t.check(_has(e, a) == [0, 50, 5], "only the oldest goes before the small one: %s" % str(_has(e, a)))
+	_offer(e, g, 20)
+	_round(e, a)
+	t.check(_has(e, a) == [20, 50, 5], "that one has all: the next old one's turn: %s" % str(_has(e, a)))
+	# The same age: the lower number.
+	r = _town()
+	e = r[0]
+	a = [_aged(e, _site(e, "tavern", g, 50), OLD_H), _aged(e, _site(e, "tavern", g, 40), OLD_H)]
+	_offer(e, g, 20)
+	_round(e, a)
+	t.check(_has(e, a) == [20, 0], "two of the same age: the lower number: %s" % str(_has(e, a)))
+
+func test_sitequeue_old_without_money(t) -> void:
+	var r := _town()
+	var e = r[0]
+	var g: int = r[1]
+	var a := [_aged(e, _site(e, "tavern", g, 50, 7), OLD_H + 9), _aged(e, _site(e, "tavern", g, 30), OLD_H), _site(e, "shop", g, 10)]
+	_offer(e, g, 25)
+	_round(e, a)
+	t.check(_has(e, a) == [0, 25, 0], "the oldest cannot pay for what it misses: it does not hold the place, the next old one has it: %s" % str(_has(e, a)))
+	r = _town()
+	e = r[0]
+	a = [_aged(e, _site(e, "tavern", g, 50, 0), OLD_H), _site(e, "shop", g, 30), _site(e, "shop", g, 10)]
+	_offer(e, g, 25)
+	_round(e, a)
+	t.check(_has(e, a) == [0, 15, 10], "no other old one: the line is as it was: %s" % str(_has(e, a)))
+
+func test_sitequeue_old_behind_the_makers(t) -> void:
+	var r := _town()
+	var e = r[0]
+	var g: int = r[1]
+	var a := [_aged(e, _site(e, "sawmill", g, 30), OLD_H + 9), _aged(e, _site(e, "tavern", g, 50), OLD_H), _site(e, "shop", g, 10)]
+	_offer(e, g, 40)
+	_round(e, a)
+	t.check(_has(e, a) == [30, 10, 0], "the sawmill first, old or not; it does not use up the old one's place: %s" % str(_has(e, a)))
+
+## The day comes in the middle of the wait; once unbroken, once saved and loaded every other hour between the clear and the
+## taking in.
+func test_sitequeue_old_save_load(t) -> void:
+	var runs: Array = []
+	for reload: bool in [false, true]:
+		var l3 = L3.new()
+		var r: Array = l3._new_econ(7, 2000)
+		var e = r[0]
+		var g: int = DE.good_of_res(R.PLANKS)
+		var a := [_aged(e, _site(e, "tavern", g, 90, 2000), OLD_H - 12), _site(e, "shop", g, 60, 2000), _site(e, "shop", g, 70, 2000)]
+		var sel := DE.ACC_FIRM + int(e.firms.create("tavern", -1, OWN))
+		var at_12: Array = []
+		for i in 30:
+			if i == 10:
+				at_12 = _has(e, a)
+			_offer(e, g, 4, sel)
+			if reload and i % 2 == 1:
+				for s in 4:
+					e.run_next_slot(r[1])
+				e = l3._reload(e)
+				for s in 24:
+					if int(e.phase_next) != 0:
+						e.run_next_slot(r[1])
+			else:
+				e.hour(r[1])
+		runs.append([e.state_hash(), at_12, _has(e, a), e.canonical(), int(_row(e, a[0])[1])])
+	print("SITEQUEUE old site: after 10 hours %s, after 30 hours %s" % [str(runs[0][1]), str(runs[0][2])])
+	t.check(int(runs[0][4]) == 90, "setup: the old site still wants its 90 (%d)" % int(runs[0][4]))
+	t.check(int(runs[0][1][0]) == 0 and int(runs[0][1][1]) > 0, "before its day the small ones get them: %s" % str(runs[0][1]))
+	t.check(int(runs[0][2][0]) > 30, "from its day on the old one: %s" % str(runs[0][2]))
+	t.check(runs[0] == runs[1], "saved and loaded in the middle of the wait: the same run (%s and %s)" % [str(runs[0][2]), str(runs[1][2])])

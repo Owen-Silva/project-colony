@@ -36,6 +36,7 @@ const SHORT_BID_DIV := 4             # beyond the colony's capacity a project st
 const MAT_EVERY_H := 12              # materials are (re)bid every 12 h, in hour (h0 + pid) % 12
 const MAKE_DO_H := 24
 const LINE_FEED_BP := 1000           # line_up: an input counts as short from this unfilled share of its demand on
+const LINE_OLD_D := 10               # line_up: a site this many days old may go before the ones that miss less, one per good
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
@@ -633,7 +634,9 @@ func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
 ## the units the company sites won together (`got`, the even shares) are dealt again along one line of ALL open company
 ## sites that miss g, whether or not this is their hour to bid (every site bids only every MAT_EVERY_H hours):
 ##   1. a site whose building will make g, or will make what the makers of g lack themselves (woodcutters for sawmills);
-##   2. then the one that misses the least of g; the older one, the lower pid.
+##   2. then ONE site that is LINE_OLD_D days old or more and has the money for all it misses of g: the oldest, the lower
+##      pid. Without it new small sites went before a big one again and again, and it stood for good (lane site-order);
+##   3. then the one that misses the least of g; the older one, the lower pid.
 ## Each takes what it misses and can pay for, and pays for what it takes. The public sites (a contractor's too), homes and
 ## every other bidder keep their share, and nobody's wants change. An account that also bids for g for something else is
 ## left out this hour (its fills could not be told apart).
@@ -671,7 +674,7 @@ func line_up(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cats: Pack
 			asks[s[2]] = true
 		var si := _sec(String(p.kind))
 		if not fronts.has(si):
-			fronts[si] = 0 if _makes_for(si, g) else 1
+			fronts[si] = 0 if _makes_for(si, g) else 2
 		line.append([int(fronts[si]), int(mt[1]) - int(mt[2]), int(p.h0), int(p.pid), s[2], mt])
 	var units := got.duplicate()
 	var pool := 0
@@ -681,9 +684,16 @@ func line_up(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cats: Pack
 			units[j] = 0
 	if pool <= 0:
 		return []
-	line.sort_custom(_line_before)
 	var e = econ()
 	var pr: int = e.market.prices[g]
+	var old: Array = []                      # the one site that has waited long enough (the line is still in pid order here)
+	for s in line:
+		if int(s[0]) == 2 and e.h - int(s[2]) >= LINE_OLD_D * DE.HOURS_PER_DAY and (old.is_empty() or int(s[2]) < int(old[2])) \
+				and int(e.ledger.bal(s[4])) >= int(s[1]) * pr:
+			old = s
+	if not old.is_empty():
+		old[0] = 1
+	line.sort_custom(_line_before)
 	var left := pool
 	var won := {}                            # payer -> units
 	var take := PackedInt64Array()
