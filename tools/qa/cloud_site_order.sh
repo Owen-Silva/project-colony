@@ -42,6 +42,7 @@ def q(*names): return [PRE + n for n in names]
 ERRORS_WANTED = []
 CASES = [
     ("base", F, "if e.construction.waits_for_goods(proj[fid]):", "if false:", Q, q("goes_home", "comes_back", "save_load")),
+    ("waits_borrow", F, " or e.construction.waits_for_goods(proj[fid]):", ":", Q, q("waiting_borrows")),
     ("never_back", F, "\telse:\n\t\t_post_crew(e, fid, crew_n[fid], false)", "", Q, q("comes_back", "save_load")),
     ("other_cause", F, "_post_crew(e, fid, 0, false, DE.Cause.SHORTAGE)", "_post_crew(e, fid, 0, false)", Q, q("goes_home")),
     ("at_once", K, "econ().h - int(p.last_h) >= CREW_WAIT_H", "true", Q, q("goes_home", "who_waits")),
@@ -55,22 +56,24 @@ CASES = [
 if os.environ.get("RED") == "0":
     CASES = []
 red = errs = 0
-out = run("red_unbroken", Q)
-whole_ok = errors(out) == 0 and (re.findall(r"\d+ passed, \d+ failed", out) or [""])[-1].endswith(" 0 failed")
-print("UNBROKEN", Q, "green" if whole_ok else "NOT GREEN: no red below counts")
+whole = {}
+for f in sorted({c[4] for c in CASES}):
+    out = run("red_unbroken_" + f, f)
+    whole[f] = errors(out) == 0 and (re.findall(r"\d+ passed, \d+ failed", out) or [""])[-1].endswith(" 0 failed")
+    print("UNBROKEN", f, "green" if whole[f] else "NOT GREEN: no red below counts")
 for name, path, old, broken, only, tests in CASES:
-    whole = open(path, encoding="utf-8", newline="").read()
-    assert whole.count(old) == 1, (name, whole.count(old))
-    open(path, "w", encoding="utf-8", newline="").write(whole.replace(old, broken))
+    text = open(path, encoding="utf-8", newline="").read()
+    assert text.count(old) == 1, (name, text.count(old))
+    open(path, "w", encoding="utf-8", newline="").write(text.replace(old, broken))
     out = run("red_" + name, only)
-    open(path, "w", encoding="utf-8", newline="").write(whole)
+    open(path, "w", encoding="utf-8", newline="").write(text)
     err = errors(out)
     fell = re.findall(r"^ *FAIL .*:(test_\w+)", out, re.M)
     if name in ERRORS_WANTED:
         print("  (%s: %d script errors, that was the fault)" % (name, err))
         err = 0 if err > 0 else 1
     ok = set(tests) <= set(fell) and err == 0
-    ok = ok and whole_ok       # a test that falls without the break as well proves nothing
+    ok = ok and whole[only]       # a test that falls without the break as well proves nothing
     red += ok
     errs += err
     print("RED  " if ok else "GREEN (bad)", name, "wanted", tests, "fell", sorted(set(fell)), "errors", err, (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
