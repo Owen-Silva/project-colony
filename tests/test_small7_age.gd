@@ -199,7 +199,8 @@ func test_small7_a_baby_just_before(t) -> void:
 			break
 	NS._level(L)
 	t.check(L.cl.sim != null and s.players.size() == 3, "a third player is in (%d)" % s.players.size())
-	t.check(s.away(1) and c.families.rest_left > 0, "and town 1 still rests (%d)" % c.families.rest_left)
+	var left := int(c.families.to_save().get("rest_left", 0))
+	t.check(s.away(1) and left > 0, "and town 1 still rests (%d)" % left)
 	if L.cl.sim != null:
 		t.check(L.cl.sim.tick == s.tick and L.cl.sim.state_hash() == s.state_hash(), "the same world on both (ticks %d, %d)" % [s.tick, L.cl.sim.tick])
 		t.check(L.desyncs.is_empty() and L.reloads == 0, "no difference was found: %s" % [L.desyncs])

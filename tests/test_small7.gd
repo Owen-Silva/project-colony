@@ -83,7 +83,7 @@ func scene_test_small7_held_world_says_why(t) -> void:
 		_quiet(t, m, "RenameNote", "opened")
 		m._rename_edit.text = "New name"
 		t.check(_press(m, "Save"), "%s: Save is there" % vp)
-		t.check(m.current_page() == "rename" and m.store.world_meta(id).name == "Held", "%s: the name stays" % vp)
+		t.check(m.current_page() == "rename" and m.store.world_meta(id).get("name", "") == "Held", "%s: the name stays" % vp)
 		_says(t, m, vp, "RenameNote", HELD)
 		_fits(t, m, vp, "RenameNote")
 		m.show_page("delete")
@@ -100,11 +100,11 @@ func scene_test_small7_held_world_says_why(t) -> void:
 		_quiet(t, m, "RenameNote", "opened again")
 		m._rename_edit.text = "  "
 		_press(m, "Save")
-		t.check(m.current_page() == "rename" and m.store.world_meta(id).name == "Held", "%s: no empty name" % vp)
+		t.check(m.current_page() == "rename" and m.store.world_meta(id).get("name", "") == "Held", "%s: no empty name" % vp)
 		_says(t, m, vp, "RenameNote", "Type a name first.")
 		m._rename_edit.text = "New name"
 		_press(m, "Save")
-		t.check(m.current_page() == "worlds" and m.store.world_meta(id).name == "New name", "%s: renamed" % vp)
+		t.check(m.current_page() == "worlds" and m.store.world_meta(id).get("name", "") == "New name", "%s: renamed" % vp)
 		m.select_world(id)
 		m.show_page("delete")
 		_press(m, "ConfirmDelete")
@@ -118,7 +118,9 @@ func _fits(t, m, vp: Vector2i, n: String) -> void:
 		return
 	for sc in m.find_children("ThemeScaler", "", true, false):   # (Rig.settle, also for a menu without _process)
 		sc._check()
-	for i in 3:
+	for i in 3:                    # (a wrapped line knows its height only after it got its width: the engine asks again at idle time)
+		for l in m.find_children("*", "Label", true, false):
+			l.update_minimum_size()
 		Rig._sort(m)
 	var box := note.get_global_rect()
 	print("SMALL7 %s %s %s" % [vp, n, box])
@@ -174,7 +176,7 @@ func scene_test_small7_stalled_guard_keeps_drawing(t) -> void:
 			t.check(not r[2].gui_disable_input, "%s: the mouse works again" % what)
 		match what:
 			"rename":
-				t.check(m.store.world_meta(id).name == "New name" and m.current_page() == "worlds", "renamed after the wait")
+				t.check(m.store.world_meta(id).get("name", "") == "New name" and m.current_page() == "worlds", "renamed after the wait")
 			"delete":
 				t.check(not DirAccess.dir_exists_absolute(dir) and m.current_page() == "worlds", "deleted after the wait")
 			_:
