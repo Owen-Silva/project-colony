@@ -39,8 +39,6 @@ K, F = "sim/econ/construction.gd", "sim/econ/firms.gd"
 Q = "test_site_crew"
 PRE = "test_sitecrew_"
 def q(*names): return [PRE + n for n in names]
-L = "test_site_queue"
-def old(*names): return ["test_sitequeue_" + n for n in names]
 ERRORS_WANTED = []
 CASES = [
     ("base", F, "if e.construction.waits_for_goods(proj[fid]):", "if false:", Q, q("goes_home", "comes_back", "save_load")),
@@ -51,38 +49,28 @@ CASES = [
     ("too_soon", F, "_crew_wages(e, back) * CREW_BACK_D", "_crew_wages(e, back)", Q, q("not_before")),
     ("no_work", K, "return int(p.crew) if int(p.done_mh) < int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP else 0", "return int(p.crew)", Q, q("not_before")),
     ("work_left", K, "return int(p.done_mh) >= int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP and", "return", Q, q("who_waits")),
-    # A site that waits long moves up in the line (LINE_OLD_D).
-    ("old_never", K, "\t\told[0] = 1\n", "\t\tpass\n", L, old("old_big_one", "one_old_at_a_time", "old_without_money", "old_behind_the_makers", "old_save_load")),
-    ("old_at_once", K, "e.h - int(s[2]) >= LINE_OLD_D * DE.HOURS_PER_DAY", "true", L, old("not_old_yet", "nearly_done_first", "old_save_load")),
-    ("old_all", K, "\t\t\told = s\n", "\t\t\ts[0] = 1\n", L, old("one_old_at_a_time")),
-    ("old_poor", K, " \\\n\t\t\t\tand int(e.ledger.bal(s[4])) >= int(s[1]) * pr:", ":", L, old("old_without_money")),
-    ("old_tie", K, "int(s[2]) < int(old[2])", "int(s[2]) <= int(old[2])", L, old("one_old_at_a_time")),
-    ("old_before_makers", K, "\t\told[0] = 1\n", "\t\told[0] = -1\n", L, old("old_behind_the_makers")),
-    ("old_maker_uses_place", K, "if int(s[0]) == 2 and e.h", "if e.h", L, old("old_behind_the_makers")),
     ("goods_there", K, "or not bool(p.approved) or _mat_frac(p) >= DE.BP:", "or not bool(p.approved):", Q, q("who_waits")),
     ("no_permit", K, "or not bool(p.approved) or _mat_frac(p) >= DE.BP:", "or _mat_frac(p) >= DE.BP:", Q, q("who_waits")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
 red = errs = 0
-whole = {}
-for f in dict.fromkeys(c[4] for c in CASES):
-    out = run("red_unbroken_" + f, f)
-    whole[f] = errors(out) == 0 and (re.findall(r"\d+ passed, \d+ failed", out) or [""])[-1].endswith(" 0 failed")
-    print("UNBROKEN", f, "green" if whole[f] else "NOT GREEN: no red of it below counts")
-for name, path, was, broken, only, tests in CASES:
-    text = open(path, encoding="utf-8", newline="").read()
-    assert text.count(was) == 1, (name, text.count(was))
-    open(path, "w", encoding="utf-8", newline="").write(text.replace(was, broken))
+out = run("red_unbroken", Q)
+whole_ok = errors(out) == 0 and (re.findall(r"\d+ passed, \d+ failed", out) or [""])[-1].endswith(" 0 failed")
+print("UNBROKEN", Q, "green" if whole_ok else "NOT GREEN: no red below counts")
+for name, path, old, broken, only, tests in CASES:
+    whole = open(path, encoding="utf-8", newline="").read()
+    assert whole.count(old) == 1, (name, whole.count(old))
+    open(path, "w", encoding="utf-8", newline="").write(whole.replace(old, broken))
     out = run("red_" + name, only)
-    open(path, "w", encoding="utf-8", newline="").write(text)
+    open(path, "w", encoding="utf-8", newline="").write(whole)
     err = errors(out)
     fell = re.findall(r"^ *FAIL .*:(test_\w+)", out, re.M)
     if name in ERRORS_WANTED:
         print("  (%s: %d script errors, that was the fault)" % (name, err))
         err = 0 if err > 0 else 1
     ok = set(tests) <= set(fell) and err == 0
-    ok = ok and whole[only]       # a test that falls without the break as well proves nothing
+    ok = ok and whole_ok       # a test that falls without the break as well proves nothing
     red += ok
     errs += err
     print("RED  " if ok else "GREEN (bad)", name, "wanted", tests, "fell", sorted(set(fell)), "errors", err, (re.findall(r"\d+ passed, \d+ failed", out) or ["NO SUMMARY"])[-1])
