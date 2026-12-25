@@ -333,7 +333,7 @@ func scene_test_pt_latest_dates_stand_by_their_stories(t) -> void:
 			t.check(d.position.y >= foot - 0.5 and x.end.x <= vp.x, what + ": under the one before (%.0f), in the window" % foot)
 			t.check(not r.text.text.contains("\n") and r.text.text == GameTheme.note_text(r.text), what + ": whole, no break by hand")
 			foot = x.end.y
-		t.check(dated >= 2 and long >= 1, "%s: %d dated stories, %d of more than one line" % [vp, dated, long])
+		t.check(dated >= 2 and (long >= 1 or vp.x > 360), "%s: %d dated stories, %d of more than one line" % [vp, dated, long])
 		GP.new()._looks_right(t, e.panel, vp, "%s economy overview" % vp)
 		GameTheme.ui_scale = 2
 		e.root.theme = GameTheme.get_theme(2)

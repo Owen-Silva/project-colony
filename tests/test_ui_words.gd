@@ -22,6 +22,7 @@ const EconScreen = preload("res://ui/econ/econ_screen.gd")
 const EUI = preload("res://ui/econ/econ_ui.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
+const CrewWageT = preload("res://tests/test_crew_wage.gd")
 
 static func _army(t, s):
 	var scr = ArmyScreen.new()
@@ -372,7 +373,8 @@ func scene_test_ui_words_advisor_names_the_missing_step(t) -> void:
 	t.check(got == head + "the mill is not finished yet.", "a site: '%s'" % got)
 	c.debug_complete(id)
 	mill.workers = 0
-	_mill_waits(t, s, scr, e, pile, mill, head)
+	got = _bread_line(scr, e, pile, 4000)
+	t.check(got == head + "the mill has no workers. Add some.", "0 workers: '%s'" % got)
 	mill.workers = 1
 	mill.inp[r_wheat] = 0
 	mill.inp_inc[r_wheat] = 0
@@ -391,13 +393,28 @@ func scene_test_ui_words_advisor_names_the_missing_step(t) -> void:
 
 ## Lane v033-join: the Advisor says why the mill has no workers as its row on the Works crew page does (it said "Add
 ## some." while the row's + was grey). "Add some." stays for a mill the player stopped himself.
-static func _mill_waits(t, s, scr, e, pile: Dictionary, mill: Dictionary, head: String) -> void:
+func scene_test_ui_words_advisor_says_what_holds_the_crew(t) -> void:
+	var s = CrewWageT._town(43, true)      # with families and a works crew (_signed_town has none)
 	var c = s.colony
+	var e = c.econ
 	var host = c.cit_host
-	var id := int(mill.id)
+	for g in ["wheat", "flour"]:
+		c.stock[Defs.RES_IDS.find(g)] = 0
+	var pile := {"wheat": 2505, "flour": 0}
+	var p: Vector2i = Sandbox._spot(s, "mill", c.home)
+	var id: int = c.place_checked("mill", p.x, p.y)
+	t.check(id != 0, "a mill site at %s" % p)
+	if id == 0:
+		return
+	c.debug_complete(id)
+	var mill: Dictionary = c.building(id)
+	c.set_workers(id, 0)
+	var scr = EconScreen.new()
+	t.root.add_child(scr)
+	scr.open(s)
 	host.held[id] = 0
 	var got := _bread_line(scr, e, pile, 4000)
-	t.check(got == head + "the mill has no workers. Add some.", "stopped by the player: '%s'" % got)
+	t.check(got == "Bread is short and 2,505 wheat is unsold: the mill has no workers. Add some.", "stopped by the player: '%s'" % got)
 	host.held.erase(id)
 	mill["fire"] = 1
 	got = _bread_line(scr, e, pile, 4000)
@@ -407,7 +424,6 @@ static func _mill_waits(t, s, scr, e, pile: Dictionary, mill: Dictionary, head: 
 	var q: Vector2i = Sandbox._spot(s, "mill", c.home)
 	t.check(c.place_checked("mill", q.x, q.y) != 0, "a second mill site at %s" % q)
 	var ids: Array = Array(c.cit.crew_ids())
-	var was := ids.map(func(a): return c.agent(int(a)).b)
 	for i in ids.size():
 		c.agent(int(ids[i])).b = 0 if i == 0 else int(c.buildings[0].id)
 	var why: String = host.pub_staff_why(id)
@@ -420,8 +436,8 @@ static func _mill_waits(t, s, scr, e, pile: Dictionary, mill: Dictionary, head: 
 	got = _bread_line(scr, e, pile, 4000)
 	t.check(why.begins_with("All crew are busy") and got.begins_with("Bread is short, no mill workers: all crew are busy")
 		and not got.contains("above"), "all busy: '%s', the row says '%s'" % [got, why])
-	for i in ids.size():
-		c.agent(int(ids[i])).b = was[i]
+	t.root.remove_child(scr)
+	scr.free()
 
 ## Every sentence fits the Advisor's row uncut, with a big number.
 func test_ui_words_bread_lines_fit(t) -> void:

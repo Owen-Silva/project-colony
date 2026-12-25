@@ -403,6 +403,9 @@ func early_text(s: Dictionary, days: int) -> Array:
 ## dates stood under each other, and the second one's story under both.
 func phone_tables() -> Array:
 	_break_news(0)
+	for r: Dictionary in news_rows:       # the date by the story's first line (restore() puts it back)
+		EconPhone._keep(r.when, "sfv", r.when.size_flags_vertical)
+		r.when.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	return [{"rows": news_rows.map(func(r): return r.row), "head": null, "caps": [EconPhone.LEAD, EconPhone.MAIN],
 		"inset": news_box.get_theme_stylebox(&"panel").get_minimum_size().x}]
 
