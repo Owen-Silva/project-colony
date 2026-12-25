@@ -533,6 +533,37 @@ func _sleeper(t, m, _s, pad: int) -> void:
 		m._process(0.016)
 	t.check(u.bodies.has(to) and m.sim == u.bodies.get(to), "pressed, the screen shows it")
 
+## 20 bread and 20 logs aboard, and the town has room for 15 more. I plan ten bread fewer: ten go back, and the ship holds
+## what I planned. (It once took everything back first: only 15 fitted, and the ship kept a load nobody had asked for.)
+func scene_test_space_fewer_goods_in_a_full_town(t) -> void:
+	_with_town(t, "space_fewer/", _fewer)
+
+func _fewer(t, m, s, pad: int) -> void:
+	var u = m.uni
+	var c = s.player(0).colony
+	var bread: int = Defs.Res.BREAD
+	var logs: int = Defs.Res.LOGS
+	c.stock[Defs.Res.STONE] = 0
+	for r in [bread, logs]:
+		c.stock[r] = maxi(int(c.stock[r]), 40)
+	Fly._do(u, Commands.space_load(0, pad, {"goods": [[bread, 20], [logs, 20]]}))
+	var ls = m.space_ui.load_screen
+	ls.open(u, s, m.me, pad, u.target())
+	var on: Dictionary = ls.aboard()
+	t.check(int(on.goods.get(bread, 0)) == 20 and int(on.goods.get(logs, 0)) == 20, "setup: 20 and 20 aboard: %s" % [on])
+	c.stock[Defs.Res.STONE] += c.storage_free() - 15
+	t.check(c.storage_free() == 15 and int(c.stock[Defs.Res.STONE]) >= 0, "setup: room for 15: %d" % c.storage_free())
+	var had := int(c.stock[bread])
+	ls._good(bread, -10)
+	if not _press(t, m, "LoadShip"):
+		return
+	u.step()
+	ls.refresh(u, s)
+	u.step()
+	on = ls.aboard()
+	t.check(int(on.goods.get(bread, 0)) == 10 and int(on.goods.get(logs, 0)) == 20 and on.goods.size() == 2, "the ship holds the plan, 10 bread and 20 logs: %s" % [on.goods])
+	t.check(int(c.stock[bread]) >= had + 5, "the bread is back in town: %d, was %d" % [int(c.stock[bread]), had])
+
 ## Windows opened at home, then my screen turns to the other planet: none stays open over it, still reading the old ground.
 func scene_test_space_turning_closes_every_window(t) -> void:
 	_with_town(t, "space_turn/", _turn)

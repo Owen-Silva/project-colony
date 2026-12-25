@@ -120,7 +120,7 @@ static func order(u, cmd: Dictionary) -> void:
 		"space_load":
 			why = _load(u, pid, body, whole(cmd.get("pad")), clean(cmd.get("want")))
 		"space_unload":
-			why = _unload(u, pid, body, whole(cmd.get("pad")))
+			why = _unload(u, pid, body, whole(cmd.get("pad")), cmd.get("want"))
 		"space_launch":
 			why = _launch(u, pid, body, whole(cmd.get("pad")), whole(cmd.get("to")), whole(cmd.get("x", -1)), whole(cmd.get("y", -1)))
 		"space_land":
@@ -216,11 +216,44 @@ static func _touched(u, r: Dictionary) -> void:
 	r.t0 = u.tick
 	r.t1 = u.tick
 
-static func _unload(u, pid: int, body: int, pad: int) -> String:
+## `want` null = everyone and everything, else only its goods.
+static func _unload(u, pid: int, body: int, pad: int, want = null) -> String:
 	var r := standing(u, pid, body, pad)
 	if r.is_empty() or (r.load as Dictionary).is_empty() or not u.bodies.has(body):
 		return E_NOTHING
-	return _put_back(u, r)
+	return _put_back(u, r) if want == null else _goods_back(u, r, clean(want))
+
+## Some of the goods go back to storage; what has no room there stays aboard.
+static func _goods_back(u, r: Dictionary, want) -> String:
+	if want == null or want.keys() != ["goods"]:
+		return E_BAD
+	var sim = u.bodies[int(r.from)]
+	var p = sim.player(int(r.pid))
+	if p == null or p.colony == null:
+		return E_NOBODY
+	var asked := {}
+	for g in want.goods:
+		asked[int(g[0])] = int(asked.get(int(g[0]), 0)) + int(g[1])
+	var part: Array = []
+	var stay: Array = []
+	for g in r.load.get("goods", []):
+		var n := mini(int(g[1]), int(asked.get(int(g[0]), 0)))
+		if n > 0:
+			part.append([int(g[0]), n])
+		if n < int(g[1]):
+			stay.append([int(g[0]), int(g[1]) - n])
+	if part.is_empty():
+		return E_NOTHING
+	var back := {"goods": part}
+	Manifest.unload(sim, int(r.pid), back)
+	r.load.erase("goods")
+	if not stay.is_empty():
+		r.load["goods"] = stay
+	for g in back.get("goods", []):
+		Manifest._add_goods(r.load, int(g[0]), int(g[1]))
+	_touched(u, r)
+	_used_up(u, r)
+	return E_STORE if back.has("goods") else ""
 
 ## Everyone and everything steps off where the ship stands. "" or what is left aboard and why.
 static func _put_back(u, r: Dictionary) -> String:

@@ -75,7 +75,7 @@ const FIELDS := {
 	"econ_freight_nationalize": "co:I", "econ_freight_privatize": "line:I",
 	"held_town": "",             # (its three fields: below)
 	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean, a route by Routes.clean.
-	"space_rocket": "pad:I on:F", "space_load": "pad:I want:D", "space_unload": "pad:I", "space_launch": "pad:I to:I x:X y:X",
+	"space_rocket": "pad:I on:F", "space_load": "pad:I want:D", "space_unload": "pad:I want:D", "space_launch": "pad:I to:I x:X y:X",
 	"space_land": "ship:I x:X y:X", "space_name": "ship:I name:T", "space_route": "ship:I pad:I route:D",
 }
 static var _rows := {}         # type -> {field: its letter}, read out of FIELDS once

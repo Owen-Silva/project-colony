@@ -125,7 +125,7 @@ static func _good(x: int, y: int, at: Dictionary) -> Array:
 		{"type": "discharge", "ids": [unit], "squad": -1}, {"type": "deconstruct", "id": bid},
 		{"type": "held_town", "op": "tax", "sid": 5, "v": 1}, {"type": "space_rocket", "pad": bid, "on": true},
 		{"type": "space_load", "pad": bid, "want": {"hero": true, "people": [aid], "squads": [sq], "goods": [[1, 5]]}},
-		{"type": "space_unload", "pad": bid}, {"type": "space_launch", "pad": bid, "to": 3, "x": x, "y": y},
+		{"type": "space_unload", "pad": bid}, {"type": "space_unload", "pad": bid, "want": {"goods": [[1, 5]]}}, {"type": "space_launch", "pad": bid, "to": 3, "x": x, "y": y},
 		{"type": "space_land", "ship": 1, "x": x, "y": y}, {"type": "space_name", "ship": 1, "name": "Star of the East"},
 		{"type": "space_route", "ship": 0, "pad": bid, "route": {"a": bid, "b": 0, "out": [[1, 40, 10]], "back": [[2, 5, 0]], "days": 0, "on": 1}}]
 	for ty in ["road", "road_remove", "trap", "trap_remove", "wall", "wall_remove"]:

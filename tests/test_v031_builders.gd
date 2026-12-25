@@ -78,7 +78,7 @@ static func _rows() -> Dictionary:
 			"pact": [[7, 1, "offer", "peace"], [7, 1, "break", "ally"]],
 			"held_town": [[7, "keep", 5], [7, "tax", 5, 2], [7, "back", 5]], "towns_home": [[7, 1]],
 			"space_rocket": [[7, 12, true], [7, 12, false, 1]],   # SPACE: the pad and the ships
-			"space_load": [[7, 12, {"hero": true, "people": [3, 4], "squads": [0], "goods": [[1, 5]]}], [7, 12, {}]], "space_unload": [[7, 12]],
+			"space_load": [[7, 12, {"hero": true, "people": [3, 4], "squads": [0], "goods": [[1, 5]]}], [7, 12, {}]], "space_unload": [[7, 12], [7, 12, {"goods": [[1, 5]]}]],
 			"space_launch": [[7, 12, 3], [7, 12, 3, 50, 90]], "space_land": [[7, 2, 50, 90]], "space_name": [[7, 2, "Star of the East"]],
 			"space_route": [[7, 0, 12, {"a": 12, "b": 0, "out": [[1, 40, 10]], "back": [[2, 5, 0]], "days": 0, "on": 1}], [7, 2, 0, {}]],
 		},
