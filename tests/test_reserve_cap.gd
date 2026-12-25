@@ -47,7 +47,8 @@ static func _room(c) -> void:
 	c.cit_host._need_tick = -1
 
 func test_rescap_at_signing(t) -> void:
-	var c = BrickT._asking().colony
+	var s = BrickT._asking()
+	var c = s.colony
 	for row in SHOPS:
 		var r: int = row[1]
 		var one: int = c.cit_host._build_floor(r)
@@ -89,19 +90,26 @@ func test_rescap_played(t) -> void:
 			var r: int = row[1]
 			var b := FirstT._shop(s, row[0])
 			_room(c)
+			c.tech.done.erase("electronics")       # a hut with nothing to research takes no goods
+			c.tech.queue_add("electronics")
+			t.check(c.tech.current == "electronics", "setup: a topic is set: '%s'" % c.tech.current)
 			if own:
 				_player(t, c, r, BIG)
 			else:
 				_signed_with(c, r, BIG)
 			FirstT._hold(c, r, _stays(c, r) + 60)
-			got.append(BrickT._run(s, Defs.DAY_TICKS, func() -> bool: return int(b.inp[r]) > 0))
+			var id: int = int(b.id)
+			got.append(BrickT._run(s, Defs.DAY_TICKS, func() -> bool: return int(c.building(id).inp[r]) > 0))
+			print("RESCAP played %s own=%s workers=%d held=%s can_take=%d of %d topic=%s" % [row[0], own, int(c.building(id).workers), str(c.cit_host.held.get(id, "-")),
+				c.cit_host.avail_for(c.building(id), r), c.cit.held(0, r), c.tech.current])
 		print("RESCAP %s gets its %s after %d ticks, with the player's own reserve after %d" % [row[0], Defs.RES_IDS[row[1]], got[0], got[1]])
 		t.check(int(got[0]) >= 0, "%s: with the charter's reserve it gets %s from the store within a day" % [row[0], Defs.RES_IDS[row[1]]])
 		t.check(int(got[1]) == -1, "%s: with the player's it gets none in a day" % row[0])
 
 func test_rescap_state_office(t) -> void:
 	for own: bool in [false, true]:
-		var c = BrickT._asking().colony
+		var s = BrickT._asking()                   # (kept: the colony only points at its sim)
+		var c = s.colony
 		var e = c.econ
 		var r: int = R.PLANKS
 		var g: int = DE.good_of_res(r)
@@ -133,7 +141,8 @@ func test_rescap_state_office(t) -> void:
 
 ## Food and what the food minister keeps stay on the full number.
 func test_rescap_other_goods(t) -> void:
-	var c = BrickT._asking().colony
+	var s = BrickT._asking()
+	var c = s.colony
 	var wheat: int = Defs.RES_IDS.find("wheat")
 	_signed_with(c, wheat, 300)
 	t.check(int(c.cit_host._state_keep(wheat)) == 300, "no building costs wheat: its reserve counts as it is (%d)" % c.cit_host._state_keep(wheat))
