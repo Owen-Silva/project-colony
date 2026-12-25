@@ -896,6 +896,29 @@ func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 			sv.free()
 	GameTheme.ui_scale = old
 
+## small-5: with the Auto button in the Reserve row the text beside it is whole and on one line at all three sizes, for a
+## number that stands and for the largest change ("keeps ..." was cut at 1280x720, broken over two lines at 393x852).
+func scene_test_econ_ui_reserve_text_whole_beside_auto(t) -> void:
+	var old := GameTheme.ui_scale
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(393, 852), Vector2(320, 568)]:
+		var pair := _phone_screen(t, vp, "early")
+		var s = pair[1]
+		s.open(null)
+		s.show_page("levers")
+		var pg = s.pages.levers
+		(pg.pick_buttons[DE.good("planks")] as Button).pressed.emit()
+		var d: Dictionary = pg.lv.reserve
+		for v: int in [int(d.cur), pg.RES_HI, 0]:
+			d.st.set_value(v)
+			pg._mark(d)
+			_settle(s)
+			var l: Label = d.dl
+			var need: float = l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+			t.check(pg.auto_res.visible and l.text != "" and need <= l.size.x + 0.5, "%s, reserve %d -> %d: Auto shown %s, '%s' needs %.0f px, has %.0f" % [
+				vp, int(d.cur), v, pg.auto_res.visible, l.text, need, l.size.x])
+		(pair[0] as SubViewport).free()
+	GameTheme.ui_scale = old
+
 ## At 1280x720 the panel is PANEL_ART wide and as tall as the room above the menu bar (lane edge-032: 316 of its 340 art
 ## px; the whole panel lay over the bar), the tabs are one row, the pages sit in
 ## the fixed page box and nothing carries a phone change; a window that went phone-sized and back is the same again.

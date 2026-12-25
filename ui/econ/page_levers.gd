@@ -887,11 +887,11 @@ func _update_goods() -> void:
 	sub_title.text = "%s: price %s" % [nm, money(_price(picked))]
 	var rr := DE.res_of(picked)
 	_set_cur("subsidy", int(sub[picked]) if picked < sub.size() else 0)
+	auto_res.visible = rr >= 0 and _own_reserve(gov, rr)       # first: the text beside it is shorter while it shows
 	_set_cur("reserve", int(res[rr]) if rr >= 0 and rr < res.size() else 0)
 	if rr < 0:
 		lv.reserve.st.set_disabled(true)
 		lv.reserve.ap.disabled = true
-	auto_res.visible = rr >= 0 and _own_reserve(gov, rr)
 	res_title.text = ("%s in stock: the state keeps a reserve" % nm) if rr >= 0 else ("%s is a service: no stock to reserve" % nm)
 
 ## Did the player set the reserve of resource r himself? (JSON may bring the list as floats.)
@@ -904,8 +904,8 @@ static func _own_reserve(gov: Dictionary, r: int) -> bool:
 func _auto_reserve() -> void:
 	lv.reserve.dirty = false
 	lv.reserve.st.set_value(int(lv.reserve.cur))
-	_mark(lv.reserve)
 	auto_res.visible = false                    # the next snapshot shows it again if the order was refused
+	_mark(lv.reserve)
 	send(CE.set_reserve_auto(tick(), String(DE.GOOD_IDS[picked])))
 	status("Sent: the town sets the %s reserve again. It takes effect within the hour." % String(DE.GOOD_NAMES[picked]).to_lower())
 
@@ -1098,11 +1098,13 @@ func _fx_reserve(v: int) -> Array:
 	var nm := String(DE.GOOD_NAMES[picked]).to_lower()
 	if DE.res_of(picked) < 0:
 		return ["-", "%s can't be stored." % String(DE.GOOD_NAMES[picked]), "Reserves are for goods the colony keeps in stock."]
+	var tight := auto_res != null and auto_res.visible       # Auto takes the room of "keeps 1,234" (small-5)
 	if v == old:
-		return ["keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
+		return ["yours" if tight else "keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
 			"It sells only what is above the reserve, and buys up to a number you set yourself."]
 	var dv := v - old
-	return ["%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))], "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
+	var short := ("+" if dv > 0 else "-") + EUI.num(absi(dv)) if tight else "%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))]
+	return [short, "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
 		EUI.num(old), EUI.num(v), "buys" if dv > 0 else "releases", EUI.num(absi(dv)), nm, money(absi(dv) * _price(picked))],
 		"Held back from the market until a shortage; %s" % ("a bigger reserve can raise the price now." if dv > 0 else "the extra goes on sale.")]
 
