@@ -108,8 +108,10 @@ func scene_test_prewarm_draws_the_tall_fade(t) -> void:
 		return
 	t.check(_fades(p).is_empty(), "stage 0: not yet")
 	p.step()
+	t.check(_fades(p).is_empty(), "stage 1: not yet (Build's own pictures are drawn)")
+	p.step()
 	var f := _fades(p)
-	t.check(f.size() == 1, "stage 1: one piece with the tall fade shader (%d)" % f.size())
+	t.check(p.stage == 2 and f.size() == 1, "stage 2: one piece with the tall fade shader (%d)" % f.size())
 	if f.size() == 1:
 		var sp: Sprite2D = f[0]
 		var im: Image = sp.texture.get_image()
@@ -119,7 +121,7 @@ func scene_test_prewarm_draws_the_tall_fade(t) -> void:
 		var a: float = (sp.get_parent() as CanvasItem).modulate.a
 		t.check(a > 0.0 and a < 0.06 and p.cover != null, "near-transparent and under the cover (%s)" % a)
 		p.step()
-		t.check(p.stage == 2 and p.cover != null and not sp.is_visible_in_tree() and sp.get_parent().is_queued_for_deletion(), "gone before the next picture, the cover still up")
+		t.check(p.stage == 3 and p.cover != null and not sp.is_visible_in_tree() and sp.get_parent().is_queued_for_deletion(), "gone before the next picture, the cover still up")
 		t.check(_fades(p).is_empty(), "none left")
 	while p.stage != Prewarm.DONE_STAGE:
 		p.step()
@@ -146,12 +148,13 @@ func scene_test_prewarm_draws_the_dusk_mask(t) -> void:
 	var before = live.get_shader_parameter("key_mask")
 	t.check(m.night.get_node_or_null("PrewarmGrade") == null, "stage 0: no dusk patch")
 	p.step()
+	p.step()
 	var pieces := []
 	for r in p._swatch:
 		for c in r.get_children():
 			if c is ColorRect and c.material is ShaderMaterial and c.material.shader == live.shader:
 				pieces.append(c)
-	t.check(pieces.size() == 1, "stage 1: one patch with the night shader (%d)" % pieces.size())
+	t.check(p.stage == 2 and pieces.size() == 1, "stage 2: one patch with the night shader (%d)" % pieces.size())
 	if pieces.size() == 1:
 		var patch: ColorRect = pieces[0]
 		var mat: ShaderMaterial = patch.material
@@ -167,7 +170,7 @@ func scene_test_prewarm_draws_the_dusk_mask(t) -> void:
 		var a: float = (patch.get_parent() as CanvasItem).modulate.a
 		t.check(a > 0.0 and a < 0.06 and p.cover.layer > m.night.layer, "dimmed under the cover")
 		p.step()
-		t.check(p.stage == 2 and p.cover != null and not patch.is_visible_in_tree() and patch.get_parent().is_queued_for_deletion(), "gone before the map draws")
+		t.check(p.stage == 3 and p.cover != null and not patch.is_visible_in_tree() and patch.get_parent().is_queued_for_deletion(), "gone before the map draws")
 	t.check(live.get_shader_parameter("key_mask") == before, "the real mask is untouched")
 	while p.stage != Prewarm.DONE_STAGE:
 		p.step()

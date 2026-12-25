@@ -297,6 +297,8 @@ func test_space_plants_rocket_and_reserve(t) -> void:
 	var c = s.colony
 	var e = c.econ
 	_roomy(s)
+	for k in ["space_alloys", "rocketry", "space_flight"]:   # (no rocket is ordered before it is known)
+		c.tech.done[k] = true
 	var p := PadT._spot(s, 9, 9)
 	var b := PadT._add(s, "launch_pad", p.x, p.y)
 	PadT._cmd(s, Commands.space_rocket(s.tick, int(b.id), true))

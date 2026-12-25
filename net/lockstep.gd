@@ -1302,6 +1302,23 @@ static func slice_names(s) -> Array:
 				out.append("c%d:%s" % [pid, k])
 	return out
 
+## small-8: what a player's save keeps that the whole-world hash does not hold (it must not move): the tile his hero is told
+## to dig out, the jobs the works crew left open, the plants nobody goes to for now. Only while there is any.
+static func _seat_more(p) -> Array:
+	var a: Array = []
+	if p.hero.dig >= 0:
+		a.append(["dig", p.hero.dig])
+	var h = p.colony.cit_host
+	if h == null:
+		return a
+	if not h.posts.is_empty():
+		var ks: Array = h.posts.keys()
+		ks.sort()
+		a.append(["posts", ks.map(func(k): return [k, h.posts[k]])])
+	if not h._commons_skip.is_empty():
+		a.append(["skip", h._commons_skip])
+	return a
+
 ## slice_names(s)[u % size] without building the list (one name per turn).
 static func slice_pick(s, u: int) -> String:
 	var chunks := maxi(1, ceili(float(s.world.next_id) / SLICE_IDS))   # (what every colony's next_id reads)
@@ -1429,7 +1446,6 @@ static func slice_hash(s, nm: String) -> int:
 			var ru: Array = []
 			if not s.land_rules.is_empty(): ru.append(["land_rules", JSON.stringify(s.land_rules, "", true)])
 			if not s.joining.is_empty(): ru.append(s._joining_state())
-			if s.ids_kept() > 0: ru.append(["ids", s.ids_kept()])   # SPACE: a planet whose last town is gone
 			return hash(ru) if not ru.is_empty() else 0
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
@@ -1437,7 +1453,7 @@ static func slice_hash(s, nm: String) -> int:
 		return 0
 	var p = s.players[pid]
 	if nm.begins_with("p"):
-		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined])
+		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined] + (_seat_more(p) if p.colony != null else []))   # (SPACE: a visitor has no town)
 	if p.colony == null:
 		return 0
 	if parts.size() >= 3:

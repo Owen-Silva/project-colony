@@ -33,7 +33,10 @@ CASES = [
     ("held_towns", L, "if s.held_towns != null and s.held_towns.has_state(): wa", "if false: wa", MOVES, "held_towns: w:war moves"),
     ("held_towns_unseen", L, "if s.held_towns != null and s.held_towns.has_state(): wa", "if false: wa", T + "found_and_repaired_war", "town"),
     ("land_rules", L, "if not s.land_rules.is_empty(): ru", "if false: ru", MOVES, "land_rules: w:rules moves"),
-    ("ids", L, "if s.ids_kept() > 0: ru", "if false: ru", T + "ids_of_an_empty_planet", ""),
+    ("ids", L, "if s.ids_kept() > 0:\n\t\t\t\tck", "if false:\n\t\t\t\tck", T + "ids_of_an_empty_planet", "only w:clock moves"),
+    # small-8's words of a seat (its "dig" has no case here: on the space line player_state() holds the dig as well)
+    ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
+    ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
     ("supply", L, "if am.is_empty() and s.army != null:", "if false:", MOVES, "supplies without soldiers"),
     ("walls_key", C, "\tif " + W + ":   # lane net-slices: as to_dict()\n\t\tk.append(\"walls\")\n", "", T + "every_colony_key", "canonical_keys() misses"),
     ("walls_part", C, "\t\t\"walls\":\n\t\t\tif " + W + ":\n\t\t\t\tv = walls.to_dict()\n", "", T + "every_colony_key", "canonical_part() misses"),

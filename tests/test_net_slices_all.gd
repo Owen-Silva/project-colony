@@ -55,6 +55,7 @@ const PARTS := {
 	"army": "w:army", "raids": "w:war", "civ_war": "w:war", "town_fight": "w:war", "held_towns": "w:war", "drops": "w:drops",
 	"relations": "w:relations", "defences": "w:defences", "deals": "w:deals", "diplo": "w:diplo",
 	"letters": "w:traffic", "transport": "w:traffic", "joining": "w:rules", "land_rules": "w:rules",
+	"hero_dig": "p0", "h.dig": "p1",   # SPACE: the tile a hero is told to dig out
 }
 
 # --- the source text --------------------------------------------------------------------------------------------------
@@ -218,7 +219,7 @@ static func _change(s, part: String) -> String:
 			var sid := int(s.civs.sets.keys()[0])
 			s.held_towns.asks[sid] = {"sid": sid, "pid": 0, "civ": int(s.civs.sets[sid].civ), "until": s.tick + 900, "loot": 0, "broken": 0}
 		"drops": s.drops.rows.append({"pid": 0, "foe": 1, "x": p.colony.home.x + 9, "y": p.colony.home.y, "men": {}})
-		"land_rules": s.land_rules = {"x": p.colony.home.x, "y": p.colony.home.y, "cit": true}
+		"land_rules": s.land_rules = {"x": p.colony.home.x, "y": p.colony.home.y, "cit": true, "sandbox": false, "instant": false}   # all five, as new_world
 		"relations":
 			s.relations.set_pvp(true, -1, s.tick)
 			var got: Dictionary = s.relations.pact(0, 1, "offer", Slices.Rel.PACT_PEACE, s.tick)
@@ -352,7 +353,7 @@ func test_net_slices_all_ids_of_an_empty_planet(t) -> void:
 	t.check(s.ids_kept() == 40, "no colony carries it")
 	s.world.next_id = 41
 	t.check(s.state_hash() != full, "the full hash moves")
-	t.check(_changed(now, _all(s)) == ["w:rules"], "only w:rules moves: %s" % [_changed(now, _all(s))])
+	t.check(_changed(now, _all(s)) == ["w:clock"], "only w:clock moves: %s" % [_changed(now, _all(s))])
 
 # --- found, named, repaired -------------------------------------------------------------------------------------------
 
@@ -406,6 +407,11 @@ func test_net_slices_all_found_and_repaired_war(t) -> void:
 	_heal(t, L, "a raid", "w:war", WORDS["w:war"], func(s): s.raids.launched += 1)
 	for s in [L.host.sim, L.cl.sim]:
 		t.check(_change(s, "held_towns") == "", "a town was taken on both")
+		var ask: Dictionary = s.held_towns.asks.values()[0]
+		ask.until = s.tick + 1000000                 # still open after all the turns below,
+		if s.diplo == null: s.diplo = Slices.Diplo.new()
+		s.diplo._row(s, int(ask.civ), 0)[Slices.Diplo.WAR] = 1   # and at war: an ask in peace is settled at once
+		s.diplo._after(s, s.tick)
 	_heal(t, L, "a town a player took", "w:war", WORDS["w:war"], func(s): s.held_towns.asks[s.held_towns.asks.keys()[0]].broken += 1)
 	_heal(t, L, "a fallen town", "w:war", WORDS["w:war"], func(s): s.town_fight.fallen[s.town_fight.fallen.keys()[0]] += 1)
 	L.dispose()
@@ -493,4 +499,24 @@ func test_net_slices_all_words(t) -> void:
 		if nm.begins_with("w:"):
 			t.check(not plain.has(w), "%s has words of its own: %s" % [nm, w])
 			plain[w] = nm
+	L.dispose()
+
+func test_net_slices_all_found_and_repaired_seat(t) -> void:
+	var L := _loop()
+	_level(L)
+	for s in [L.host.sim, L.cl.sim]:
+		s.players[1].hero.dig = Defs.tkey(5, 5)      # (SPACE: in the full hash as well, so set before it is read)
+	var full: int = L.host.sim.state_hash()
+	for s in [L.host.sim, L.cl.sim]:
+		s.players[1].colony.cit_host.posts = {900: 2, 901: 1}     # (no such buildings: nobody takes them)
+		s.players[1].colony.cit_host.skip_commons(Defs.tkey(6, 6), s.tick + 1000000)
+	t.check(L.host.sim.state_hash() == full, "the full hash keeps its words")
+	var other := {901: 1, 900: 2}
+	var was := Lockstep.slice_hash(L.host.sim, "p1")
+	L.host.sim.players[1].colony.cit_host.posts = other
+	t.check(Lockstep.slice_hash(L.host.sim, "p1") == was, "the same jobs left in another order")
+	var words: String = L.host.part_name("p1")
+	_heal(t, L, "a dig", "p1", words, func(s): s.players[1].hero.dig += 1)
+	_heal(t, L, "a job left open", "p1", words, func(s): s.players[1].colony.cit_host.posts[900] = 1)
+	_heal(t, L, "a plant left alone", "p1", words, func(s): s.players[1].colony.cit_host._commons_skip[0][1] += 1)
 	L.dispose()
