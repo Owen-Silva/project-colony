@@ -45,6 +45,7 @@ var _open := {}                  # vessel id -> its t0: what is left of its way 
 var _open_ver: Array = []        # the water _open belongs to (Lines.water_of)
 var _way_ok := {}                # a ship line's points -> its check (line_check, Lines.check_kept); derived, never saved or hashed
 var _way_seen: Array = []        # ... and the water it was made for
+var _legs = WaterRoute.LegMemo.new()   # the legs of ship routes and what each answered; derived, never saved or hashed
 var _ahead: Array = []           # look_ahead: line ids, then -vessel ids still to follow, last first; derived, never saved or hashed
 var _ahead_at := -1              # ... and the recheck they are for
 var _sim_ev: Array = []
@@ -406,7 +407,7 @@ func line_check(sim, line_id: int) -> int:
 	var pk: Array = DT.vdef(int(l.v)).get("ports", [])
 	if not pk.has(int(ports[int(l.a)].kind)) or not pk.has(int(ports[int(l.b)].kind)):
 		return Lines.R_KIND
-	return Lines.check_kept(sim.world, water, int(l.v), l.pts, _way_seen, _way_ok, WAY_KEEP + lines.size())
+	return Lines.check_kept(sim.world, water, int(l.v), l.pts, _way_seen, _way_ok, WAY_KEEP + lines.size(), _legs)
 
 func apply_line(sim, p: int, cmd: Dictionary) -> int:
 	last_reason = _apply_line(sim, p, cmd)
@@ -1424,10 +1425,13 @@ func _way_clear(sim, v: Dictionary, l: Dictionary, now: int) -> bool:
 		return true
 	var k := maxi(1, Vessel.next_wp(v, now))
 	var rest: Array = v.pts.slice(k)
-	if rest.size() >= 2 and Lines.check_route(sim.world, water, int(l.v), rest) != Lines.R_OK:
+	if rest.size() >= 2 and Lines.check_legs(sim.world, water, int(l.v), rest, _legs) != Lines.R_OK:
 		return false
 	var a: Vector2i = v.pts[k - 1]
 	var b: Vector2i = v.pts[k]
+	if Lines.check_legs(sim.world, water, int(l.v), [a, b], _legs) == Lines.R_OK:   # the whole leg is open
+		_open[int(v.id)] = int(v.t0)
+		return true
 	var at := Vessel.tile_of(v, now)
 	var leg: Array = []
 	for t: int in WaterRoute._raster(a.x, a.y, b.x, b.y):
@@ -1446,7 +1450,7 @@ func _way_known(sim, v: Dictionary) -> bool:
 	return not ver.is_empty() and _open.get(int(v.id), -1) == int(v.t0)
 
 ## Every tick: in the last ticks before a recheck follow the ship routes it will ask for, one a tick, so that it finds
-## them remembered after a water change. Only _way_ok and _open are written: the recheck asks the same questions on the
+## them remembered after a water change. Only _way_ok, _legs and _open are written: the recheck asks the same questions on the
 ## same tick and gets the same answers with or without this (a peer that joined late has other things remembered).
 func look_ahead(sim) -> void:
 	var left := chk_at - _now(sim)

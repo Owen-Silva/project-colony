@@ -224,6 +224,72 @@ static func _forty(t, s, rows: Array):
 			tr.buffer_add(s, pa, R.LOGS, 800)
 	return tr
 
+static func _forget(tr) -> void:
+	tr._way_ok = {}
+	tr._open = {}
+	if "_legs" in tr:
+		tr._legs = WaterRoute.LegMemo.new()
+
+## Remembered legs answer as a fresh reading does: 400 tiles on and beside three ways (flat, steep, slanting), turned to
+## land and back one after the other. Ways whose edge tiles lie on a chunk's edge are among them.
+func test_b5_same_answers(t) -> void:
+	var w = World.new(20261213, 2)
+	var rows := B2._rows(w)
+	t.check(not rows.is_empty(), "deep water")
+	if rows.is_empty():
+		return
+	var y: int = (rows[0][0] / 32) * 32
+	var x: int = (rows[0][1] / 32) * 32 + 320
+	for yy in range(y - 12, y + 80):     # a clean square of water, whatever the seed has there
+		for xx in range(x - 12, x + 140):
+			if w.tile(xx, yy) != Defs.Terrain.WATER:
+				w.set_tile(xx, yy, Defs.Terrain.WATER)
+	var ways := [
+		[Vector2i(x, y), Vector2i(x + 60, y), Vector2i(x + 120, y)],
+		[Vector2i(x + 64, y + 2), Vector2i(x + 64, y + 40), Vector2i(x + 63, y + 70)],
+		[Vector2i(x, y + 5), Vector2i(x + 50, y + 37), Vector2i(x + 117, y + 64)],
+		[Vector2i(x + 120, y), Vector2i(x + 60, y), Vector2i(x, y)]]
+	var tiles: Array = []
+	for p in ways:
+		tiles.append(WaterRoute.tiles_of(p))
+	var memo = WaterRoute.LegMemo.new()
+	var sd := 7
+	var wrong := 0
+	var codes := {}
+	var land: Array = []
+	for i in 400:
+		sd = (sd * 1103515245 + 12345) & 0x7fffffff
+		var r := sd >> 8
+		if land.size() > 3 or (r % 3 == 0 and not land.is_empty()):
+			var back: Vector2i = land.pop_front()
+			w.set_tile(back.x, back.y, Defs.Terrain.WATER)
+		else:
+			var on: PackedInt32Array = tiles[r % 4]
+			var k: int = on[(r / 4) % on.size()]
+			var at := Vector2i(k % Defs.WORLD_W + (r / 1024) % 5 - 2, k / Defs.WORLD_W + (r / 8192) % 5 - 2)
+			w.set_tile(at.x, at.y, Defs.Terrain.GRAVEL)
+			land.append(at)
+		for p in ways:
+			var want := Lines.check_route(w, WaterRoute, DT.V_SHIP, p)
+			codes[want] = int(codes.get(want, 0)) + 1
+			if Lines.check_legs(w, WaterRoute, DT.V_SHIP, p, memo) != want:
+				wrong += 1
+	while not land.is_empty():
+		var back: Vector2i = land.pop_back()
+		w.set_tile(back.x, back.y, Defs.Terrain.WATER)
+	# land on both sides of the flat way and of the steep one, the far side in the next chunk, turned last
+	for pair in [[0, Vector2i(x + 40, y + 1), Vector2i(x + 40, y - 1)], [1, Vector2i(x + 65, y + 20), Vector2i(x + 63, y + 20)]]:
+		for at: Vector2i in [pair[1], pair[2]]:
+			w.set_tile(at.x, at.y, Defs.Terrain.GRAVEL)
+			var p: Array = ways[pair[0]]
+			var want := Lines.check_route(w, WaterRoute, DT.V_SHIP, p)
+			if Lines.check_legs(w, WaterRoute, DT.V_SHIP, p, memo) != want:
+				wrong += 1
+			t.check(want == (Lines.R_OK if at == pair[1] else Lines.R_NODRAFT), "one side open, both sides too narrow (%d)" % want)
+	print("SHIPS1224 answers=%s wrong=%d" % [codes, wrong])
+	t.check(codes.has(0) and codes.has(Lines.R_BLOCKED) and codes.has(Lines.R_NODRAFT), "open, blocked and too narrow all came up (%s)" % codes)
+	t.check(wrong == 0, "the same answers (%d wrong)" % wrong)
+
 ## 48 ships on twelve long lines. Prints what the check costs in usec: the first number is the one the game pays (the
 ## later ones find their answers remembered).
 func test_b5_cost(t) -> void:
@@ -245,6 +311,9 @@ func test_b5_cost(t) -> void:
 	print("SHIPS1224 lines=%d ships=%d at_sea=%d" % [tr.lines.size(), tr.vessels.size(), sea])
 	t.check(sea >= 30, "a fleet at sea (%d)" % sea)
 	print("SHIPS1224 nothing-changed usec=%s" % [B2._cost(tr, s)])
+	_forget(tr)
+	var full: int = B2._cost(tr, s)[0]
+	print("SHIPS1224 every-route-followed usec=%d" % full)
 	var far := B2._pond(w, rows[0])
 	TR._run_to(s, tr, 5401)
 	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
@@ -256,14 +325,18 @@ func test_b5_cost(t) -> void:
 	worst = B2._run_ahead(s, tr, 5999)
 	w.set_tile(far.x, far.y, Defs.Terrain.WATER)
 	s.tick = 6000
-	print("SHIPS1224 last-tick-change look_ahead_worst=%d usec=%s" % [worst, B2._cost(tr, s)])
+	var got := B2._cost(tr, s)
+	print("SHIPS1224 last-tick-change look_ahead_worst=%d usec=%s" % [worst, got])
+	t.check(int(got[0]) * 4 < full, "one tile changed on the last tick does not follow every route again (%d of %d usec)" % [got[0], full])
 	# a block behind every ship: each one's own way is asked for
 	s.tick = 5999
 	for row in rows:
 		w.tile(row[1] + 60, row[0])
 		w.set_tile(row[1] + 60, row[0], Defs.Terrain.GRAVEL)
 	s.tick = 6000
-	print("SHIPS1224 bridge-last-tick usec=%s" % [B2._cost(tr, s)])
+	got = B2._cost(tr, s)
+	print("SHIPS1224 bridge-last-tick usec=%s" % [got])
+	t.check(int(got[0]) * 2 < full, "six bridges on the last tick, over every line, neither (%d of %d usec)" % [got[0], full])
 	TR._run_to(s, tr, 6001)
 	w.set_tile(far.x, far.y, Defs.Terrain.GRAVEL)
 	worst = B2._run_ahead(s, tr, 6599)
