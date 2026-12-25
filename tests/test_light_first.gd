@@ -12,6 +12,8 @@ const CrewT = preload("res://tests/test_crew_post.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const Contract = preload("res://ui/contract.gd")
 const ColonyHud = preload("res://ui/colony_hud.gd")
+const FT = preload("res://tests/test_first_turn.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
 const R = Defs.Res
 
 ## A chartered town with a coal station and a kiln, nothing waited for, and the player's coal reserve.
@@ -456,12 +458,14 @@ func test_light_first_wires_as_all_against_all(t) -> void:
 	c.buildings = keep
 
 ## short_without stops as soon as it knows: the same answer as the whole sum, for a station with more, just enough and
-## too little beside it.
+## too little beside it. Asked twice: the second time it starts with the machines that settled the first answer, and
+## the first time in a new round with the ones that settled the round before.
 func test_light_first_short_as_the_whole_sum(t) -> void:
 	var w := _dark(t)
 	var c = w[0]
 	var p = c.power
 	var seen := {}
+	var told := 0
 	for fuel in [0, 5]:
 		for fire in [0, 1]:
 			for hands in [0, 2]:
@@ -477,6 +481,113 @@ func test_light_first_short_as_the_whole_sum(t) -> void:
 					var n: Dictionary = fresh.network(fresh.net_of(int(b.id)))
 					var want: bool = not n.is_empty() and int(n.demand) > int(n.supply) - p.gen_output(c, b, p.wind_pct(c))
 					seen[want] = true
-					t.check(p.short_without(c, b) == want, "fuel %d fire %d hands %d, %s: %s" % [fuel, fire, hands, b.kind, want])
+					for turn in 2:
+						t.check(p.short_without(c, b) == want, "fuel %d fire %d hands %d, %s, turn %d: %s" % [fuel, fire, hands, b.kind, turn, want])
+					told = maxi(told, p._look._told.size())
 				w[2]["workers"] = had
 	t.check(seen.size() == 2, "setup: both answers were asked for")
+	t.check(told > 0, "setup: an order was remembered")
+
+## The dark station's grid with three machine shops, in building order: a company's (it rests), one with the player's stop
+## line, one of the town's own. Which of them settled the station's question last time is remembered, and not saved.
+## [host sim, station, own shop]
+static func _remembered(t) -> Array:
+	var w := _dark(t)
+	var c = w[0]
+	var h = c.cit_host
+	var gen: Dictionary = w[1]
+	var e = c.econ
+	var rows: Array = e.cit_hand.get("rows", []).duplicate(true)
+	var fid := -1
+	var most := -1
+	for f in e.firms.n:                  # the company with the most people, so that the shop keeps somebody
+		var n := 0
+		for k in DE.WORK_CLS:
+			n += int(e.labor.workers_at(DE.ACC_FIRM + f, k))
+		if e.firms.status[f] != DE.FS_FREE and n > most:
+			most = n
+			fid = f
+	rows.append([int(w[2].id), fid, 0, int(e.firms.serial[maxi(fid, 0)]), -1])
+	e.cit_hand["rows"] = rows
+	var stop := BrickT._add(w[3], "machine_shop", Vector2i(int(gen.x), int(gen.y) + 3))
+	var own := BrickT._add(w[3], "machine_shop", Vector2i(int(gen.x) + 5, int(gen.y) + 3))
+	h.cit.idle_mode = 16
+	for row in Automation.inputs(own):
+		c.econ.gov.set_reserve(int(row[0]), 0)
+		FirstT._hold(c, int(row[0]), FirstT._need(c, int(row[0])) + 300)
+	FirstT._hold(c, Automation.output_res(c, own), 0)
+	c.set_workers(int(stop.id), 0)
+	c.set_workers(int(own.id), 1)
+	h.held.erase(int(own.id))
+	w[2]["workers"] = maxi(1, int(w[2].workers))
+	c.power.refresh(c)
+	t.check(fid >= 0 and h.firm_rests(w[2]) and not h.firm_rests(own) and not h.pub_stocked(own) and int(own.workers) == 1,
+		"setup: the company's shop rests, the town's own works")
+	t.check(c.power.net_of(int(own.id)) == c.power.net_of(int(gen.id)) and c.power.net_of(int(stop.id)) == c.power.net_of(int(gen.id)), "setup: all on one grid")
+	t.check(c.power.short_without(c, gen) and c.power._look._told.get(int(gen.id), {}).has(int(own.id)), "setup: the town's own shop settled it")
+	stop["workers"] = 1
+	stop["target"] = 5000
+	return [w[3], gen, own]
+
+## The host asks the shop it remembers first, a friend who has just loaded the game the first one in building order. What
+## the town counts once a tick must be counted at the same moment on both: goods that reach a site later in the tick
+## would be in one count and not in the other.
+func test_light_first_asked_in_any_order(t) -> void:
+	var w := _remembered(t)
+	var h = w[0]
+	var l = FT._load(FT.SaveSystem.to_json(h, 1))
+	t.check(l != null and l.colony.power._look == null, "setup: the friend's copy remembers nothing")
+	var counted := []
+	var left := []
+	for s in [h, l]:
+		var c = s.colony
+		var ch = c.cit_host
+		s._forget_tick()
+		var gen: Dictionary = c.building(int(w[1].id))
+		t.check(c.power.short_without(c, gen), "the grid is short without the station")
+		var now := int(s.tick)
+		counted.append([ch._fr_tick == now, ch._need_tick == now, ch._mk_tick == now])
+		var n := []
+		for b in c.buildings:                      # a load of each good reaches each open site
+			if not b.done and int(b.get("own", 0)) == 0:
+				var cost: Array = Defs.cost_of(b)
+				for q in mini(cost.size(), Defs.RES_COUNT):
+					if int(cost[q]) > int(b.delivered[q]):
+						b.delivered[q] = int(b.delivered[q]) + 1
+						n.append(ch._site_need(0, q))
+		left.append(n)
+	print("  [any order] counted host %s, friend %s; the sites' need host %s, friend %s" % [counted[0], counted[1], left[0], left[1]])
+	t.check(not left[0].is_empty(), "setup: a site takes goods")
+	t.check(counted[0] == counted[1], "the same counts are taken: host %s, friend %s" % [counted[0], counted[1]])
+	t.check(left[0] == left[1], "and say the same later in the tick: host %s, friend %s" % [left[0], left[1]])
+
+## Both play on, and a third copy that forgets the order at every step (a friend may join at any tick).
+func test_light_first_loaded_plays_the_same(t) -> void:
+	var w := _remembered(t)
+	var h = w[0]
+	var id := int(w[1].id)
+	for i in 50:
+		h.step()
+	var text: String = FT.SaveSystem.to_json(h, 1)
+	var l = FT._load(text)
+	var f = FT._load(text)
+	var d := FT._apart(h, l)
+	t.check(d == "", "setup: the copy is the host's world: %s" % d)
+	var asked := 0
+	var other := 0
+	var at := -1
+	for i in 1500:
+		f.colony.power._look = null
+		for s in [h, l, f]:
+			s.step()
+		var a: Dictionary = h.colony.power._look._told.get(id, {}) if h.colony.power._look != null else {}
+		var b: Dictionary = f.colony.power._look._told.get(id, {}) if f.colony.power._look != null else {}
+		asked += 1 if not b.is_empty() else 0
+		other += 1 if not b.is_empty() and a.keys() != b.keys() else 0
+		var x: int = FT.Lockstep.state_hash(h)
+		if x != FT.Lockstep.state_hash(l) or x != FT.Lockstep.state_hash(f):
+			at = i + 1
+			break
+	print("  [loaded] asked in %d of 1500 steps, in %d the host by another machine; station workers %d, apart at %d" % [asked, other, int(h.colony.building(id).workers), at])
+	t.check(asked > 0, "setup: the question was asked while they played")
+	t.check(at < 0, "equal at every step: apart at %d %s" % [at, FT._apart(h, l) if at >= 0 else ""])

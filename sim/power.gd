@@ -28,6 +28,7 @@ var _g_nodes: Array = []             # ... those buildings (refresh's `nodes`)
 var _g_fl := PackedByteArray()       # ... 1 pole, 2 generator, 4 consumer
 var _g_by := {}                      # network id -> network
 var _g_use := {}                     # network id -> [its generators, its consumers], building order
+var _told := {}                      # generator id -> {ids of the machines that settled _missed() last time}: only the order it asks in
 var _look = null                     # spare_for()'s own grid: a question between seconds leaves the live one alone
 
 static func is_consumer(b: Dictionary) -> bool:
@@ -323,6 +324,7 @@ func _fresh(c, other) -> bool:
 	var ids := _done_ids()
 	if _g_ok and ids == _g_ids and link_range(c) == _g_lr and reach_range(c) == _g_rr:
 		return false
+	_told = {}
 	if not _take(c, other, ids):
 		_graph(c, ids)
 	return true
@@ -395,7 +397,9 @@ func _short_without(c, b: Dictionary, live) -> bool:
 	return _missed(c, b, wind_pct(c))
 
 ## Is generator b's network short of power once b's own is taken away? Only that network is looked at, and only until it
-## is known (a dark one at its first machine).
+## is known (a dark one at its first machine). Asked every tick, so the machines that settled it last time are asked first:
+## the ones that wanted power after a yes, the ones that did not after a no. That is not saved, so the order must change
+## nothing: not the answer, and not when the once-a-tick counts behind it are taken (take_counts).
 func _missed(c, b: Dictionary, wind: int) -> bool:
 	var use: Array = _g_use.get(net_of(int(b.id)), [])
 	if use.is_empty():
@@ -410,12 +414,29 @@ func _missed(c, b: Dictionary, wind: int) -> bool:
 			most += int(Levels.row(o).power_use)
 	if most <= left:
 		return false
+	if c.cit != null:
+		c.cit_host.take_counts()             # before the first question, so that their order changes nothing
+	var first: Dictionary = _told.get(int(b.id), {})
+	var yes := {}
+	var no := {}
 	var demand := 0
-	for o in use[1]:
-		if (o.workers > 0 or o.has("lv")) and wants_power(c, o):
-			demand += int(Levels.row(o).power_use)
-			if demand > left:
-				return true
+	for turn in ([0, 1] if not first.is_empty() else [1]):
+		for o in use[1]:
+			if first.has(int(o.id)) != (turn == 0) or not (o.workers > 0 or o.has("lv")):
+				continue
+			var n := int(Levels.row(o).power_use)
+			if wants_power(c, o):
+				yes[int(o.id)] = true
+				demand += n
+				if demand > left:
+					_told[int(b.id)] = yes
+					return true
+			else:
+				no[int(o.id)] = true
+				most -= n                         # what all the others could want at most
+				if most <= left:
+					_told[int(b.id)] = no
+					return false
 	return false
 
 ## Ids of the networks building b is on, or would join once it draws power (its new wires would tie them together).
