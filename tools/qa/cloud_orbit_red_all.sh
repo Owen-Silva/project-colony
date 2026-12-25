@@ -3,7 +3,7 @@
 # and runs the tests that guard it; each must go red. $1 = what to run:
 #   orbit    tools/qa/red_orbit_drops.py, four parts side by side, each in a copy of the tree
 #   orbit 1/2  only the first half of it (for a second run beside it)
-#   routes   the cargo routes: groups flights, routes and line2
+#   routes   the cargo routes: groups flights, routes and line2, or only those named in $2
 #   rest     cargo routes cost and screens (needs cloudtest --display), the space line's repairs, the space screens, one peace
 # Cloud only. Every script is loaded first and the run stops there on an error. Judge by the last line, "ALL RED OK|BAD <what>".
 set -u
@@ -33,7 +33,7 @@ case "$WHAT" in
 		[ "$(cat shots/redall/orbit_*.txt | grep -ac '^RED PROOFS OK')" = 4 ] || bad=1
 		;;
 	routes)
-		for g in flights routes line2; do
+		for g in ${2:-flights routes line2}; do
 			bash tools/qa/cloud_space_routes_red.sh $g | tee shots/redall/routes_$g.txt
 			grep -aq "^RED GATE OK" shots/redall/routes_$g.txt || bad=1
 		done
