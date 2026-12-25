@@ -133,7 +133,7 @@ func _army() -> void:
 		say("army row %d: %s" % [step, "; ".join(parts)])
 		var prev := _rect(AScr._find(scr, "PickPrev"))
 		var next := _rect(AScr._find(scr, "PickNext"))
-		if narrow6():
+		if view().size.y < 720.0 or narrow6():
 			var tap := float(Theme6.px(20))
 			ok("arrows_a_finger_wide_%d" % step, minf(prev.size.x, next.size.x) >= tap and minf(prev.size.y, next.size.y) >= tap, "%s %s, a finger is %d" % [prev.size, next.size, tap])
 		scr.scroll.ensure_control_visible(AScr._find(scr, "PickPrev"))
@@ -171,8 +171,13 @@ func _news() -> void:
 	await settle()
 	var told := []
 	for row in scr.pages.news.list.get_children():
-		if String(row.tooltip_text).begins_with("The state "):
-			told.append("%s | %s" % [row.get_child(2).text, row.get_child(3).text])
+		if not String(row.tooltip_text).begins_with("The state "):
+			continue
+		var said := []                       # a table row on a desktop, a small card on a phone: its words in order
+		for l: Label in row.find_children("*", "Label", true, false):
+			if l.is_visible_in_tree() and l.text != "":
+				said.append(l.text)
+		told.append(said)
 	say("news: %s" % str(told.slice(0, 2)))
-	ok("news_true", not told.is_empty() and told[0] == "The state is back to keeping what its rules ask for: %d planks. | -" % gov.reserve[Defs.Res.PLANKS], str(told.slice(0, 1)))
+	ok("news_true", not told.is_empty() and told[0].has("The state is back to keeping what its rules ask for: %d planks." % gov.reserve[Defs.Res.PLANKS]) and not str(told[0]).contains("your decision"), str(told.slice(0, 1)))
 	await shot("news")

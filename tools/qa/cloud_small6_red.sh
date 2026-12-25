@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lane small-6, cloud only (it breaks the tree it runs in): every script parsed, the named tests ($1, commas), then one
-# line of a repair taken out at a time: its test must fall. Judge by "TESTS GATE OK" and "S6 LINE PROOFS red=6 of 6".
+# line of a repair taken out at a time: its test must fall. Judge by "TESTS GATE OK" and "S6 LINE PROOFS red=7 of 7".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -26,4 +26,6 @@ line sim/econ/government.gd 's/^\(\t*\)by.erase(int(news.ring\[j + 7\]))/\1pass/
 line sim/econ/government.gd 's/if was_own or old != reserve\[r\]:/if old != reserve[r]:/' test_reserve_cap test_rescap_auto_told_once
 line ui/army_screen.gd 's/EconPhone.fingers(EconPhone.parts(picks))/pass/' test_army_ui_v021 scene_test_small6_class_arrows_fit_a_finger
 line ui/hud.gd 's/if desk != null and _layer_of(desk) < layer:/if desk != null:/' test_phone_hud scene_test_small6_army_card_and_the_desk
-echo "S6 LINE PROOFS red=$red of 6"
+line ui/army_screen.gd 's/ or (vp.x >= 320.0 and GameTheme.scale_for(vp) == 1)//' test_army_ui_v021 scene_test_small6_class_arrows_fit_a_finger
+grep -ahE "^SAY small" shots/tests/*.log | cut -c1-260 | head -60
+echo "S6 LINE PROOFS red=$red of 7"

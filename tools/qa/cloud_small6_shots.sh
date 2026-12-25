@@ -19,10 +19,15 @@ one() { # <new|old> <size> <part>
 	echo "== $1 $2 $3: $(grep -E 'LETTERSQA SUMMARY' "$L" | tail -1)"
 	grep -E "^S6|LETTERSQA FAIL|SCRIPT ERROR|Parse Error|Error calling" "$L" | cut -c1-420 | head -14
 }
-for R in 320x568 393x852 844x390 1280x720 1920x1080; do for P in desk army news; do
+for RP in ${1:-$(for R in 320x568 393x852 844x390 1280x720 1920x1080; do echo $R:desk $R:army $R:news; done)}; do R=${RP%:*}; P=${RP#*:}
 	one new $R $P
 	grep -qE "LETTERSQA SUMMARY pass=[1-9][0-9]* fail=0 shots=[1-9][0-9]* errors=0" "$L" && grep -q "S6 DONE" "$L" && ! grep -qE "SCRIPT ERROR|Parse Error|Error calling" "$L" || { echo "S6 BAD $R $P"; bad=1; }
-done; done
+done
+if [ -n "${1:-}" ]; then          # only the named pictures, e.g. "320x568:news 844x390:army"; the old tree is left out
+	cp "$S"/new/*.png "$S/sheets/"
+	[ $bad = 0 ] && echo "S6 PART GATE OK: $1" || echo "S6 PART GATE BAD"
+	exit $bad
+fi
 git fetch -q --depth=1 origin "$OLD" 2>/dev/null
 git checkout -q "$OLD" -- ui sim || { echo "S6 BAD no old tree"; bad=1; }
 for R in 320x568 393x852 1280x720 1920x1080; do for P in desk army; do one old $R $P; done; done
@@ -30,11 +35,13 @@ git checkout -q HEAD -- ui sim
 for R in 1280x720 1920x1080; do
 	a=$(grep "^S6 $R army row" "$S/new-$R-army.log"); b=$(grep "^S6 $R army row" "$S/old-$R-army.log")
 	[ -n "$a" ] && [ "$a" = "$b" ] && echo "S6 SAME army row at $R" || { echo "S6 BAD army row moved at $R"; bad=1; }
-	a=$(grep "^S6 $R desk" "$S/new-$R-desk.log"); b=$(grep "^S6 $R desk" "$S/old-$R-desk.log")
-	[ -n "$a" ] && [ "$a" = "$b" ] && echo "S6 SAME card and desk at $R" || { echo "S6 BAD card or desk moved at $R"; bad=1; }
+	# the desk covered the card's lower edge here too, so an open desk moves the card; with the desk shut nothing moves
+	a=$(grep "^S6 $R desk shut again" "$S/new-$R-desk.log"); b=$(grep "^S6 $R desk shut again" "$S/old-$R-desk.log")
+	[ -n "$a" ] && [ "$a" = "$b" ] && echo "S6 SAME card at $R, desk shut" || { echo "S6 BAD the card moved at $R, desk shut"; bad=1; }
 done
-for R in 320x568 393x852; do
+for R in 320x568 393x852 1280x720 1920x1080; do
 	grep -q "LETTERSQA FAIL card_not_behind" "$S/old-$R-desk.log" && echo "S6 OLD FAULT desk $R" || { echo "S6 BAD the old tree does not show the desk's fault at $R"; bad=1; }
+	[ $R = 393x852 ] || continue      # at 320 the row is so narrow that the arrows had 20 already
 	grep -q "LETTERSQA FAIL arrows_a_finger" "$S/old-$R-army.log" && echo "S6 OLD FAULT arrows $R" || { echo "S6 BAD the old tree does not show the arrows' fault at $R"; bad=1; }
 done
 for R in 320x568 393x852 844x390 1280x720 1920x1080; do
@@ -43,5 +50,6 @@ for R in 320x568 393x852 844x390 1280x720 1920x1080; do
 	montage "$S"/new/small6_army_*_$R.png "$S"/new/small6_news_$R.png -geometry "x$H+6+6" -tile 3x -background '#444' "$S/sheets/army_news_$R.png"
 done
 for R in 320x568 393x852; do montage "$S"/old/small6_desk_[01]*_$R.png "$S"/old/small6_army_0_$R.png -geometry "x620+6+6" -tile 3x -background '#444' "$S/sheets/old_$R.png"; done
+command -v montage >/dev/null || cp "$S"/new/*.png "$S/sheets/"
 ls "$S/sheets"
 [ $bad = 0 ] && echo "S6 GATE OK" || echo "S6 GATE BAD"
