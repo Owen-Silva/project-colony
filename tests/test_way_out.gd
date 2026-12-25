@@ -219,7 +219,7 @@ func test_all_land_seen_and_somebody_sells(t) -> void:
 	tr.met[cid] = [int(s.tick), "explored"]
 	tr._dist[cid] = 10
 	_look(t, s)
-	t.check(s.colony.way_out(R.STONE) == "no more rock is in reach: trade with %s for stone" % s.civs.civ_name(cid), "'%s' %s" % [s.colony.way_out(R.STONE), s.colony.rock])
+	t.check(s.colony.way_out(R.STONE) == "no more rock is in reach: trade with %s for stone" % tr.civ_name(s, cid), "'%s' %s" % [s.colony.way_out(R.STONE), s.colony.rock])
 
 ## Land behind a mountain nobody gets to is not land to explore; the same land without the mountain is.
 func test_unseen_land_counts_only_if_one_gets_there(t) -> void:
