@@ -316,6 +316,9 @@ func test_the_used_up_outpost_is_the_one_to_give_up(t) -> void:
 		SD._steps(s, 2 * (SD.HOUR + SD.LOOK))
 		var most := _fill_up(c)
 		var words := "your %d outposts are the most for now" % most
+		if not dug:                                # lane way-words: its quarry has rock and nobody in it, that comes first
+			t.check(c.way_out(R.STONE) == "your outpost's quarry has no workers: put some in it", "empty: '%s'" % c.way_out(R.STONE))
+			pair[1].fire = 1                       # nobody can work in it now: the outposts are the reason
 		var at: Vector2i = c.center(pair[0])
 		var want: String = words + (": give up the one " + c._from_home(at.x, at.y) if dug else "")
 		t.check(c.way_out(R.STONE) == want, "dug %s: '%s' %s" % [dug, c.way_out(R.STONE), c.rock])

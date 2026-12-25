@@ -527,7 +527,7 @@ func test_rock_split_by_a_river_is_not_told(t) -> void:
 			_fill(s, p.x + 2, p.y + 28, p.x + 34, p.y + 30, T.WATER)
 		c._reach_memo.clear()
 		var n := 0
-		while n < 8000 and not c.rock.has("out"):
+		while n < 8000 and (not c.rock.has("out") or c.rock.has("look")):   # and where to explore
 			s.step()
 			n += 1
 		t.check(int(c.rock.get("out", -1)) == (0 if river else 1), "river %s: %s after %d ticks" % [river, c.rock, n])
