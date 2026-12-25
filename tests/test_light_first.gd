@@ -17,8 +17,11 @@ const R = Defs.Res
 static func _town(reserve: int) -> Array:
 	var s = BrickT._asking()
 	var c = s.colony
+	CrewT.new()._crew(s, 6)
 	var kiln := FirstT._shop(s, "kiln")
-	var gen := FirstT._shop(s, "coal_generator")
+	var gen := BrickT._add(s, "coal_generator", BrickT._spot(s, 8, 5))     # with room for a pole and a shop beside it
+	c.set_workers(int(gen.id), 2)
+	gen.inp[R.COAL] = 0
 	gen["fuel"] = 0
 	for r in [R.LOGS, R.PLANKS, R.CUT_STONE, R.IRON, R.BRICKS, R.STONE]:
 		FirstT._hold(c, r, FirstT._need(c, r) + 50)
@@ -40,6 +43,7 @@ func test_light_first_reserve_above_the_stock(t) -> void:
 	var c = w[0]
 	var h = c.cit_host
 	FirstT._hold(c, R.COAL, 150)
+	t.check(int(w[1].workers) > 0, "setup: somebody works at the station")
 	t.check(h._state_keep(R.COAL) == 200 and h.makers_need(R.COAL) == 0 and FirstT._need(c, R.COAL) == 0, "setup: only the reserve holds coal back (%d)" % h._state_keep(R.COAL))
 	t.check(h.avail_for(w[1], R.COAL) == 150, "the station may draw all of it: %d" % h.avail_for(w[1], R.COAL))
 	t.check(h.avail_for(w[2], R.COAL) <= 0, "the kiln none: %d" % h.avail_for(w[2], R.COAL))
@@ -72,7 +76,7 @@ func test_light_first_no_more_than_it_holds(t) -> void:
 	var c = w[0]
 	FirstT._hold(c, R.COAL, 150)
 	w[1].inp[R.COAL] = Automation.in_cap(w[1])
-	t.check(_fetch(c, w[1]) == 0, "its own store is full: nothing is fetched")
+	t.check(int(w[1].workers) > 0 and _fetch(c, w[1]) == 0, "its own store is full: nothing is fetched")
 	t.check(int(w[1].inp_inc[R.COAL]) == 0 and int(c.stock_reserved[R.COAL]) == 0, "and nothing is booked")
 
 func test_light_first_no_coal(t) -> void:
@@ -132,10 +136,10 @@ static func _dark(t) -> Array:
 			h.held[int(b.id)] = 0
 	h.held.erase(int(gen.id))
 	CrewT.new()._crew(s, 6)
-	var shop := FirstT._shop(s, "machine_shop")
+	var shop := BrickT._add(s, "machine_shop", Vector2i(int(gen.x) + 5, int(gen.y)))
 	c.set_workers(int(shop.id), 1)
 	shop["eo"] = 1
-	BrickT._add(s, "power_pole", Vector2i(int(gen.x) - 1, int(gen.y) - 1))
+	BrickT._add(s, "power_pole", Vector2i(int(gen.x) + 3, int(gen.y) + 2))
 	var guard := 0
 	while _free(h) > h.staff_keep() and guard < 20:
 		guard += 1
@@ -197,12 +201,12 @@ func test_light_first_nobody_without_need(t) -> void:
 	w[1]["eo"] = 1
 	none.call("a company staffs its own")
 	w[1].erase("eo")
-	var two := FirstT._shop(w[3], "coal_generator")
+	var two := BrickT._add(w[3], "coal_generator", Vector2i(int(w[1].x), int(w[1].y) + 3))
 	c.set_workers(int(two.id), 0)
 	h.held[int(two.id)] = 0
 	two["fuel"] = 100
 	c.power.refresh(c)
-	t.check(c.power.net_of(int(two.id)) == c.power.net_of(id), "setup: a second station on the grid")
+	t.check(c.power.net_of(id) != 0 and c.power.net_of(int(two.id)) == c.power.net_of(id), "setup: a second station on the grid")
 	h.held.erase(id)
 	t.check(not h._light_first(w[1]), "another station gives enough: this one needs nobody")
 	two["fuel"] = 0
