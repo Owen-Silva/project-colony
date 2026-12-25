@@ -8,6 +8,7 @@ const DevBuild = preload("res://game/dev_build.gd")
 const Updater = preload("res://game/updater.gd")
 const DevBadge = preload("res://ui/dev_badge.gd")
 const Session = preload("res://net/session.gd")
+const GameVersion = preload("res://ui/home/game_version.gd")
 
 func _dev_json(extra := {}) -> String:
 	var d := {
@@ -43,6 +44,54 @@ func test_dev_build_badge_text(t) -> void:
 	t.check(DevBuild.badge_text("0.1.10", " ") == "DEV unstamped", "unstamped")
 	t.check(DevBuild.current_badge_text().begins_with("DEV "), "current badge: %s" % DevBuild.current_badge_text())
 	t.check(not DevBadge.wanted(), "no badge in a source run without --dev-badge")
+
+## lane space-test: the space test build has its own name, its own words and no updates; the others keep theirs.
+func test_dev_build_space_test_words(t) -> void:
+	var ver := "space-test-dev.abc1234"
+	t.check(not DevBuild.is_space_test() and GameVersion.text().begins_with("v"), "a source run is not the space test: %s" % GameVersion.text())
+	DevBuild.force_space_test = true
+	var badge := DevBuild.badge_text(ver, "2026-12-24")
+	var line := GameVersion.text()
+	var dev := DevBuild.is_dev()
+	var wanted := DevBadge.wanted()
+	DevBuild.force_space_test = false
+	t.check(badge == "SPACE TEST abc1234 2026-12-24", "badge: %s" % badge)
+	t.check(dev and wanted, "a space test is a dev build and shows the badge")
+	t.check(line.begins_with("Space test build") and not line.contains(String(ProjectSettings.get_setting("application/config/version"))),
+		"the title line names no released version: %s" % line)
+	t.check(DevBuild.space_test_text(ver) == "Space test build abc1234", "with the stamp: %s" % DevBuild.space_test_text(ver))
+	t.check(DevBuild.is_dev_version(ver) and DevBuild.sha_of(ver) == "abc1234", "the stamp still reads as a dev version")
+	var w := DevBuild.channel_mismatch_text(ver, "0.3.2")
+	t.check(w.begins_with("This is a dev build (space-test-dev.abc1234)"), "a released host refuses it: %s" % w)
+	t.check(DevBuild.channel_mismatch_text("0.3.2", ver).begins_with("The host runs a dev build"), "and it refuses a released game")
+
+func test_dev_build_space_test_folder(t) -> void:
+	var names := {}
+	for key in ["application/config/name", "application/config/name.dev", "application/config/name.spacetest"]:
+		names[String(ProjectSettings.get_setting(key, ""))] = true
+	t.check(names.size() == 3 and not names.has(""), "three builds, three names, so three save folders: %s" % [names.keys()])
+	for key in ["application/config/use_custom_user_dir", "application/config/use_custom_user_dir.spacetest"]:
+		t.check(not bool(ProjectSettings.get_setting(key, false)), "no shared folder: %s" % key)
+	var cfg := ConfigFile.new()
+	if cfg.load("res://export_presets.cfg") != OK:
+		t.check(false, "export_presets.cfg reads")
+		return
+	var seen := 0
+	for sec in cfg.get_sections():
+		if String(cfg.get_value(sec, "name", "")) != "Windows Space Test":
+			continue
+		seen += 1
+		t.check(cfg.get_value(sec, "custom_features", "") == DevBuild.SPACE_FEATURE, "the preset carries only the space test tag")
+		t.check(cfg.get_value(sec + ".options", "application/product_name", "") == "Project Colony Space Test", "product name")
+	t.check(seen == 1, "one space test preset")
+
+func scene_test_dev_build_space_test_never_updates(t) -> void:
+	DevBuild.force_space_test = true
+	var u = Updater.new()
+	t.root.add_child(u)
+	DevBuild.force_space_test = false
+	t.check(not u.active and u.ui == null, "the space test never looks for an update")
+	u.queue_free()
 
 func test_dev_build_mp_words(t) -> void:
 	var a := DevBuild.channel_mismatch_text("0.1.10-dev.abc1234", "0.1.10")

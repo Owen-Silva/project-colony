@@ -592,9 +592,9 @@ func _ready() -> void:
 	current_version = String(ProjectSettings.get_setting("application/config/version", ""))
 	dev = DevBuild.is_dev()
 	var override := _arg("update-url")
-	active = should_check(OS.has_feature("template"), override)
+	active = should_check(OS.has_feature("template"), override) and (override != "" or not DevBuild.is_space_test())
 	if not active:
-		set_process(false)
+		set_process(false)      # (the space test never checks: the published dev build would take the space out again)
 		return
 	if dev:
 		_check_url = DEV_URL       # lane dev-channel: the rolling "dev" prerelease, never releases/latest

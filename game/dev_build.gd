@@ -16,16 +16,29 @@ extends RefCounted
 ##     true, and a dev build starts from a fresh prefs file in its own user folder); the console's cheats are ungated
 ##     in single player and for the host (ui/console.gd), so /unlockall, /sandbox, /charter, /instant just work.
 
+##
+## The space test (lane space-test): the "Windows Space Test" preset, feature tag "spacetest". It is a dev build in every
+## point above except these: its own name and user folder ("Project Colony Space Test"), its own words ("Space test"
+## instead of a version number), and it never looks for an update (the published "dev" build has no space in it).
+
 const FEATURE := "dev"
+const SPACE_FEATURE := "spacetest"
 const DEV_MARK := "-dev."
 const DATE_SETTING := "colony/dev/build_date"
 
 ## Lane exchange-start: tests and shot tools set this to see the dev-only world starts in a source run.
 static var force_dev_starts := false
 
-## This run is a dev build (the "Windows Dev" preset).
+## Tests only: a source run that counts as the space test build.
+static var force_space_test := false
+
+## This run is the space test build (the "Windows Space Test" preset).
+static func is_space_test() -> bool:
+	return force_space_test or OS.has_feature(SPACE_FEATURE)
+
+## This run is a dev build (the "Windows Dev" preset, or the space test).
 static func is_dev() -> bool:
-	return OS.has_feature(FEATURE)
+	return is_space_test() or OS.has_feature(FEATURE)
 
 ## Lane exchange-start: the dev-only world starts (Create New World > Start > Developed city) are offered.
 static func dev_starts() -> bool:
@@ -55,9 +68,9 @@ static func channel_version(version: String, dev: bool) -> String:
 		return version + "-dev"
 	return version
 
-## The badge text: "DEV c2755ac 2026-12-10" ("DEV" + whatever is known).
+## The badge text: "DEV c2755ac 2026-12-10" ("DEV" + whatever is known); the space test says "SPACE TEST" instead.
 static func badge_text(version: String, date: String) -> String:
-	var parts := ["DEV"]
+	var parts := ["SPACE TEST" if is_space_test() else "DEV"]
 	var s := sha_of(version)
 	parts.append(s if s != "" else "unstamped")
 	if date.strip_edges() != "":
@@ -68,6 +81,11 @@ static func badge_text(version: String, date: String) -> String:
 static func current_badge_text() -> String:
 	return badge_text(String(ProjectSettings.get_setting("application/config/version", "")),
 		String(ProjectSettings.get_setting(DATE_SETTING, "")))
+
+## The title's version line in the space test: no version number, because it is not one of the released versions.
+static func space_test_text(version: String) -> String:
+	var s := sha_of(version)
+	return "Space test build" + (" " + s if s != "" else "")
 
 ## Multiplayer refusal line for a version mismatch (client `theirs`, host `ours`). Release <-> dev and dev <-> other dev
 ## sha get their own words; the same version on both sides (only the protocol differs) says so (same_version_text).
