@@ -1817,7 +1817,9 @@ func play_world(id: String) -> bool:
 	_stop_other_server(id)   # lane prewarm
 	_attach(s)
 	_enter_world(id, world_store.world_meta(id))
-	var note: String = world_store.load_note if world_store.load_note != "" else undone.note
+	var told: String = undone.note if undone.note != "" else String(world_store.undo_notes.get(id, ""))   # lane bid-order
+	world_store.undo_notes.erase(id)
+	var note: String = world_store.load_note if world_store.load_note != "" else told
 	if note == "":
 		hud.toast("Welcome back to " + planet_name)
 	else:

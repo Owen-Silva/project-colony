@@ -1851,13 +1851,14 @@ func saved_pvp(id: String) -> bool:
 ## in main (net.set_pvp after start_host). A world another process holds is left alone (a running server is joined
 ## as it is: its own setting stands; any other holder makes main refuse).
 func save_pvp_for_server(id: String) -> void:
-	if store == null or id == "" or host_pvp == saved_pvp(id):
+	if store == null or id == "":
 		return
-	if not WorldLock.holder(store.world_dir(id)).is_empty():
-		return
-	var wm = WorldMp.new()
-	wm.open(_mp_path(id))
-	wm.set_setting("pvp", host_pvp)
+	store.write_into(id, func() -> bool:   # lane bid-order: a cut-off restore is undone before mp.json is read and written
+		if host_pvp == saved_pvp(id):
+			return true
+		var wm = WorldMp.new()
+		wm.open(_mp_path(id))
+		return wm.set_setting("pvp", host_pvp))
 
 func set_host_pvp(on: bool) -> void:
 	host_pvp = on

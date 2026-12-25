@@ -20,7 +20,7 @@ if [ $OSN = linux ]; then
 	bash tools/qa/cloud_left_parse.sh all || { echo "SAVE SAFE BAD os=$OSN: parse check"; exit 1; }
 else   # (the other system checks every script; here only the ones this lane touches)
 	bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
-	for f in game/world_store.gd game/world_lock.gd game/server_backup.gd game/server_main.gd game/main.gd game/prewarm.gd tests/test_save_safe.gd; do
+	for f in game/world_store.gd game/world_lock.gd game/server_backup.gd game/server_main.gd game/main.gd game/prewarm.gd ui/title_menu.gd tests/test_save_safe.gd; do
 		o=$(timeout 120 "$G" --headless --path . --check-only -s "$f" 2>&1)
 		if grep -qE 'SCRIPT ERROR|Parse Error' <<<"$o"; then
 			echo "PARSE BAD $f $(grep -A2 -E 'SCRIPT ERROR|Parse Error' <<<"$o" | head -4 | tr '\n' ' ')"; echo "SAVE SAFE BAD os=$OSN: parse check"; exit 1
@@ -65,7 +65,7 @@ if [[ ",$1," == *,test_save_safe,* ]]; then
 	grep -aE "$ERRS" suite_out/race_*.log | head -5
 	echo "== lock race, 8 programs: one winner in $RACE rounds"
 	$PY tools/qa/save_safe_red.py race >/dev/null && echo "   the same without the guard and the read back (to compare): one winner in $(race 24 2>/dev/null) rounds"
-	git checkout -q -- game
+	git checkout -q -- game ui
 fi
 r=0 red=0
 for R in $(echo "${2:-}" | tr ',' ' '); do
@@ -73,7 +73,7 @@ for R in $(echo "${2:-}" | tr ',' ' '); do
 	T=$($PY tools/qa/save_safe_red.py "$R" | tr -d '\r')
 	if [ -z "$T" ]; then echo "RED PROOF $R: the old line did not go in"; bad=1; continue; fi
 	run "$T" "red_$R" 400
-	git checkout -q -- game
+	git checkout -q -- game ui
 	e=$(grep -acE "$ERRS" "suite_out/red_$R.log")
 	if grep -aqE '^FAIL' "suite_out/red_$R.log" && [ "$e" = 0 ]; then red=$((red + 1)); w=RED; else bad=1; w=GREEN; fi
 	echo "$w $R: $(grep -aoE '^FAIL [^ ]*' "suite_out/red_$R.log" | sed 's/.*://' | tr '\n' ' ') errors=$e"
