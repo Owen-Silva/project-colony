@@ -250,11 +250,15 @@ func scene_test_orbit_view_drop_places(t) -> void:
 				var at: Vector2i = pk.spots[i]
 				t_.check(_round_it(s.world, at) == [0, false], "place %d %s: no tree, water or rock round it, %s" % [i + 1, at, _round_it(s.world, at)])
 				t_.check(Orbit.Drops.error(s, 0, at.x, at.y) == "", "place %d: '%s'" % [i + 1, Orbit.Drops.error(s, 0, at.x, at.y)])
-				t_.check(String(pk.lines[i]).begins_with("Open ground."), "place %d says '%s'" % [i + 1, pk.lines[i]])
+				t_.check(String(pk.lines[i]).begins_with("Open ground"), "place %d says '%s'" % [i + 1, pk.lines[i]])
 				t_.check(seen or not String(pk.lines[i]).contains("Kai"), "a town I have not seen: '%s'" % pk.lines[i])
+			for i in pk.lines.size():                                  # Red without the way and the steps in DropSearch.line()
+				t_.check(pk.lines.count(pk.lines[i]) == 1, "seen %s: two places read '%s'" % [seen, pk.lines[i]])
+			if not seen and pk.lines.size() > 1:
+				t_.check(pk.lines[0] == "Open ground." and pk.lines[1].ends_with(" of place 1."), "no town near: %s" % [pk.lines])
 			if seen and not pk.spots.is_empty():
 				var far: int = LandingPicker.tile_dist(pk.spots[0], town)
-				t_.check(far <= 90 and pk.lines[0] == "Open ground. Kai's town %d steps away." % far, "the first place, %d from his town: '%s'" % [far, pk.lines[0]])
+				t_.check(far <= 90 and pk.lines[0].begins_with("Open ground, %d steps " % far) and pk.lines[0].ends_with(" of Kai's town."), "the first place, %d from his town: '%s'" % [far, pk.lines[0]])
 				t_.check(pk.spot == pk.spots[0] and pk.line_lbl.text == "Your soldiers can land here. " + pk.lines[0], "it is picked: '%s'" % pk.line_lbl.text)
 				_in_the_woods(t_, s, pk)
 			pk.close())
@@ -269,7 +273,7 @@ func _in_the_woods(t, s, pk) -> void:
 			for ox in range(-2, 3):
 				s.world.set_tile(posmod(at.x + ox, Defs.WORLD_W), at.y + oy, Defs.Terrain.FOREST)
 		pk.pick(at)
-		t.check(pk.why == "" and pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods."), "in the woods: '%s'" % pk.line_lbl.text)
+		t.check(pk.why == "" and pk.line_lbl.text.begins_with("Your soldiers can land here. In the woods, "), "in the woods: '%s'" % pk.line_lbl.text)
 		return
 	t.check(false, "no tile beside the first place will do")
 
