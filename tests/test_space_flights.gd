@@ -507,9 +507,9 @@ func test_flights_a_lost_rocket_says_what_is_left(t) -> void:
 			t.check(not u.ship(id).is_empty() and int(u.fleet.ship(id).pad) == g[1], "%s: setup: loaded on the pad" % n)
 			if full:
 				c.stock[Defs.Res.STONE] += c.storage_free() - 7
-			var was := _count(u)
 			c._release_all_for(g[1])
 			c._remove_building(c.building(g[1]))
+			var was := _count(u)               # without what the pad itself was built of: that goes with it
 			u.home.events.clear()
 			Flights.fly(u)
 			var want := "The rocket is gone."

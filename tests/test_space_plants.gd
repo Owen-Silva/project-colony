@@ -300,7 +300,9 @@ func test_space_plants_rocket_and_reserve(t) -> void:
 	_roomy(s)
 	var p := PadT._spot(s, 9, 9)
 	var b := PadT._add(s, "launch_pad", p.x, p.y)
+	c.tech.done[Pad.TECH] = true          # no rocket is ordered without it
 	PadT._cmd(s, Commands.space_rocket(s.tick, int(b.id), true))
+	t.check(Pad.busy(b), "setup: a rocket is on order")
 	var r: int = R.STEEL
 	t.check(c.econ_works_want()[r] == 48, "setup: a rocket on order wants 48 steel: %s" % [c.econ_works_want()])
 	# [reserve, store, what the office may still sell]
