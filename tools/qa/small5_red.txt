@@ -1,0 +1,8 @@
+sim/citizens/host_colony.gd 0dec39e54 test_crew_wage test_crew_wage_worked_out_mine_has_no_places
+sim/econ/econ.gd 0dec39e54 test_reserve_cap test_rescap_auto_again
+ui/econ/page_levers.gd 0dec39e54 test_econ_l7 test_l7_reserve_auto_hands_back errors
+sim/defs.gd 0dec39e54 test_plant_cards test_plant_cards_name_what_they_need
+sim/tech.gd 0dec39e54 test_plant_cards test_plant_cards_name_what_they_need
+ui/news_room.gd 0dec39e54 test_news_view scene_test_news_view_a_bar_and_a_finger_reach_the_end
+ui/econ/food_chain.gd f7eac1cb9 test_ui_words test_ui_words_reason_is_of_the_mill_they_can_reach
+sim/econ/econ.gd f7eac1cb9 test_reserve_cap test_rescap_save
