@@ -7,8 +7,16 @@ bad=0
 bash tools/qa/cloud_space_tests.sh "$1" | tee tests.txt
 grep -q "TESTS GATE OK" tests.txt || bad=1
 grep -q "PARSE GATE OK" parse.log || { echo "KEPT GATE BAD (a script does not load)"; exit 1; }
+mem() {   # <name>
+	timeout 600 "$G" --headless --path . -s tools/qa/looks_mem_probe.gd > "mem_$1.log" 2>&1
+	grep -aE "LOOKSMEM|SCRIPT ERROR|Parse Error" "mem_$1.log" | sed "s/^/$1: /" | head -20
+	grep -aq "LOOKSMEM DONE" "mem_$1.log" || bad=1
+}
+grep -ah "held twice" t_test_planet_kept.log
+mem new
 echo "== red: only the planet on the screen keeps its looks"
 git show "$2:game/art/biome_bake.gd" > game/art/biome_bake.gd || bad=1
+mem old
 COLONY_TEST_ONLY=test_planet_kept timeout 900 "$G" --headless --path . -s tests/run_tests.gd > red.log 2>&1
 grep -aE "^FAIL|^  \\[|[0-9]+ passed|SCRIPT ERROR|Parse Error" red.log | cut -c1-300 | head -40
 grep -aqE "[1-9][0-9]* failed" red.log || { echo "no red"; bad=1; }

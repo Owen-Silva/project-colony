@@ -75,6 +75,26 @@ func test_there_and_back_paints_each_planet_once(t) -> void:
 	t.check(_differ(a, _looks()) == "", "the looks put back are those of a fresh painting (%s)" % _differ(a, _looks()))
 	Bake.reset()
 
+## A game that never leaves home: what its planet holds for a way back is what the screen is drawn from anyway, but for the
+## ground layers with their smaller copies.
+func test_one_planet_holds_nothing_big_twice(t) -> void:
+	Bake.reset()
+	_go(A)
+	var set = Art.get_set()
+	var pack = Bake.current().get("packed")
+	t.check(pack is Dictionary and pack.has("atlas"), "the planet has the pack the worker made")
+	if not (pack is Dictionary and pack.has("atlas")):
+		return
+	var twice := 0 if is_same(pack.atlas, set.atlas_image) else (pack.atlas as Image).get_data().size()
+	for im: Image in pack.layers:
+		twice += im.get_data().size()
+	for j in Bake.current().jobs:
+		for n: String in j.part.images:
+			twice += 0 if is_same(set.images.get(n), j.part.images[n]) else (j.part.images[n] as Image).get_data().size()
+	print("  held twice: %.2f MB" % (twice / 1e6))
+	t.check(twice < 5000000, "one planet holds under 5 MB twice (%.2f MB)" % (twice / 1e6))
+	Bake.reset()
+
 func test_an_old_home_keeps_the_planet(t) -> void:
 	Bake.reset()
 	_go(HOME)
