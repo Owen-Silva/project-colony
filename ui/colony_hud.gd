@@ -36,7 +36,9 @@ const OwnView = preload("res://game/ownership_view.gd")     # lane owner-panel: 
 const BusinessPage = preload("res://ui/econ/page_business.gd")   # lane owner-panel: its staff words
 const AutomationPanel = preload("res://ui/automation_panel.gd")
 const Automation = preload("res://sim/automation.gd")       # read-only (in_cap)
+const Industry = preload("res://sim/industry.gd")
 const Levels = preload("res://sim/levels.gd")
+const Growth = preload("res://sim/levels_growth.gd")          # cross-fix c4: is a company working in it
 const CitizenView = preload("res://game/citizen_view.gd")   # nits-1224: tip_spot (the build tip steps off labels)
 const LevelsPanel = preload("res://ui/levels_panel.gd")     # v0.2.4 LV-D: level, next level, Upgrade / Cancel
 const CharterPanel = preload("res://ui/charter_panel.gd")   # lane charter: the Town Hall's "Sign the town charter"
@@ -65,8 +67,7 @@ const S3_STATUS := ["no power", "low power", "no fuel", "target reached", "depos
 	"firm resting: short of money", "firm closing down", "firm resting",
 	"storage full", "nothing in range", "no fields", "no orders"]   # v030-clicks 13: why a crew stands idle ("waiting for X" too)
 ## Lane ui-follow: the next step after a deposit status, so the panel says what to do, not only what is wrong.
-const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)",
-	"deposit used up": "build a new mine on another ore or coal deposit"}
+const DEPOSIT_NEXT := {"no deposit": "build the mine on an ore or coal deposit (the marked ground)"}
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 
 const BASIC_RES := 4                 # logs, stone, food, planks always show; the rest once the colony has had some
@@ -1075,8 +1076,10 @@ const STONE_USERS := ["mason", "kiln", "cement_works", "glassworks"]
 
 ## Who used up the stone (qa-1223 row 23: it stood at a red 0 for half an hour and nothing said why). The sim counts what
 ## each good's one maker made (Colony.produced), and a recipe never changes, so the stone that went in is exact. What
-## building sites and roads took is not counted anywhere: the last line only names them. "" = no workshop used any.
+## building sites and roads took is not counted anywhere: the last line only names them. Open sites that wait for stone
+## now come first, by name (roads and walls are paid when they are placed, so they never wait). "" = nobody used or needs any.
 static func stone_text(c) -> String:
+	var wait := SurvivalHud.waiting_text(c, Defs.Res.STONE)
 	var out := ""
 	for k: String in STONE_USERS:
 		var d: Dictionary = Defs.bdef(k)
@@ -1084,7 +1087,9 @@ static func stone_text(c) -> String:
 		var made := int(c.produced[int(rc.out)])
 		if made > 0:
 			out += "The %s has turned %d stone into %s.\n" % [String(d.name).to_lower(), made * int(rc.in_n) / int(rc.out_n), Defs.amount(made, int(rc.out))]
-	return "" if out == "" else out + "Building and roads use stone too."
+	if out != "":
+		out += "Building, roads and walls use stone too."
+	return wait + ("\n" if wait != "" and out != "" else "") + out
 
 static func _warn(l: Label, on: bool) -> void:
 	if l.has_theme_color_override("font_color") == on:
@@ -1361,6 +1366,7 @@ func _build_panel() -> void:
 	charter.changed.connect(_charter_changed)
 	ports_row = LinesPanel.hook(self, _mid)
 	pad_row = PadPanel.hook(self, _mid)
+	_mid.move_child(pad_row, 0)     # a launch pad: its rocket comes first, above the crew and automation (space-test)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
 	rent_store.visible = false
@@ -2054,8 +2060,9 @@ static func building_lines(sim, b: Dictionary) -> Array:
 			var tt: int = sim.world.tile(p.x, p.y)
 			grow += int(tt == Defs.Terrain.CROP)
 			ripe += int(tt == Defs.Terrain.RIPE)
-		lines.append("Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
-		var dry := WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
+		var indoor := Levels.lv(b) >= Levels.FARM_INDOOR   # lane farm-levels: a greenhouse and up has no fields
+		lines.append("Grows indoors: no fields, no drought" if indoor else "Fields %d: %d growing, %d ripe" % [b.field.size(), grow, ripe])
+		var dry := "" if indoor else WeatherChip.drought_line(c)   # lane sun-l6: "" with the weather off
 		if dry != "":
 			lines.append(dry)
 		if c.grows_wheat():
@@ -2128,6 +2135,10 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 				lines.append("%s -> %d pts (%.0f s per worker)" % [" + ".join(ins), int(cr.out_n) * bt, secs])
 			"fuel":
 				lines.append("Fuel %d s  (1 coal = %d s, max %d s)" % [int(b.get("fuel", 0)), int(cr.out_n), Defs.GEN_FUEL_MAX])
+			"crop":   # lane farm-levels: an indoor farm
+				var wheat: bool = c.grows_wheat()
+				if not b.has("eo") and Growth.company_of(Growth._econ(c), b) < 0:   # cross-fix c4: a company's farm sells by the day
+					lines.append("Each worker: %s every %.0f s" % [_nres((Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * bt, Defs.Res.WHEAT if wheat else Defs.Res.FOOD), secs])
 			_:
 				lines.append("%s -> %s (%.0f s per worker)" % [" + ".join(ins), _nres(int(cr.out_n) * bt, int(cr.out)), secs])
 		if not waiting.is_empty():
@@ -2150,13 +2161,46 @@ static func s3_lines(sim, b: Dictionary, d: Dictionary) -> Array:
 		var w := int(b.get("wear", 0))
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
-	if S3_STATUS.has(st) or st.begins_with("waiting for "):
+	var dry := "Status: " + status_words(c, b, st) if st == "deposit used up" else no_ore_line(c, b, d, st)
+	if dry != "":
+		lines.insert(int(fire > 0), dry)              # why it stands still: read without scrolling
+		if st == "worn":
+			lines.append("Status: worn")
+	elif S3_STATUS.has(st) or st.begins_with("waiting for "):
 		# ("no deposit" already has its own line above with the step)
 		if st == "target reached":
 			lines.append_array(target_lines(c, b))    # fs-int (d): say it stopped on purpose and when crew come back
 		elif st != "no power" and st != "low power":     # the power line above says it already
-			lines.append("Status: " + st + (" - " + String(DEPOSIT_NEXT[st]) if st == "deposit used up" else ""))
+			lines.append("Status: " + status_words(c, b, st))
 	return lines
+
+## coal-way, ore-way: a building that stands still because the town has no coal, iron ore or stone for it ("" = it doesn't),
+## and the next step in the words of the town's own warning, with what must be researched first (Colony.way_card). A
+## family's own shop buys its goods: the town's store says nothing about it.
+static func no_ore_line(c, b: Dictionary, d: Dictionary, st: String) -> String:
+	if int(b.get("own", 0)) != 0 or not d.has("craft"):
+		return ""
+	var ins: Array = d.craft.ins
+	var bt := Levels.batch_of(d)
+	if Industry.uses_crafts(d):                      # it makes several things: what it waits for is its own answer
+		ins = [[Industry.waiting_for(b), 1]] if st.begins_with("waiting for ") else []
+		bt = 1
+	elif st != "no fuel" and (str(d.craft.out) == "fuel" or not st in ["", "worn", "low power"]):
+		return ""                                    # it runs, or something else stops it
+	for p in ins:
+		var r := int(p[0])
+		if c.WAYS.has(r) and c._town_held(r) <= 0 and int(b.inp[r]) + int(b.inp_inc[r]) < int(p[1]) * bt \
+				and not c.agents.any(func(a): return a.task.get("k", "") == "craft" and int(a.task.get("b", 0)) == int(b.id)):
+			return ("No %s in the store. %s" % [_rname(r), c.way_card(r)]).strip_edges()
+	return ""
+
+## coal-way: a status and the next step where there is one: for a used-up mine the town's own (Colony.way_card).
+static func status_words(c, b: Dictionary, st: String) -> String:
+	var good := int(b.get("ore", -1))
+	if st != "deposit used up":
+		return st
+	var way: String = c.way_card(good) if c.WAYS.has(good) else ""
+	return st + (" - remove it (refund)" if way == "" else ". " + way)
 
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
@@ -2169,6 +2213,8 @@ static func target_lines(c, b: Dictionary) -> Array:
 		# panel_keeps_minimap). The Stop at row right under it shows the number and the resource icon.
 		return ["Status: paused till below %d" % t]
 	var kept := Contract.saved_input(c, b)       # v0.3.1: it rests for want of stone it may use, not for want of need
+	if kept != "" and Contract.left_for(c, b) != "":
+		return ["Status: leaves the %s" % kept]      # the whole sentence stands with its crew (bldg_crew.gd)
 	if kept != "":
 		return ["Status: the town saves its %s" % kept]
 	return ["Status: paused, town has enough"]

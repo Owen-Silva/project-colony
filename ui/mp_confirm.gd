@@ -7,7 +7,8 @@ extends CanvasLayer
 const GameTheme = preload("res://ui/game_theme.gd")
 const LandingPicker = preload("res://ui/landing_picker.gd")
 
-const LEAST := 24                              # no answer is lower than this, art px; on a phone LandingPicker.thumb()
+const BTN_ART := Vector2(110, 22)
+const TOUCH_PX := 24.0             # a finger needs this much: at scale 1 (a phone) 22 art px is 22 px
 
 var panel: PanelContainer
 var title_label: Label
@@ -63,13 +64,18 @@ func _ready() -> void:
 	yes_btn = _btn(row, "MpConfirmYes", func(): _answer(true))
 	no_btn = _btn(row, "MpConfirmNo", func(): _answer(false))
 	GameTheme.set_min(panel, Vector2(260, 0))
-	GameTheme.apply(panel)                     # theme + rescale on window resize
+	GameTheme.apply(panel).rescaled.connect(_fit_buttons)   # theme + rescale on window resize
+	_fit_buttons(GameTheme.ui_scale)
+
+func _fit_buttons(scale: int) -> void:
+	for b: Button in [yes_btn, no_btn]:
+		b.custom_minimum_size.y = maxf(maxf(BTN_ART.y * scale, TOUCH_PX), LandingPicker.thumb(b) * scale)   # (a narrow window: 28 px)
 
 func _btn(parent: Node, n: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.name = n
 	b.theme_type_variation = &"GameButton"
-	GameTheme.set_min(b, Vector2(110, LEAST))
+	GameTheme.set_min(b, BTN_ART)
 	GameTheme.set_font(b, 1)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.pressed.connect(cb)
@@ -89,8 +95,7 @@ func ask(title: String, body: String, yes_text: String, no_text: String, on_yes:
 	_on_no = on_no
 	_on_esc = on_esc
 	visible = true
-	for b: Button in [yes_btn, no_btn]:
-		GameTheme.set_min(b, Vector2(110, maxi(LEAST, LandingPicker.thumb(b))))
+	_fit_buttons(GameTheme.ui_scale)           # the window may be narrower than when this was built
 	yes_btn.grab_focus()
 
 func is_open() -> bool:

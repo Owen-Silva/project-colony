@@ -1,7 +1,8 @@
 extends RefCounted
 ## Lane exchange-start: the "Developed city" survival start (dev builds only; the title menu shows it when
-## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every tech researched (the
-## v0.2.1 modern tree too), at least one of every buildable kind standing, the families' firms chartered (the
+## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every card a chartered town can
+## research is done (the space research too), a launch pad with power, at least one of every early buildable kind
+## standing, the families' firms chartered (the
 ## citizens charter, so the Gov Economy tab is open) and the stock exchange OPEN with a real history: the economy is
 ## run hour by hour (Econ.hour, the same code the game runs) until the exchange opens on its own rules
 ## (sim/econ/exchange.gd _ready), then AFTER_OPEN_DAYS more (its first listings and chart points).
@@ -57,7 +58,8 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 	c.instant_build = false
 	# v0.2.1 (G4): the modern tree too, as the sandbox starts and /unlock_tech all (Tech.unlock_all(true)). The city's
 	# era becomes 2 (Tech.ERA_2_NODES), so raids may reach the modern era once the world tier allows (Raids.raid_era_for).
-	# No modern building is placed: the econ run, the stock and the open-day tuning stay as they were.
+	# No modern building is placed but the launch pad (_space, at the end): the econ run, the stock and the open-day
+	# tuning stay as they were.
 	c.tech.unlock_all(true)
 	# 1. Every building as a site (families land next, on the walkways left free).
 	var sites: Array = []          # [id, kind]
@@ -200,8 +202,43 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 		out["econ_days"] = r.days
 		_restock(sim, want_stock)
 		out.ms["econ"] = Time.get_ticks_msec() - t3
+	_space(sim, out)
 	out.ms["total"] = Time.get_ticks_msec() - t0
 	return out
+
+## Lane space-test: "every tech" in a game with space in it: every card a chartered town can research is done (levels 6 and 7
+## stay shut, as in every world but a sandbox), and a launch pad stands with four coal generators beside it. After the
+## econ years, so those run as they always did.
+const PAD_GENERATORS := 4
+static func _space(sim, out: Dictionary) -> void:
+	var c = sim.colony
+	if not c.tech.levels_on:
+		return
+	for n in c.tech.nodes():
+		if c.tech.node_open(String(n.id)):
+			c.tech.unlock(String(n.id))
+	var pad: int = _raise(sim, out, "launch_pad", c.home, 2)
+	if pad == 0:
+		return
+	var b: Dictionary = c.building(pad)
+	var pole: int = _raise(sim, out, "power_pole", c.center(b), 3)
+	if pole != 0:
+		var at: Dictionary = c.building(pole)
+		for _i in PAD_GENERATORS:
+			_raise(sim, out, "coal_generator", Vector2i(at.x, at.y), 1)
+	c.set_workers(pad, int(Defs.bdef("launch_pad").cap))
+
+## One finished public building at the first spot near `near`, with its workers. -> its id, 0 = no room
+static func _raise(sim, out: Dictionary, kind: String, near: Vector2i, ring: int) -> int:
+	var p := _spot(sim, kind, near, ring, false)
+	var id: int = sim.colony.place_checked(kind, p.x, p.y) if p.x >= 0 else 0
+	if id == 0:
+		out.missed.append(kind)
+		return 0
+	sim.colony.debug_complete(id)
+	sim.colony.set_workers(id, int(Defs.bdef(kind).get("cap", 0)))
+	out.placed = int(out.placed) + 1
+	return id
 
 ## Run econ hours until the exchange has been open AFTER_OPEN_DAYS days (or OPEN_MAX_DAYS pass). `each_day`, when
 ## valid, is called with (econ, day) after every econ day. Returns {"open_day": d or -1, "days": days run}.
@@ -241,11 +278,27 @@ static func _refill(hh, full: int) -> void:
 ## market and the rest went to public services, so the city would land with no logs, stone or planks and under a
 ## day of food. Put the finite stock back (the same SUPPLY_DAYS / BUILD_GOODS as step 6) and raise the reserve to
 ## it, so the state keeps it instead of selling it on (a player can lower it on the Stockpile tab).
+## Lane space-test: not for what the generators burn. No workshop draws a good down past the state's reserve
+## (HostColony.avail_for), so with all the coal reserved nobody carried any to them and the launch pad had no power.
+## Coal keeps the charter's own reserve, as in a player's town.
 static func _restock(sim, want: Array) -> void:
 	_stock_to(sim, want, false)
 	var g = sim.colony.econ.gov
+	var burned := _burned(sim)
 	for r in Defs.RES_COUNT:
-		g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
+		if not burned.has(r):
+			g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
+
+## The goods the city's generators burn.
+static func _burned(sim) -> Array:
+	var out: Array = []
+	for b in sim.colony.buildings:
+		var d: Dictionary = Defs.bdef(b.kind)
+		if d.has("craft") and str(d.craft.out) == "fuel":
+			for row in d.craft.ins:
+				if not out.has(int(row[0])):
+					out.append(int(row[0]))
+	return out
 
 ## Every kind the plan builds: homes for `families` (stone houses for one in STONE_HOUSE_EVERY), shelters, PLAN.
 static func _plan(families: int) -> Array:

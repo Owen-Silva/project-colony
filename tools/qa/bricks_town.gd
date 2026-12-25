@@ -10,8 +10,14 @@ extends SceneTree
 ## finished levels at the end. HASH = the state at the end. It also runs in a v0.3.0 tree (copy it there), to compare.
 ## The last line is judged:  TOWN3 seed=1 end=.. day=.. lv3=.. ms=[..] OK|BAD     (OK = a public level 3 or higher stands)
 ## Every run ends: at --days game days, --wall real seconds, or 2 MB of its own lines.
-## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--diff=chill|hard|peaceful]
-##   [--stuck=40] [--wall=9000] [--trace=60]
+## godot --headless --path . -s tools/qa/bricks_town.gd -- --seed=1 [--days=40] [--raise=3|4|5] [--farms=2..5] [--diff=chill|hard|peaceful]
+##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer] [--rock=1: R rows]
+##   [--outpost=1: he follows the stone warning, O rows]
+##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
+## --save=FILE: the world as a save file at the end (tools/qa/births_oldsave.gd loads it in a newer build).
+## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
+## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
+## those in a family's own home, which no newcomer gets (as in all runs before 12-24).
 ## Cloud: tools/qa/cloud_bricks_town.sh.
 
 const Defs = preload("res://sim/defs.gd")
@@ -25,6 +31,7 @@ const Levels = preload("res://sim/levels.gd")
 const Power = preload("res://sim/power.gd")
 const Automation = preload("res://sim/automation.gd")
 const Charter = preload("res://sim/charter.gd")
+const Outp = preload("res://sim/outposts.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
@@ -62,7 +69,96 @@ const MARKS := {R.LOGS: [80, 200, "woodcutter", 5], R.STONE: [60, 180, "quarry",
 const FOOD_KINDS := ["farm", "forager"]
 const FOOD_KINDS_MAX := 4
 
+## --births: the game's own families, which also write down the first reason _try_conceive has to say no, for each grown-up
+## on his daily turn, in its order (sim/families.gd). It decides nothing: it asks, notes, and lets the game's code run.
+class NotedFamilies extends "res://sim/families.gd":
+	var asked := {}              # "who:reason" -> turns since the last row
+	var died := {}               # cause -> since the last row
+	var died_age: Array = []     # ages in days at death since the last row
+
+	## Takes the place of the game's own families, with the same state.
+	func take(sim) -> void:
+		var old = sim.families
+		for q in old.get_property_list():
+			if int(q.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+				set(q.name, old.get(q.name))
+		sim.colony.families = self
+		sim.families = self
+
+	## pair = another grown-up of 24 to 83 days in the same home (no home now: in the same family), alone = nobody else in his
+	## family, left = a family without a second one (children, elders).
+	func _who(c, a: Dictionary) -> String:
+		var hid := int(a.get("sh", 0))
+		var fam := int(a.get("hh", 0))
+		var kin := 0
+		for o in c.agents:
+			if int(o.id) == int(a.id):
+				continue
+			kin += int(fam > 0 and int(o.get("hh", 0)) == fam)
+			var same: bool = int(o.get("sh", 0)) == hid if hid != 0 else fam > 0 and int(o.get("hh", 0)) == fam
+			if same and int(o.get("ls", ADULT)) == ADULT:
+				return "pair"
+		return "left" if kin > 0 else "alone"
+
+	func _reason(c, a: Dictionary) -> String:
+		var hid := int(a.get("sh", 0))
+		if hid == 0:
+			return "no_home_now"
+		if a.down:
+			return "hurt"
+		if c.hunger != 0:
+			return "hunger"
+		var home = c.building(hid)
+		if home == null or not home.done:
+			return "no_home_now"
+		var nb := int(Levels.row(home).get("beds", 0))
+		if nb == 0:
+			return "no_beds_there"
+		var pop: int = c.population()
+		if pop + pregnant.size() >= mini(Defs.POP_MAX, int(c.housing_capacity())):
+			return "town_full"
+		var pend := 0
+		for q in pregnant:
+			pend += int(int(q[1]) == hid)
+		if c.cit_host != null and c._slots_used(hid) + pend >= nb:
+			return "own_home_full"
+		if c.food_meals() < (pop + pregnant.size()) * BIRTH_MEALS_PER_HEAD:
+			return "food"
+		var fertile := 0
+		for o in c.agents:
+			fertile += int(int(o.get("sh", 0)) == hid and int(o.get("ls", ADULT)) == ADULT and not o.down)
+		if fertile < 2:
+			return "no_partner"
+		return "expecting" if fertile / 2 <= pend else "chance"
+
+	func _try_conceive(c, a: Dictionary) -> void:
+		var why := _who(c, a) + ":" + _reason(c, a)
+		var n := pregnant.size()
+		super(c, a)
+		if pregnant.size() > n:
+			why = why.get_slice(":", 0) + ":YES"
+		asked[why] = int(asked.get(why, 0)) + 1
+
+	func on_death(c, a: Dictionary, cause: String) -> void:
+		died[cause] = int(died.get(cause, 0)) + 1
+		died_age.append(age_days(a, int(c.tick)))
+		super(c, a, cause)
+
+
 class TownPlayer extends S3.S3Player:
+	var births_days := 0         # --births
+	var beds_new := false        # --beds=newcomer
+	var noted = null             # NotedFamilies
+	var last_aid := 0
+	var came: Array = []         # ages in days of the people who came since the last row (babies apart)
+	var born0 := 0
+	var wed0 := 0
+	var bed_days := 0            # days since the last row that began with a bed for a newcomer
+	var late_by := 0             # --neutral: ticks the first order after the charter waits (how far chance alone moves a town)
+	var late_at := -1
+	var late_from := 0           # --late-from=DAY: from that day on he always looks `late_by` ticks later (0 = the one order above)
+	var late_said := false
+	var farm_to := 0              # --farms: he also raises the town's farms, up to this level (0 = never, as before)
 	var raising := 3             # --raise: the level he orders, without having the goods for it, as a real player can
 	var seen_ent := 0            # founding rows: the quarter's entrants, trades and money at the last step
 	var seen_st := 0
@@ -71,6 +167,7 @@ class TownPlayer extends S3.S3Player:
 	var broke := 0               # companies gone bankrupt since the charter
 	var broke_st := {}           # company -> true while it is being wound up
 	var trace_min := 60
+	var crewlog := 0             # --crewlog: a C line every this many days, 0 = none
 	var died_of := {}            # cause -> how many
 	var stuck_min := 40
 	var ms := {}                 # milestone -> tick
@@ -143,17 +240,49 @@ class TownPlayer extends S3.S3Player:
 				if Time.get_ticks_msec() > wall_s * 1000:
 					return "wall"
 				_stalled()
+				_rock_rows()
+				if t % (10 * MIN) == 0:
+					_food_day()
 				if t % (trace_min * MIN) == 0:
 					_row()
 			Pathfind.fail_log.clear()
 			_hero()
 			var pop0: int = s.colony.population()
+			if births_days > 0:
+				_births(t)
 			s.step()
 			_foundings()
 			deaths += maxi(0, pop0 - int(s.colony.population()))
 			_note()
 			_hear()
+			if crewlog > 0 and int(s.tick) % (crewlog * DAY) == 0:
+				_crew_day()
+			if late_at >= 0 and int(s.tick) >= late_at:
+				_late_order()
 		return "days"
+
+	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
+	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
+	func _crew_day() -> void:
+		var c = s.colony
+		var n := {"nowork": 0, "fams": 0, "sent": 0, "other": 0}
+		for aid in c.cit_host.cit_idle_adults():
+			var a = c.agent(int(aid))
+			var k := "other"
+			match int(a.get("job", 0)):
+				0:
+					k = "nowork"
+				HostColony.DC.Job.COMMONS:
+					k = "sent" if int(a.get("hg", 0)) == 1 else "fams"
+			n[k] += 1
+		var food := 0
+		for r in Defs.FOOD_EAT_ORDER:
+			food += int(c.cit.pub[r])
+		say("C seed=%d day=%d charter=%d people=%d crew=%d places=%d nowork=%d fams=%d sent=%d other=%d food=%d died=%s" % [seed_v,
+			int(s.tick) / DAY, int(c.cit.chartered), c.population(), c.cit.crew_ids().size(), c.cit.crew_places(), n.nowork, n.fams,
+			n.sent, n.other, food, str(died_of)])
+		c.forget_tick()                     # the answers asked here are not kept for the next step
+		say("HASH seed=%d day=%.1f hash=%d" % [seed_v, float(s.tick) / DAY, s.state_hash()])
 
 	## Each step: the colony keeps its last 20 messages only. Every death is one of them, with its cause.
 	func _hear() -> void:
@@ -260,6 +389,156 @@ class TownPlayer extends S3.S3Player:
 		line += " public[%s] said%s events%s" % [rows.strip_edges(), str(said), str(recent.slice(-6))]
 		return line.left(3500)
 
+	## --births, before each step: who is new, and a row every births_days days. Reads only.
+	func _births(t: int) -> void:
+		var c = s.colony
+		var n: int = c.agents.size()
+		var top := last_aid
+		for i in range(n - 1, -1, -1):
+			var a: Dictionary = c.agents[i]
+			if int(a.id) <= last_aid:
+				break
+			top = maxi(top, int(a.id))
+			var age: int = noted.age_days(a, t)
+			if age > 0 or t < DAY:
+				came.append(age)
+		last_aid = top
+		if t % DAY == 0 and c.cit != null and c.cit.hh != null:
+			bed_days += int(int(c.cit_host.newcomer_beds()) > 0)
+		if t > 0 and t % (births_days * DAY) == 0 or t == 60:
+			_births_row(t)
+
+	func _births_row(t: int) -> void:
+		var c = s.colony
+		if c.cit == null or c.cit.hh == null:
+			return
+		var hh = c.cit.hh
+		var pre := "seed=%d day=%.0f" % [seed_v, float(t) / DAY]
+		var g := [0, 0, 0, 0]                    # 0-23, 24-53, 54-83, 84 and older
+		var by_id := {}
+		for a in c.agents:
+			var age: int = noted.age_days(a, t)
+			g[0 if age < 24 else (1 if age < 54 else (2 if age < 84 else 3))] += 1
+			by_id[int(a.id)] = a
+		say("PEOPLE %s all=%d child=%d young=%d older=%d old=%d born=%d wed=%d came=%s died=%s at=%s meals_a_head=%d hunger=%d charter=%d" % [
+			pre, c.population(), g[0], g[1], g[2], g[3], noted.births_total - born0, int(c.cit._stats.get("weddings", 0)) - wed0,
+			str(came).replace(" ", ""), str(noted.died).replace(" ", ""), str(noted.died_age).replace(" ", ""),
+			c.food_meals() / maxi(1, c.population()), c.hunger, int(Charter.chartered(c))])
+		# Families by who is in them: [families, without a home, people, free beds in their own homes, own homes full]
+		var fam := {}
+		var homes_of := {}
+		var couples := 0
+		var room_couples := 0
+		for h in hh.ids():
+			var ad := 0
+			var kids := 0
+			for aid in hh.members[h]:
+				var ls := int(by_id.get(int(aid), {}).get("ls", 0))
+				ad += int(ls == NotedFamilies.ADULT)
+				kids += int(ls == NotedFamilies.CHILD)
+			var size: int = hh.size_of(h)
+			var key := "couple" if ad >= 2 else ("single" if ad == 1 and size == 1 else ("parent" if ad == 1 and kids > 0 else ("one+elder" if ad == 1 else "no_adult")))
+			if ad >= 4:
+				key = "couples2+"
+			if not fam.has(key):
+				fam[key] = [0, 0, 0, 0, 0]
+			var hb = c.building(int(hh.home[h])) if int(hh.home[h]) > 0 else null
+			var nb := int(Levels.row(hb).get("beds", 0)) if hb != null and hb.done else 0
+			fam[key][0] += 1
+			fam[key][2] += size
+			couples += ad / 2
+			if nb == 0:
+				fam[key][1] += 1
+				continue
+			homes_of[int(hb.id)] = true
+			fam[key][3] += maxi(0, nb - size)
+			fam[key][4] += int(nb <= size)
+			room_couples += mini(ad / 2, maxi(0, nb - size))
+		var pub := 0
+		var pub_n := 0
+		var lost := 0                             # beds in a family's house nobody of that family lives in
+		for b in c.buildings:
+			var nb := int(Levels.row(b).get("beds", 0)) if b.done else 0
+			if nb > 0 and int(b.get("own", 0)) == 0:
+				pub += nb
+				pub_n += 1
+			elif nb > 0 and not homes_of.has(int(b.id)):
+				lost += nb
+		say("HOMES %s beds=%d free=%d newcomer_beds=%d days_with_one=%d public=%d/%d empty_family_beds=%d couples=%d with_room=%d expecting=%d families%s" % [
+			pre, c.housing_capacity(), c.housing_capacity() - c.population(), int(c.cit_host.newcomer_beds()), bed_days, pub_n, pub,
+			lost, couples, room_couples, noted.pregnant.size(), str(fam).replace(" ", "")])
+		var ks: Array = noted.asked.keys()
+		ks.sort()
+		var line := ""
+		for k in ks:
+			line += " %s=%d" % [k, int(noted.asked[k])]
+		say("ASKED %s%s" % [pre, line])
+		_pay_row(pre, by_id)
+		noted.asked = {}
+		noted.died = {}
+		noted.died_age = []
+		came = []
+		bed_days = 0
+		born0 = noted.births_total
+		wed0 = int(c.cit._stats.get("weddings", 0))
+
+	## Could the full family homes with a couple pay for the next kind of home? Household money is kept by class, not by
+	## family, so a family's savings are its people's even share of what the three working classes hold: "can" above the
+	## six days of needs the economy keeps back, "can_all" of everything. Price = the step's goods at today's market price.
+	func _pay_row(pre: String, by_id: Dictionary) -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		var e = c.econ
+		var need: int = DE.needs_cost(e.market.prices, 2)
+		var bal := 0
+		var above := 0
+		var heads := 0
+		for k in 3:
+			var d: int = maxi(0, e.ledger.bal(DE.ACC_HH + k))
+			bal += d
+			above += maxi(0, d - need * int(e.households.pop(k)) * DE.BUFFER_DAYS)
+			heads += int(e.households.pop(k))
+		var full := 0
+		var open := 0
+		var can := 0
+		var can_all := 0
+		var goods := 0
+		var sum := 0
+		var least := 0
+		var why := {}
+		for h in c.cit.hh.ids():
+			var ad := 0
+			for aid in c.cit.hh.members[h]:
+				ad += int(int(by_id.get(int(aid), {}).get("ls", 0)) == NotedFamilies.ADULT)
+			var size: int = c.cit.hh.size_of(h)
+			var b = c.building(int(c.cit.hh.home[h])) if int(c.cit.hh.home[h]) > 0 else null
+			if ad < 2 or b == null or not b.done or size < int(Levels.row(b).get("beds", 0)):
+				continue
+			full += 1
+			var to: int = Levels.lv(b) + 1
+			var no: String = Levels.can_upgrade(c, b, to, h)
+			if no != "":
+				no = no.replace(" ", "_").left(34)
+				why[no] = int(why.get(no, 0)) + 1
+				continue
+			open += 1
+			var step: Array = Levels.step_cost(String(b.kind), to)
+			var price := 0
+			var there := true
+			for r in step.size():
+				if int(step[r]) > 0:
+					price += int(step[r]) * e.market.price(DE.good_of_res(r))
+					there = there and c.cit_host.avail_for(b, r) >= int(step[r])
+			sum += price
+			least = price if least == 0 else mini(least, price)
+			can += int(size * DE.BED_SCALE * (above / maxi(1, heads)) >= price)
+			can_all += int(size * DE.BED_SCALE * (bal / maxi(1, heads)) >= price)
+			goods += int(there)
+		say("PAY %s full=%d open=%d can=%d can_all=%d goods=%d price=%d least=%d head=%d head_above=%d need_day=%d people=%d why%s" % [
+			pre, full, open, can, can_all, goods, sum / maxi(1, open), least, bal / maxi(1, heads), above / maxi(1, heads), need, heads,
+			str(why).replace(" ", "")])
+
 	func _row() -> void:
 		var c = s.colony
 		var cr: Dictionary = UiApi.crew(s)
@@ -271,9 +550,57 @@ class TownPlayer extends S3.S3Player:
 			told += int(died_of[why])
 		say("D seed=%d %s people=%d born=%d gone=%d left=%d died=%s" % [seed_v, clock4(s.tick), c.population(),
 			c.families.births_total if c.families != null else -1, deaths, deaths - told, str(died_of)])
+		_farm_row()
 		_site_row()
 		_maker_rows()
 		_town_rows()
+
+	## Lane farm-levels, once a day after the charter: is what people eat near the lowest price the market allows?
+	var food_days := 0
+	var food_low := {"food": 0, "wheat": 0, "bread": 0}
+	func _food_floor(e, g: int) -> int:
+		return maxi(DE.PRICE_MIN, e.market.ref_cost[g] * DE.GUARD_LO_BP / DE.BP)
+	func _food_day() -> void:
+		var c = s.colony
+		if c.econ == null or not Charter.chartered(c):
+			return
+		food_days += 1
+		for k: String in food_low:
+			var g: int = DE.good(k)
+			food_low[k] += int(c.econ.market.prices[g] * 10 <= _food_floor(c.econ, g) * 11)
+
+	## Lane farm-levels: finished farms by owner and level, and what one can eat in store. Reads only.
+	func _farm_row() -> void:
+		var c = s.colony
+		var n := {}
+		for b in c.buildings:
+			if b.kind == "farm" and b.done:
+				var who := "town" if int(b.get("own", 0)) == 0 else "family"
+				if c.cit_host != null and c.cit_host.firm_rests(b):
+					who = "company"
+				var k := "%s_L%d" % [who, Levels.lv(b)]
+				n[k] = int(n.get(k, 0)) + 1
+		var town := 0
+		for b in c.buildings:
+			town += int(b.workers) if b.kind == "farm" and b.done and not (c.cit_host != null and c.cit_host.firm_rests(b)) else 0
+		var staff := 0
+		var px := ""
+		if c.econ != null and Charter.chartered(c):
+			var fm = c.econ.firms
+			for f in fm.n:
+				if fm.status[f] in [DE.FS_ACTIVE, DE.FS_DISTRESS] and String(DE.SECTORS[fm.kind[f]].kind) == "farm":
+					for k in 4:
+						staff += int(fm.workers_c[f * 4 + k])
+			for k: String in food_low:
+				px += " %s:%d/floor%d/lowdays%d" % [k, c.econ.market.prices[DE.good(k)], _food_floor(c.econ, DE.good(k)), food_low[k]]
+		var line := ""
+		var keys: Array = n.keys()
+		keys.sort()
+		for k: String in keys:
+			line += " %s:%d" % [k, n[k]]
+		say("FARMS seed=%d %s [%s] food=%d wheat=%d flour=%d bread=%d grown=%d farmers[town=%d company=%d] price[%s] days=%d starved=%s" % [seed_v, clock4(s.tick), line.strip_edges(), _have(R.FOOD),
+			_have(R.WHEAT), _have(R.FLOUR), _have(R.BREAD), int(c.produced[R.FOOD]) + int(c.produced[R.WHEAT]),
+			town, staff, px.strip_edges(), food_days, str(died_of).replace(" ", "")])
 
 	## The open public sites with what each still lacks (+ what is on its way), the free crew against the hold, and the
 	## beds and bankruptcies. Reads only.
@@ -358,6 +685,93 @@ class TownPlayer extends S3.S3Player:
 		say("Q seed=%d %s free=%d keep=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
 			_have(R.STONE), rows])
 
+	## Lane stone-dry, --rock=1: where the town's rock is, every ten days. Reads only.
+	## R row, in rock tiles (2 stone each, a boulder 3): home = in the home square, lone = of these in no standing quarry's
+	## range, far = outside it, to twice the way; sites = places on a grid of 3 where the game would take a quarry now, best =
+	## the most tiles one of them reaches, get = the tiles all of them reach together, new = of these the lone ones.
+	## no[..] = why it takes none where 8 or more are in range. K rows: every quarry with its tiles in reach.
+	var rock_on := false
+	var rock_next := 0
+	func _rock_rows() -> void:
+		if not rock_on or int(s.tick) < rock_next or s.colony.population() <= 0:
+			return
+		rock_next = (int(s.tick) / (10 * DAY) + 1) * 10 * DAY
+		var c = s.colony
+		var cr := Defs.COLONY_RADIUS
+		var rad := int(Defs.bdef("quarry").radius)
+		var cover := {}
+		var quarries: Array = []
+		for b in c.buildings:
+			if b.kind != "quarry":
+				continue
+			quarries.append("%d:own%d,lv%d,%s,crew%d/%d,dry%d,reach%d,range%d" % [int(b.id), int(b.get("own", 0)), Levels.lv(b),
+				"done" if b.done else "site", int(b.workers), Levels.crew_max(b), int(b.get("dry", 0)),
+				c.gather_tiles("quarry", b.x, b.y), c.gather_count("quarry", b.x, b.y, false)])
+			_rock_mark(cover, c, int(b.x), int(b.y), rad)
+		var home_n := 0
+		var stone := 0
+		var lone := 0
+		var far := 0
+		for dy in range(-2 * cr, 2 * cr + 1):
+			for dx in range(-2 * cr, 2 * cr + 1):
+				var t := Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+				if t.y < 0 or t.y >= Defs.WORLD_H:
+					continue
+				var tt: int = s.world.tile(t.x, t.y)
+				if tt != Defs.Terrain.ROCK and tt != Defs.Terrain.BOULDER:
+					continue
+				if maxi(absi(dx), absi(dy)) > cr:
+					far += 1
+					continue
+				home_n += 1
+				stone += int(Defs.GATHER[tt][1])
+				lone += int(not cover.has(t))
+		var no := {}
+		var sites := 0
+		var best := 0
+		var best_at := Vector2i(-1, -1)
+		var union := {}
+		for oy in range(-cr, cr, 3):
+			for ox in range(-cr, cr, 3):
+				var x := posmod(c.home.x + ox, Defs.WORLD_W)
+				var y: int = c.home.y + oy
+				if c.gather_count("quarry", x, y, false) < Defs.GATHER_MIN_TILES:
+					continue
+				var e: String = c.placement_error("quarry", x, y)
+				if e != "":
+					no[e.left(24)] = int(no.get(e.left(24), 0)) + 1
+					continue
+				sites += 1
+				_rock_mark(union, c, x, y, rad)
+				var n: int = c.gather_tiles("quarry", x, y)
+				if n > best:
+					best = n
+					best_at = Vector2i(x, y)
+		var fresh := 0
+		for t in union:
+			fresh += int(not cover.has(t))
+		var works := "none"
+		if c.econ != null and Charter.chartered(c):
+			works = str(c.econ.officials.filled(c.econ.officials.R_WORKS)) if c.econ.officials.has_method("filled") else "?"
+		say("R seed=%d %s home=%d stone=%d lone=%d far=%d sites=%d best=%d at=%s get=%d new=%d store=%d made=%d people=%d minister=%s player_spot=%s no%s" % [
+			seed_v, clock4(s.tick), home_n, stone, lone, far, sites, best, best_at, union.size(), fresh, _have(R.STONE),
+			int(c.produced[R.STONE]), c.population(), works, _gather_spot("quarry"), no])
+		for q in quarries:
+			say("K seed=%d %s %s" % [seed_v, clock4(s.tick), q])
+
+	## The rock tiles colonists can walk to from a quarry at (x, y), added to `into`.
+	func _rock_mark(into: Dictionary, c, x: int, y: int, rad: int) -> void:
+		var reach: PackedByteArray = c._gather_reach("quarry", x, y)
+		var w := 2 * rad + 1
+		for j in w:
+			for i in w:
+				if reach[j * w + i] != 1:
+					continue
+				var t := Vector2i(posmod(x + 1 - rad + i, Defs.WORLD_W), y + 1 - rad + j)
+				var tt: int = s.world.tile(t.x, t.y)
+				if tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER:
+					into[t] = true
+
 	func _free4() -> Array:
 		var out := []
 		for aid in s.colony.cit.crew_ids():
@@ -397,7 +811,26 @@ class TownPlayer extends S3.S3Player:
 
 	# --- The late player ---
 
+	## --neutral: the first order after the charter is given `late_by` ticks late, once; all else is played the same.
+	func _late_order() -> void:
+		late_at = -1
+		var n: int = s.pending_count()
+		_late_player()
+		if late_from > 0:
+			if not late_said:
+				late_said = true
+				say("NEUTRAL seed=%d every look %d ticks late, from day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+		elif s.pending_count() > n:
+			say("NEUTRAL seed=%d first order after the charter %d ticks late, at day %.4f" % [seed_v, late_by, float(s.tick) / DAY])
+			late_by = 0
+
 	func _think() -> void:
+		if late_by > 0 and (int(s.tick) >= late_from if late_from > 0 else s.colony.cit != null and s.colony.cit.chartered):
+			late_at = int(s.tick) + late_by
+			return
+		_late_player()
+
+	func _late_player() -> void:
 		var c = s.colony
 		if late < 0:
 			if c.tech.unlocked("logistics") and logi_at < 0:
@@ -413,6 +846,7 @@ class TownPlayer extends S3.S3Player:
 		_staff4()
 		_crew4()
 		_sign4()
+		_outpost4()
 		_build4()
 		_poles4()
 		_upgrade4()
@@ -439,7 +873,7 @@ class TownPlayer extends S3.S3Player:
 
 	func _tech4() -> void:
 		var t = s.colony.tech
-		for id in (LATE_TECH + HIGH_TECH.slice(4, raising + 1) if Charter.chartered(s.colony) else EARLY_TECH):
+		for id in (LATE_TECH + HIGH_TECH.slice(4, maxi(raising, farm_to) + 1) if Charter.chartered(s.colony) else EARLY_TECH):
 			if not t.unlocked(id) and t.current != id and not t.queue.has(id) and _may("tech " + id, MIN):
 				s.enqueue(Commands.research_queue(s.tick, id, "add"))
 
@@ -550,6 +984,182 @@ class TownPlayer extends S3.S3Player:
 		said["charter"] = no
 		if no == "":
 			s.enqueue(CE.charter(s.tick))
+
+	# --- Stone from an outpost (--outpost=1): the player follows the warning ---
+
+	## Once the town is told that rock near home runs low: an outpost at the nearest rock outside, two quarries on its
+	## land, and the next one when that rock is gone. _staff4 fills the porters and the crews as any other. An outpost
+	## stands on explored land only: while the rock he sees is not, the hero walks there and back home.
+	const OUT_SEE := 176         # tiles from home he looks
+	const OUT_ROCK := 150        # rock tiles in a square of 30 round an outpost worth building
+	var out_on := false
+	var out_next := 0
+	var out_rows := 0
+	var scout := Vector2i(-1, -1)      # where the hero is walking to
+	var scout_till := 0                # he gives a target up at this tick
+	var scouted: Array = []            # targets he gave up
+	var scouts := 0
+
+	func _hero() -> void:
+		if scout.x < 0 or s.hero_down > 0:
+			super._hero()
+			return
+		var h: Vector2i = s.hero_tile()
+		var home: bool = scout == s.colony.home
+		var there: bool = Defs.tile_dist(h, scout) <= 6 if home \
+			else int(s.tick) % 30 == 0 and s.placement_error("outpost", scout.x, scout.y) != Outp.E_UNEXPLORED
+		if there or int(s.tick) >= scout_till:
+			if home:
+				scout = Vector2i(-1, -1)
+				_move(Vector2i.ZERO)
+				return
+			if there:
+				mark("rock_seen", "at=%s" % scout)
+				wait_till.erase("outpost")
+			else:
+				scouted.append(scout)
+			scout = s.colony.home
+			scout_till = int(s.tick) + 2 * MIN
+		var dx := wrapi(scout.x - h.x, -Defs.WORLD_W / 2, Defs.WORLD_W / 2)
+		var dy := scout.y - h.y
+		_unstick(Vector2i(signi(dx) if absi(dx) > 1 else 0, signi(dy) if absi(dy) > 1 else 0))
+
+	## The place on outpost b's land with the most rock in a quarry's range (every second tile looked at).
+	func _best_quarry(b: Dictionary) -> Vector2i:
+		var c = s.colony
+		var o: Vector2i = c.center(b)
+		var q := int(Defs.bdef("quarry").radius)
+		var m := Defs.OUTPOST_R + q
+		var w := 2 * m + 1
+		var sum := _rock_sum(o, m)
+		var v := w + 1
+		var spots: Array = []
+		for y in range(0, 2 * Defs.OUTPOST_R, 2):
+			for x in range(0, 2 * Defs.OUTPOST_R, 2):
+				var a := y * v + x
+				var n := sum[a + (2 * q + 1) * v + 2 * q + 1] - sum[a + (2 * q + 1) * v] - sum[a + 2 * q + 1] + sum[a]
+				if n >= Defs.GATHER_MIN_TILES:
+					spots.append([-n, y, x])
+		spots.sort()
+		for e in spots.slice(0, 300):
+			var p := Vector2i(posmod(o.x - Defs.OUTPOST_R + int(e[2]), Defs.WORLD_W), o.y - Defs.OUTPOST_R + int(e[1]))
+			if s.placement_error("quarry", p.x, p.y) == "":
+				return p
+		return c.quarry_place(o, Defs.OUTPOST_R, b)
+
+	## sum[y * v + x] = the rock tiles above and left of (x, y) in the square of m tiles round o (v = 2 * m + 2).
+	func _rock_sum(o: Vector2i, m: int) -> PackedInt32Array:
+		var w := 2 * m + 1
+		var terr: PackedByteArray = s.colony._tile_rect(o.x - m, o.y - m, w, w)
+		var v := w + 1
+		var sum := PackedInt32Array()
+		sum.resize(v * v)
+		for y in w:
+			var row := 0
+			for x in w:
+				var tt := terr[y * w + x]
+				row += int(tt == Defs.Terrain.ROCK or tt == Defs.Terrain.BOULDER)
+				sum[(y + 1) * v + x + 1] = sum[y * v + x + 1] + row
+		return sum
+
+	func _outpost4() -> void:
+		var c = s.colony
+		if not out_on or c.rock.is_empty():
+			return
+		mark("stone_warned", "store=%d" % _have(R.STONE))
+		_out_row()
+		if int(s.tick) < out_next:
+			return
+		out_next = int(s.tick) + MIN
+		var ops := 0
+		var room := false            # an outpost that is not done yet, or whose quarries still have rock
+		for b in pubs:
+			if b.kind != "outpost":
+				continue
+			ops += 1
+			if not b.done:
+				room = true
+				continue
+			mark("outpost_done", "id=%d" % int(b.id))
+			var live := 0
+			for q in pubs:
+				if q.kind == "quarry" and int(c.claim_op(q)) == int(b.id):
+					live += int(int(q.get("dry", 0)) == 0)
+					if q.done:
+						mark("outpost_quarry_done", "id=%d" % int(q.id))
+			if live < 2 and _may("outq %d" % int(b.id), RETRY):
+				var p := _best_quarry(b)
+				if p.x >= 0:
+					var no: String = s.placement_error("quarry", p.x, p.y)
+					said["outpost quarry"] = no
+					if no == "":
+						s.enqueue(Commands.place(s.tick, "quarry", p.x, p.y))
+						live += 1
+				else:
+					said["outpost quarry"] = "no place on outpost %d" % int(b.id)
+			room = room or live > 0
+		if room or ops >= Defs.OUTPOST_MAX or not _may("outpost", RETRY):
+			return
+		var at := _out_spot()
+		if at.x < 0:
+			return
+		mark("outpost_ordered", "at=%s dist=%d store=%d cost=%s" % [at, Defs.tile_dist(c.home, at), _have(R.STONE), c.outpost_cost()])
+		s.enqueue(Commands.place(s.tick, "outpost", at.x, at.y))
+
+	## The nearest place the game takes an outpost now with enough rock round it; said[] keeps why the nearest rock is not.
+	func _out_spot() -> Vector2i:
+		var c = s.colony
+		var m := OUT_SEE + 30
+		var v := 2 * m + 2
+		var sum := _rock_sum(c.home, m)
+		var spots: Array = []
+		for oy in range(-OUT_SEE, OUT_SEE + 1, 4):
+			for ox in range(-OUT_SEE, OUT_SEE + 1, 4):
+				if maxi(absi(ox), absi(oy)) <= Defs.COLONY_RADIUS:
+					continue
+				var a := (oy + m - 30) * v + ox + m - 30
+				var n := sum[a + 61 * v + 61] - sum[a + 61 * v] - sum[a + 61] + sum[a]
+				if n >= OUT_ROCK:
+					spots.append([ox * ox + oy * oy, ox, oy])
+		spots.sort()
+		var no := {}
+		var dark := Vector2i(-1, -1)
+		for e in spots:
+			var x := posmod(c.home.x + int(e[1]), Defs.WORLD_W)
+			var y: int = c.home.y + int(e[2])
+			if y < 0 or y >= Defs.WORLD_H:
+				continue
+			var err: String = s.placement_error("outpost", x, y)
+			if err == "":
+				return Vector2i(x, y)
+			no[err.left(40)] = int(no.get(err.left(40), 0)) + 1
+			if dark.x < 0 and err == Outp.E_UNEXPLORED \
+					and scouted.all(func(p): return Defs.tile_dist(p, Vector2i(x, y)) > 24):
+				dark = Vector2i(x, y)
+		if dark.x >= 0 and scout.x < 0:
+			scout = dark
+			scout_till = int(s.tick) + 2 * MIN
+			scouts += 1
+		said["outpost"] = "%d spots with rock: %s scouts=%d given up=%d" % [spots.size(), no, scouts, scouted.size()]
+		return Vector2i(-1, -1)
+
+	## O row, twice a day: each outpost with its store and porters, each quarry on its land, what the town has.
+	func _out_row() -> void:
+		if int(s.tick) < out_rows:
+			return
+		out_rows = int(s.tick) + DAY / 2
+		var c = s.colony
+		var line := ""
+		for b in pubs:
+			if b.kind == "outpost":
+				line += " op%d[%s d%d stone%d all%d porters%d/%d]" % [int(b.id), "done" if b.done else "site %s" % [b.delivered.slice(0, 2)],
+					Defs.tile_dist(c.home, c.center(b)), int(Outp.store_of(c, int(b.id)).get(R.STONE, 0)), c.op_stored(int(b.id)),
+					int(b.workers), Levels.crew_max(b)]
+			elif b.kind == "quarry" and int(c.claim_op(b)) > 0:
+				line += " q%d[%s dry%d tiles%d crew%d/%d]" % [int(b.id), "done" if b.done else "site", int(b.get("dry", 0)),
+					c.gather_tiles("quarry", b.x, b.y), int(b.workers), Levels.crew_max(b)]
+		say("O seed=%d %s store=%d made=%d people=%d rock=%s%s said=[%s|%s]" % [seed_v, clock4(s.tick), _have(R.STONE),
+			int(c.produced[R.STONE]), c.population(), c.rock, line, said.get("outpost", ""), said.get("outpost quarry", "")])
 
 	# --- Building ---
 
@@ -666,7 +1276,8 @@ class TownPlayer extends S3.S3Player:
 		if _open4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
-		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":
+		var spare: int = int(c.cit_host.newcomer_beds()) if beds_new and c.cit_host != null else c.housing_capacity() - int(c.population())
+		if spare < 3 and _open4("house") == 0 and _put4("house") == "":
 			return
 		if hungry_at >= 0 and int(s.tick) - hungry_at > TIGHT:
 			for kind in FOOD_KINDS:
@@ -752,6 +1363,8 @@ class TownPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.has("up") and not (int(b.up) >= 3):
 				return
+		if _farms4():
+			return
 		if _raise4():
 			return
 		for kind in kinds:
@@ -768,6 +1381,22 @@ class TownPlayer extends S3.S3Player:
 				if ok and _may("up %d" % int(b.id), MIN):
 					s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
 					return
+
+	## Lane farm-levels: the town's farms go up to --farms, one at a time, with half the goods in store. True when ordered now.
+	func _farms4() -> bool:
+		for b in pubs:
+			var to_lv: int = Levels.lv(b) + 1
+			if b.kind != "farm" or not b.done or to_lv > farm_to or Levels.can_upgrade(s.colony, b, to_lv) != "":
+				continue
+			var cost: Array = Levels.upgrade_cost("farm", to_lv - 1, to_lv)
+			var ok := true
+			for r in Defs.RES_COUNT:
+				ok = ok and _have(r) >= (int(cost[r]) + 1) / 2
+			if ok and _may("up %d" % int(b.id), MIN):
+				s.enqueue(Commands.upgrade(s.tick, b.id, to_lv))
+				mark("farm%d_ordered" % to_lv, "farm%d" % int(b.id))
+				return true
+		return false
 
 	## With bricks known, a public building of level 2 is ordered to level 3 (then on, up to --raise), whatever is in the
 	## store. One at a time. True when it was ordered now.
@@ -817,11 +1446,30 @@ func _initialize() -> void:
 	var sd := int(_arg("seed", "1"))
 	var p := TownPlayer.new(sd, names[diff])
 	p.raising = clampi(int(_arg("raise", "3")), 3, 5)
+	p.farm_to = clampi(int(_arg("farms", "0")), 0, 5)
 	p.stuck_min = maxi(5, int(_arg("stuck", "40")))
 	p.trace_min = maxi(5, int(_arg("trace", "60")))
+	p.late_by = clampi(int(_arg("neutral", "0")), 0, TB.THINK_TICKS - 1)
+	p.late_from = int(clampf(float(_arg("late-from", "0")), 0.0, 200.0) * DAY)
+	p.rock_on = _arg("rock", "0") == "1"
+	p.out_on = _arg("outpost", "0") == "1"
+	p.beds_new = _arg("beds", "all") == "newcomer"
+	p.births_days = clampi(int(_arg("births", "0")), 0, 100)
+	if p.births_days > 0:
+		p.noted = NotedFamilies.new()
+		p.noted.take(p.s)
+	p.crewlog = maxi(0, int(_arg("crewlog", "0")))
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
+	if p.births_days > 0:
+		p._births_row(p.s.tick)
+	p.rock_next = 0
+	p._rock_rows()
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
+	if _arg("save", "") != "":
+		var f := FileAccess.open(_arg("save", ""), FileAccess.WRITE)
+		f.store_string(load("res://sim/save_system.gd").to_json(p.s, 1))
+		f.close()
 	p.say("END seed=%d %s why=%s" % [sd, end, p._why4()])
 	print("TOWN3 seed=%d end=%s %s real=%ds people=%d dead=%d broke=%d stuck=%d %s ms=[%s] %s" % [sd, end, p.clock4(p.s.tick),
 		Time.get_ticks_msec() / 1000, p.s.colony.population(), p.deaths, p.broke, p.stuck_n, p.levels(),

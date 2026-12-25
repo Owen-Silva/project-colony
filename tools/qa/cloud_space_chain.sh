@@ -4,6 +4,8 @@
 # (STUCK, with why) and its one judged CHAIN line. Whole logs in the artifacts. The first argument is the mode:
 #   charter   first and cheap: seeds 1 and 2, only to the town charter. Does the played game work at all?
 #   full      seeds 1 and 2 and a seed with a lava or barren planet near home, to a town alive there, normal costs
+#   seeds     seeds 5 and 7 to the first launch (a change of the town's economy). WITHOUT=<commit> plays it with
+#             sim/citizens/host_colony.gd as it was in that commit, to compare (needs --fetch-depth 0)
 #   cost      seeds 1 and 2 with the three space techs at 60 and at 40 percent (only in this tool, never in the game)
 # Every run ends by itself: game days (DAYS), real seconds (WALL), 200 stuck minutes, 2 MB of its own lines, 20 MB of log.
 # cloudtest --committed --timeout 170 --artifacts "chain_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_space_chain.sh charter"
@@ -12,9 +14,13 @@ MODE=${1:-charter}
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OUT=$PWD/chain_out
 mkdir -p "$OUT"
+if [ -n "${WITHOUT:-}" ]; then
+	git show "$WITHOUT:sim/citizens/host_colony.gd" > sim/citizens/host_colony.gd || { echo "CHAIN GATE BAD no commit $WITHOUT"; exit 1; }
+	echo "WITHOUT: host_colony.gd of $WITHOUT"
+fi
 case "$MODE" in
 	charter) DAYS=${DAYS:-20}; WALL=${WALL:-3000} ;;
-	full | cost) DAYS=${DAYS:-60}; WALL=${WALL:-8400} ;;
+	full | cost | seeds) DAYS=${DAYS:-60}; WALL=${WALL:-8400} ;;
 	*) echo "CHAIN GATE BAD unknown mode $MODE"; exit 1 ;;
 esac
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || { echo "CHAIN GATE BAD import"; exit 1; }
@@ -43,6 +49,8 @@ case "$MODE" in
 		else
 			echo "NOTE no seed from 1 to 20 has a lava or barren planet to land on near home: that run is left out"
 		fi ;;
+	seeds)
+		for s in 5 7; do add "seed_$s --seed=$s --until=launch"; done ;;
 	cost)
 		for s in 1 2; do for c in 60 40; do add "cost${c}_$s --seed=$s --cost=$c"; done; done ;;
 esac

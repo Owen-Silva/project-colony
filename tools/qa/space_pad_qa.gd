@@ -13,6 +13,7 @@ const SpaceView = preload("res://game/space_view.gd")
 var main
 var qa
 var out := "shots"
+var panel_only := false              # --panel: only the panel in each state (a small window, where the rest has no room)
 var fails := 0
 var passes := 0
 
@@ -20,6 +21,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="):
 			out = a.substr(6)
+		panel_only = panel_only or a == "--panel"
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -77,17 +79,21 @@ func _tree(s) -> void:
 		tech.done[id] = true
 
 ## The panel's words against the sim, and its place on the screen.
-func _panel(s, b: Dictionary, name: String) -> void:
+func _panel(s, b: Dictionary, name: String, why := "") -> void:
 	await qa.wait(0.6)
 	var p = main.hud_colony.pad_row
 	if not check(name + ": the rocket lines show", p.is_visible_in_tree(), "'%s'" % p.info.text):
 		return
 	var want: String = ["No rocket on the pad.", "%d%% built" % Pad.built_pct(b), "Fuel: %d%%" % Pad.fuel_pct(b), "Ready to load."][Pad.state(b)]
 	check(name + ": the state is the sim's", p.info.text.contains(want), "'%s'" % p.info.text)
-	check(name + ": the reason is the sim's", p.why.text == Pad.why(s, b), "'%s'" % p.why.text)
+	check(name + ": the reason is the sim's", p.why.text == (Pad.why(s, b) if why == "" else why), "'%s'" % p.why.text)
 	var win := Rect2(Vector2.ZERO, Vector2(root.size))
 	check(name + ": the panel is on the screen", win.encloses(main.hud_colony.panel.get_global_rect()), str(main.hud_colony.panel.get_global_rect()))
 	check(name + ": the rocket lines fit the panel", main.hud_colony.panel.get_global_rect().grow(1).encloses(Rect2(p.global_position, Vector2(p.size.x, 1))))
+	if Pad.state(b) == Pad.READY:
+		var seen: Rect2 = main.hud_colony._mid_box.get_global_rect().intersection(win).grow(0.5)
+		for f: Button in [p.load_btn, p.where_btn, p.launch_btn]:
+			check("%s: '%s' shows without scrolling" % [name, f.text], f.is_visible_in_tree() and seen.encloses(f.get_global_rect()), "%s in %s" % [f.get_global_rect(), seen])
 	await qa.shot("panel-" + name)
 
 func _press(b: Button) -> void:
@@ -110,7 +116,11 @@ func _run() -> void:
 	s.colony.tech.levels_switch_on()
 	s.colony.tech.unlock_all(true)
 	s.colony.tech.done["space_alloys"] = true
-	await _tree(s)
+	if panel_only:
+		s.colony.tech.done["rocketry"] = true
+		s.colony.tech.done["space_flight"] = true
+	else:
+		await _tree(s)
 	# a town: pad, power, storage, a street of houses
 	var p: Vector2i = Rig._spot(s, 14, 12)
 	if not check("room for a town", p.x >= 0):
@@ -153,7 +163,16 @@ func _run() -> void:
 	for at in [["1-building", 1, 5], ["2-fuel", 4, 6], ["3-ready", 5, 0]]:
 		b["rk"] = {"s": at[1], "n": at[2]}
 		await _panel(s, b, at[0])
+	# the crew in bed: the game is paused, so each worker's own task is put back after the picture
 	b["rk"] = {"s": 1, "n": 5}
+	var crew: Array = s.colony.agents.filter(func(a): return int(a.b) == int(b.id))
+	check("the pad has a crew", not crew.is_empty(), str(crew.size()))
+	var was := crew.map(func(a): return a.task)
+	for a in crew:
+		a["task"] = {"k": "shelter", "s": "go"}
+	await _panel(s, b, "1-asleep", "The crew is asleep. Work goes on in the morning.")
+	for i in crew.size():
+		crew[i]["task"] = was[i]
 	await qa.wait(0.6)
 	await _press(row.stop_btn)
 	await _panel(s, b, "4-stop-asks")
@@ -162,6 +181,9 @@ func _run() -> void:
 	await _press(row.yes_btn)
 	check("the second press stops it", await qa.until(func(): return not b.has("rk"), 5.0))
 	s.paused = true
+	if panel_only:
+		_end()
+		return
 	# the map: the building steps, then day and night. The hero stands high, so the whole rocket is on the screen
 	_stand(s, p.x + 3, p.y + 2)
 	main.select_building(-1)

@@ -267,13 +267,22 @@ func looking() -> bool:
 func _look_on() -> void:
 	if _done:
 		return
-	_search.step()
-	_done = _search.done
+	# The colours of the ground need the biomes' drawing scripts. Asked for before they are loaded they stop the game for a
+	# second (the first window after a start without the title screen), so the ground and the places wait for them here.
+	var ready := _world != null or BiomeBake.recipes_step()
+	if _world != null or _search.world == null:
+		_search.step()
+	if _search.world != null and not ready:
+		return
 	if _world == null and _search.world != null:
+		if _look == null:
+			_look = BiomeBake.plan_for(_search.world)
+		if not MapView.palette_ahead(_look):   # one landscape a frame
+			return
 		_world = _search.world
-		_look = BiomeBake.plan_for(_world)
 		_pal = MapView.palette_of(_look)
 		found_world.emit(_world)
+	_done = _search.done
 	var had := spots.size()
 	for at: Vector2i in _search.spots.slice(had):
 		spots.append(at)

@@ -101,13 +101,15 @@ func test_school_words(t) -> void:
 		for part in [row[1], row[2], row[4]]:
 			t.check(not String(part).contains(" - ") and not String(part).contains(";"), "plain words: %s" % part)
 
-## A row's whole line can be read on the page, also in a big town at the most meals.
+## A row's whole line can be read on the page, also in a big town at the most meals. The rows stand in a list that scrolls,
+## so its scroll bar's width is not theirs.
 func scene_test_school_line_fits_its_row(t) -> void:
 	var m = _open(t, Ed._town(43))
 	var g = _laws(m)
 	for row in GovScreen.SCHOOL_ROWS:
 		var note: Label = g.school_ctl[String(row[0])].note
-		var room: float = GovScreen.PAGE_ART.x * GameTheme.ui_scale
+		var list: ScrollContainer = g.pages.laws.find_child("LawRows", true, false).get_parent()
+		var room: float = GovScreen.PAGE_ART.x * GameTheme.ui_scale - list.get_v_scroll_bar().get_combined_minimum_size().x
 		for c in note.get_parent().get_children():
 			if c != note:
 				room -= (c as Control).get_combined_minimum_size().x + note.get_parent().get_theme_constant("separation")
@@ -252,6 +254,7 @@ func scene_test_school_overrule_and_hand_back(t) -> void:
 	t.check(not back.visible, "nothing to hand back yet")
 	var tall: float = (g.pages.laws as Control).get_combined_minimum_size().y / GameTheme.ui_scale
 	t.check(tall <= GovScreen.PAGE_ART.y, "with the minister's row the page still ends above the footer line: %.0f of %.0f" % [tall, GovScreen.PAGE_ART.y])
+	t.check(g.pages.laws.find_child("LawRows", true, false).is_ancestor_of(back), "its rows scroll (each one is reached in tests/test_bar_clear.gd)")
 	var v := GovScreen.school_value(s, "study_grant")
 	var name := "SchoolUp_study_grant" if v < CE.SCHOOL_LEVER_MAX else "SchoolDown_study_grant"
 	var want := v + (1 if v < CE.SCHOOL_LEVER_MAX else -1)
@@ -272,8 +275,8 @@ func scene_test_school_overrule_and_hand_back(t) -> void:
 
 ## The panel is 600 art px wide and runs off the right side of a small window: there "Hand back" stands first in its row,
 ## whole on the screen, with what it hands back next to it. In a window with room it stays last.
-## The phone page is one long list (nits-2): the row lies further down, so the test scrolls to it as a player does. A
-## click where the row would be without scrolling lands under the list, on nothing.
+## The rows stand in a list (on a phone the whole page is one, nits-2): the row can lie further down, so the test scrolls to
+## it as a player does. A click where the row would be without scrolling lands under the list, on nothing.
 func scene_test_school_hand_back_on_small_windows(t) -> void:
 	var was := GameTheme.ui_scale
 	var s = Ed._town(43)
@@ -293,11 +296,11 @@ func scene_test_school_hand_back_on_small_windows(t) -> void:
 		g.refresh()
 		Rig._sort(g.root)
 		var back := _btn(g, "HandBack_school")
-		if g.phone:
-			g.page_scroll.ensure_control_visible(back)
-			Rig.settle(m)
-			t.check((g.page_scroll as Control).get_global_rect().encloses(back.get_global_rect()), "%s: Hand back is whole inside the list (%s in %s)" % [vp,
-				back.get_global_rect(), (g.page_scroll as Control).get_global_rect()])
+		var list: ScrollContainer = g.page_scroll if g.phone else g.pages.laws.find_child("LawRows", true, false).get_parent()
+		list.ensure_control_visible(back)
+		Rig.settle(m)
+		t.check(list.get_global_rect().encloses(back.get_global_rect()), "%s: Hand back is whole inside the list (%s in %s)" % [vp,
+			back.get_global_rect(), list.get_global_rect()])
 		var r := back.get_global_rect()
 		t.check(back.is_visible_in_tree() and r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r), "%s: Hand back is whole on the screen (%s)" % [vp, r])
 		var txt: String = (g.school_lock.label as Label).text

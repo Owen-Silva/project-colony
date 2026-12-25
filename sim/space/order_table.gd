@@ -18,7 +18,7 @@ const TABLE := {
 	"arms_order": TOWN, "arms_offer": TOWN, "arms_request": TOWN, "arms_deal": TOWN, "retrain": TOWN,
 	"wall_upgrade": TOWN, "wall_upgrade_cancel": TOWN, "mine": TOWN,   # mine = soldiers lay a landmine from the armoury
 	"letter": TOWN, "letter_read": TOWN, "deal": TOWN, "diplo": TOWN, "pact": TOWN,
-	"bridge": TOWN, "bridge_upgrade": TOWN, "line": TOWN, "line_del": TOWN, "vessel": TOWN,
+	"bridge": TOWN, "bridge_upgrade": TOWN, "line": TOWN, "line_del": TOWN, "vessel": TOWN, "vessel_del": TOWN,
 	"ship_order": TOWN, "unload_at": TOWN, "return_to_base": TOWN, "air_order": TOWN, "ship_board": TOWN,
 	"upgrade": TOWN, "upgrade_cancel": TOWN, "held_town": TOWN,
 	"space_rocket": TOWN, "space_load": TOWN, "space_unload": TOWN, "space_launch": TOWN, "space_land": TOWN, "space_name": TOWN, "space_route": TOWN,

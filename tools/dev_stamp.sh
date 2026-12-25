@@ -3,6 +3,8 @@
 #   application/config/version = "<config/version>-dev.<7-char sha>", colony/dev/build_date = "<UTC yyyy-mm-dd>".
 # The sha: $DEV_SHA when set; in a cloudtest snapshot (.cloudtest-job/ present) the snapshot commit's parent (= the
 # pushed lane head; read from the raw commit, so a shallow clone works); else HEAD. Prints "DEV STAMP <version> <date>".
+# STAMP_BASE=<word> replaces the version number in front ("space-test" -> "space-test-dev.<sha>": the space test build
+# must not call itself by a released version).
 # Sourced or run from the repo root: bash tools/dev_stamp.sh
 set -u
 SHA="${DEV_SHA:-}"
@@ -18,6 +20,7 @@ fi
 BASE=$(grep -m1 '^config/version=' project.godot | sed 's/^config\/version="\([^"]*\)".*/\1/')
 BASE=${BASE%%-dev*}
 [ -n "$BASE" ] || BASE="0.0.0"
+BASE="${STAMP_BASE:-$BASE}"
 VER="$BASE-dev.$SHA"
 DATE=$(date -u +%Y-%m-%d)
 sed -i "s/^config\/version=.*/config\/version=\"$VER\"/" project.godot

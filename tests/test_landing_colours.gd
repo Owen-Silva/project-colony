@@ -125,3 +125,67 @@ func scene_test_landing_colours_are_the_planets_own(t) -> void:
 			w.gen = null                 # it points at itself
 	Bake.reset()
 	MapView._pal_planet = null
+
+## The biomes' drawing scripts are not loaded yet (a start without the title screen): the window waits for them with the game
+## running, a few scripts a frame, offers nothing until then, and ends with the ground it shows when they were there.
+func scene_test_landing_window_waits_for_the_recipes(t) -> void:
+	Bake.reset()
+	var all: int = Bake.recipes().size()
+	var w := Ground.new()
+	w.ids = PackedByteArray(Look.GROUPS[0])
+	for i in w.ids.size():
+		w.pals.append(Params.pal_pack(1, 1, 1))
+	var f := Found.new()
+	f.world = w
+	f.spots = [Vector2i(300, 200), Vector2i(900, 220)]
+	var what := {"to": 1, "planet": "There"}
+	var ask := func(_x: int, _y: int) -> String: return ""
+	var pics: Array = []
+	for cold in [false, true, true]:
+		if cold:
+			Bake._recipes = null
+			Bake._tints.clear()
+			Bake._lava.clear()
+		var closed: bool = pics.size() == 2      # the last time it is closed and opened again in the middle
+		var pk := LandingPicker.new()
+		t.root.add_child(pk)
+		pk.set_process(false)
+		var had := 0 if cold else all
+		var most := 0
+		var tints := Bake._tints.size()
+		var most_tints := 0
+		var early := false
+		var n := 0
+		pk.open(what, f, All.new(), ask, [])
+		while n < 3000:
+			var now: int = Bake._got.size() if Bake._recipes == null else all
+			most = maxi(most, now - had)
+			had = now
+			most_tints = maxi(most_tints, Bake._tints.size() - tints)
+			tints = Bake._tints.size()
+			if Bake._recipes == null or pk._world == null:
+				early = early or not pk.looking() or not pk.ok_btn.disabled or not pk.spots.is_empty() or not pk._tex.is_empty()
+			if closed and now > 0 and now < all:
+				closed = false
+				pk.close()
+				t.check(not pk.is_open(), "closed in the middle")
+				pk.open(what, f, All.new(), ask, [])
+				continue
+			if not pk.looking():
+				break
+			pk._process(0.016)
+			OS.delay_msec(2)
+			n += 1
+		if cold:
+			t.check(most > 0 and most <= Bake.GATHER, "%d of %d scripts in one frame, %d frames" % [most, all, n])
+			t.check(most_tints == 1, "%d landscapes' colours in one frame" % most_tints)
+			t.check(not early, "nothing is offered before they are there")
+			t.check(not closed, "it was closed in the middle where it was to be")
+		t.check(not pk.looking() and pk.spots == f.spots and pk.spot == f.spots[0], "then the places, the first one picked: %s" % [pk.spots])
+		var im: Array = pk._chunks_in_view().map(func(c): return pk._chunk(c).get_data())
+		pics.append(var_to_bytes(im).hex_encode().sha256_text())
+		pk.close()
+		pk.free()
+	t.check(pics[0] == pics[1] and pics[0] == pics[2], "the same ground however it was opened: %s" % [pics])
+	w.gen = null
+	Bake.reset()

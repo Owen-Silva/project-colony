@@ -34,6 +34,7 @@ const Bridges = preload("res://sim/bridges.gd")             # v0.2.2: the bridge
 const Contract = preload("res://ui/contract.gd")           # cost_text for the bridge price
 const NavyRouteView = preload("res://game/navy_route_view.gd")   # navy-n8: ship orders + route line, M map
 const DistrictLayer = preload("res://game/district_layer.gd")   # lane tower2: painted tower district, M map
+const CommandMode = preload("res://game/command_mode.gd")   # tag_spot: the nearest free place for a tag
 const AirPanel = preload("res://ui/air_panel.gd")   # navy-n9: plane orders + range ring, M map
 
 const DRAG_PX := 10.0                     # right-drag longer than this = a formation line
@@ -57,16 +58,23 @@ const KIND_COL := [Color(0.95, 0.93, 0.85), Color(1.0, 0.4, 0.35), Color(1.0, 0.
 const SCOUT_COL := Color(0.55, 0.9, 0.95)          # map-command: OrdersArmy.Kind.SCOUT / BLOCKADE (KIND_COL 7, 8)
 const LOG := Color(0.72, 0.48, 0.27)
 const LOG_HI := Color(0.88, 0.66, 0.40)
+const HINT_BACK := Color(0.07, 0.05, 0.07, 0.72)   # reach-3: behind the hint in its fixed place (a narrow window)
+const HINT_EDGE := 6.0             # ... art px from the window's sides and the things under it
+const HINT_PAD := 4.0              # ... and round its text
 const BOX_FILL := Color(0.98, 0.82, 0.42, 0.12)
 ## map-command tools (the army panel's buttons / hotkeys): what the cursor label says.
-const TOOL_TITLE := {"move": "Move", "attack": "Attack", "scout": "Scout area", "blockade": "Blockade", "patrol": "Patrol"}
+const TOOL_TITLE := {"move": "Move", "attack": "Attack", "scout": "Scout area", "blockade": "Blockade", "patrol": "Patrol",
+	"shell": "Shell a spot"}
 const TOOL_HINT := {"move": "Click a spot, or drag a line to stand on.",
 	"attack": "Click an enemy, or a spot / a dragged line to fight at.",
 	"scout": "Click the area to sweep; drag to size it.",
 	"blockade": "Drag a line across the road; a click blocks across the way.",
-	"patrol": "Click points; right-click to start the loop."}
+	"patrol": "Click points; right-click to start the loop.",
+	"shell": "Click a spot to fire at. Ships must be close to it."}
+## reach-2: what the Shell button says with no big gun picked (combat.gd AREA_FIRE_FLAGS: the units that take the order).
+const NO_GUNS := "Only mortars, artillery and destroyers can shell a spot."
 const TOOL_KEYS := {KEY_G: "move", KEY_F: "attack", KEY_E: "scout", KEY_B: "blockade", KEY_R: "patrol", KEY_H: "hold",
-	KEY_X: "retreat"}
+	KEY_X: "retreat", KEY_K: "shell"}
 ## Single-tile pieces (one click places one); the rest lay a run (drag).
 const ONE_TILE := ["gate", "stone_gate", "tower", "gun_turret"]
 const RUN_KINDS := ["palisade", "stone_wall", "concrete_wall", "spike_trap"]
@@ -108,6 +116,7 @@ var _l0 := Vector2()                      # tool / box: left press, screen
 var _l1 := Vector2()
 var _lt0 := Vector2()                     # tool: left press, fractional tiles
 var _lpress := false                      # box-select: left press on empty map (panel open)
+var hint_rect := Rect2()                 # where the last label block was drawn (reach-3: tests)
 var _boxing := false                      # box-select: dragged past DRAG_PX
 var _lshift := false
 
@@ -512,6 +521,11 @@ func start_tool(t: String) -> void:
 		return
 	if not TOOL_TITLE.has(t):
 		return
+	if t == "shell" and gun_squads().is_empty():
+		var hud = main.get("hud") if main != null else null
+		if hud != null:
+			hud.toast(NO_GUNS)
+		return
 	if _tool == t:
 		cancel_tool()
 		return
@@ -528,6 +542,21 @@ func start_tool(t: String) -> void:
 func planes_picked() -> bool:
 	return chips != null and AirPanel.has_planes(_army(), Array(chips.selected))
 
+## reach-2: the selected squads that can shell a spot (a living mortar, artillery piece or destroyer in them).
+func gun_squads() -> Array:
+	var out: Array = []
+	var army = _army()
+	if army == null or chips == null:
+		return out
+	for sq in chips.selected:
+		if sq >= army.squads.n or army.squads.alive[sq] == 0:
+			continue
+		for u in army.squads.members[sq]:
+			if (army.flags[u] & (AD.F_INDIRECT | AD.F_SHORE_FIRE)) != 0 and army.state[u] != AD.St.FREE and army.state[u] != AD.St.DOWNED:
+				out.append(sq)
+				break
+	return out
+
 func cancel_tool() -> void:
 	_tool = ""
 	_pts.clear()
@@ -543,7 +572,7 @@ func select_all() -> void:
 	chips.set_selection(Array(ids))
 
 ## M map keys while the army panel is up (main._screen_key, before its own letters). Ctrl+A = all my squads; with
-## squads selected: G move, F attack, E scout, B blockade, R patrol, H hold, X home. True = used.
+## squads selected: G move, F attack, E scout, B blockade, R patrol, H hold, X home, K shell. True = used.
 func map_key(e: InputEventKey) -> bool:
 	if not e.pressed or e.echo or not panel_on():
 		return false
@@ -603,7 +632,7 @@ static func scout_radius(a: Vector2, b: Vector2) -> int:
 
 ## Left release with a tool armed: the order for every selected squad. Shift = queue it and keep the tool.
 func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
-	var ids: Array = Array(chips.selected)
+	var ids: Array = gun_squads() if _tool == "shell" else Array(chips.selected)
 	if ids.is_empty():
 		cancel_tool()
 		return
@@ -630,6 +659,9 @@ func _apply_tool(sp: Vector2, drag: bool, queue: bool) -> void:
 			cmd = scout_cmd(t, ids, a, scout_radius(_lt0, te) if drag else 0, queue)
 		"blockade":
 			cmd = blockade_cmd(t, ids, a, c if drag else Vector2i(-1, -1), queue)
+		"shell":
+			queue = false   # (the sim starts a barrage at once, it never waits in the queue)
+			cmd = Commands.army_order(t, ids, "fire_area", c.x, c.y)
 		"patrol":
 			if (_pts.is_empty() or _pts[_pts.size() - 1] != c) and _pts.size() < OrdersArmy.QMAX - 1:
 				_pts.append(c)   # (a fresh patrol takes one extra slot for the squad's start point)
@@ -964,6 +996,26 @@ func _draw_inspected(t: Vector2i) -> void:
 	root.draw_rect(r.grow(1.0), SHADOW, false, 3.0)
 	root.draw_rect(r, RING, false, 2.0)
 
+## reach-2: the spot a squad's big guns shell (it is not in the order queue): a line from the squad and a crosshair.
+func _draw_shelling(army, sq: int) -> void:
+	if army.squads.op[sq] != AD.Op.FIRE_AREA or army.fire_area_tx(sq) < 0:
+		return
+	var c := SquadChips.squad_centre(army, sq)
+	if c.x < 0:
+		return
+	var col: Color = KIND_COL[OrdersArmy.Kind.ATTACK]
+	var p := to_screen(army.squads.ox[sq] / float(Defs.SUB), army.squads.oy[sq] / float(Defs.SUB))
+	_dashed(to_screen(c.x / float(Defs.SUB), c.y / float(Defs.SUB)), p, col)
+	_crosshair(p, col)
+
+func _crosshair(p: Vector2, col: Color) -> void:
+	for pass_i in 2:
+		var ink := SHADOW if pass_i == 0 else col
+		var w := 4.0 if pass_i == 0 else 2.0
+		root.draw_arc(p, 8.0, 0.0, TAU, 20, ink, w)
+		for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			root.draw_line(p + d * 4.0, p + d * 13.0, ink, w)
+
 ## Squad centre -> each queued order point (attack: the target's position).
 func _draw_path(army, sq: int) -> void:
 	var O = army.orders
@@ -971,6 +1023,7 @@ func _draw_path(army, sq: int) -> void:
 		return
 	var n: int = O.queue_len(sq)
 	if n <= 0:
+		_draw_shelling(army, sq)
 		return
 	var c := SquadChips.squad_centre(army, sq)
 	if c.x < 0:
@@ -1107,6 +1160,9 @@ func _draw_tool() -> void:
 			else:
 				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, SHADOW, 4.0)
 				root.draw_arc(_mouse, 6.0, 0.0, TAU, 16, col, 2.0)
+		"shell":
+			col = KIND_COL[OrdersArmy.Kind.ATTACK]
+			_crosshair(_mouse, col)
 		"scout":
 			col = SCOUT_COL
 			var c := _l0 if _ldown else _mouse
@@ -1142,9 +1198,9 @@ func _draw_tool() -> void:
 		label += "  r %d" % scout_radius(_lt0, to_tile(_l1))
 	elif _tool == "patrol" and not _pts.is_empty():
 		label += "  %d point%s" % [_pts.size(), "" if _pts.size() == 1 else "s"]
-	var n: int = chips.selected.size() if chips != null else 0
+	var n: int = 0 if chips == null else (gun_squads().size() if _tool == "shell" else chips.selected.size())
 	label += "  (%d squad%s)" % [n, "" if n == 1 else "s"]
-	var hint := String(TOOL_HINT.get(_tool, "")) + " Shift = queue. Esc stops."
+	var hint := String(TOOL_HINT.get(_tool, "")) + (" Esc stops." if _tool == "shell" else " Shift = queue. Esc stops.")
 	_cursor_label(label, hint, col.lerp(TEXT, 0.5))
 
 func _cursor_label(label: String, hint: String, col: Color) -> void:
@@ -1157,10 +1213,35 @@ func _cursor_label(label: String, hint: String, col: Color) -> void:
 ## edge), and it never covers the top-right badge ("PAUSED   Zoom 1x", the players chip under it) nor a waypoint name:
 ## it slides down past them. The bridge drag's "too long" reason reached the screen edge and sat on the badge.
 func _label_block(label: String, hint: String, col: Color) -> void:
+	var b := label_layout(label, hint)
+	hint_rect = b.rect
+	if b.back:
+		root.draw_rect(b.rect, HINT_BACK)
+	for i in b.lines.size():
+		root.draw_string(_font, b.at + Vector2(0.0, b.lh * i), b.lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, b.fs,
+			col if i < b.titles else HINT_TEXT)
+
+## Where that block stands and how it is broken: {rect, at (first baseline), lines, titles, lh, fs, back}. Draws nothing.
+## A15: on the map a block that finds no place clear of the cards in one long line is broken shorter.
+const HINT_SHARES := [1.0, 0.6, 0.42, 0.33]    # of the longest line
+func label_layout(label: String, hint: String) -> Dictionary:
+	var first := _label_try(label, hint, 1.0)
+	if not _in_map() or _off_cards(first.rect):
+		return first
+	for share: float in HINT_SHARES.slice(1):
+		var b := _label_try(label, hint, share)
+		if _off_cards(b.rect):
+			return b
+	return first
+
+func _label_try(label: String, hint: String, share: float) -> Dictionary:
+	if _font == null:
+		_font = PixelFont.get_font_outlined()
 	var k := float(GameTheme.ui_scale)
 	var fs := PixelFont.size_for(GameTheme.ui_scale)
 	var edge := 12.0 * k                     # the screen's gold frame is ~5k wide: keep text off it on the right
-	var maxw := maxf(40.0 * k, root.size.x - 4.0 * k - edge)
+	var fixed := hint_fixed()
+	var maxw := maxf(40.0 * k, (root.size.x - (2.0 * (HINT_EDGE + HINT_PAD) * k if fixed else 4.0 * k + edge)) * share)
 	var top := wrap_text(_font, label, fs, maxw)
 	var lines := top.duplicate()
 	if hint != "":
@@ -1171,15 +1252,121 @@ func _label_block(label: String, hint: String, col: Color) -> void:
 	var lh := float(fs) + 2.0 * k
 	var h := lh * lines.size()
 	var asc := _font.get_ascent(fs)
+	var out := {"lines": lines, "titles": top.size(), "lh": lh, "fs": fs, "back": fixed}
+	if fixed:
+		var high := h + 2.0 * HINT_PAD * k
+		out.rect = hint_spot(root.size, high, HINT_EDGE * k, _hint_blocks())
+		if not _off_cards(out.rect):      # A15: at 320 wide with the key card open the strip climbed behind the goal cards
+			var room := Rect2(Vector2.ZERO, root.size).grow(-HINT_EDGE * k)
+			out.rect.size.x = minf(w + 2.0 * HINT_PAD * k, room.size.x)
+			out.rect.position = CommandMode.tag_spot(out.rect.position, out.rect.size, room, map_cards(), k)
+		out.at = out.rect.position + Vector2(HINT_PAD * k, HINT_PAD * k + asc)
+		return out
 	var at := _mouse + Vector2(10.0, 18.0) * k
 	at.x = clampf(at.x, 4.0 * k, maxf(4.0 * k, root.size.x - w - edge))   # near the right edge it stays on screen
 	if at.y - asc + h > root.size.y - 4.0 * k:                                  # near the bottom it goes above the cursor
 		at.y = maxf(4.0 * k + asc, _mouse.y - 6.0 * k - h + asc)
 	at = _off_wp_labels(at, w, fs, k, h)
 	at = label_clear_of(at, w, asc, h, _hud_boxes(), Vector2.ZERO, 2.0 * k)
-	for i in lines.size():
-		root.draw_string(_font, at + Vector2(0.0, lh * i), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
-			col if i < top.size() else HINT_TEXT)
+	at = off_keys(at, w, asc, h, k)
+	out.at = at
+	out.rect = Rect2(at.x, at.y - asc, w, h)
+	return out
+
+## Lane reach-3: on the map of a narrow window every hint has one fixed place instead of the pointer's.
+func hint_fixed() -> bool:
+	return _in_map() and GameTheme.narrow(root.size)
+
+## Lane reach-3: a label block moved off the map's key card (the NAVY and AIR labels use it too, `more` = their panels).
+func off_keys(at: Vector2, w: float, asc: float, h: float, k: float, more: Array[Rect2] = []) -> Vector2:
+	if not _in_map() or not main.map_view.has_method("key_rects"):
+		return at
+	var boxes := _name_boxes()
+	boxes.append_array(more)
+	for r: Rect2 in main.map_view.key_rects():
+		at = label_off_card(at, w, asc, h, Rect2(r.position - root.global_position, r.size), boxes, 2.0 * k)
+	var up := Vector2(0.0, asc)
+	if not _off_cards(Rect2(at - up, Vector2(w, h))):     # A15: the nearest place that lies on no card, name or the pointer
+		boxes.append_array(map_cards())
+		boxes.append(Rect2(_mouse, Vector2.ZERO).grow(4.0 * k))
+		var room := Rect2(4.0 * k, 4.0 * k, root.size.x - 16.0 * k, root.size.y - 8.0 * k)
+		at = CommandMode.tag_spot(at - up, Vector2(w, h), room, boxes, 2.0 * k) + up
+	return at
+
+## A15: every card, bar and button of the map page on screen now (screen rects): a tool's hint lies on none of them.
+func map_cards() -> Array:
+	var out := _hint_blocks()
+	for n in [panel, navy.panel if navy != null else null, air]:
+		if n is Control and n.is_visible_in_tree():
+			out.append(n.get_global_rect())
+	for nm in ["_wp_panel", "_power_btn", "_power_box"]:
+		var c = main.map_view.get(nm)
+		if c is Control and c.is_visible_in_tree():
+			out.append(c.get_global_rect())
+	for own in [["hud_colony", "top_rect"], ["hud", "_goal_cards_rect"], ["hud", "_clock_card_rect"], ["hud_survival", "banner_rect"]]:
+		var h = main.get(own[0])
+		if h is Object and is_instance_valid(h) and h.has_method(own[1]):
+			out.append(h.call(own[1]))
+	return out.filter(func(r: Rect2) -> bool: return r.has_area())
+
+func _off_cards(at: Rect2) -> bool:
+	for r: Rect2 in map_cards():
+		if r.grow(-0.5).intersects(at):
+			return false
+	return true
+
+## Lane reach-3: what the hint's fixed place in a narrow window stands above: the squad strip, the hero's bars, the menu
+## bar (_card_blocks), the hotbar's row and the map's "Keys" button with its card.
+func _hint_blocks() -> Array:
+	var out := _card_blocks()
+	var hc = main.get("hud_colony")
+	if hc != null and is_instance_valid(hc) and hc.has_method("bottom_rects"):
+		out.append_array(hc.bottom_rects())
+	if main.map_view.has_method("key_rects"):
+		out.append_array(main.map_view.key_rects())
+	return out
+
+## The lowest full-width strip `h` high in a window of `vp` that lies on none of `blocks` (screen rects). Pure (tests).
+static func hint_spot(vp: Vector2, h: float, edge: float, blocks: Array) -> Rect2:
+	var at := Rect2(edge, vp.y - edge - h, vp.x - 2.0 * edge, h)
+	for _pass in blocks.size():
+		var y := at.end.y
+		for r: Rect2 in blocks:
+			if r.has_area() and r.intersects(at):
+				y = minf(y, r.position.y - edge * 0.5)
+		if y >= at.end.y:
+			break
+		at.position.y = y - h
+	return at
+
+## The badge, the players chip and the waypoint names in this canvas's coordinates.
+func _name_boxes() -> Array[Rect2]:
+	var out := _hud_boxes()
+	if main.map_view.has_method("wp_label_boxes"):
+		var off: Vector2 = main.map_view.overlay_origin() - root.global_position
+		for b: Rect2 in main.map_view.wp_label_boxes():
+			out.append(Rect2(b.position + off, b.size))
+	return out
+
+## Lane reach-3: a label block (as in label_clear_of) that meets the map's key card goes above it or left of it: the
+## shorter way that is on screen and clear of `boxes`; when both cover a name, the shorter one on screen. Pure (tests).
+static func label_off_card(at: Vector2, w: float, asc: float, h: float, card: Rect2, boxes: Array[Rect2], gap: float) -> Vector2:
+	if not card.grow(gap).intersects(Rect2(at.x, at.y - asc, w, h)):
+		return at
+	var ways: Array[Vector2] = []
+	var up := Vector2(at.x, card.position.y - gap - h + asc)
+	var left := Vector2(card.position.x - gap - w, at.y)
+	if up.y - asc >= gap:
+		ways.append(up)
+	if left.x >= gap:
+		ways.append(left)
+	if ways.size() == 2 and at.distance_to(ways[1]) < at.distance_to(ways[0]):
+		ways.reverse()
+	for p in ways:
+		var blk := Rect2(p.x, p.y - asc, w, h)
+		if not boxes.any(func(b: Rect2) -> bool: return b.intersects(blk)):
+			return p
+	return ways[0] if not ways.is_empty() else at
 
 ## The top-right badge and the players chip under it, in this canvas's coordinates (none when hidden or absent).
 func _hud_boxes() -> Array[Rect2]:

@@ -99,6 +99,9 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	if uses_crafts(d):
 		think_crafts(c, a, b, d)
 		return
+	if not d.has("craft"):   # lane site-queue: a level that burns nothing (solar tower, fusion reactor): its operators stay
+		a.wait = 90
+		return
 	var rc: Dictionary = d.craft
 	var out := str(rc.out)
 	if out == "research" and c.tech.current == "":
@@ -151,6 +154,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 		Pad.arrive(c, a, b)
 		return
 	var d := Levels.row(b)
+	if not d.has("craft"):   # raised to such a level while he was on his way
+		c._end(a)
+		return
 	var rc: Dictionary = d.craft
 	var bt := Levels.batch_of(d)
 	for e in rc.ins:
@@ -179,7 +185,7 @@ static func finish_craft(c, a: Dictionary) -> void:
 		finish_crafts(c, a, b)
 	elif b != null and b.kind == Pad.KIND:
 		Pad.finish(c, b)
-	elif b != null:
+	elif b != null and Levels.row(b).has("craft"):   # (raised in mid-cycle to a level without one: nothing comes of it)
 		var rc: Dictionary = Levels.row(b).craft
 		var n := int(rc.out_n)
 		if rc.has("opt") and not a.task.get("opt", false):
@@ -195,12 +201,18 @@ static func finish_craft(c, a: Dictionary) -> void:
 					c.ground.drop(c, r, take, c.center(b), int(b.id))   # lane hauling: ore and coal land by the mine
 					c.produced[r] += take
 					if c.deposit_left(dep) == 0:
-						c._event("A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.")
+						c.deposit_ended(r)
 			"research":
 				for id in c.tech.add_points(n):
 					c._event("Research complete: %s." % c.tech.name_of(id))
 			"fuel":
 				b.fuel = mini(Defs.GEN_FUEL_MAX + n, int(b.get("fuel", 0)) + n)
+			"crop":   # lane farm-levels: an indoor farm, one field's harvest a batch, wheat or food as out in the fields
+				var wheat: bool = c.grows_wheat()
+				var cr: int = Defs.Res.WHEAT if wheat else Defs.Res.FOOD
+				var cn: int = (Defs.WHEAT_YIELD if wheat else Defs.CROP_YIELD) * int(a.task.get("bt", 1))
+				b.out[cr] += cn
+				c.produced[cr] += cn
 			_:
 				var r: int = int(rc.out)
 				b.out[r] += n
@@ -218,7 +230,8 @@ static func release_craft(c, a: Dictionary) -> void:
 	elif b != null and b.kind == Pad.KIND:
 		Pad.release(b)
 	elif b != null:
-		var rc: Dictionary = Levels.row(b).craft
+		var d := Levels.row(b)
+		var rc: Dictionary = d.craft if d.has("craft") else Defs.row_lv(b.kind).craft   # (what he took, he took at a level with one)
 		var bt := int(t.get("bt", 1))
 		for e in rc.ins:
 			b.inp[e[0]] += int(e[1]) * bt

@@ -35,6 +35,7 @@ const BID_SPREAD_H := 36             # a project bids at most work_h / 36 + 1 bu
 const SHORT_BID_DIV := 4             # beyond the colony's capacity a project still bids a quarter of its hourly need
 const MAT_EVERY_H := 12              # materials are (re)bid every 12 h, in hour (h0 + pid) % 12
 const MAKE_DO_H := 24
+const LINE_FEED_BP := 1000           # line_up: an input counts as short from this unfilled share of its demand on
 const STALL_D := 8                  # no progress for 8 days while the payer cannot pay: given up (CREDIT_TIGHT)
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
@@ -621,6 +622,123 @@ func _materials(e, p: Dictionary, py: int, h: int) -> bool:
 		mt[3] = miss
 		bid = true
 	return bid
+
+## Lane site-queue. Too little of good g for this hour's bids (market.clear_b2b_hour, slot 2). Shared out evenly, twenty
+## open sites each got a few planks a day and none got done, not even the sawmills that would have made more of them. So
+## the units the company sites won together (`got`, the even shares) are dealt again along one line of ALL open company
+## sites that miss g, whether or not this is their hour to bid (every site bids only every MAT_EVERY_H hours):
+##   1. a site whose building will make g, or will make what the makers of g lack themselves (woodcutters for sawmills);
+##   2. then the one that misses the least of g; the older one, the lower pid.
+## Each takes what it misses and can pay for, and pays for what it takes. The public sites (a contractor's too), homes and
+## every other bidder keep their share, and nobody's wants change. An account that also bids for g for something else is
+## left out this hour (its fills could not be told apart).
+## Returns [buyers, wants, categories, units] by account, or [] when the even shares stand. Kept state: only the bids
+## (mats[][3], saved), out of which from_dict rebuilds _bidders.
+func line_up(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cats: PackedInt64Array, got: PackedInt64Array) -> Array:
+	if DE.GOOD_SERVICE[g] or projects.is_empty():
+		return []
+	var other := {}
+	for j in buyers.size():
+		if cats[j] != DE.CAT_CONSTRUCTION:
+			other[buyers[j]] = true
+	var sites: Array = []                    # [project, its row of g, payer]
+	for p in projects:
+		if not _live(p):
+			continue
+		for mt in p.mats:
+			if int(mt[0]) != g:
+				continue
+			var py := _payer(p)
+			if py != int(p.owner) or py < DE.ACC_FIRM:
+				if int(mt[3]) > 0:
+					other[py] = true
+			elif bool(p.approved) and int(mt[1]) > int(mt[2]):
+				sites.append([p, mt, py])
+	var asks := {}                           # payers of the sites whose bids are in this clear
+	var line: Array = []
+	var fronts := {}
+	for s in sites:
+		if other.has(s[2]):
+			continue
+		var p: Dictionary = s[0]
+		var mt: Array = s[1]
+		if int(mt[3]) > 0:
+			asks[s[2]] = true
+		var si := _sec(String(p.kind))
+		if not fronts.has(si):
+			fronts[si] = 0 if _makes_for(si, g) else 1
+		line.append([int(fronts[si]), int(mt[1]) - int(mt[2]), int(p.h0), int(p.pid), s[2], mt])
+	var units := got.duplicate()
+	var pool := 0
+	for j in buyers.size():
+		if asks.has(buyers[j]):
+			pool += units[j]
+			units[j] = 0
+	if pool <= 0:
+		return []
+	line.sort_custom(_line_before)
+	var e = econ()
+	var pr: int = e.market.prices[g]
+	var left := pool
+	var won := {}                            # payer -> units
+	var take := PackedInt64Array()
+	for s in line:
+		var py: int = s[4]
+		var x: int = mini(left, s[1])
+		var w: int = int(won.get(py, 0))
+		if pr > 0:
+			x = clampi(int(e.ledger.bal(py)) / pr - w, 0, x)
+		take.append(x)
+		won[py] = w + x
+		left -= x
+	if left > 0:
+		return []                            # (a bid whose site is gone: the even shares stand)
+	var b := buyers.duplicate()
+	var q := qty.duplicate()
+	var c := cats.duplicate()
+	var paid := {}
+	for j in b.size():
+		if asks.has(b[j]) and not paid.has(b[j]):
+			paid[b[j]] = true
+			units[j] = int(won[b[j]])
+	for i in line.size():
+		var py: int = line[i][4]
+		line[i][5][3] = take[i]
+		if take[i] <= 0:
+			continue
+		_bidders.append(int(line[i][3]) * PY_SPAN + py)
+		if not paid.has(py):                 # not its hour to bid: it wants nothing new, and gets its turn
+			paid[py] = true
+			var at := b.bsearch(py)
+			b.insert(at, py)
+			q.insert(at, 0)
+			c.insert(at, DE.CAT_CONSTRUCTION)
+			units.insert(at, int(won[py]))
+	return [b, q, c, units]
+
+static func _line_before(a: Array, b: Array) -> bool:
+	for k in 4:
+		if a[k] != b[k]:
+			return a[k] < b[k]
+	return false
+
+## Does sector si make g, or something the makers of g need and lack themselves?
+func _makes_for(si: int, g: int) -> bool:
+	if si < 0:
+		return false
+	var e = econ()
+	var fm = e.firms
+	var out: int = fm.s_g[si]
+	if out == g:
+		return true
+	if int(e.market.short_bp[out]) < LINE_FEED_BP:
+		return false
+	for sj in fm.s_g.size():
+		if int(fm.s_g[sj]) == g:
+			for k in int(fm.s_nin[sj]):
+				if int(fm.s_in_g[sj * DE.MAX_INPUTS + k]) == out:
+					return true
+	return false
 
 ## Units per hour the colony's producing firms plan to make of good g (0 = nobody makes it now).
 func _made_rate_h(e, g: int) -> int:

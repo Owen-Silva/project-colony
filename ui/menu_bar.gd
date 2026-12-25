@@ -93,6 +93,8 @@ var _open := -2                          # slot drawn as open (-1 none; -2 = not
 var _locked: Array = []                  # per slot, as drawn
 var _tips: Array = []                    # per slot tooltip, as set
 var recent: Array = []                   # building ids shown in the strip
+var _sim = null                          # the last sim refresh_locks saw: an outpost's price is the town's (stone-dry)
+var _op_price := ""
 var hand := ""                           # the building in hand ("" = empty hand)
 var _name_t := 0.0
 var _recent_tech := -1                   # Inventory._tech_key the recent dimming was computed for
@@ -301,8 +303,7 @@ func set_hand(kind: String, recent_ids: Array) -> void:
 			var id: String = String(recent[i]) if i < recent.size() else ""
 			_recent_slots[i].visible = id != ""
 			_recent_icons[i].texture = Inventory.icon(id) if id != "" else null
-			var e := Contract.entry(id)
-			_recent_slots[i].tooltip_text = "" if e.is_empty() else "Off-hand: %s\n%s\nF, the wheel or a click: swap hands" % [e.name, Contract.cost_text(e.cost)]
+			_recent_tip(i)
 	for i in RECENT_MAX:
 		var sel := i < recent.size() and String(recent[i]) == hand and hand != ""
 		var v: StringName = &"SlotSelected" if sel else &"Slot"
@@ -314,9 +315,15 @@ func set_hand(kind: String, recent_ids: Array) -> void:
 		place_recent()
 	if changed:
 		var e := Contract.entry(hand)
-		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, Contract.cost_text(e.cost)]
+		item_name.text = "Hand" if e.is_empty() else "%s   (%s)" % [e.name, Contract.cost_text(Contract.price(_sim, hand, e.cost))]
 		_name_t = NAME_SHOW_S
 		item_name.visible = true
+
+func _recent_tip(i: int) -> void:
+	var id: String = String(recent[i]) if i < recent.size() else ""
+	var e := Contract.entry(id)
+	_recent_slots[i].tooltip_text = "" if e.is_empty() else "Off-hand: %s\n%s\nF, the wheel or a click: swap hands" % [
+		e.name, Contract.cost_text(Contract.price(_sim, id, e.cost))]
 
 ## The recent strip's spot: on the bar's row (bottom-aligned with it), its right edge RECENT_RIGHT_ART left of
 ## the screen centre, growing left and up (1 row up to RECENT_COLS buildings, then 2). Called on a show / count
@@ -341,6 +348,7 @@ func place_recent() -> void:
 ## Locks + tooltips of the menu slots and the dimming of recent buildings still to research. Touches a
 ## control only when its state changed (main's 4 Hz HUD refresh calls it).
 func refresh_locks(sim = null) -> void:
+	_sim = sim if sim != null else _sim
 	if registry == null:
 		return
 	if sim != null:
@@ -364,6 +372,11 @@ func refresh_locks(sim = null) -> void:
 		_tips[i] = t
 		slots[i].tooltip_text = t
 	if sim != null:
+		if recent.has("outpost"):
+			var op := Contract.cost_text(Contract.price(sim, "outpost", {}))
+			if op != _op_price:
+				_op_price = op
+				_recent_tip(recent.find("outpost"))
 		var tn := Inventory._tech_key(sim)
 		if tn != _recent_tech or recent != _recent_dimmed:   # research or the strip changed: re-dim
 			_recent_tech = tn

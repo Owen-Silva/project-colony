@@ -66,6 +66,8 @@ var main
 var s
 var out := "shots"
 var tag := "x"
+var push := false                  # --push: see _push_two
+var push_n := Vector2i.ZERO         # texts pushed, texts layout() caught
 var world := "A"
 var errs := Errs.new()
 var counts := {"PASS": 0, "FAIL": 0, "KNOWN": 0, "NOEFFECT": 0, "UNCLEAR": 0, "SKIP": 0}
@@ -79,6 +81,8 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a.begins_with("--tag="):
 			tag = a.substr(6)
+		elif a == "--push":
+			push = true
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -197,7 +201,7 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 			continue
 		if not ((n is Label) or (n is Button)) or String(n.text).strip_edges() == "":
 			continue
-		if _scrolled_out(n):
+		if _scrolled_out(n) or _undrawn(n):
 			continue
 		var r := srect(n)
 		leaves.append([n, r])
@@ -231,17 +235,26 @@ func layout(where: String, scope: Control, panel: Control) -> void:
 					bad.append("trimmed %s '%s' needs %d px has %d%s" % [n.name, _short(n.text), int(w), int(room),
 						"" if ell else " (hard clip, no ...)"])
 	var ov := 0
+	var pushed: Array = _push_two(leaves) if push else []
 	for i in leaves.size():
 		for j in range(i + 1, leaves.size()):
 			var a: Control = leaves[i][0]
 			var b: Control = leaves[j][0]
 			if a.is_ancestor_of(b) or b.is_ancestor_of(a):
 				continue
-			var x: Rect2 = (leaves[i][1] as Rect2).intersection(leaves[j][1])
+			var x: Rect2 = _drawn(a).intersection(_drawn(b))
 			if x.size.x > 3 and x.size.y > 3:
 				ov += 1
+				for pu: Array in pushed:
+					pu[3] = pu[3] or (pu[0] in [a, b] and pu[1] in [a, b])
 				if ov <= 6:
 					bad.append("overlap %s '%s' x %s '%s'" % [a.name, _short(a.text), b.name, _short(b.text)])
+	for pu: Array in pushed:
+		(pu[1] as Control).position = pu[2]
+		push_n.x += 1
+		push_n.y += 1 if pu[3] else 0
+		print("GOVQA PUSH %s %s '%s' onto '%s': %s" % [where, "in a list" if _list_of(pu[0]) != null else "on the page",
+			_short(pu[1].text), _short(pu[0].text), "caught" if pu[3] else "MISSED"])
 	if bad.is_empty():
 		row("PASS", where, "layout", "all %d texts inside screen + panel, none trimmed or overlapping" % leaves.size(),
 			"%d texts ok%s" % [leaves.size(), "" if hover == 0 else " (%d ended '...' with the full line on hover)" % hover])
@@ -255,6 +268,50 @@ func _scrolled_out(c: Node) -> bool:
 		if p is ScrollContainer:
 			return not srect(p).grow(2).intersects(srect(c))
 		p = p.get_parent()
+	return false
+
+## The part of c that is drawn: a list cuts the row at its foot, so the rest of that row covers nothing below the list.
+func _drawn(c: Control) -> Rect2:
+	var r := srect(c)
+	var p = c.get_parent()
+	while p != null:
+		if p is ScrollContainer and p.clip_contents:
+			r = r.intersection(srect(p))
+		p = p.get_parent()
+	return r
+
+func _list_of(c: Node) -> ScrollContainer:
+	var p := c.get_parent()
+	while p != null and not (p is ScrollContainer):
+		p = p.get_parent()
+	return p
+
+## Run with --push (GOVQA_PUSH=1 cloud_govqa.sh): proof that layout() sees an overlap. Before it compares the texts of a
+## page, one text is pushed onto another, once outside every list and once in a list: [below, pushed, its place, seen].
+func _push_two(leaves: Array) -> Array:
+	var out: Array = []
+	for in_list: bool in [false, true]:
+		var a: Control = null
+		for l: Array in leaves:
+			var c: Control = l[0]
+			var d := _drawn(c)
+			if (_list_of(c) != null) != in_list or d.size.x < 8.0 or d.size.y < 8.0 or not d.is_equal_approx(srect(c)):
+				continue
+			if a == null:
+				a = c
+			elif _list_of(a) == _list_of(c) and not a.is_ancestor_of(c) and not c.is_ancestor_of(a) \
+					and not d.intersects(_drawn(a)):
+				out.append([a, c, c.position, false])
+				c.global_position = a.global_position
+				break
+	return out
+
+## A row its list's edge would cut is not drawn: WholeRows sets its alpha to 0 and leaves it visible.
+func _undrawn(c: Node) -> bool:
+	while c is CanvasItem:
+		if c.modulate.a <= 0.0:
+			return true
+		c = c.get_parent()
 	return false
 
 func _short(t) -> String:
@@ -396,6 +453,8 @@ func simp_c_rows() -> void:
 	await settle()
 
 func _finish() -> void:
+	if push:
+		print("GOVQA PUSHED %d texts, caught %d" % [push_n.x, push_n.y])
 	print("GOVQA SUMMARY res=%s pass=%d fail=%d known=%d noeffect=%d unclear=%d skip=%d errors=%d shots=%d" % [tag,
 		counts.PASS, counts.FAIL, counts.KNOWN, counts.NOEFFECT, counts.UNCLEAR, counts.SKIP, errs.count, nshot])
 	quit(0 if counts.FAIL == 0 and errs.count == 0 else 1)
@@ -926,7 +985,7 @@ func t_pub_staff() -> void:
 	var shown: Array = []
 	for r in rows:
 		var t := txt(pg, "PubStaff_%d" % int(r.id))
-		if t != GovScreen.pub_staff_text(int(r.staff), int(r.want), int(r.cap)):
+		if t != GovScreen.pub_row_text(r):
 			shown.append("#%d '%s'" % [int(r.id), _short(t)])
 	check(shown.is_empty(), "crew", "PubStaff_*", "each row's staff text = the sim (%d rows)" % rows.size(),
 		"all match" if shown.is_empty() else ", ".join(shown))

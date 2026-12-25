@@ -98,8 +98,8 @@ func _init() -> void:
 	flight.name = "FlightButtons"
 	GT.set_sep(flight, 3)
 	flight.visible = false
+	add_child(flight)               # the buttons first: they show without scrolling in a small window
 	flight_info = _label("FlightInfo")
-	add_child(flight)
 	load_btn = _flight("Load", "FlightLoad", "load")
 	where_btn = _flight("Where to", "FlightWhere", "where")
 	launch_btn = _flight("Launch", "FlightLaunch", "launch")
@@ -175,7 +175,8 @@ func show_building(sim, id: int) -> void:
 	asking = asking and st == Pad.BUILDING
 	_text(info, info_line(b))
 	_text(needs, needs_line(b, kind))
-	_text(why, Pad.why_in(c, b))
+	var no := Pad.why_in(c, b)
+	_text(why, no if no != "" else asleep(c, b))
 	_show(bar, st == Pad.BUILDING or st == Pad.FILLING)
 	var pct := Pad.fuel_pct(b) if st == Pad.FILLING else Pad.built_pct(b)
 	if int(bar.value) != pct:
@@ -238,6 +239,17 @@ static func _off(b: Button, why_not: String, tip := "") -> void:
 		tip = why_not
 	if b.tooltip_text != tip:
 		b.tooltip_text = tip
+
+## "" or why nobody works on the rocket just now although nothing is missing: the whole crew took shelter.
+static func asleep(c, b: Dictionary) -> String:
+	if not Pad.busy(b) or int(b.workers) <= 0:
+		return ""
+	for a in c.agents:
+		if int(a.b) == int(b.id) and String(a.task.get("k", "")) != "shelter":
+			return ""
+	if c.storm_now:
+		return "The crew is in shelter. Work goes on after the storm."
+	return "The crew is asleep. Work goes on in the morning."
 
 static func info_line(b: Dictionary) -> String:
 	match Pad.state(b):

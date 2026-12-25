@@ -154,6 +154,13 @@ func _place() -> void:
 	_row.position = Vector2(best[2], best[1] - best[4])
 	_row.size = Vector2(best[3] - best[2], best[4])
 
+## An open building card lies over the strip, as over the hero's bars: the strip is drawn in the card's own HUD, just
+## under it (this layer is higher, so the buttons stood on the card's lines in a small window).
+func under(card: Control) -> void:
+	remove_child(root)
+	card.get_parent().add_child(root)
+	card.get_parent().move_child(root, card.get_index())
+
 ## Lane own-levers: the buttons of the strip on screen now (the wall card keeps off them; the row itself is as wide as
 ## the room it was given). Empty while the strip is hidden.
 func strip_rects() -> Array[Rect2]:
@@ -335,6 +342,12 @@ static func order_name(army, sq: int) -> String:
 		if k >= 0 and k < OA.KIND_NAMES.size():
 			return String(OA.KIND_NAMES[k])
 	var op: int = army.squads.op[sq]
+	return op_word(op)
+
+## A plain op as a word for the screen (the sim's own name for a barrage is "fire_area").
+static func op_word(op: int) -> String:
+	if op == AD.Op.FIRE_AREA:
+		return "shell"
 	return String(AD.OP_NAMES[op]) if op >= 0 and op < AD.OP_NAMES.size() else "idle"
 
 ## What order_name reads, as one int for the chips' rebuild signature: the queued head kind (>= 0), else -1 - op.

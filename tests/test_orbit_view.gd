@@ -802,6 +802,7 @@ func scene_test_orbit_view_picker_as_before(t) -> void:
 		ui.picker.close())
 
 ## Every question of the game, not only the orbit's: 22 px were too low for a finger, and on a phone all of them were.
+## (On the screen: at the desktop's scale 22 art px are enough, test_mp_quit.gd.)
 func scene_test_orbit_view_question_buttons(t) -> void:
 	var before: int = OrbitView.GT.ui_scale
 	for w in [[1280, 24.0], [393, 28.0]]:
@@ -813,10 +814,9 @@ func scene_test_orbit_view_question_buttons(t) -> void:
 		for sc in ask.find_children("ThemeScaler", "", true, false):
 			sc._check()
 		ask.ask("Stop the server?", "", "Stop it", "Keep it running", Callable(), Callable())
-		var k := float(OrbitView.GT.ui_scale)
 		for b: Button in [ask.yes_btn, ask.no_btn]:
-			var art: float = b.get_meta(&"gt_min").y
-			t.check(art * k >= w[1] and (w[0] < 480 or art >= 24.0), "%s in a window of %d: %s art px, %s on the screen" % [b.name, w[0], art, art * k])
+			var px: float = b.custom_minimum_size.y
+			t.check(px >= w[1], "%s in a window of %d: %s px on the screen at scale %d" % [b.name, w[0], px, OrbitView.GT.ui_scale])
 		v.free()
 	OrbitView.GT.ui_scale = before
 

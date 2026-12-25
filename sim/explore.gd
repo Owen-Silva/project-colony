@@ -134,6 +134,14 @@ func is_explored(tx: int, ty: int) -> bool:
 	var cy := ty / CELL
 	return _mask(masks.get(chunk_of_cell(cx, cy), 0)) & cell_bit(cx, cy) != 0
 
+## Anything explored in the 16 x 16 tiles from (tx, ty), both multiples of 16 (stone-dry).
+func seen_block(tx: int, ty: int) -> bool:
+	if ty < 0 or ty >= Defs.WORLD_H:
+		return false
+	var cx := posmod(tx, Defs.WORLD_W) / CELL
+	var cy := ty / CELL
+	return _mask(masks.get(chunk_of_cell(cx, cy), 0)) & (0x0F0F0F0F << ((cy % CPC) * CPC + cx % CPC)) != 0
+
 func is_live(tx: int, ty: int) -> bool:
 	if ty < 0 or ty >= Defs.WORLD_H:
 		return false

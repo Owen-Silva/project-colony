@@ -7,7 +7,7 @@ const FILES := ["ui/pad_panel.gd", "ui/load_screen.gd", "ui/route_screen.gd", "u
 	"game/space_ui.gd", "game/landing_search.gd", "game/drop_search.gd", "game/waypoint_markers.gd", "ui/survival_hud.gd", "game/planet_view.gd", "game/ship_view.gd", "game/space_view.gd", "game/tall_fade.gd", "game/minimap.gd", "game/map_view.gd",
 	"game/colony_view.gd", "game/hero_predict.gd", "game/me_view.gd", "game/sleep.gd", "game/qol_wp.gd", "game/audio/sfx_events.gd", "game/main.gd",
 	"tools/qa/space_rig.gd", "tools/qa/space_flight_qa.gd", "tools/qa/space_routes_qa.gd", "tools/qa/space_repairs_qa.gd", "tools/qa/mp_space.gd", "tools/qa/frame_rec.gd", "tools/qa/draw_probe.gd", "tools/qa/space_left_qa.gd", "tools/qa/land_probe.gd", "tools/qa/land_probe_qa.gd", "tools/qa/space_map_qa.gd", "tools/helper_guide_text.gd", "tests/test_space_banner.gd", "tests/test_space_orders_ui.gd",
-	"tools/qa/space_chain.gd"]
+	"tools/qa/space_chain.gd", "tools/qa/landing_open_probe.gd", "tools/qa/first_rocket_qa.gd", "game/dev_build.gd", "ui/dev_badge.gd", "ui/home/game_version.gd", "game/updater.gd", "ui/title_menu.gd", "tests/test_dev_build.gd"]
 
 func _init() -> void:
 	var bad := 0

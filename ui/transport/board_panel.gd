@@ -12,6 +12,7 @@ const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Contract = preload("res://ui/contract.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
+const EconUi = preload("res://ui/econ/econ_ui.gd")
 const DT = preload("res://sim/transport/defs_transport.gd")
 const Lines = preload("res://sim/transport/lines.gd")
 const Vessel = preload("res://sim/transport/vessel.gd")
@@ -265,7 +266,7 @@ func refresh() -> void:
 	var st := hero_status(sim, pid)
 	var pending: bool = _sent_until >= 0 and int(sim.tick) < _sent_until and st == ""
 	var key := "%s|%s|%s|%s|%d" % [str(dests), str(codes), st, pending, _w]
-	if key == _key:
+	if key == _key or (_key != "" and EconUi.held(list_box)):      # a held button keeps the port it was pressed for
 		return
 	_key = key
 	var L = load(LINES_PATH)

@@ -257,7 +257,7 @@ static func _can_work(c, b: Dictionary) -> bool:
 	if b.has("eo"):
 		return false             # lane fix-1222: a company staffs its own (Colony.set_workers refuses it)
 	var d := Defs.bdef(b.kind)
-	if d.has("gather") and c.gather_tiles(b.kind, b.x, b.y) == 0:
+	if d.has("gather") and (int(b.get("dry", 0)) == c.DRY_FAR or c.gather_tiles(b.kind, b.x, b.y) == 0):   # rock-path
 		return false
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return false

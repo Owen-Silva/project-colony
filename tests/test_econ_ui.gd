@@ -372,6 +372,69 @@ func _check_no_bids_notes(t, pg, tag: String) -> void:
 				"%s contracts: a no-bids note may trim" % tag)
 	print("ECONFIT %s no-bids notes %d list min %s" % [tag, notes, pg.list.get_combined_minimum_size()])
 	t.check(notes >= 1, "%s contracts: no no-bids note on the board" % tag)
+
+## Lane edge-032: the window stands above the menu bar in every desktop size, with every page and every sort of world in
+## it; what a page lacks in height its lists and charts give up, and a page that is still too tall scrolls.
+func scene_test_econ_ui_stands_above_the_menu_bar(t) -> void:
+	var old := GameTheme.ui_scale
+	var Bar = load("res://ui/menu_bar.gd")
+	var n3 = load("res://tests/test_nits_3.gd").new()
+	for vp: Vector2 in [Vector2(1280, 720), Vector2(1366, 768), Vector2(1920, 1080), Vector2(2560, 1440)]:
+		var pair := _phone_screen(t, vp, "big")
+		var s = pair[1]
+		for scaler in s.find_children("ThemeScaler", "", true, false):
+			scaler._check()          # the game does this in the window's first frame: it puts the panel's top in place
+		s.open(null)
+		for sc in ["early", "boom", "crash", "big", "nobids"]:
+			s.use_fake(_no_bids_fake() if sc == "nobids" else Fake.make(sc))
+			for id in s.pages:
+				s.show_page(id)
+				_settle(s)
+				n3._lay(s.root)      # and the parts outside a container take their new size, as in a frame
+				var pg = s.pages[id]
+				var tag := "%s %s/%s" % [vp, sc, id]
+				var end: float = s.panel.get_global_rect().end.y
+				var room: float = vp.y - Bar.reserve_px(vp)
+				if pg.over() > 0 or sc == "big":
+					print("ECONLOW %s: %d art px lower, %d over" % [tag, pg.short, pg.over()])
+				t.check(end <= room + 0.5, "%s: the window ends at %.0f, the bar begins at %.0f (window %s in %s, as tall as %s)" % [tag, end, room,
+					s.panel.get_global_rect(), s.center.get_global_rect(), n3._why(s.panel, 1)])
+				t.check((pg.short == 0) == (vp.x == 1366.0), "%s: %d art px short" % [tag, pg.short])
+				t.check(pg.over() == 0 or s.stack_scroll.get_v_scroll_bar().visible, "%s: %d art px too tall and no way to scroll" % [tag, pg.over()])
+				for ch in pg.find_children("*", "Control", true, false):    # a chart that gave up height keeps its two numbers apart
+					if is_instance_of(ch, EconChart) and ch.is_visible_in_tree() and ch._hi.visible:
+						var two: float = ch._hi.get_combined_minimum_size().y + ch._lo.get_combined_minimum_size().y + 4.0 * GameTheme.ui_scale
+						t.check(ch.art_size.y * GameTheme.ui_scale >= two, "%s: %s is %d art px high, its two numbers need %.0f px" % [tag, ch.name, ch.art_size.y, two])
+		GameTheme.ui_scale = old
+		pair[0].free()
+
+## Lane edge-032: Apply does not move the tax warning's yearly balance. The part not sent and the part sent were rounded
+## each on its own before Apply and as one sum after it, so the two could differ by the smallest coin.
+func scene_test_econ_ui_apply_keeps_the_yearly_balance(t) -> void:
+	var s = _screen(t, "early")
+	var snap: Dictionary = Fake.make("early")
+	snap.gov.budget["rate_days"] = 12
+	s.use_fake(snap)
+	s.open(null)
+	s.show_page("levers")
+	var pg = s.pages.levers
+	var ap: Button = pg.find_child("TaxApply", true, false)
+	var off := ""
+	for steps in [-1, -2, -3, -4]:
+		for i in 10:
+			pg.sent = [[int(pg.snap.day), 10.0 + i * 0.1 / DE.YEAR_DAYS]]
+			var rest: int = pg.tax_gap_y()
+			pg.lv.inc1.st.nudge(steps)
+			var before: int = pg.tax_gap_y()
+			t.check(before != rest and not ap.disabled, "%d steps down moves the balance (%d, %d)" % [steps, rest, before])
+			ap.pressed.emit()
+			t.check(pg.sent.size() == 2 and not pg.pending_gap(), "sent (%s)" % [pg.sent])
+			if pg.tax_gap_y() != before:
+				off += " %d/%d: %d -> %d" % [steps, i, before, pg.tax_gap_y()]
+			pg.lv.inc1.st.nudge(-steps)
+	t.check(off == "", "Apply moved the yearly balance:" + off)
+	_free(s)
+
 ## Lane simp-a: with Freight hidden the Advisor can show a third line; the charts give up that line so the Overview
 ## still fits its page at 720p and 1080p (before, the footer line was pushed under the Latest card).
 func scene_test_econ_ui_overview_three_advisor_lines_fit(t) -> void:
@@ -833,7 +896,8 @@ func scene_test_econ_ui_phone_fits_393_and_320(t) -> void:
 			sv.free()
 	GameTheme.ui_scale = old
 
-## Desktop does not change: at 1280x720 the panel is the fixed PANEL_ART panel, the tabs are one row, the pages sit in
+## At 1280x720 the panel is PANEL_ART wide and as tall as the room above the menu bar (lane edge-032: 316 of its 340 art
+## px; the whole panel lay over the bar), the tabs are one row, the pages sit in
 ## the fixed page box and nothing carries a phone change; a window that went phone-sized and back is the same again.
 func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 	var EconPhone = load("res://ui/econ/econ_phone.gd")
@@ -850,7 +914,7 @@ func scene_test_econ_ui_desktop_unchanged_at_1280(t) -> void:
 		before[id] = s.pages[id].get_combined_minimum_size()
 	var desk := func(when: String) -> void:
 		t.check(not s.phone and k == 2, "%s: desktop layout at 1280x720 (phone %s, scale %d)" % [when, s.phone, k])
-		t.check(s.panel.custom_minimum_size == s.PANEL_ART * k, "%s: panel min %s" % [when, s.panel.custom_minimum_size])
+		t.check(s.panel.custom_minimum_size == Vector2(s.PANEL_ART.x, 316) * k, "%s: panel min %s" % [when, s.panel.custom_minimum_size])
 		t.check(s.tabs.visible and not s.tabs_grid.visible and s.tabs.get_child_count() == s.PAGES.size(), "%s: tabs in one row" % when)
 		t.check(s.stack.visible and not s.page_scroll.visible and s.pages["overview"].get_parent() == s.stack, "%s: pages in the page box" % when)
 		t.check(not s.close_btn.visible and not s._sub.visible and s.date_label.get_parent() == s._header and s._hint.get_parent() == s._header,

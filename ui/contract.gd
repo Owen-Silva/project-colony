@@ -335,6 +335,19 @@ static func saved_input(c, b: Dictionary) -> String:
 	var r: int = c.cit_host.input_kept(b)
 	return String(Defs.RES_NAMES[r]).to_lower() if r >= 0 else ""
 
+## Lane brick-first: public workshop b rests so that the town's kiln, cement works or glassworks gets its input: the whole
+## sentence, "" = that is not why it rests.
+static func left_for(c, b: Dictionary) -> String:
+	if saved_input(c, b) == "":
+		return ""
+	var r: int = c.cit_host.input_kept(b)
+	var kind: String = c.cit_host.kept_for(b, r)
+	if kind == "":
+		return ""
+	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
+	return "Leaves the %s for the %s: public buildings are waiting for %s." % [String(Defs.RES_NAMES[r]).to_lower(),
+		String(row.name).to_lower(), String(Defs.RES_NAMES[int(row.craft.out)]).to_lower()]
+
 ## Who makes the good of `kind` (kiln, cement works, glassworks) here, and what the player can do.
 static func maker_line(c, kind: String) -> String:
 	var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
@@ -556,6 +569,16 @@ static func _rule_node(rule: String) -> String:
 ## "12 planks", "1 plank": n of good r (a Defs.Res index) as every price and load says it (Defs.amount).
 static func amount(n: int, r: int) -> String:
 	return Defs.amount(n, r)
+
+## What a building costs now: `cost`, but an outpost's own answer from the town (Colony.outpost_cost; stone-dry).
+static func price(sim, kind: String, cost):
+	var c = colony(sim) if kind == "outpost" and sim != null else null
+	return c.outpost_cost() if c != null else cost
+
+## Why that price is not the usual one ("" = it is).
+static func price_why(sim, kind: String) -> String:
+	var c = colony(sim) if kind == "outpost" and sim != null else null
+	return c.outpost_cost_why() if c != null else ""
 
 ## "15 logs, 4 stone" from a cost given as {res_id: n} (catalog) or a per-resource Array (Defs.BUILDINGS).
 static func cost_text(cost) -> String:

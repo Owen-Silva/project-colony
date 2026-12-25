@@ -5,7 +5,8 @@ extends RefCounted
 ## Rules while `colony.sandbox` is on (saved as the optional colony key "sandbox"; absent = a survival world):
 ##  - Unlimited stock: Sim.step tops every resource up to STOCK once a sim second and Colony.capacity() is
 ##    Colony.SANDBOX_CAPACITY, so nothing runs out and storage never fills. Costs are still charged and shown; the
-##    HUD shows the real (very large) numbers. The hero's pack is unchanged: nothing is ever spent from it.
+##    HUD shows the real (very large) numbers. Only at home (Colony.endless()): a base on
+##    another planet has what ships bring. The hero's pack is unchanged: nothing is ever spent from it.
 ##  - Every tech node researched (on enable). Menu bar: ui/menu_registry.gd unlocks every slot.
 ##  - Instant build (`colony.instant_build`, default on): a placed site finishes at once (Sim "place").
 ##  - People live as usual: they eat, sleep, work, have children; hazards run as in any stage 3 colony.
@@ -78,6 +79,8 @@ static func enable(sim, on: bool) -> void:
 
 ## Once a sim second in a sandbox world: every resource back up to STOCK.
 static func top_up(sim) -> void:
+	if not sim.colony.endless():
+		return
 	var st: Array = sim.colony.stock
 	var cit = sim.colony.cit            # lane cit-sbx: citizens worlds credit the top-up to the public (ledger)
 	for r in st.size():

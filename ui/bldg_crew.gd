@@ -30,6 +30,7 @@ const OwnMarks = preload("res://game/art/own_marks.gd")
 const OwnershipView = preload("res://game/ownership_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const CitUi = preload("res://ui/cit_ui.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 const DC = preload("res://sim/citizens/defs_cit.gd")
 const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire staff asks once, fires on the 2nd press
 
@@ -77,6 +78,7 @@ var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
 var _saved := ""                 # v0.3.1: the input the town keeps from it (Contract.saved_input)
+var _left := ""                  # lane brick-first: whom it leaves that input for, a whole sentence (Contract.left_for)
 var _at_target := false         # fs-int (d): the building sits at its Stop at target (show_building)
 var _opening: Label            # the open job line (jobs on only; made on first use)
 
@@ -145,6 +147,7 @@ func show_building(sim, b: Dictionary) -> void:
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
 	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
 	_saved = Contract.saved_input(Contract.colony(sim), b) if _at_target else ""
+	_left = Contract.left_for(Contract.colony(sim), b) if _saved != "" else ""
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
 		_head.text = h
@@ -167,7 +170,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var sig := "%d|%s|%s|" % [building_id, _pub, _jobs]
 	for r in people:
 		sig += "%d:%d:%d:%d:%d," % [int(r.aid), int(r.crest), int(r.pinned), int(r.crew), int(r.get("off", false))]
-	if sig == _sig:
+	if sig == _sig or (_sig.begins_with("%d|" % building_id) and EUI.held(_box)):   # (another building never waits)
 		_show_tails(sim, String(b.kind))
 		return
 	_sig = sig
@@ -468,7 +471,7 @@ func _show_refusal(sim) -> void:
 	var tip := why if why != "" else ADD_TIP
 	if add_button.tooltip_text != tip:
 		add_button.tooltip_text = tip
-	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else AT_SAVED % _saved)   # fs-int (d): explained, not greyed
+	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else (AT_SAVED % _saved if _left == "" else _left))   # fs-int (d): explained, not greyed
 	if add_why.text != line:
 		add_why.text = line
 	if add_why.visible != (line != ""):

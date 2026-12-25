@@ -32,7 +32,7 @@ const Commands = preload("res://sim/commands.gd")
 const Orders = preload("res://sim/orders.gd")
 const Contract = preload("res://ui/contract.gd")   # lane mp-ui-s1b: MY colony / trade / hero (player 0 in single player)
 const GameTheme = preload("res://ui/game_theme.gd")
-const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never shows half a row
+const WholeRows = preload("res://ui/whole_rows.gd")   # look-fix: a scrolling list never starts with half a row
 const EconPhone = preload("res://ui/econ/econ_phone.gd")   # nits-2: reflows a page for a narrow window
 const GameMenuBar = preload("res://ui/menu_bar.gd")
 const MenuRegistry = preload("res://ui/menu_registry.gd")
@@ -40,6 +40,7 @@ const FireConfirm = preload("res://ui/fire_confirm.gd")   # simp-b item 8: Fire 
 const CE = preload("res://sim/econ/commands_econ.gd")   # lane own-levers: set_school, hand_back
 const DE = preload("res://sim/econ/defs_econ.gd")
 const OF = preload("res://sim/econ/officials.gd")
+const NewsRoom = preload("res://ui/news_room.gd")   # phone-hud: room for news on the open page
 
 const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorities"], ["petitions", "Petitions"],
 	["bounties", "Bounties"], ["stock", "Stockpile"], ["economy", "Economy"]]
@@ -47,8 +48,10 @@ const TABS := [["laws", "Laws"], ["crew", "Works crew"], ["priorities", "Priorit
 ## shown tab before them ends with "<Tab> opens <when>." (a LaterTabs note). The rest always show.
 const LATER_TABS := {"priorities": "once you place a public building", "bounties": "once families live in the colony",
 	"stock": "once families live in the colony"}
-const PANEL_ART := Vector2(600, 338)
-const PAGE_ART := Vector2(584, 268)
+## A 16:9 window is 360 art px high and the menu bar keeps 34 of them: a taller page lies over the bar, and no other menu can
+## be clicked while it is open (tests/test_bar_clear.gd). A page with more rows scrolls inside.
+const PANEL_ART := Vector2(600, 284)
+const PAGE_ART := Vector2(584, 214)
 const PHONE_MARGIN := 4.0          # nits-2: art px kept free each side; a window too narrow for PANEL_ART gets the phone layout
 const PHONE_TALL := 0.72           # share of the height over the menu bar it takes: messages need a free row above it
 const NAME_W := 70                 # art px of a law's name column
@@ -111,6 +114,7 @@ var page_scroll: ScrollContainer   # phone: the shown page scrolls in here
 var page_col: VBoxContainer
 var _top: HBoxContainer
 var _stack: Control
+var _tight := false                # lane gov-phone: a phone held upright (EconPhone.upright); 1024x768 has the phone layout too, not this
 var _phone_sig := 0                # the lists the page was last fitted with
 var tab_buttons := {}
 var pages := {}                    # tab id -> VBoxContainer
@@ -244,6 +248,7 @@ func _init() -> void:
 	page_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	page_scroll.visible = false
 	col.add_child(page_scroll)
+	NewsRoom.add(panel, page_scroll, [_stack])
 	page_col = EUI.vbox(page_scroll, 3)
 	page_col.name = "PageCol"
 	page_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -283,12 +288,18 @@ func _relayout() -> void:
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(maxi(GameTheme.ui_scale, 1))
 	var want := vp.x >= 320.0 and vp.x / k < PANEL_ART.x + 2.0 * PHONE_MARGIN     # under 320: a test window
+	var was := _tight
+	_tight = want and EconPhone.upright(root)
 	if want != phone:
 		_set_phone(want)
+	elif phone and _tight != was:
+		_set_phone(false)         # the thumb sizes go with the narrow window
+		_set_phone(true)
 	if phone:
 		var tall := (vp.y - GameMenuBar.reserve_px(vp)) / k
 		GameTheme.set_min(panel, Vector2(vp.x / k - 2.0 * PHONE_MARGIN, minf(tall, maxf(tall * PHONE_TALL, PANEL_ART.y))))
 		fit_phone()
+	_fit_picker()
 
 func _set_phone(on: bool) -> void:
 	phone = on
@@ -317,7 +328,14 @@ func phone_page_w() -> float:
 func fit_phone() -> void:
 	_phone_sig = _sig.hash()
 	var w := phone_page_w()
+	if _tight:
+		for lever in school_ctl:
+			EconPhone.own_line(school_ctl[lever].note, w)
+		for bid in pub_rows:
+			EconPhone.slim(pub_rows[bid].staff, PUB_COUNT_PHONE)     # - and + stay side by side
 	for c: Control in [_top, tabs, status_label, pages[current]]:
+		if _tight:
+			EconPhone.thumbs(c)
 		for i in 4:
 			if EconPhone.fit(c, w) == 0:
 				break
@@ -486,8 +504,11 @@ func update_tabs(s) -> void:
 # --- Laws --------------------------------------------------------------------------------------------------------
 
 func _build_laws(pg: VBoxContainer) -> void:
-	GameTheme.set_sep(pg, 2)   # the fullest page: with a minister's "Run by" row it ran into the footer line at 3
-	var pr := EUI.hbox(pg, 3)
+	var list := EUI.scroll(pg)          # more rows than the page is high
+	list.name = "LawRows"
+	GameTheme.set_sep(list, 2)
+	WholeRows.watch(list)
+	var pr := EUI.hbox(list, 3)
 	EUI.cell(pr, "Quick set", NAME_W)
 	for p in PRESETS:
 		var b := _choice(pr, String(p[1]), BTN_W + 16)
@@ -500,7 +521,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 	for row in LAW_ROWS:
 		var law: String = row[0]
 		var applied: bool = UiApi.LAW_APPLIED.get(law, false)
-		var h := EUI.hbox(pg, 3)
+		var h := EUI.hbox(list, 3)
 		EUI.cell(h, String(row[1]), NAME_W)
 		law_buttons[law] = {}
 		for ch in row[2]:
@@ -517,7 +538,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 			c.name = "Coming_" + law
 			c.add_theme_color_override(&"font_color", WARN)
 		EUI.note(h, String(row[3]))
-		var eh := EUI.hbox(pg, 3)
+		var eh := EUI.hbox(list, 3)
 		EUI.cell(eh, "", NAME_W)
 		var ef := EUI.note(eh, "")
 		ef.name = "LawEffect_" + law
@@ -526,7 +547,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 		ef.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ef.mouse_filter = Control.MOUSE_FILTER_PASS
 		law_effects[law] = ef
-	var lv := EUI.hbox(pg, 3)
+	var lv := EUI.hbox(list, 3)
 	EUI.cell(lv, "Levy", NAME_W)
 	var minus := EUI.button(lv, "-5%")
 	minus.name = "LevyDown"
@@ -541,8 +562,8 @@ func _build_laws(pg: VBoxContainer) -> void:
 	levy_note = EUI.note(lv, "")
 	levy_note.name = "LevyNote"
 	levy_note.mouse_filter = Control.MOUSE_FILTER_PASS
-	_build_school(pg)
-	var im := EUI.hbox(pg, 3)
+	_build_school(list)
+	var im := EUI.hbox(list, 3)
 	EUI.cell(im, "Immigration", NAME_W)
 	law_buttons["immigration"] = {}
 	for ch in IMMIGRATION:
@@ -555,7 +576,7 @@ func _build_laws(pg: VBoxContainer) -> void:
 
 ## Lane v021-govfix G1: after the charter the sim refuses these laws (citizens._charter_refusal): the economy runs
 ## them. Their buttons grey out and their effect line (the levy: its note) says why, in the rows the page already
-## has (the Laws page is full at 1280x720); Quick set leaves them as they are.
+## has; Quick set leaves them as they are.
 const CHARTER_LAWS := ["rations", "levy", "shelter_grant"]
 const CHARTER_EFFECT := {
 	"rations": ["Charter: the economy feeds people now (Economy, Taxes & levers)",
@@ -860,7 +881,7 @@ func _step_school(lever: String, d: int) -> void:
 			what = "%s: %s a day" % [row[1], school_meals(v)]
 	var off = _officials(s)
 	var r := DE.ROLE_IDS.find("education")
-	if off.filled(r) and not off.is_held(r, "school:" + lever):
+	if not _tight and off.filled(r) and not off.is_held(r, "school:" + lever):     # on a phone the row right above says it
 		var who: String = off.official_name(r)
 		what = "You overruled %s (%s). %s stays on." % [who, EUI.role_name(r).to_lower(), OF.pronoun_of(who)]
 	_send(CE.set_school(int(s.tick), lever, v), what)
@@ -933,7 +954,7 @@ func _build_crew(pg: VBoxContainer) -> void:
 const PLACES_TIP := "The places you set here. Public buildings add their own places on top while the public food can pay them."
 const PLACES_TIP_MONEY := "The places you set here. Public buildings add their own places on top (Running public buildings, below); the treasury pays them all the public wage."
 const CREW_STAYS := "this town has its charter but no wage jobs, so nobody leaves the crew."
-const PLACES_TIP_STAYS := "The places you set here. More places hire right away. Fewer places send nobody home: " + CREW_STAYS
+const PLACES_TIP_STAYS := "The places you set here. Public buildings add their own places on top while the public food can pay them. More places hire right away. Fewer places send nobody home: " + CREW_STAYS
 
 ## A chartered town without wage jobs: its families no longer review (citizens._step_chartered) and no sunrise sets
 ## the crew (_charter_crew_day needs the jobs), so fewer places send nobody home (more places do hire, in cit_crew).
@@ -1100,8 +1121,11 @@ static func _idle_adults(s) -> int:
 
 const PUB_HEAD := "Running public buildings"
 const PUB_STOPPED := "Stopped: no staff"
+const PUB_NO_PLACES := "No places now"      # rock-path: a quarry with no rock to cut: nobody is hired for it
+const PUB_NO_ROCK := "No rock left that the crew can reach."   # cross-fix c7: why, while its staff is still there
 const PUB_FIRE_ALL := "Fire all building staff"
 const PUB_ROWS_MAX := 3    # lane v021-govfix C1: building rows shown before the list scrolls
+const PUB_COUNT_PHONE := 92.0      # lane gov-phone: the count's width on a phone held upright (110 on the desktop)
 const PUB_ROW_H := 16      # art px: a 15 px button row + the 1 px gap
 
 func _build_pub_staff(pg: VBoxContainer) -> void:
@@ -1137,6 +1161,23 @@ static func pub_staff_text(staff: int, want: int, cap: int) -> String:
 		return "%d of %d (keep %d)" % [staff, cap, want]   # fs-fix-ui 11: a lowered count shows, so + reads right
 	return "%d of %d" % [staff, cap]
 
+## Lane rock-path: the words of one row of UiApi.pub_staff. A quarry the town hires nobody for (places 0) says so, so
+## the counts in the list add up to the crew's places.
+static func pub_row_text(r: Dictionary) -> String:
+	if _pub_no_places(r):
+		return PUB_NO_PLACES + (" (%d still there)" % int(r.staff) if int(r.staff) > 0 else "")
+	return pub_staff_text(int(r.staff), int(r.want), int(r.cap))
+
+static func _pub_no_places(r: Dictionary) -> bool:
+	return int(r.want) > 0 and int(r.get("places", r.want)) <= 0
+
+## Cross-fix c7: why the row is short, "" = it is not. A quarry without places says so also while all its staff is there.
+static func pub_row_why(r: Dictionary) -> String:
+	var why := String(r.get("why", ""))
+	if _pub_no_places(r):
+		return why if why != "" else PUB_NO_ROCK
+	return why if int(r.staff) < int(r.want) else ""
+
 ## fs-fix-ui 11 (Owen saw "1 of 2" with + greyed while 14 people idled): + is off only when every place is already
 ## kept, and its tooltip says so; the short row says why (pub_staff_why: crew busy, nobody qualified, stocked...).
 static func pub_up_tip(want: int, cap: int) -> String:
@@ -1159,7 +1200,7 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 	var sig := ""
 	for r in rows:
 		sig += "%d," % int(r.id)
-	if _sig.get("pub", "-") != sig:
+	if _sig.get("pub", "-") != sig and not EUI.held(pub_box):
 		_sig["pub"] = sig
 		EUI.clear(pub_box)
 		pub_rows.clear()
@@ -1185,18 +1226,21 @@ func _refresh_pub_staff(s, _money: bool) -> void:
 			wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			wl.mouse_filter = Control.MOUSE_FILTER_PASS
 			wl.add_theme_color_override(&"font_color", EUI.MUTED)
-			pub_rows[bid] = {"staff": sl, "down": dn, "up": up, "fire": fb, "why": wl}
+			pub_rows[bid] = {"name": nl, "staff": sl, "down": dn, "up": up, "fire": fb, "why": wl}
 	var any := false
 	for r in rows:
 		var e: Dictionary = pub_rows.get(int(r.id), {})
 		if e.is_empty():
 			continue
 		var want := int(r.want)
-		_put(e.staff, pub_staff_text(int(r.staff), want, int(r.cap)))
-		(e.down as Button).disabled = want <= 0
-		(e.up as Button).disabled = want >= int(r.cap)
-		(e.up as Button).tooltip_text = pub_up_tip(want, int(r.cap))
-		var why := String(r.get("why", "")) if int(r.staff) < want else ""
+		var none := _pub_no_places(r)
+		_put(e.name, pub_name(rows, int(r.id)))   # cross-fix c6: a new level can bring a new name
+		_put(e.staff, pub_row_text(r))
+		(e.down as Button).disabled = want <= 0 or none
+		(e.up as Button).disabled = want >= int(r.cap) or none
+		var why := pub_row_why(r)
+		(e.up as Button).tooltip_text = why if none else pub_up_tip(want, int(r.cap))
+		(e.down as Button).tooltip_text = why if none else ""
 		_put(e.why, pub_why_face(why))
 		(e.why as Label).tooltip_text = why
 		var ft := "Restart" if want <= 0 else "Fire staff"
@@ -1313,7 +1357,7 @@ func _refresh_roster(s) -> void:
 	var sig := ""
 	for r in rows:
 		sig += "%d:%d," % [int(r.aid), int(r.crest)]
-	if _sig.get("roster", "") != sig:
+	if _sig.get("roster", "") != sig and not EUI.held(roster_box):
 		_sig["roster"] = sig
 		EUI.clear(roster_box)
 		roster_rows.clear()
@@ -1410,6 +1454,14 @@ func open_picker(aid: int) -> void:
 	_sig.erase("picker")
 	_refresh_picker(s)
 
+## Lane gov-phone: buttons a thumb can press, only in a phone's upright window.
+func _fit_picker() -> void:
+	if picker_open():
+		var pp := picker.find_child("PickerPanel", true, false) as Control
+		EconPhone.restore(pp)
+		if EconPhone.upright(picker):
+			EconPhone.thumbs(pp)
+
 func close_picker() -> void:
 	if picker != null:
 		picker.visible = false
@@ -1441,7 +1493,7 @@ func _refresh_picker(s) -> void:
 		sig += "s%d:%d," % [int(st.id), int(st.progress) / maxi(1, int(st.build))]
 	for ar in op.areas:
 		sig += "a%d:%d:%d," % [int(ar.id), int(ar.left), int(ar.paused)]
-	if _sig.get("picker", "") == sig:
+	if _sig.get("picker", "") == sig or EUI.held(picker_box):
 		return
 	_sig["picker"] = sig
 	EUI.clear(picker_box)
@@ -1488,6 +1540,7 @@ func _refresh_picker(s) -> void:
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var arid: int = int(ar.id)
 		btn.pressed.connect(func(): _pick_area(arid))
+	_fit_picker()
 
 func _crest_of(s, a) -> int:
 	var hid := int(a.get("hh", 0))
@@ -1582,7 +1635,7 @@ func _refresh_priorities(s) -> void:
 	var tech = Contract.colony(s).tech
 	var unlocked: bool = tech.rule_unlocked("work_orders")
 	sig = str(bl) + str(unlocked)
-	if _sig.get("prio", "") != sig:
+	if _sig.get("prio", "") != sig and not EUI.held(prio_box):
 		_sig["prio"] = sig
 		EUI.clear(prio_box)
 		if not unlocked:
@@ -1637,7 +1690,7 @@ func _refresh_petitions(s) -> void:
 			if answer else "Families ask for public works only you can build. Place what they ask for to meet it: their approval rises.")
 	petitions_note.tooltip_text = petitions_note.text
 	var sig := "%s|%s|%d" % [str(ps), str(answer), int(s.day)]
-	if _sig.get("pet", "") == sig:
+	if _sig.get("pet", "") == sig or EUI.held(petitions_box):
 		return
 	_sig["pet"] = sig
 	EUI.clear(petitions_box)
@@ -1795,7 +1848,7 @@ func _refresh_bounties(s) -> void:
 	var most: int = int(UiApi.dc("BOUNTY_MAX", 3))
 	_put(bounty_head, "Open bounties: %d of %d" % [rows.size(), most])
 	var sig := str(on) + str(rows)
-	if _sig.get("bounty", "") != sig:
+	if _sig.get("bounty", "") != sig and not EUI.held(bounty_box):
 		_sig["bounty"] = sig
 		EUI.clear(bounty_box)
 		if not on:

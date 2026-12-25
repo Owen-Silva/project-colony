@@ -26,7 +26,7 @@ const WorldStore = preload("res://game/world_store.gd")
 const Contract = preload("res://ui/contract.gd")     # MP-UI: the mp gate (mp_on) and MY pid (bind_net)
 const MpRecent = preload("res://ui/mp_recent.gd")    # MP-UI: recent worlds for the Rejoin buttons
 const WorldLock = preload("res://game/world_lock.gd")   # PvP: Run as server never rewrites a held world's mp.json
-const WholeRows = preload("res://ui/whole_rows.gd")   # lane first-hour: no half row in More options while it is scrolled
+const WholeRows = preload("res://ui/whole_rows.gd")   # lane first-hour: More options never starts with half a row
 const WorldMp = preload("res://net/world_mp.gd")     # MP-UI: a world hosted before has user://worlds/<id>/mp.json
 
 const SEP := "  |  "   # planet | difficulty; ASCII so the pixel font has it (a middle dot drew as tofu)
@@ -114,7 +114,7 @@ var _sv_start_buttons: Array = []
 const DevBuild = preload("res://game/dev_build.gd")
 const SURVIVAL_STARTS := ["fresh", "city"]
 const SURVIVAL_START_NAMES := ["New landing", "Developed city (everything built)"]
-const CITY_TEXT := "Dev: a citizens city with every tech, every building, ~420 colonists (2,100 citizens) and the stock exchange open after its econ years. Stocks are finite (two weeks). Takes a few seconds to build."
+const CITY_TEXT := "Dev: a citizens city with every tech you can research, a launch pad, every early building, ~420 colonists (2,100 citizens) and the stock exchange open after its econ years. Stocks are finite (two weeks). Takes a few seconds to build."
 const WORLD_TYPES := ["survival", "sandbox"]
 const WORLD_TYPE_NAMES := ["Survival", "Sandbox"]
 const SANDBOX_STARTS := ["empty", "town"]

@@ -98,6 +98,9 @@ func build() -> void:
 	_set_kind("build")
 	_show_section("open")
 
+func short_lists() -> Array:
+	return [[list, 0, LIST_H]]
+
 func _build_form(parent: Control) -> void:
 	var c := EUI.card(parent)
 	EUI.heading(c, "Post a job")

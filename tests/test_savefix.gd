@@ -10,6 +10,7 @@ const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const WorldStore = preload("res://game/world_store.gd")
+const WorldLock = preload("res://game/world_lock.gd")
 
 var TMP := "user://test_tmp/%d/" % OS.get_process_id()
 var ROOT := TMP + "worlds_test_savefix/"
@@ -48,6 +49,39 @@ func _two_saves(st, name: String) -> Array:
 		s1.step()
 	st.save_sim(meta.id, s1, 1)
 	return [String(meta.id), h1, s1.state_hash(), s1]
+
+## A crash between the end of the old meta.json / lock and the rename of the new one: the new one is found as .tmp. A .tmp
+## cut short is nothing, and none ever wins over a file that is there.
+func test_savefix_crash_before_the_rename(t) -> void:
+	var st = _fresh(ROOT)
+	var id := String(st.create_world("Gap", 4242, Defs.Difficulty.CHILL, "").id)
+	var dir: String = st.world_dir(id)
+	var lock := WorldLock.path(dir)
+	WorldLock.take(dir, "server", 4242)
+	for p in [dir + "meta.json", lock]:
+		t.check(not FileAccess.file_exists(p + ".tmp"), "%s: a .tmp stayed after a good write" % p.get_file())
+		_put(p + ".tmp", "{\"name\": \"Late\", \"port\": 7")
+	t.check(String(st.world_meta(id).name) == "Gap" and int(WorldLock.read(dir).port) == 4242, "a cut .tmp won over a good file")
+	for p in [dir + "meta.json", lock]:
+		_put(p + ".tmp", "{\"name\": \"Late\", \"port\": 7}")
+	t.check(String(st.world_meta(id).name) == "Gap" and int(WorldLock.read(dir).port) == 4242, "a whole .tmp won over a good file")
+	for p in [dir + "meta.json", lock]:
+		DirAccess.rename_absolute(p, p + ".tmp")
+	t.check(String(st.world_meta(id).get("name", "")) == "Gap" and st.list_worlds().size() == 1, "the world is gone from the list")
+	t.check(int(WorldLock.read(dir).get("port", 0)) == 4242, "the lock is gone")
+	t.check(st.rename_world(id, "After") and String(st.world_meta(id).name) == "After" and FileAccess.file_exists(dir + "meta.json"), "the next write")
+	t.check(WorldLock.release(dir) and WorldLock.read(dir).is_empty(), "the lock let go")
+	for p in [dir + "meta.json", lock]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(p)
+		_put(p + ".tmp", "{\"name\": \"Late\", \"port\": 7")
+	t.check(st.world_meta(id).is_empty() and WorldLock.read(dir).is_empty(), "a .tmp cut short was taken")
+	WorldStore._remove_tree(ROOT)
+
+static func _put(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
 
 # --- the load fallback is never silent, and the newer file is kept ----------------------------------
 

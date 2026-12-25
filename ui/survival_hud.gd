@@ -309,6 +309,14 @@ func set_hp_hidden(v: bool) -> void:
 	hp_hidden = v
 	_sync_hp()
 
+## An open building card lies over the hero's Health and breath bars, as it does over the Pack bar: they are drawn in the
+## card's own HUD, just under it (this HUD is a layer higher, so they stood on the card's lines in a small window).
+func bars_under(card: Control) -> void:
+	for b: Control in [hp_bar, breath_bar]:
+		root.remove_child(b)
+		card.get_parent().add_child(b)
+		card.get_parent().move_child(b, card.get_index())
+
 func _sync_hp() -> void:
 	hp_bar.visible = not hp_hidden and not (_map != null and _map.visible)
 
@@ -1192,6 +1200,22 @@ static func sites_waiting(c, r: int) -> int:
 			n += 1
 	return n
 
+## "3 sites wait for it: mill, stone house." (the sites sites_waiting counts; three names at most, each once). "" = none.
+static func waiting_text(c, r: int) -> String:
+	var n := sites_waiting(c, r)
+	if n == 0:
+		return ""
+	var names: Array = []
+	for b in c.buildings:
+		if b.done or int(b.get("own", 0)) != 0:
+			continue
+		var cost: Array = Defs.cost_of(b)
+		var nm := String(Defs.bdef(String(b.kind)).name).to_lower()
+		if r < cost.size() and int(cost[r]) > int(b.delivered[r]) + int(b.incoming[r]) and not names.has(nm):
+			names.append(nm)
+	return "%s for it: %s." % ["1 site waits" if n == 1 else "%d sites wait" % n,
+		", ".join(names) if names.size() <= 3 else ", ".join(names.slice(0, 3)) + " and more"]
+
 ## The basic good to speak about: food with none left at all, else stone, logs or planks at 0 with sites waiting.
 static func short_good(c) -> int:
 	if c.sandbox or c.agents.is_empty():
@@ -1234,6 +1258,8 @@ static func _short_advice(c, r: int) -> String:
 			works += 1
 	if works > 0 and r == Defs.Res.PLANKS and _town_has(c, Defs.Res.LOGS) <= 0:
 		return "The sawmill needs logs first."
+	if r == Defs.Res.STONE and c.rock.has("none") and idle == 0 and open == 0:   # stone-dry: no "build one on grey rock" that can't be done
+		return "No rock is left near home: %s." % c.rock_way()
 	if works > 0:
 		return "Your %s is too slow: build another one%s." % [kind, place]
 	if idle > 0:

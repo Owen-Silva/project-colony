@@ -48,7 +48,7 @@ const TIGHT := 6 * MIN                  # a good this long under its low mark: o
 const SITES_MAX := 2                    # public sites open at once (poles not counted)
 const ROOM_MIN := 150                   # another storage under this much free room
 const ALIVE := 3 * DAY
-const UNTIL := {"charter": "charter", "pad": "pad", "launch": "launch", "town": "alive"}
+const UNTIL := {"charter": "charter", "pad": "pad", "launch": "launch", "town": "alive", "kiln": "kiln_built"}
 
 const EARLY_TECH := ["civics", "brickmaking"]
 const LATE_TECH := ["brickmaking", "blast_furnace", "steelmaking", "cement", "glassmaking", "electronics", "oil",
@@ -133,6 +133,12 @@ class ChainPlayer extends S3.S3Player:
 	var land_tick := -1
 	var away_i := 0
 	var away_at := {}            # AWAY_PLAN index -> true once placed
+	var hut_why := {}            # what each place in a research hut did, counted at every think of this day
+	var hut_pts := 0             # research points up to the last R line
+	var hut_men := {}            # hut id -> its workers at the last look
+	var hut_left := 0            # workers who left a hut today
+	var hut_orders := 0          # crew orders he sent to huts today
+	var rock_said := {}          # the game's lines about rock and outposts, each printed once
 
 	func _init(sd: int, diff: int, pct: int) -> void:
 		super(sd, diff)
@@ -185,6 +191,9 @@ class ChainPlayer extends S3.S3Player:
 			if t % TB.THINK_TICKS == 0:
 				_think()
 				_marks()
+				_hut_look()
+				if t % DAY == 0:
+					_hut_row()
 				if ms.has(until):
 					return "done"
 				if t > 0 and s.colony.population() <= 0:     # the landing party comes ashore on the first step
@@ -214,6 +223,10 @@ class ChainPlayer extends S3.S3Player:
 			var line := str(e).left(110)
 			if not recent.has(line):
 				recent.append(line)
+			var whole := str(e)
+			if (whole.containsn("rock") or whole.containsn("outpost")) and rock_said.size() < 40 and not rock_said.has(whole):
+				rock_said[whole] = true
+				say("H seed=%d %s the game says: %s" % [seed_v, clock4(s.tick), whole.left(300)])
 		while recent.size() > 10:
 			recent.pop_front()
 		s.events.clear()
@@ -236,7 +249,13 @@ class ChainPlayer extends S3.S3Player:
 		for e in [[R.STEEL, "first_steel"], [R.ELECTRONICS, "first_electro"], [R.ALLOY, "first_alloy"], [R.ENGINE, "first_engine"]]:
 			if int(c.produced[e[0]]) > 0:
 				mark(e[1])
+		if int(c.produced[R.BRICKS]) > 0:
+			mark("first_bricks")
+		if _have(R.BRICKS) > 0:
+			mark("bricks_here")
 		for b in pubs:
+			if Defs.TOWN_MAKERS.has(b.kind):
+				mark("%s_%s" % [b.kind, "built" if b.done else "placed"])
 			if Defs.SPACE_PLANTS.has(b.kind):
 				mark("%s_%s" % [b.kind, "built" if b.done else "placed"])
 				if b.done:
@@ -321,6 +340,94 @@ class ChainPlayer extends S3.S3Player:
 			c.tech.cost(c.tech.current) if c.tech.current != "" else 0, c.tech.queue.size(), huts]
 		line += " public[%s] said%s events%s" % [rows.strip_edges(), str(said), str(recent.slice(-6))]
 		return line.left(3500)
+
+	## What every place in the town's research huts does right now, added up over the day for the R line. Reads only.
+	func _hut_look() -> void:
+		var c = s.colony
+		for b in pubs:
+			if b.kind != "research_hut" or not b.done:
+				continue
+			var id := int(b.id)
+			var men := int(b.workers)
+			hut_left += maxi(0, int(hut_men.get(id, 0)) - men)
+			hut_men[id] = men
+			var empty: int = Levels.crew_max(b) - men
+			if empty > 0:
+				var why := "nobody: no topic" if c.tech.current == "" else "nobody: " + str(c.cit_host.pub_staff_why(id)).left(40)
+				hut_why[why] = int(hut_why.get(why, 0)) + empty
+			for a in c.agents:
+				if int(a.b) == id:
+					var does := _hut_does(b, a)
+					hut_why[does] = int(hut_why.get(does, 0)) + 1
+
+	func _hut_does(b: Dictionary, a: Dictionary) -> String:
+		var c = s.colony
+		var k := str(a.task.get("k", ""))
+		if k == "craft":
+			return "works" if a.task.has("w") else "walks in"
+		if k == "haul":
+			return "fetches %s" % Defs.RES_NAMES[int(a.task.get("r", 0))]
+		if k != "":
+			return "does " + k
+		if c.tech.current == "":
+			return "no topic"
+		if int(b.get("fire", 0)) > 0:
+			return "fire"
+		if int(b.inp[R.PLANKS]) >= 2 * Levels.batch_of(Levels.row(b)):
+			return "between two rounds"
+		if c.cit.held(0, R.PLANKS) <= 0:
+			return "no planks in town"
+		if c.cit_host.avail_for(b, R.PLANKS) <= 0:
+			return "planks kept from it"
+		if int(c.stock[R.PLANKS]) - int(c.stock_reserved[R.PLANKS]) <= 0:
+			return "planks promised"
+		return "waits"
+
+	## One line a day: the research done since yesterday, the topic, the huts, what their places did, and what the huts may
+	## draw of planks and cloth: held in the store, kept by the state, needed by open sites, the hut's share. Reads only.
+	func _hut_row() -> void:
+		var c = s.colony
+		var pts := 0
+		for id in c.tech.done:
+			pts += int(c.tech.cost(id))
+		for id in c.tech.points:
+			pts += int(c.tech.points[id])
+		var huts := 0
+		var men := 0
+		var places := 0
+		var goods := ""
+		for b in pubs:
+			if b.kind == "research_hut" and b.done:
+				huts += 1
+				men += int(b.workers)
+				places += Levels.crew_max(b)
+				if huts == 1:
+					for r in [R.PLANKS, R.CLOTH]:
+						goods += " %s[held=%d kept=%d sites=%d share=%d inside=%d]" % [Defs.RES_NAMES[r], c.cit.held(0, r),
+							c.cit_host._state_keep(r), c.cit_host._site_need(0, r), c.cit_host.avail_for(b, r), int(b.inp[r])]
+			elif b.kind == "sawmill" and b.done:
+				goods += " sawmill%d[%d/%d %s logs held=%d kept=%d share=%d]" % [int(b.id), int(b.workers), Levels.crew_max(b),
+					c.building_status(b), c.cit.held(0, R.LOGS), c.cit_host._state_keep(R.LOGS), c.cit_host.avail_for(b, R.LOGS)]
+		var all := 0
+		var rows: Array = []
+		for k in hut_why:
+			all += int(hut_why[k])
+			rows.append([int(hut_why[k]), str(k)])
+		rows.sort_custom(func(x, y): return x[0] > y[0] or (x[0] == y[0] and x[1] < y[1]))
+		var did := ""
+		for r in rows.slice(0, 8):
+			did += " %s:%d%%" % [str(r[1]).replace(" ", "_"), int(r[0]) * 100 / maxi(1, all)]
+		say("R seed=%d %s points=%d topic=%s %d/%d queue=%d huts=%d jobs=%d/%d left=%d orders=%d did[%s]%s" % [seed_v, clock4(s.tick),
+			pts - hut_pts, c.tech.current, c.tech.progress(c.tech.current) if c.tech.current != "" else 0,
+			c.tech.cost(c.tech.current) if c.tech.current != "" else 0, c.tech.queue.size(), huts, men, places, hut_left, hut_orders,
+			did.strip_edges(), goods])
+		if _have(R.STONE) <= 0 or c.rock.has("none") or c.rock.has("low"):
+			say("K seed=%d %s stone=%d rock_known_near=%s outposts=%d way: %s" % [seed_v, clock4(s.tick), _have(R.STONE),
+				not c.rock.has("none"), c.op_count(), str(c.rock_way()).left(200) if c.rock.has("none") else "-"])
+		hut_pts = pts
+		hut_why.clear()
+		hut_left = 0
+		hut_orders = 0
 
 	func _row() -> void:
 		var c = s.colony
@@ -411,8 +518,11 @@ class ChainPlayer extends S3.S3Player:
 		for b in pubs:
 			if b.done and b.kind in ["quarry", "mine", "glassworks", "cement_works"]:
 				rows += " %s%d:%d/%d(%s)" % [b.kind, int(b.id), int(b.workers), Levels.crew_max(b), c.cit_host.pub_staff_why(int(b.id)).left(48)]
-		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d%s" % [seed_v, clock4(s.tick), _free4().size(), c.cit_host.staff_keep(),
-			posted, _have(R.STONE), rows])
+		var works := ""
+		if c.econ != null and c.econ.get("officials") != null:
+			works = str(c.econ.officials.filled(c.econ.officials.R_WORKS))
+		say("Q seed=%d %s free=%d keep=%d posted=%d stone=%d works_minister=%s asked=%s%s" % [seed_v, clock4(s.tick), _free4().size(),
+			c.cit_host.staff_keep(), posted, _have(R.STONE), works, str(c.works_ask), rows])
 
 	func _free4() -> Array:
 		var out := []
@@ -564,6 +674,7 @@ class ChainPlayer extends S3.S3Player:
 				on = true            # food and wool: always. Said once, the stage 3 player may have sent the crew away
 			if not busy4.has(int(b.id)) or bool(busy4[int(b.id)]) != on:
 				busy4[int(b.id)] = on
+				hut_orders += int(b.kind == "research_hut")
 				s.enqueue({"type": "cit_staff", "tick": int(s.tick), "id": int(b.id), "n": cap if on else 0})
 		for r in MARKS:
 			if not full.has(r) or _have(r) >= int(MARKS[r][0]):
@@ -677,11 +788,16 @@ class ChainPlayer extends S3.S3Player:
 			return "not in the build menu"
 		if int(s.tick) < int(wait_till.get("spot " + name, 0)):
 			return "no place"
+		if c.works_refused(kind) != "":      # the game says why (v0.3.2: a kiln, cement works or glassworks only once asked for)
+			return "not allowed: " + c.works_refused(kind).left(60)
 		var cost: Array = Defs.bdef(kind).cost
 		# Only companies make these two, and they start when the town asks: the site is what asks.
 		var asks: bool = Defs.SPACE_PLANTS.has(kind) or kind == Pad.KIND
 		for r in Defs.RES_COUNT:
 			if asks and r in [R.GLASS, R.CONCRETE]:
+				continue
+			# The same for the bricks of a cement works or glassworks: the kiln may be built only when a site asks for bricks.
+			if r == R.BRICKS and Defs.TOWN_MAKERS.has(kind):
 				continue
 			if int(cost[r]) > 0 and _have(r) - int(owed4[r]) < mini(int(cost[r]), 20):
 				return "short of %s" % Defs.RES_NAMES[r]
@@ -733,6 +849,20 @@ class ChainPlayer extends S3.S3Player:
 			n += int(not b.done and b.kind != "power_pole" and (kind == "" or b.kind == kind))
 		return n
 
+	## Of those, the ones the crew can do nothing for: they lack bricks, glass or concrete and the town has none. They take no
+	## place in SITES_MAX. An electronics plant and a cement works filled both and the kiln they waited for was never ordered.
+	func _stuck4() -> int:
+		var n := 0
+		for b in pubs:
+			if b.done or b.kind == "power_pole":
+				continue
+			var cost: Array = Defs.bdef(b.kind).cost
+			for r in [R.BRICKS, R.GLASS, R.CONCRETE]:
+				if int(cost[r]) > int(b.delivered[r]) and _have(r) <= 0:
+					n += 1
+					break
+		return n
+
 	func _build4() -> void:
 		var c = s.colony
 		wish_now = ""
@@ -741,7 +871,7 @@ class ChainPlayer extends S3.S3Player:
 			if _put4("warehouse") == "" or _put4("storage") == "":
 				return
 			wish_now = "storage"
-		if _open4() >= SITES_MAX:
+		if _open4() - _stuck4() >= SITES_MAX:
 			wish_now += " sites open"
 			return
 		if c.housing_capacity() - int(c.population()) < 3 and _open4("house") == 0 and _put4("house") == "":

@@ -7,7 +7,8 @@ config_version=5
 
 config/name="Project Colony"
 config/name.dev="Project Colony Dev"
-config/version="0.3.1"
+config/name.spacetest="Project Colony Space Test"
+config/version="0.3.2"
 run/main_scene="res://main.tscn"
 config/icon="res://icon/icon.png"
 config/windows_native_icon="res://icon/icon.ico"

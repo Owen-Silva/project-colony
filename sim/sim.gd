@@ -226,6 +226,7 @@ var view_rev := 0                         # mapfog: +1 per applied command; view
 # (Compat: the acting player's hero.pack; _flush_hero stores this Dictionary object there.)
 var pack := {}
 
+var look_tick := -1       # stone-dry: the tick a town's look for rock did its dear step on (Colony._tick_look); not saved or hashed
 var _queue: Array = []   # pending command dictionaries, in arrival order
 var net_out = null        # lane lockstep: a Callable while a multiplayer world runs (net/lockstep.gd); not saved or hashed
 static var prof_on := false   # simfix4 (balance tooling): time step()'s parts into `prof` (usec, last step): [commands,
@@ -1195,7 +1196,9 @@ func apply_due() -> void:
 	_queue = keep
 	if paused:
 		_forget_tick()   # no step comes before the next orders, and a save (someone joins) may
+		if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()): _rel_sync()   # as his load does
 		if not world.fell.is_empty(): Bridges.rescue(self)   # a bridge pulled down in the pause: `fell` is not saved
+		if transport != null and not transport._sim_ev.is_empty(): _transport_events()   # his boat is gone: ashore now, the list is not saved
 	Look.on = was
 
 ## MP-CORE (net/MP_CONTRACT.md 3): route by `by` and the type's scope, then run the command as its player.
@@ -1424,7 +1427,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 				event("Can't cancel that upgrade: %s." % cue, _acting)
 			else:
 				Levels.cancel_upgrade(colony, cub)
-		"line", "line_del", "vessel", "board":   # v0.2.3 transport (sim/transport/API.md 3)
+		"line", "line_del", "vessel", "vessel_del", "board":   # v0.2.3 transport (sim/transport/API.md 3)
 			_transport_cmd(ty, cmd)
 		"space_rocket":   # SPACE pad (sim/space/pad.gd): order a ship on a launch pad, or stop the one being built
 			var pe: String = Pad.command(colony, cmd.get("pad", 0), cmd.get("on", true), cmd.get("kind", 0))
@@ -1620,6 +1623,19 @@ func _relief() -> void:
 	elif tick >= colony.relief and not (away(colony.pid) and _foes_in(colony)) and colony.land_again():
 		note_away(colony.pid, "came", colony.agents.size(), "")
 		event("New settlers have landed: your town has people again.", colony.pid)
+
+## The acting player's families, once a second. While he is away nobody of his grows older, couriers on the road included.
+func _families_step() -> void:
+	var rest := away(colony.pid)
+	families.step(colony, rest)
+	if not rest:
+		return
+	if not colony.agents.is_empty():
+		note_away(colony.pid, "rest", 30, "")
+	if tick % Defs.DAY_TICKS == 0 and letters != null and colony.couriers > 0:
+		for cr in letters.couriers:
+			if int(cr.pid) == colony.pid:
+				Families.rest_day(cr.agent, tick)
 
 ## Colony.note_away: `kind` of sim/away_book.gd happened in pid's town.
 func note_away(pid: int, kind: String, n: int, cause: String) -> void:
@@ -1855,7 +1871,7 @@ func _step_multi() -> void:
 			explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 		if t30:
 			orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-			if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+			if families != null: _families_step()   # lane families: births due, the daily life pass (spread), pull score per day
 			if p.goals.active != "": _goal_check(p)   # lane goal-cards: the active goal's steps (sim/goals.gd)
 		if not game_over and hard and colony.population() == 0 and hero_down > 0 and not kept.has(p.pid):
 			game_over = true
@@ -1873,10 +1889,11 @@ func _step_multi() -> void:
 		diplo.step(self)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
+		transport.look_ahead(self)   # remembers ship routes for the next recheck, changes nothing else
 		if not transport._sim_ev.is_empty(): _transport_events()
 	if not world.fell.is_empty(): Bridges.rescue(self)   # a deck that fell in this tick (a fire, a siege, a lost town): `fell` is not saved
 	tick += 1
-	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
+	if relations != null and (relations.active() or _rel_key > 0 or _dip_moved()): _rel_sync()   # join-3, left-fix (a shield or a pact too): now, as a joiner's load does (heroes act before the next sync)
 
 ## One tick. Everything it runs uses a step's own cached answers, never one a panel left behind (sim/look.gd).
 func step() -> void:
@@ -1890,6 +1907,7 @@ func step() -> void:
 ## clocks they are stamped with, so on a machine that played on they would still hold, and on one that has just loaded
 ## the save (a friend who joins) they do not: the same order would read two different answers.
 func _forget_tick() -> void:
+	look_tick = -1
 	for p in players:
 		if p.colony != null:
 			p.colony.forget_tick()
@@ -2016,7 +2034,7 @@ func _step() -> void:
 		explore.sync_home(self)   # lane qol-wp: Home marker follows the town hall / the charter
 	if tick % 30 == 0:
 		orders.tick(colony)       # lane orders: forget the dead (no-op without orders)
-		if families != null: families.step(colony)   # lane families: births due, the daily life pass (spread), pull score per day
+		if families != null: _families_step()   # lane families: births due, the daily life pass (spread), pull score per day
 		if players[0].goals.active != "": _goal_check(players[0])   # lane goal-cards (sim/goals.gd)
 	if prof_on:
 		prof[6] = Time.get_ticks_usec() - pt
@@ -2037,6 +2055,7 @@ func _step() -> void:
 		diplo.step(self)
 	if transport != null:   # v0.2.3 transport (API.md 1, 5): step when due, then its sim events in the same tick
 		if tick >= transport.next_due: transport.step(self)
+		transport.look_ahead(self)   # remembers ship routes for the next recheck, changes nothing else
 		if not transport._sim_ev.is_empty(): _transport_events()
 	tick += 1
 	if relations != null and _dip_moved(): _rel_sync()   # join-3: now, as a joiner's load does (heroes act before the next sync)
@@ -2587,13 +2606,13 @@ func ports_restock(c) -> void:
 		if on != (int(p.side) == 1):
 			transport.set_port_stock_side(int(p.id), on)
 
-## The four transport commands, run as the acting player. Refusals change nothing and say why (Lines.reason_text).
+## The five transport commands, run as the acting player. Refusals change nothing and say why (Lines.reason_text).
 func _transport_cmd(ty: String, cmd: Dictionary) -> void:
 	var code := TransportLines.R_NO_PORT
 	var vk := 0
 	if ty == "line":
 		vk = int(cmd.get("v", 0))
-	elif ty == "vessel" and transport != null:
+	elif (ty == "vessel" or ty == "vessel_del") and transport != null:
 		vk = int(transport.line(int(cmd.get("line", 0))).get("v", 0))
 	if transport != null:
 		match ty:
@@ -2603,9 +2622,11 @@ func _transport_cmd(ty: String, cmd: Dictionary) -> void:
 				code = transport.apply_line_del(self, _acting, cmd)
 			"vessel":
 				code = transport.apply_vessel(self, _acting, cmd)
+			"vessel_del":
+				code = transport.apply_vessel_del(self, _acting, cmd)
 			"board":
 				code = transport.apply_board(self, _acting, cmd, hero_tile()) if hero_down == 0 else TransportLines.R_HERO_FAR
-	elif ty == "line_del" or ty == "vessel":
+	elif ty == "line_del" or ty == "vessel" or ty == "vessel_del":
 		code = TransportLines.R_NO_LINE
 	if code != TransportLines.R_OK:
 		event("%s." % TransportLines.reason_text(code, vk), _acting)
@@ -3897,9 +3918,10 @@ func _load_end(d: Dictionary) -> void:
 		transport.from_dict(self, d["transport"])
 	_wx_load(d.get("wx"), d.get("colony_weather"))   # after every colony
 	for p in players:
+		if p.colony == null: continue   # SPACE: a player without a town here
+		p.colony.refield_old()    # lane farm-levels: a save from before farms grew by level, once
 		OldFirms.seat(p.colony)   # lane old-lvl: a save from before building levels, once (needs every lot and wall)
-		if p.colony != null:   # (SPACE: a player without a town here)
-			p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
+		p.colony.tick = maxi(0, tick - 1)   # lane first-turn: not saved; what a playing machine holds between two steps (orders of the first turn read it)
 
 # --- Army wave 1: walls, raids, relations (sim/army/walls.gd, raids.gd, relations.gd hooks) ----------------------
 

@@ -30,6 +30,11 @@ var _births: Label
 var _deaths: Label
 var _migrants: Label
 var _pull: Label
+var _stop: Label                          # lane births: "28 couples have no room for a child. Build houses."
+var _stop_key := ""                       # what the count was made for (stop_key)
+const STOP_SECS := 1.0                    # the open card makes it again after this long
+var _stop_age := 0.0                      # seconds since it was made
+var stop_counts := 0                      # how often it was made (tests)
 var _buttons := {}               # policy -> Button
 var _tick := 0.0
 
@@ -77,6 +82,10 @@ func _init() -> void:
 		_buttons[String(p)] = b
 	_pull = _label(_body, "", 17)
 	_pull.name = "Pull"
+	_stop = _label(_body, "", 17)
+	_stop.name = "NoChild"
+	_stop.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART      # two short lines, never a wider card
+	_stop.visible = false
 	_houses = _label(_body, "", 17)
 	_houses.name = "Houses"
 	_houses.tooltip_text = "Houses families have put on the market: bought outright, or let for a daily rent"
@@ -113,6 +122,14 @@ func refresh(sim) -> void:
 	_put_text(_migrants, str(int(f.migrants_year)))
 	_put_text(_pull, "People want to move here: " + Families.pull_words(int(f.pull_score())))
 	_sync_policy(String(f.policy))
+	var c = Contract.colony(sim)
+	var key := stop_key(c)
+	if key != _stop_key or _stop_age >= STOP_SECS:
+		_stop_key = key
+		_stop_age = 0.0
+		stop_counts += 1
+		_put_text(_stop, stop_words(f.couples_stopped(c)))
+		_stop.visible = _stop.text != ""
 	var jobs := UiApi.jobs_on(sim)
 	if _houses.visible != jobs:
 		_houses.visible = jobs
@@ -122,6 +139,33 @@ func refresh(sim) -> void:
 		var hl := UiApi.houses_listed(sim)
 		_put_text(_houses, "Houses: %d for sale · %d for rent" % [hl.x, hl.y])
 		_put_text(_stores, storage_short(UiApi.storage_line(sim)))
+
+## When the couples (and the overview's beds for newcomers) are counted again: once a day, and when a home is finished,
+## grows or goes, so the line is not a day behind the house just built. Never per frame. The open card also counts the
+## couples once a second (STOP_SECS): food, hunger, babies and moves change without any of these.
+static func stop_key(c) -> String:
+	return "%d %d %d" % [c.get_instance_id(), int(c.tick) / Families.Defs.DAY_TICKS, int(c.housing_capacity())]
+
+## What stops most couples from having a child, and what to do about it ("" = nothing stops anybody).
+static func stop_words(stops: Dictionary) -> String:
+	var why := ""
+	for k in Families.STOPS:
+		if int(stops.get(k, 0)) > int(stops.get(why, 0)):
+			why = k
+	var n := int(stops.get(why, 0))
+	var one := n == 1
+	match why:
+		"home":
+			return "%d %s no home. Build houses." % [n, "couple has" if one else "couples have"]
+		"room":
+			return "%d %s no room for a child. Build houses." % [n, "couple has" if one else "couples have"]
+		"full":
+			return "%d %s in a full home. A bigger home makes room for a child." % [n, "couple lives" if one else "couples live"]
+		"food":
+			return "%d %s for more food to have a child. Make more food." % [n, "couple waits" if one else "couples wait"]
+		"max":
+			return "No more children: %d people is the most a town can have." % Families.Defs.POP_MAX
+	return ""
 
 ## The policy the buttons currently show (for tests / the lead).
 func shown_policy() -> String:
@@ -134,7 +178,10 @@ func shown_policy() -> String:
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
+		_tick = 0.0                               # nothing is counted while closed; opened again, it counts at once
+		_stop_age = STOP_SECS
 		return
+	_stop_age += delta
 	_tick -= delta
 	if _tick > 0.0:
 		return

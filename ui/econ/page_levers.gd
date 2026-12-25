@@ -65,9 +65,15 @@ var bud_bal := 0
 var bud_ok := false
 var bud_cash := 0                  # lane fs-econ-4 #1: the treasury now (the warning says how long it covers the gap)
 
+var _body: VBoxContainer
+
+func short_lists() -> Array:
+	return [[_body, 0, SCROLL_H]]
+
 func build() -> void:
 	_build_budget()
 	var body := EUI.scroll(self, Vector2(0, SCROLL_H))
+	_body = body
 	body.name = "Levers"
 	GameTheme.set_sep(body, 4)
 	lever_scroll = body.get_parent() as ScrollContainer
@@ -341,7 +347,7 @@ func _build_goods(body: VBoxContainer) -> void:
 	_lock_row(right, rh, "reserve", "econ_set_reserve")
 	_lever(right, "reserve", "Reserve", "econ_set_reserve", func(v): return EUI.num(v), RES_STEP, 0, RES_HI,
 		func(v): return CE.set_reserve(tick(), String(DE.GOOD_IDS[picked]), v), _fx_reserve,
-		"The state office keeps this many in the colony's stock: it sells only the surplus and buys when short.")
+		"The state office sells only what is above this. Workshops and families leave a number you set yourself alone.")
 
 func _build_effect() -> void:
 	var c := EUI.card(self)
@@ -556,7 +562,7 @@ func tax_gap_y() -> int:
 	for k in SPEND_KEYS:
 		if lv.has(k) and bool(lv[k].dirty):
 			d -= _spend_dd(String(k), int(lv[k].st.value))
-	return bud_bal + int(roundf(d * DE.YEAR_DAYS)) + sent_y()
+	return bud_bal + int(roundf(d * DE.YEAR_DAYS + _sent_raw()))     # rounded once: Apply moves d into the sent part
 
 ## A tax or a spending lever the warning follows is moved and not sent yet ("At the rates you set ... would be").
 func pending_gap() -> bool:
@@ -583,6 +589,9 @@ var sent: Array = []
 ## The part of the sent changes the sim's yearly balance does not show yet, a year: each one's estimate x the share
 ## of the rate window (rate_days closed days) still at the old rate. An entry whose window is full is dropped.
 func sent_y() -> int:
+	return int(roundf(_sent_raw()))
+
+func _sent_raw() -> float:
 	var days := int(((snap.get("gov", {}) as Dictionary).get("budget", {}) as Dictionary).get("rate_days", 0))
 	var today := int(snap.get("day", 0))
 	var y := 0.0
@@ -594,7 +603,7 @@ func sent_y() -> int:
 		keep.append(e)
 		y += float(e[1]) * DE.YEAR_DAYS * float(days - maxi(0, n)) / float(days)
 	sent = keep
-	return int(roundf(y))
+	return y
 
 ## Before a send: remember a lever's yearly change (a tax's revenue or a spending lever's cost) for sent_y.
 func _remember_sent(key: String, v: int) -> void:
@@ -1067,7 +1076,7 @@ func _fx_reserve(v: int) -> Array:
 		return ["-", "%s can't be stored." % String(DE.GOOD_NAMES[picked]), "Reserves are for goods the colony keeps in stock."]
 	if v == old:
 		return ["keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
-			"It sells only the surplus and buys when stock falls below the reserve."]
+			"It sells only what is above the reserve, and buys up to a number you set yourself."]
 	var dv := v - old
 	return ["%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))], "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
 		EUI.num(old), EUI.num(v), "buys" if dv > 0 else "releases", EUI.num(absi(dv)), nm, money(absi(dv) * _price(picked))],

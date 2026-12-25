@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const DC = preload("res://sim/citizens/defs_cit.gd")
 const CA = preload("res://sim/colony_army.gd")
 const Lockstep = preload("res://net/lockstep.gd")
 const FT = preload("res://tests/test_first_turn.gd")
@@ -179,6 +180,11 @@ func test_hh_index_carrier_comes_home(t) -> void:
 	TL._advance(h, back)
 	TL._advance(l, back)
 	_home_and_a_day(t, what, h, l, aid, fam)
+	for s in [h, l]:             # lane crew-fix: the daily crew hiring takes him, loaded or not
+		s.colony.cit.set_job(aid, DC.Job.NONE, 0)
+		s.colony.cit._crew_hire(99)
+		t.check(s.colony.cit.crew_ids().has(aid), "%s: hired in the %s world" % [what, "running" if s == h else "loaded"])
+	t.check(h.colony.cit.crew_ids() == l.colony.cit.crew_ids(), "%s: the same crew with and without a load" % what)
 
 func test_hh_index_soldier_dies_after_a_load(t) -> void:
 	var h = _town(t)

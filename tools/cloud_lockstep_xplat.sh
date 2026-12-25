@@ -193,7 +193,18 @@
 #   60 rows, the end hash 3122715026 and every command are the same. bd45ef9f1 puts the town's open public jobs and the
 #   bushes it leaves alone in the hash, only while there are any; without those two entries all 60 rows were equal
 #   (20261224-081114-716bfa). recorder_match diff=0, script errors 0; the others replayed ok unchanged.
-# Army:    cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
+#   Re-recorded 12-24 on lane/v032-join 6aa16787d (v0.3.2's rules; run 20261224-202547-bf3683): town seed 3 200 min (end hash
+#   725013865), army (4208995627 at tick 9000), cit_town seed 11 60 min (3341920785), transport town seed 14 (1136640489).
+#   The old files played back at each merge (run 20261224-210025-ae2926) moved at: bffbabac2 stone-dry (army, transport,
+#   town), d4f6adfcb rock-path (town again), and between ecbbfd27b and 06d2ed4c1 (births, reach-3, births-fix: cit_town).
+#   No later merge moves them. The town's recorder also gives other commands now, so its new end hash is not the old
+#   file's played back (1020726622). recorder_match diff=0, script errors 0; survival, letters, navy, ship and air
+#   replayed ok unchanged.
+#   Re-recorded 12-25 on lane/space-032 784e7b3fc (v0.3.2 with space, run 20261225-000347-6b8a43), cit_town only: 12 of 60
+#   rows, the end hash 3341920785 and every command are the same. The reason is bd45ef9f1 again (above): without its
+#   entries v0.3.2's own file plays here with diff=0 (20261224-234633-7da6a1). recorder_match diff=0, script errors 0;
+#   survival, town, army, transport and pvp on/off replayed ok unchanged (20261224-232935-437586).
+# Army:   cloudtest --committed --timeout 60 --artifacts "xplat_out/**" -- "MODE=army_record bash tools/cloud_lockstep_xplat.sh"
 #   (MODE=army_record: tools/army_xplat_fixture.gd --scenario=army -> xplat_out/lockstep_xplat_army.json, replayed
 #   here; copy it to tools/fixtures/ to commit. Regenerate after the army wiring changes the game.)
 # macOS (no cloudtest): .github/workflows/lockstep-xplat.yml, push a ci/lockstep-xplat* branch (all three OSes).

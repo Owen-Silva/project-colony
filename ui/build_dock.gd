@@ -301,6 +301,7 @@ static func _level_title(kind: String, l: int) -> String:
 	var nm := Levels.level_name(kind, l)
 	return nm if nm != "" else String(Defs.bdef(kind).get("name", kind))
 
+var _shown_lv := {}                  # row id -> the level its row shows (none or -1 = the base level)
 var _row_icons := {}                 # row id -> its icon TextureRect
 
 ## A level chip pressed: show that level's row and hold it (a locked level only shows its row and why).
@@ -366,6 +367,7 @@ func _row_level(id: String, l: int) -> void:
 	if _row_icons.has(id):               # v0.2.4 wire: never the L1 icon for a level above the base
 		(_row_icons[id] as TextureRect).texture = Inventory.level_icon(id, l)
 	_tips[id] = "%s\n%s" % [nm, _cost_text[id]]
+	_shown_lv[id] = l
 	_restate(id)
 
 ## The pair of `fam` shown by default: its highest unlocked level (the lowest when none is unlocked), [kind, lv].
@@ -593,6 +595,8 @@ func refresh(sim) -> void:
 			else:
 				_locked.erase(Contract.LANDMINE)
 			_restate(Contract.LANDMINE)
+	if sim != null and rows.has("outpost"):
+		_sync_outpost(sim)
 	for id in rows:
 		# merge lv-port: v024's is_locked (level rows lock too) + main's fs-rc short tooltip text
 		var short: bool = not is_locked(id) and not can_afford(sim, _cost_raw[id])
@@ -614,6 +618,22 @@ func refresh(sim) -> void:
 		_gutter()
 	_sync_chips()
 
+## stone-dry: the outpost's price is the town's own answer (its stone may be due in logs); a line under it and its
+## tooltip say why.
+const OUTPOST_WHY := "no rock left near home"
+var _cost_why := {}                       # row id -> the short reason under its cost
+func _sync_outpost(sim) -> void:
+	var cost = Contract.price(sim, "outpost", _cost_raw["outpost"])
+	var txt := Contract.cost_text(cost)
+	if txt == String(_cost_text["outpost"]):
+		return
+	var why := Contract.price_why(sim, "outpost")
+	_cost_raw["outpost"] = cost
+	_cost_text["outpost"] = txt
+	_cost_why["outpost"] = "" if why == "" else OUTPOST_WHY
+	_tips["outpost"] = "%s\n%s" % [Contract.entry("outpost").name, txt] + ("\n" + why if why != "" else "")
+	_restate("outpost")
+
 ## One row's look from its lock / short state: tint, cost line (text and colour), cursor and tooltip.
 func _restate(id: String) -> void:
 	var lock := _lock_of(id)
@@ -621,6 +641,8 @@ func _restate(id: String) -> void:
 	(_bodies[id] as Control).modulate = LOCKED_TINT if lock != "" else (SHORT_TINT if short else Color.WHITE)
 	var l: Label = _costs[id]
 	l.text = wrap_art(lock if lock != "" else String(_cost_text[id]), _wrap_w())
+	if lock == "" and String(_cost_why.get(id, "")) != "":
+		l.text += "\n" + wrap_art(String(_cost_why[id]), _wrap_w())
 	l.add_theme_color_override("font_color", LOCK_TEXT if lock != "" else (ColonyHud.WARN if short else COST_TEXT))
 	var r: Control = rows[id]
 	r.mouse_default_cursor_shape = Control.CURSOR_ARROW if lock != "" else Control.CURSOR_POINTING_HAND
@@ -631,7 +653,7 @@ func _restate(id: String) -> void:
 
 ## A row's base tooltip: name, cost and its description (lane th-text: the Town Hall's follows the world, Charter.desc).
 func _tip(id: String) -> String:
-	return String(_tips[id]) + (("\n" + Charter.desc(id, String(_descs[id]), _cit_on)) if _descs.has(id) else "")
+	return String(_tips[id]) + (("\n" + Charter.desc(id, Levels.desc(id, int(_shown_lv.get(id, -1)), String(_descs[id])), _cit_on)) if _descs.has(id) else "")
 
 ## Lane pub-priv: the key under the title (one line since lane fs-fix-ui: both chips and words, the sentences in its
 ## tooltip; no wider than a row, so it never widens the dock) and the crest chip + "Families" under the cost of every

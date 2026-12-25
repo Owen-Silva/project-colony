@@ -19,6 +19,7 @@ const MeView = preload("res://game/me_view.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
+const EUI = preload("res://ui/econ/econ_ui.gd")
 
 const HEADING := Color("#5e3424")
 const DIM := Color("#7d5c47")
@@ -58,7 +59,7 @@ func sync(s, me_id: int, makeable: Array, force := false) -> void:
 	items = makeable
 	var mk = market()
 	if mk == null:
-		if force or _sig != -2:
+		if force or (_sig != -2 and not EUI.held(self)):
 			_sig = -2
 			_clear()
 			_wrap(self, "No market here yet.", DIM)
@@ -69,7 +70,7 @@ func sync(s, me_id: int, makeable: Array, force := false) -> void:
 	if not items.is_empty() and not items.has(req_item):
 		req_item = int(items[0])
 	var sig := _signature(mk, today)
-	if not force and sig == _sig:
+	if not force and (sig == _sig or EUI.held(self)):
 		return
 	_sig = sig
 	_rebuild(mk, today)

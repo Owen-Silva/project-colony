@@ -60,6 +60,13 @@ static var ui_scale := 2
 static func scale_for(viewport_size: Vector2) -> int:
 	return clampi(mini(int(viewport_size.y / 360.0), int(viewport_size.x / 320.0)), 1, 8)
 
+## Lane reach-3: a window too narrow for the map's cards side by side (a phone-shaped one): there the map page stacks them
+## under the goods bar, folds its key card to a button and keeps the tool's hint in one place.
+const NARROW := 560.0
+
+static func narrow(viewport_size: Vector2) -> bool:
+	return viewport_size.x < NARROW
+
 ## The UI theme for `scale` (art theme built in code when present, else the fallback; cached).
 static func get_theme(scale: int = -1) -> Theme:
 	if scale < 1:

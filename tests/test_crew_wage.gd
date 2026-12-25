@@ -303,6 +303,51 @@ func test_crew_wage_save_load(t) -> void:
 	t.check(s2.colony.cit.crew_ids() == s.colony.cit.crew_ids(), "same crew on both")
 	t.check(_posts(s2.colony.econ) == _posts(s.colony.econ), "same public posts on both")
 
+## Lane left-fix: a worked-out quarry of a chartered town counts no places until it works again, so the treasury pays
+## nobody for it. Its count (his + / -, else its cap) stays.
+func test_crew_wage_worked_out_quarry_has_no_places(t) -> void:
+	var dry = preload("res://tests/test_stone_dry.gd")
+	var s = _town(SEED, true)
+	var c = s.colony
+	var h = c.cit_host
+	t.check(Charter.chartered(c) and c.cit.crew_money(), "a chartered town, its crew paid in money")
+	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "quarry", c.home)
+	t.check(p.x != -1, "a spot for a quarry")
+	if p.x == -1:
+		return
+	h.recount_places()
+	var before: int = h.pub_staff_jobs()
+	var id: int = c.place("quarry", p.x, p.y)
+	c.debug_complete(id)
+	var b = c.building(id)
+	b.erase("dry")
+	h.recount_places()
+	var works: int = h.pub_staff_jobs()
+	t.check(works > before, "a quarry that works has places (%d, then %d)" % [before, works])
+	for v in [1, 2]:
+		b["dry"] = v
+		h.recount_places()
+		t.check(h.pub_staff_jobs() == before, "worked out (%d): no places (%d = %d)" % [v, h.pub_staff_jobs(), before])
+		t.check(h.pub_staff_want(id) == works - before, "its count stays (%d)" % h.pub_staff_want(id))
+	b.erase("dry")
+	h.recount_places()
+	t.check(h.pub_staff_jobs() == works, "it works again: its places are back (%d = %d)" % [h.pub_staff_jobs(), works])
+	# The same by itself: no rock left near home, the colony marks the quarry, the next sunrises pay nobody for it.
+	_send(s, {"type": "cit_crew", "slots": 0, "pay": int(c.cit.gov.crew_pay)})
+	dry._clear(s, c.home, dry.NEAR + 16)
+	_sunrise(s)
+	_sunrise(s)
+	t.check(int(b.get("dry", 0)) != 0, "the town marked the quarry as worked out")
+	var want := 0
+	for row in h.pub_staff_rows():
+		if int(row.id) != id:
+			want += int(row.want)
+	var crew: int = c.cit.crew_ids().size()
+	print("CREWWAGE quarry: before=%d works=%d want=%d crew=%d idle=%d posts=%d" % [before, works, want, crew,
+		h.cit_idle_adults().size(), _posts(c.econ)])
+	t.check(crew <= want, "the crew is the other buildings' staff at most (%d <= %d)" % [crew, want])
+	t.check(_posts(c.econ) == crew * HostColony.ECON_SCALE, "and the treasury pays just those (%d, %d)" % [_posts(c.econ), crew])
+
 func test_crew_wage_deterministic(t) -> void:
 	var r := _world()
 	var b := _run(SEED)
