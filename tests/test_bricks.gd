@@ -337,8 +337,8 @@ func test_bricks_past_the_reserve(t) -> void:
 	var b := _add(s, "kiln", _spot(s, 2, 2))
 	c.set_workers(int(b.id), 2)
 	c.cit_host.held.erase(int(b.id))
-	c.econ.gov.reserve[R.STONE] = 200
-	c.econ.gov.reserve[R.COAL] = 50
+	c.econ.gov.set_reserve(R.STONE, 200)           # lane reserve-cap: the player's own numbers count in full
+	c.econ.gov.set_reserve(R.COAL, 50)
 	var hold := func(r: int, n: int) -> void:
 		c.stock[r] = n
 		c.cit.pub[r] = n
@@ -410,7 +410,7 @@ func test_bricks_all_the_way(t) -> void:
 	for row in [[R.STONE, 150, 5000], [R.COAL, 75, 2000]]:     # in store, kept
 		c.stock[row[0]] = row[1]
 		c.cit.pub[row[0]] = row[1]
-		c.econ.gov.reserve[row[0]] = row[2]
+		c.econ.gov.set_reserve(row[0], row[2])
 	c.cit_host._need_tick = -1
 	t.check(int(c.cit_host._state_keep(R.STONE)) == 5000 and int(c.cit_host._site_need(0, R.BRICKS)) > 0, "setup: the town keeps more stone than it has, bricks are waited for")
 	t.check(c.room_for(R.BRICKS) >= 20, "setup: the store has room for bricks: %d (%d of %d full, %d for food)" % [c.room_for(R.BRICKS), c.stock_total(), c.capacity(), c.food_room()])

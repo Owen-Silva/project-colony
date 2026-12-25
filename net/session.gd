@@ -78,7 +78,11 @@ const WorldStore = preload("res://game/world_store.gd")   # lane v021-names: sho
 const WORLD_NAME_MAX := 40          # lane v021-names: a welcome's "world" is cut to this (the title's planet field is shorter)
 const Defs = preload("res://sim/defs.gd")
 
-const PROTO := 20                   # 20: v0.3.2: before the charter the town store sells and lends families what their sites lack (lane
+const PROTO := 22                   # 22: v0.3.3: only the last 16 cancelled contracts stay in the history, a block built behind a ship no
+										#    longer turns it back, Allow on a player's request that has run out does nothing, and workers of a
+										#    power station of level 6 or 7 no longer stop at a missing recipe (all lane small-rules): the same
+										#    turns give other results on 20. 21 is the space line that took in v0.3.2
+										# 20: v0.3.2: before the charter the town store sells and lends families what their sites lack (lane
 									#    store-sells: saved key "debt" in hh), with wage jobs off idle people take empty crew places every
 									#    day after the charter (lane space-crew), and a soldier or letter carrier keeps his family after a
 									#    load (lane hh-index); a new order, vessel_del, takes one boat or plane off a line (lane reach-3);
@@ -1733,6 +1737,8 @@ func deny(cmd: Dictionary, pid := -1) -> String:
 func _answer(op: String, cmd: Dictionary, pid: int) -> String:
 	var k := _ask_key(cmd, pid)
 	if role == "host":
+		if k == "" and pid >= 0:   # a player's request that is no longer there (without a pid the host acts for himself)
+			return ASK_GONE
 		if k != "":
 			if op == "grant":
 				_ask_at.erase(int(_asks[k].pid))   # orders-hard S3: he was heard: the next one need not wait

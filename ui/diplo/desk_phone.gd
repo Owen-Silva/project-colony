@@ -90,6 +90,7 @@ func step() -> bool:
 	if not due:
 		return false
 	due = false
+	var off := EconPhone.put_off
 	var inner := maxf(_w - _panel.get_theme_stylebox(&"panel").get_minimum_size().x, 40.0)
 	if EconPhone.upright(_header):
 		EconPhone.thumbs(_header)         # the Close button as tall as every other button of a phone
@@ -105,6 +106,8 @@ func step() -> bool:
 			_jump_n = JUMP_FRAMES
 			_end_n = 0
 	_shown = now
+	if EconPhone.put_off != off:
+		due = true                # a row whose button is held folds when it is let go
 	return n > 0
 
 func _fit(c: Control, w: float) -> int:

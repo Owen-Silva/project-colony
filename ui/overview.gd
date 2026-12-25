@@ -519,6 +519,7 @@ func _set_phone(on: bool) -> void:
 ## True once a round changed nothing more.
 func _fit_phone(width: float, k: float) -> bool:
 	phone_fits += 1
+	var off := EconPhone.put_off
 	body.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	bld_pad.add_theme_constant_override("margin_right", 0)
 	for n: Control in [_top, clock_label, footer]:
@@ -529,7 +530,7 @@ func _fit_phone(width: float, k: float) -> bool:
 			still = true
 			break
 	WholeRows.note(_cards)
-	return still
+	return still and EconPhone.put_off == off      # a row whose button is held folds when it is let go
 
 ## nits-2b: how far each part of the phone layout reaches past the side (0 = it fits). The layout is worked out again only
 ## when this changes: a new number that still fits costs nothing.

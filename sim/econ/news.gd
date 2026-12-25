@@ -237,8 +237,9 @@ const POL_RESTRUCTURE := 13  # a = mills written off (bonds + unpaid interest), 
 const POL_FREIGHT_CAP := 14   # v023 freight: a = new cap (mills/slot, 0 = lifted), b = old cap
 const POL_FREIGHT_COVER := 15 # a = 1 the town covers its lines' losses under the cap / 0 they pause
 const POL_FREIGHT := 16       # a carrier company event: a = company, b = event * 10^12 + amount (freight.EV_*)
+const POL_RESERVE_AUTO := 17  # small-6: a reserve went back to the town's own rule ("Auto"): a = units, b = Defs res index
 const POL_IDS := ["benefit", "min_wage", "pub_wage", "jobs", "reserve", "subsidy", "zone", "auto_award", "rate_auto",
-	"project", "directive", "arrears", "borrow", "restructure", "freight_cap", "freight_cover", "freight"]
+	"project", "directive", "arrears", "borrow", "restructure", "freight_cap", "freight_cover", "freight", "reserve_auto"]
 
 ## Text of one record dict (8.1) from the kind's template, with names (firms.name_of, currency.format...).
 func text_of(rec: Dictionary) -> String:
@@ -403,6 +404,9 @@ func _policy_text(s: int, a: int, b: int, cause: int) -> String:
 			return "Public jobs at building %d set to %d: %s." % [b, a, c]
 		POL_RESERVE:
 			return "The state now keeps %d %s in reserve: %s." % [a, _good(DE.good_of_res(b)).to_lower(), c]
+		POL_RESERVE_AUTO:
+			var good := _good(DE.good_of_res(b)).to_lower()
+			return "The state is back to keeping what its rules ask for: %s." % (("no " + good) if a == 0 else "%d %s" % [a, good])
 		POL_SUBSIDY:
 			return ("The subsidy on %s ended: %s." % [_good(b).to_lower(), c]) if a == 0 \
 				else "%s subsidised at %s of sales: %s." % [_good(b), _pct(a), c]

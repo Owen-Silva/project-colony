@@ -54,16 +54,30 @@ func _init(p_view: CanvasItem) -> void:
 	label.text = LABEL_TEXT
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bg.add_child(label)
-	bar = ProgressBar.new()
-	bar.name = "Progress"
-	bar.show_percentage = false
-	bar.max_value = 1.0
-	bar.step = 0.0
-	bar.visible = false
-	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bar.set_anchors_preset(Control.PRESET_CENTER)
+	bar = new_bar()
 	bg.add_child(bar)
 	up()
+
+## The bar for the bake's finished rows, hidden until there is something to measure (game/prewarm.gd's cover has the same one).
+static func new_bar() -> ProgressBar:
+	var b := ProgressBar.new()
+	b.name = "Progress"
+	b.show_percentage = false
+	b.max_value = 1.0
+	b.step = 0.0
+	b.visible = false
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.set_anchors_preset(Control.PRESET_CENTER)
+	return b
+
+## Its look and place under the words, for a full-rect parent `sz` px.
+static func place_bar(b: ProgressBar, sz: Vector2) -> void:
+	var s: int = GameTheme.scale_for(sz)
+	b.theme = GameTheme.get_theme(s)
+	b.offset_left = -BAR.x * s / 2.0
+	b.offset_right = BAR.x * s / 2.0
+	b.offset_top = BAR_DROP * s
+	b.offset_bottom = (BAR_DROP + BAR.y) * s
 
 ## The loading words' look and place, for a full-rect parent `sz` px (game/prewarm.gd's cover shows the same words).
 static func dress(l: Label, sz: Vector2) -> void:
@@ -103,14 +117,9 @@ static func note(sz: Vector2) -> Label:
 func _ready() -> void:
 	var vp := get_viewport()
 	var sz: Vector2 = vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
-	var s: int = GameTheme.scale_for(sz)
 	dress(label, sz)
 	bg.add_child(note(sz))
-	bar.theme = label.theme
-	bar.offset_left = -BAR.x * s / 2.0
-	bar.offset_right = BAR.x * s / 2.0
-	bar.offset_top = BAR_DROP * s
-	bar.offset_bottom = (BAR_DROP + BAR.y) * s
+	place_bar(bar, sz)
 	_sync_visible()
 	_sync_bar()
 

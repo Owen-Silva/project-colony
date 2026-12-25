@@ -400,9 +400,9 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 		_cy = lerpf(_g_y0, hero_px.y, e)
 		if _g_t >= 1.0:
 			_gliding = false
-			main._set_zoom(_restore_zoom)
+			main._set_zoom(_restore_zoom, _restore_zoom)
 			return hero_px
-		main._set_zoom(lerpf(_g_z0, _restore_zoom, e))
+		main._set_zoom(lerpf(_g_z0, _restore_zoom, e), _restore_zoom)
 		return Vector2(_cx, _cy)
 	var vs: Vector2 = main.get_viewport().get_visible_rect().size
 	var c := vs * 0.5
@@ -446,7 +446,7 @@ func camera_px(hero_px: Vector2, delta: float) -> Vector2:
 			z1 = _z_to
 		_cx += (_z_anchor.x - c.x) * (1.0 / z - 1.0 / z1)
 		_cy += (_z_anchor.y - c.y) * (1.0 / z - 1.0 / z1)
-		main._set_zoom(z1)
+		main._set_zoom(z1, _z_to)
 		z = z1
 	# Pan drag: the grabbed world point sits under the cursor.
 	if _drag != 0:

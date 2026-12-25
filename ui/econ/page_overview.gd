@@ -8,6 +8,7 @@ extends "res://ui/econ/econ_page.gd"
 ## give way to a plain three-line summary: money, work, prices (and when the charts start).
 
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const FoodChain = preload("res://ui/econ/food_chain.gd")   # lane ui-words: what is missing between wheat and bread
 
 const CHART_H := 86          # art px of each chart
@@ -36,6 +37,8 @@ var charts := {}             # key -> EconChart
 var chart_vals := {}         # key -> Label (latest value in the chart title)
 const NEWS_W := 400          # art px of a line of a Latest story
 var news_rows: Array = []    # [{row, when, text}]
+var news_box: Control        # the frame round them
+var news_art := NEWS_W       # where a story is broken by hand; 0 on an upright phone: it breaks where the window ends
 var advice: Array = []       # 3 Labels: two warnings, the third only for the hidden-Freight line (simp-a)
 var people := -1             # lane simp-a: the top bar's people count (econ_screen sets it; -1 = not given)
 var chart_row: Control       # simp-b: the four charts (hidden while early)
@@ -83,7 +86,8 @@ func build() -> void:
 
 	var bottom := EUI.hbox(self, 4)
 	var lc := EUI.card(bottom)
-	lc.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	news_box = lc.get_parent()
+	news_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var lh := EUI.hbox(lc, 4)
 	var side := EUI.vbox(lh, 1)
 	EUI.heading(side, "Latest")
@@ -395,6 +399,27 @@ func early_text(s: Dictionary, days: int) -> Array:
 			EUI.index_text(int(ind.get("cpi", DE.INDEX_BASE))), EARLY_DAYS, days],
 	]
 
+## Lane v033-join: on an upright phone each story stands beside its own date. Its row was too wide, so it was folded: two
+## dates stood under each other, and the second one's story under both.
+func phone_tables() -> Array:
+	_break_news(0)
+	for r: Dictionary in news_rows:       # the date by the story's first line (restore() puts it back)
+		EconPhone._keep(r.when, "sfv", r.when.size_flags_vertical)
+		r.when.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	return [{"rows": news_rows.map(func(r): return r.row), "head": null, "caps": [EconPhone.LEAD, EconPhone.MAIN],
+		"inset": news_box.get_theme_stylebox(&"panel").get_minimum_size().x}]
+
+## The window is wide (again): the stories are broken by hand, as they were.
+func widen(_w: int) -> void:
+	_break_news(NEWS_W)
+
+func _break_news(art: int) -> void:
+	news_art = art
+	for r: Dictionary in news_rows:
+		var words := GameTheme.note_text(r.text)
+		(r.text as Label).text = words if art == 0 else GameTheme.wrap_note(words, art)
+	_fit_news()
+
 ## The Latest card keeps its three lines of text: when a story needs two, the oldest story steps aside.
 func _fit_news() -> void:
 	var used := 0
@@ -428,7 +453,7 @@ func _update_news(s: Dictionary) -> void:
 			(r.text as Label).remove_theme_color_override(&"font_color")
 		var why_words := EUI.news_why(it)
 		(r.row as Control).tooltip_text = t + ("\nWhy: " + why_words if why_words != "" else "")
-	_fit_news()
+	_break_news(news_art)
 
 static func _newest(s: Dictionary, n: int) -> Array:
 	var items: Array = []
@@ -620,7 +645,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	# lane ui-words: bread short while its grain lies unsold = say which step is missing (live sim only, never a guess)
 	var bread := FoodChain.line(screen.source.sim, s) if screen != null and screen.source.econ() != null else ""
 	if bread != "":
-		out.append([5, bread])
+		out.append([5, bread, BREAD_MAX])
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
 	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
 	if bal < 0 and not budget_pending(s):
@@ -656,7 +681,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):
-		lines.append(cap_line(String(o[1])))
+		lines.append(cap_line(String(o[1]), int(o[2]) if o.size() > 2 else ADVICE_MAX))
 	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
 	if later != "":
 		lines.append(later)
@@ -666,15 +691,17 @@ func advisor_hints(s: Dictionary) -> Array:
 ## to fit, and tests/test_simp_c.gd checks they do; this only guards a long money figure: longer text is cut at the
 ## last word that fits, with an ellipsis).
 const ADVICE_MAX := 84
-static func cap_line(t: String) -> String:
+## Lane v033-join: the bread line alone may be longer. It names the building, what holds its crew back and what to do.
+const BREAD_MAX := 96
+static func cap_line(t: String, most := ADVICE_MAX) -> String:
 	var parts := t.split(". ", false)
 	if parts.size() > 2:
 		t = parts[0] + ". " + parts[1] + "."
-	if t.length() <= ADVICE_MAX:
+	if t.length() <= most:
 		return t
-	var cut := t.substr(0, ADVICE_MAX - 3)
+	var cut := t.substr(0, most - 3)
 	var sp := cut.rfind(" ")
-	return (cut.substr(0, sp) if sp > ADVICE_MAX / 2 else cut).rstrip(",:;") + "..."
+	return (cut.substr(0, sp) if sp > most / 2 else cut).rstrip(",:;") + "..."
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
 ## min_bp (relative to the start, in bp; for rates: percentage points in bp) counts as "keeps rising/falling".

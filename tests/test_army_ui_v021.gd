@@ -290,3 +290,87 @@ func scene_test_army_ui_mine_tool(t) -> void:
 	t.check(c.arms.total(Arms.Arms.LANDMINE) == 2, "the UI spent nothing")
 	ov.cancel_place()
 	MO._free(rig)
+
+# ---- small-6: the arrows that pick the class, on a phone ----
+
+const GTheme = preload("res://ui/game_theme.gd")
+const Phone = preload("res://ui/econ/econ_phone.gd")
+const UL = preload("res://tests/test_ui_left.gd")
+
+## The Squads tab laid out in a window of `vp`.
+func _squads_at(t, s, vp: Vector2i) -> Array:
+	var sv := SubViewport.new()
+	sv.size = vp
+	t.root.add_child(sv)
+	var scr = ArmyScreen.new()
+	sv.add_child(scr)
+	scr.open(s)
+	scr.show_tab(1)
+	_lay(scr)
+	return [sv, scr]
+
+func _lay(scr) -> void:
+	for i in 4:
+		UL._scaled(scr)
+		scr._process(0.3)
+		UL._refit(scr)
+		UL._sort(scr.root)
+
+static func _pick_rects(scr) -> Array:
+	var out := []
+	for n: String in ["PickPrev", "PickName", "PickNext"]:
+		out.append((AS._find(scr, n) as Control).get_global_rect())
+	return out
+
+func scene_test_small6_class_arrows_fit_a_finger(t) -> void:
+	var keep: int = GTheme.ui_scale
+	var s = AS._with_squad(SEED)[0]
+	for vp: Vector2i in [Vector2i(320, 568), Vector2i(393, 852), Vector2i(844, 390)]:
+		var at := _squads_at(t, s, vp)
+		var scr = at[1]
+		for turn in ArmyScreen.B.CLASSES.size():                       # as it opens, then after each press: the list is made anew
+			var tap := GTheme.px(Phone.TAP_ART)
+			var list: Rect2 = scr.scroll.get_global_rect()
+			var rects := _pick_rects(scr)
+			print("SAY small6 arrows %s press %d: %s, list %s, a finger is %d" % [vp, turn, rects, list, tap])
+			for i in [0, 2]:
+				t.check(rects[i].size.x >= tap and rects[i].size.y >= tap, "%s press %d: arrow %s is a finger wide (%d)" % [vp, turn, rects[i], tap])
+			for i in 3:
+				t.check(rects[i].position.x >= list.position.x and rects[i].end.x <= list.end.x, "%s press %d: %s lies in the list %s" % [vp, turn, rects[i], list])
+				for j in i:
+					t.check(not rects[i].intersects(rects[j]), "%s press %d: %s and %s side by side" % [vp, turn, rects[j], rects[i]])
+			for c: Control in Phone.parts(AS._find(scr, "PickRow")).get_children():
+				t.check(not c.is_visible_in_tree() or c.get_global_rect().end.x <= list.end.x, "%s press %d: %s %s ends in the list %s" % [vp, turn, c.name, c.get_global_rect(), list])
+			for w: Array in UL._words(scr.panel):
+				t.check(w[1].end.x <= vp.x and w[1].position.x >= 0, "%s press %d: '%s' %s is not pushed out" % [vp, turn, w[0], w[1]])
+			var was: String = (AS._find(scr, "PickName") as Button).text
+			(AS._find(scr, "PickNext") as Button).pressed.emit()
+			_lay(scr)
+			t.check((AS._find(scr, "PickName") as Button).text != was, "%s press %d: the arrow picks the next class" % [vp, turn])
+		at[0].queue_free()
+	GTheme.ui_scale = keep
+
+## On a wide window nothing of the row moves: the arrows keep the 12 art px they are made with, also after a narrow one.
+func scene_test_small6_class_arrows_on_a_desktop_stay(t) -> void:
+	var keep: int = GTheme.ui_scale
+	var s = AS._with_squad(SEED)[0]
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var at := _squads_at(t, s, vp)
+		var scr = at[1]
+		var was := _pick_rects(scr)
+		print("SAY small6 desk row %s: %s" % [vp, was])
+		var free := _small(scr)
+		t.check(was[0].size.x == free and was[2].size.x == free, "%s: the arrows are as wide as made (%d): %s" % [vp, free, was])
+		at[0].size = Vector2i(393, 852)
+		_lay(scr)
+		t.check(_pick_rects(scr)[0].size.x >= GTheme.px(Phone.TAP_ART), "%s made narrow: a finger wide" % vp)
+		at[0].size = vp
+		_lay(scr)
+		t.check(_pick_rects(scr) == was, "%s wide again: %s, now %s" % [vp, was, _pick_rects(scr)])
+		at[0].queue_free()
+	GTheme.ui_scale = keep
+
+## The width a button "<" of 12 art px has on its own.
+static func _small(scr) -> float:
+	var b := AS._find(scr, "PickPrev") as Button
+	return maxf(GTheme.px(12), b.get_combined_minimum_size().x)

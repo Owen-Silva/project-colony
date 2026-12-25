@@ -98,6 +98,9 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	if uses_crafts(d):
 		think_crafts(c, a, b, d)
 		return
+	if not d.has("craft"):   # lane site-queue / small-rules: a level that burns nothing (solar tower, fusion reactor): its operators stay
+		a.wait = 60
+		return
 	var rc: Dictionary = d.craft
 	var out := str(rc.out)
 	if out == "research" and c.tech.current == "":
@@ -147,6 +150,9 @@ static func arrive_craft(c, a: Dictionary) -> void:
 		arrive_crafts(c, a, b)
 		return
 	var d := Levels.row(b)
+	if not d.has("craft"):   # it reached that level while the worker walked
+		c._end(a)
+		return
 	var rc: Dictionary = d.craft
 	var bt := Levels.batch_of(d)
 	for e in rc.ins:
@@ -168,13 +174,18 @@ static func arrive_craft(c, a: Dictionary) -> void:
 		t.bt = bt   # LV-B2: the batch this cycle took, so a finish or release after an upgrade matches what went in
 	a.work = int(rc.ticks) * 10000 / Levels.speed_of(d)   # = ticks x 100 at speed 100 (every L1 and pre-levels row)
 
+## The recipe of a cycle under way. A level without one (power, 6 and 7) ends a cycle begun before it as its kind does.
+static func _begun_craft(b: Dictionary) -> Dictionary:
+	var d := Levels.row(b)
+	return d.craft if d.has("craft") else Defs.bdef(b.kind).craft
+
 ## A cycle finished.
 static func finish_craft(c, a: Dictionary) -> void:
 	var b = c.building(a.task.b)
 	if b != null and a.task.has("rc"):
 		finish_crafts(c, a, b)
 	elif b != null:
-		var rc: Dictionary = Levels.row(b).craft
+		var rc := _begun_craft(b)
 		var n := int(rc.out_n)
 		if rc.has("opt") and not a.task.get("opt", false):
 			n = int(rc.out_n_plain)
@@ -216,7 +227,7 @@ static func release_craft(c, a: Dictionary) -> void:
 	if b != null and t.has("rc"):
 		release_crafts(c, t, b)
 	elif b != null:
-		var rc: Dictionary = Levels.row(b).craft
+		var rc := _begun_craft(b)
 		var bt := int(t.get("bt", 1))
 		for e in rc.ins:
 			b.inp[e[0]] += int(e[1]) * bt
@@ -536,6 +547,9 @@ static func status(c, b: Dictionary) -> String:
 			var fw: String = c.cit_host.firm_why(b)
 			if fw != "":
 				return fw
+			var rs: String = c.cit_host.rest_status(b)    # small-5: it waits for an input the town keeps, at 0 of its good
+			if rs != "":
+				return rs
 		return "target reached"
 	if int(d.get("power_use", 0)) > 0 and b.workers > 0 and int(b.get("pw", 0)) < 100:
 		return "low power"

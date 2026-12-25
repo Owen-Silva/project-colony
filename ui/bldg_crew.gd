@@ -39,7 +39,6 @@ const NOBODY := "Nobody works here yet"
 ## Lane fs-int (d): at its Stop at target the crew leave on purpose; the head and Add crew say so.
 const NOBODY_TARGET := "Nobody works here now"
 const AT_TARGET := "At its target, so crew stay away. They come back by themselves when the stock drops below it."
-const AT_SAVED := "The town keeps its last %s for building, so crew stay away. They come back when there is more."
 const ADD := "Add crew"
 const ADD_TIP := "Send the nearest free works crew member; with none free, an idle grown-up joins the crew and goes"
 const MOVE_TIP := "Send them to another public job, a site or a work area"
@@ -77,7 +76,7 @@ var _staff_n := 0                # simp-b item 8: the people at this building at
 var _sim = null
 var _jobs := false
 var _tails := {}               # aid -> the dim skill / wage Label under the row (jobs on only)
-var _saved := ""                 # v0.3.1: the input the town keeps from it (Contract.saved_input)
+var _saved := ""                 # v0.3.1: the input the town keeps from it, a whole sentence (Contract.saved_say)
 var _left := ""                  # lane brick-first: whom it leaves that input for, a whole sentence (Contract.left_for)
 var _at_target := false         # fs-int (d): the building sits at its Stop at target (show_building)
 var _opening: Label            # the open job line (jobs on only; made on first use)
@@ -146,7 +145,7 @@ func show_building(sim, b: Dictionary) -> void:
 	var people := staff_rows(sim, building_id) if _jobs else rows_at(sim, building_id)
 	# QA 1210: empty = one line with the count (was the head plus a "Nobody works here yet" row)
 	_at_target = bool(b.get("done", false)) and Automation.target_reached(Contract.colony(sim), b)
-	_saved = Contract.saved_input(Contract.colony(sim), b) if _at_target else ""
+	_saved = Contract.saved_say(Contract.colony(sim), b) if _at_target else ""
 	_left = Contract.left_for(Contract.colony(sim), b) if _saved != "" else ""
 	var h := "%s  %d/%d" % [(NOBODY_TARGET if _at_target else NOBODY) if people.is_empty() else HEAD, people.size(), cap]
 	if _head.text != h:
@@ -471,7 +470,7 @@ func _show_refusal(sim) -> void:
 	var tip := why if why != "" else ADD_TIP
 	if add_button.tooltip_text != tip:
 		add_button.tooltip_text = tip
-	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else (AT_SAVED % _saved if _left == "" else _left))   # fs-int (d): explained, not greyed
+	var line := why if why != "" or not (_pub and _at_target) else (AT_TARGET if _saved == "" else (_saved if _left == "" else _left))   # fs-int (d): explained, not greyed
 	if add_why.text != line:
 		add_why.text = line
 	if add_why.visible != (line != ""):

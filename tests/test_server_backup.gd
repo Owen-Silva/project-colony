@@ -122,7 +122,8 @@ func test_server_backup_repair(t) -> void:
 	WorldStore._remove_tree(dir.trim_suffix("/"))
 
 ## Lane fix-1222: a restore turns back the world, not who may come in: today's invite code and ban list stay exactly as they
-## are. A current mp.json that can't be read does not stop it: the backup's goes back as it was.
+## are. A current mp.json that can't be read does not stop it: the code and the bans come from the copy a cut-off write left
+## beside it (lane save-safe), and with no such copy the backup's goes back as it was.
 func test_server_backup_restore_keeps_bans_and_code(t) -> void:
 	var dir: String = App._tmp(t) + "server_backup_bans/"
 	var store = WorldStore.new(dir + "worlds/")
@@ -145,15 +146,32 @@ func test_server_backup_restore_keeps_bans_and_code(t) -> void:
 		t.check(r.error == "" and d is Dictionary and d.get("code") == "NEWCODE" and d.get("banned") == c[1],
 			"today's code and today's ban list %s (%s)" % [c[0], d])
 		t.check(d is Dictionary and d.get("players") == {"k": {"name": "Ann"}}, "the backup's players")
+	for spare in [".old", ".tmp"]:   # (11 restores in all: from the 13th copy of the day on prune deletes `made`)
+		_no_spares(wd)
+		_put(wd + "mp.json", "{\"code\":")
+		_put(wd + "mp.json" + spare, "{\"code\":\"NEWCODE\",\"banned\":[\"b2\",\"b3\"],\"players\":{}}")
+		now += 60
+		var r1 := Backup.restore(wd, String(made.name), now)
+		var d := Backup._read(wd + "mp.json")
+		t.check(r1.error == "" and d.get("code") == "NEWCODE" and d.get("banned") == ["b2", "b3"] and d.get("players") == {"k": {"name": "Ann"}},
+			"unreadable, with a good mp.json%s: its code and bans, the backup's players (%s, '%s')" % [spare, d, r1.error])
 	for cur in ["", "not json", "{\"code\":", "[1]", "{\"code\": nonsense}"]:
+		_no_spares(wd)
 		_put(wd + "mp.json", cur)
 		now += 60
 		var r := Backup.restore(wd, String(made.name), now)
 		t.check(r.error == "" and FileAccess.get_file_as_string(wd + "mp.json") == old, "unreadable ('%s'): restored as the backup has it ('%s')" % [cur, r.error])
+	_no_spares(wd)
 	DirAccess.remove_absolute(wd + "mp.json")
 	var r2 := Backup.restore(wd, String(made.name), now + 60)
 	t.check(r2.error == "" and FileAccess.get_file_as_string(wd + "mp.json") == old, "none there: the backup's ('%s')" % r2.error)
 	WorldStore._remove_tree(dir.trim_suffix("/"))
+
+## No copy of mp.json beside it.
+static func _no_spares(wd: String) -> void:
+	for f in ["mp.json.old", "mp.json.tmp", "mp.prev.json"]:
+		if FileAccess.file_exists(wd + f):
+			DirAccess.remove_absolute(wd + f)
 
 ## A real server: its stop makes a backup; --restore puts it back, keeps what it replaced, and refuses a held world.
 func scene_test_server_backup_restore(t) -> void:

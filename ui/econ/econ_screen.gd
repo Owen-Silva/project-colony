@@ -425,7 +425,8 @@ func refresh_current() -> void:
 func submit(cmd: Dictionary) -> void:
 	var own: Dictionary = source.lever_owner(cmd)
 	_emit(cmd)
-	if not own.is_empty() and not bool(own.get("held", false)):
+	var auto := String(cmd.get("type", "")) == "econ_set_reserve" and int(cmd.get("n", 0)) < 0     # hands it back: nobody overruled
+	if not own.is_empty() and not bool(own.get("held", false)) and not auto:
 		var who := String(own.get("official", ""))
 		show_toast("You overruled %s (%s). %s stays on." % [who if who != "" else "the official",
 			String(own.get("role_name", "official")).to_lower(), OF.pronoun_of(who)])

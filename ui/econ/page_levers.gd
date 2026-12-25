@@ -43,6 +43,7 @@ var fx_a: Label
 var fx_b: Label
 var auto_btn: Button
 var pick_buttons: Array = []
+var auto_res: Button          # small-5: "Auto" beside the reserve's Apply, while the number is the player's own
 var picked := 6              # DE good index shown in the subsidy / reserve rows (bread)
 var sub_title: Label
 var res_title: Label
@@ -347,7 +348,14 @@ func _build_goods(body: VBoxContainer) -> void:
 	_lock_row(right, rh, "reserve", "econ_set_reserve")
 	_lever(right, "reserve", "Reserve", "econ_set_reserve", func(v): return EUI.num(v), RES_STEP, 0, RES_HI,
 		func(v): return CE.set_reserve(tick(), String(DE.GOOD_IDS[picked]), v), _fx_reserve,
-		"The state office keeps this many in the colony's stock: it sells only the surplus and buys when short.")
+		"The state office sells only what is above this. Workshops and families leave a number you set yourself alone.")
+	var ap: Button = lv.reserve.ap
+	auto_res = EUI.button(ap.get_parent(), "Auto", 15)       # small-5: the way back from a number of your own
+	auto_res.name = "AutoReserve"
+	auto_res.tooltip_text = "The town sets this number itself again, as it did when the charter was signed."
+	auto_res.visible = false
+	ap.get_parent().move_child(auto_res, ap.get_index() + 1)
+	auto_res.pressed.connect(_auto_reserve)
 
 func _build_effect() -> void:
 	var c := EUI.card(self)
@@ -879,11 +887,27 @@ func _update_goods() -> void:
 	sub_title.text = "%s: price %s" % [nm, money(_price(picked))]
 	var rr := DE.res_of(picked)
 	_set_cur("subsidy", int(sub[picked]) if picked < sub.size() else 0)
+	auto_res.visible = rr >= 0 and _own_reserve(gov, rr)       # first: the text beside it is shorter while it shows
 	_set_cur("reserve", int(res[rr]) if rr >= 0 and rr < res.size() else 0)
 	if rr < 0:
 		lv.reserve.st.set_disabled(true)
 		lv.reserve.ap.disabled = true
 	res_title.text = ("%s in stock: the state keeps a reserve" % nm) if rr >= 0 else ("%s is a service: no stock to reserve" % nm)
+
+## Did the player set the reserve of resource r himself? (JSON may bring the list as floats.)
+static func _own_reserve(gov: Dictionary, r: int) -> bool:
+	for q in gov.get("reserve_own", []):
+		if int(q) == r:
+			return true
+	return false
+
+func _auto_reserve() -> void:
+	lv.reserve.dirty = false
+	lv.reserve.st.set_value(int(lv.reserve.cur))
+	auto_res.visible = false                    # the next snapshot shows it again if the order was refused
+	_mark(lv.reserve)
+	send(CE.set_reserve_auto(tick(), String(DE.GOOD_IDS[picked])))
+	status("Sent: the town sets the %s reserve again. It takes effect within the hour." % String(DE.GOOD_NAMES[picked]).to_lower())
 
 # --- Snapshot reads -----------------------------------------------------------------------------------------------
 
@@ -1074,11 +1098,13 @@ func _fx_reserve(v: int) -> Array:
 	var nm := String(DE.GOOD_NAMES[picked]).to_lower()
 	if DE.res_of(picked) < 0:
 		return ["-", "%s can't be stored." % String(DE.GOOD_NAMES[picked]), "Reserves are for goods the colony keeps in stock."]
+	var tight := auto_res != null and auto_res.visible       # Auto takes the room of "keeps 1,234" (small-5)
 	if v == old:
-		return ["keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
-			"It sells only the surplus and buys when stock falls below the reserve."]
+		return ["yours" if tight else "keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
+			"It sells only what is above the reserve, and buys up to a number you set yourself."]
 	var dv := v - old
-	return ["%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))], "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
+	var short := ("+" if dv > 0 else "-") + EUI.num(absi(dv)) if tight else "%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))]
+	return [short, "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),
 		EUI.num(old), EUI.num(v), "buys" if dv > 0 else "releases", EUI.num(absi(dv)), nm, money(absi(dv) * _price(picked))],
 		"Held back from the market until a shortage; %s" % ("a bigger reserve can raise the price now." if dv > 0 else "the extra goes on sale.")]
 
@@ -1119,6 +1145,11 @@ func test_actions() -> Array:
 			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
 			step.call("reserve"),
 			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": 30}]},
+		{"name": "reserve planks automatic again", "scenario": "early", "do": func():
+			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
+			if auto_res.visible:
+				auto_res.pressed.emit(),
+			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": -1}]},
 		{"name": "borrow 10k", "scenario": "early", "do": func(): (bw.borrow as Button).pressed.emit(),
 			"expect": [{"type": "econ_gov_borrow", "n": 10000 * DE.MILLS}]},
 		{"name": "pay back 25k", "scenario": "crash", "do": func():

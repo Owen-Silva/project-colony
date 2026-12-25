@@ -149,6 +149,7 @@ static var _tex := {}
 
 # --- Waypoints UI ---
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
+const WP_TEXT_SEP := 2              # art px between a row's name and its distance
 const WP_PANEL_W := 150.0           # art px (x HUD scale), clamped left of the health bar
 const WP_ROW_H := 13.0              # art px per list row
 const WP_ROW_SEP := 1.0             # art px between rows
@@ -166,6 +167,7 @@ var _row_x := PackedInt32Array()
 var _row_y := PackedInt32Array()
 var _row_hidden := PackedByteArray()
 var _row_names := PackedStringArray()
+var _row_room := 0.0               # art px a row has for its name and distance together (_stack_names)
 var _row_dist := PackedInt32Array()
 var _row_parts: Array = []          # per row: [row Button, swatch Control, name Label, distance Label, eye TextureButton]
 var _laid_for := Vector2(-1, -1)    # viewport size the left column / hint were laid out for
@@ -838,13 +840,48 @@ func _layout_ui() -> void:
 	_wp_empty.visible = n == 0
 	_wp_scroll.visible = n > 0
 	_wp_scroll.custom_minimum_size = Vector2.ZERO
-	var chrome := _wp_panel.get_combined_minimum_size().y
+	var least := _wp_panel.get_combined_minimum_size()
+	var chrome := least.y
 	var sh := 0.0
 	if n > 0:
-		sh = clampf(_wp_rows.get_combined_minimum_size().y, 0.0, maxf(0.0, vs.y - 8.0 * k - y - chrome))
+		var most := maxf(0.0, vs.y - 8.0 * k - y - chrome)
+		var inner := maxf(w, least.x) - _wp_panel.get_theme_stylebox(&"panel").get_minimum_size().x
+		_stack_names(inner, k)
+		if _wp_rows.get_combined_minimum_size().y > most:   # the list scrolls: its bar takes room too
+			_stack_names(inner - _wp_scroll.get_v_scroll_bar().get_combined_minimum_size().x, k)
+		sh = clampf(_wp_rows.get_combined_minimum_size().y, 0.0, most)
 	_wp_scroll.custom_minimum_size = Vector2(0, sh)
 	_wp_panel.position = Vector2(x, y)
 	_wp_panel.size = Vector2(w, chrome + sh)
+
+## A name that does not fit beside its distance ("Last kn...") stands whole above it: that row gets as many lines as it
+## needs. `inner` = the rows' width in px.
+func _stack_names(inner: float, k: float) -> void:
+	var font := PixelFont.get_font()
+	for parts: Array in _row_parts:
+		var nm: Label = parts[2]
+		var tx := nm.get_parent() as BoxContainer
+		var fixed: float = tx.get_parent().get_combined_minimum_size().x - tx.get_combined_minimum_size().x
+		_row_room = floorf((inner - fixed) / k)
+		var stack := _name_cut(parts)
+		tx.vertical = stack
+		nm.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING if stack else TextServer.OVERRUN_TRIM_ELLIPSIS
+		nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if stack else TextServer.AUTOWRAP_OFF
+		(parts[3] as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if stack else HORIZONTAL_ALIGNMENT_RIGHT
+		var h := WP_ROW_H
+		var name_h := 0.0   # set here: a wrapping label's own minimum height belongs to its width before this layout
+		if stack:
+			var line := font.get_height(PixelFont.SIZE)
+			var lines := roundf(font.get_multiline_string_size(nm.text, HORIZONTAL_ALIGNMENT_LEFT, _row_room, PixelFont.SIZE, -1,
+				TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE).y / line)
+			name_h = ceilf(lines * (line + 1.0))   # + 1: the labels' line spacing
+			h = maxf(h, name_h + WP_TEXT_SEP + ceilf(line + 1.0))
+		GameTheme.set_min(nm, Vector2(0, name_h))
+		GameTheme.set_min(parts[0], Vector2(0, h))
+
+## True = the row's name and distance do not fit side by side.
+func _name_cut(parts: Array) -> bool:
+	return PixelFont.text_width((parts[2] as Label).text) + WP_TEXT_SEP + PixelFont.text_width((parts[3] as Label).text) + 2 > _row_room
 
 ## The key list card: bottom right, 4 art px from the edges (right of the pack box at every size).
 func _layout_keys(vs: Vector2, th: Theme, k: float) -> void:
@@ -960,11 +997,15 @@ func _update_wp_list() -> void:
 	var hx := floorf((MeView.hero_x(sim, me) if mp else sim.hero_x) / float(Defs.SUB)) + 0.5
 	var hy := floorf((MeView.hero_y(sim, me) if mp else sim.hero_y) / float(Defs.SUB)) + 0.5
 	var wps: Array = ex.waypoints
+	var again := false
 	for i in _row_ids.size():
 		var d := roundi(Explore.wp_offset(hx, hy, wps[i]).length())
 		if d != _row_dist[i]:
 			_row_dist[i] = d
 			(_row_parts[i][3] as Label).text = ("%d tile" if d == 1 else "%d tiles") % d
+			again = again or _name_cut(_row_parts[i]) != (_row_parts[i][2].get_parent() as BoxContainer).vertical
+	if again:
+		_layout_ui()
 
 func _sync_rows(wps: Array) -> void:
 	var n := wps.size()
@@ -975,6 +1016,7 @@ func _sync_rows(wps: Array) -> void:
 		if int(wps[i].id) != _row_ids[i]:
 			_rebuild_rows(wps)
 			return
+	var renamed := false
 	for i in n:
 		var w: Dictionary = wps[i]
 		var parts: Array = _row_parts[i]
@@ -982,6 +1024,7 @@ func _sync_rows(wps: Array) -> void:
 			_row_names[i] = w.name
 			(parts[2] as Label).text = w.name
 			(parts[0] as Control).tooltip_text = _row_tip(w.name)
+			renamed = true
 		if int(w.color) != _row_cols[i]:
 			_row_cols[i] = int(w.color)
 			(parts[1] as Control).set_meta(&"col", int(w.color))
@@ -994,6 +1037,8 @@ func _sync_rows(wps: Array) -> void:
 			_row_x[i] = int(w.x)
 			_row_y[i] = int(w.y)
 			_row_dist[i] = -1
+	if renamed:
+		_layout_ui()
 
 func _rebuild_rows(wps: Array) -> void:
 	for ch in _wp_rows.get_children():
@@ -1021,7 +1066,7 @@ func _rebuild_rows(wps: Array) -> void:
 	_layout_ui()
 
 ## One list row: a WorldListItem button (click = centre the map on the waypoint) holding the colour pin,
-## the name (ellipsis), the distance from the hero, the hide/show eye and the edit pencil.
+## the name, the distance from the hero (beside it, or under it when both do not fit: _stack_names), the hide/show eye and the edit pencil.
 func _make_row(w: Dictionary) -> Array:
 	var id := int(w.id)
 	var row := Button.new()
@@ -1050,6 +1095,12 @@ func _make_row(w: Dictionary) -> Array:
 	sw.set_meta(&"home", w.auto == "home")   # lane qol-wp: the house glyph in the list too
 	sw.draw.connect(_draw_swatch.bind(sw))
 	hb.add_child(sw)
+	var tx := BoxContainer.new()
+	tx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tx.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tx.alignment = BoxContainer.ALIGNMENT_CENTER
+	GameTheme.set_sep(tx, WP_TEXT_SEP)
+	hb.add_child(tx)
 	var nm := Label.new()
 	nm.text = w.name
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1057,12 +1108,12 @@ func _make_row(w: Dictionary) -> Array:
 	nm.clip_text = true
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hb.add_child(nm)
+	tx.add_child(nm)
 	var dl := Label.new()
 	dl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hb.add_child(dl)                 # full UI_TEXT (V-14: the 0.7 alpha "0 t" read faint on parchment)
+	tx.add_child(dl)                 # full UI_TEXT (V-14: the 0.7 alpha "0 t" read faint on parchment)
 	var eye := _glyph_button(id, "Eye")
 	eye.pressed.connect(_on_wp_eye.bind(id))
 	hb.add_child(eye)

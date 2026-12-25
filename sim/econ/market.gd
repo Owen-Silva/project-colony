@@ -203,6 +203,16 @@ func withdraw(seller_acct: int, g: int, qty: int) -> int:
 	sup_tot[g] -= x
 	return x
 
+## What `from` still has on offer (bp of it) is `to`'s from now on (a closing account). Nothing comes to the market or leaves it.
+func hand_over(from: int, to: int, bp: int = DE.BP) -> void:
+	for g in DE.G:
+		var x: int = F.mulbp(offered(from, g), bp)
+		if x <= 0 or from == to:
+			continue
+		withdraw(from, g, x)
+		_consign(to, g, x)
+		added_d[g] -= x
+
 ## Buy up to qty units of g now for buyer_acct in category cat (DE.CAT_*); the buyer pays the seller(s) through the
 ## ledger and never goes below zero (the treasury and the foreign account may). Household buys also pay the retail
 ## margin and sales tax at checkout. Returns units bought.
@@ -221,6 +231,14 @@ func order(buyer_acct: int, g: int, qty: int, cat: int) -> int:
 func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
 		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
+
+## A closing company's bids: none of them is cleared any more.
+func drop_bids(buyer_acct: int) -> void:
+	var out := PackedInt64Array()
+	for i in range(0, bq.size(), 4):
+		if bq[i + 1] != buyer_acct:
+			out.append_array(bq.slice(i, i + 4))
+	bq = out
 
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:
@@ -286,7 +304,18 @@ func clear_b2b_hour(_h: int) -> void:
 				buyers.insert(at, acct)
 				qty.insert(at, want)
 				cats.insert(at, queue[i + 3])
-		var got := clear_batch(g, buyers, qty, -1, cats)
+		# Lane site-queue: too little of g for everybody. What the company sites win together goes to them in a line
+		# (construction.line_up); the wants, so the demand and the price, and everybody else's share stay the same.
+		var given := PackedInt64Array()
+		if sup_tot[g] > 0 and sup_tot[g] < F.sum(qty):
+			given = F.alloc_largest_remainder(sup_tot[g], qty)
+			var row: Array = econ().construction.line_up(g, buyers, qty, cats, given)
+			if not row.is_empty():
+				buyers = row[0]
+				qty = row[1]
+				cats = row[2]
+				given = row[3]
+		var got := clear_batch(g, buyers, qty, -1, cats, given)
 		for j in buyers.size():
 			if got[j] > 0:
 				_fill(buyers[j], g, got[j])
@@ -309,13 +338,17 @@ func _afford(acct: int, qty: int, unit: int) -> int:
 
 ## Clear one good for a batch of buyers (ascending accounts) in category cat (or per-buyer cats when cat < 0).
 ## Rationing: largest remainder pro rata to qty; sellers drawn pro rata to their offers. Pays goods value only
-## (checkout adds the household margin and tax). Returns units each buyer got.
-func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
+## (checkout adds the household margin and tax). Returns units each buyer got. `given`: the shares are dealt already (one
+## per buyer, min(offer, wants) in the sum).
+func clear_batch(g: int, buyers: PackedInt64Array, qty: PackedInt64Array, cat: int, cats: PackedInt64Array = PackedInt64Array(),
+		given: PackedInt64Array = PackedInt64Array()) -> PackedInt64Array:
 	var nb := buyers.size()
 	var D := F.sum(qty)
 	var S: int = sup_tot[g]
 	var sold: int = mini(S, D)
-	var got: PackedInt64Array = qty.duplicate() if sold == D else F.alloc_largest_remainder(sold, qty)
+	var got: PackedInt64Array = given
+	if given.is_empty():
+		got = qty.duplicate() if sold == D else F.alloc_largest_remainder(sold, qty)
 	ordered_d[g] += D
 	sold_d[g] += sold
 	for i in nb:

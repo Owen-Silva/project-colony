@@ -20,7 +20,15 @@ static func _key(k: Key, pressed := true) -> InputEventKey:
 	e.pressed = pressed
 	return e
 
-func _new_main(t, citizens: bool):
+## The same world every time: a world drawn by lot turns a test red by luck (seed 1729904829: no room for a third farm).
+## A test that needs other land passes its own seed. COLONY_GOVSCREEN_SEED=<n> replaces the default for a seed sweep.
+const SCENE_SEED := 4242
+
+static func _seed() -> int:
+	var e := OS.get_environment("COLONY_GOVSCREEN_SEED")
+	return e.to_int() if e.is_valid_int() else SCENE_SEED
+
+func _new_main(t, citizens: bool, sd := -1):
 	Sim.citizens_new_worlds = citizens
 	var m = load("res://game/main.gd").new()
 	m.show_title = false
@@ -28,8 +36,17 @@ func _new_main(t, citizens: bool):
 	m.worlds_dir = t.tmp_dir + "govscreen_worlds/"
 	t.root.add_child(m)
 	m.quick_path = m.save_dir + "quick.json"
+	var s = Sim.new()                  # the boot world exactly (Sim.new + new_game, citizens as asked), with a fixed seed
+	s.new_game(sd if sd >= 0 else _seed())
 	Sim.citizens_new_worlds = false
+	m._attach(s)
 	return m
+
+func scene_test_the_same_world_every_time(t) -> void:
+	for sd in [-1, 77]:
+		var m = _new_main(t, false, sd)
+		t.check(m.sim.seed == (_seed() if sd < 0 else sd), "the shared world has the seed asked for (%d: %d)" % [sd, m.sim.seed])
+		m.free()
 
 func _tap(m, k: Key) -> void:
 	m._input(_key(k))

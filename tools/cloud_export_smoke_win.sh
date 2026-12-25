@@ -10,19 +10,20 @@
 set -u
 mkdir -p build gd
 REL=https://github.com/godotengine/godot/releases/download/4.7.2-stable
-curl -sSL -o gd/g.zip "$REL/Godot_v4.7.2-stable_win64.exe.zip" || { echo "godot download failed"; echo "SMOKE BAD"; exit 1; }
+# Downloads, import and export have a time limit and are tried again (tools/try_twice.sh): normal is 10, 30 and 10 seconds.
+bash tools/try_twice.sh 180 "The Godot download" --clear gd/g.zip -- curl -fsSL -o gd/g.zip "$REL/Godot_v4.7.2-stable_win64.exe.zip" || { echo "godot download failed"; echo "SMOKE BAD"; exit 1; }
 7z x -y -ogd gd/g.zip >/dev/null
 G=gd/Godot_v4.7.2-stable_win64_console.exe
 [ -f "$G" ] || G=gd/Godot_v4.7.2-stable_win64.exe
 TPL="$(cygpath "$APPDATA")/Godot/export_templates/4.7.2.stable"
 mkdir -p "$TPL"
-curl -sSL -o gd/tpl.zip "$REL/Godot_v4.7.2-stable_export_templates.tpz" || { echo "template download failed"; echo "SMOKE BAD"; exit 1; }
+bash tools/try_twice.sh 180 "The download of the export templates" --clear gd/tpl.zip -- curl -fsSL -o gd/tpl.zip "$REL/Godot_v4.7.2-stable_export_templates.tpz" || { echo "template download failed"; echo "SMOKE BAD"; exit 1; }
 7z x -y -ogd/tpl gd/tpl.zip "templates/windows_*" "templates/version.txt" >/dev/null
 cp -r gd/tpl/templates/. "$TPL/"
 ls "$TPL"
 
-bash tools/godot_import.sh "$G" . build/import.log || exit 1
-"$G" --headless --path . --export-release "Windows Desktop" build/ProjectColony.exe >build/export.log 2>&1
+IMPORT_TIMEOUT=240 bash tools/godot_import.sh "$G" . build/import.log || exit 1
+bash tools/try_twice.sh 180 "The Windows export" --clear build/ProjectColony.exe --log build/export.log -- "$G" --headless --path . --export-release "Windows Desktop" build/ProjectColony.exe
 echo "export exit: $?"
 grep -iE "error|warn" build/export.log | head -20
 if [ ! -s build/ProjectColony.exe ]; then

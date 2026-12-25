@@ -528,6 +528,21 @@ func test_l7_food_minister_releases_reserve(t) -> void:
 	t.check(e.gov.reserve[ri] < 200, "wheat reserve released: %d" % e.gov.reserve[ri])
 	t.check(_logged(e, 8, seq0, "econ_set_reserve", DE.Cause.SHORTAGE), "release logged with cause SHORTAGE")
 
+## small-5: a food reserve the player holds from the minister goes back to them with "Auto": nobody is overruled by it.
+func test_l7_reserve_auto_hands_back(t) -> void:
+	var r: Array = _new_econ(98)
+	var e = r[0]
+	var host = r[1]
+	var ri := Defs.RES_IDS.find("wheat")
+	t.check(_hire_where(e, host, "food", 0, 100) >= 0, "food minister hired")
+	var role: int = DE.ROLE_IDS.find("food")
+	t.check(e.apply_command(CE.set_reserve(0, "wheat", 200), host) == "" and e.officials.is_held(role, "reserve:wheat"), "setup: the player holds the wheat reserve")
+	var cross: int = (e.officials.ovr[role] as Array).size()
+	t.check(e.apply_command(CE.set_reserve(0, "wheat", -1), host) == "", "automatic is taken")
+	t.check(not e.officials.is_held(role, "reserve:wheat") and not e.gov.reserve_own.has(ri), "the minister has it back")
+	t.check((e.officials.ovr[role] as Array).size() < cross, "and is not overruled once more")
+	t.check(e.apply_command(CE.set_reserve(0, "wheat", -1), host) == "" and not e.officials.is_held(role, "reserve:wheat"), "a second press takes nothing")
+
 ## Fund: after a 50 % fall over the quarter a skilled manager buys the stock (real exchange: open, IPO, buy_shares).
 func test_l7_fund_manager_buys_the_dip(t) -> void:
 	var r: Array = _new_econ(99)

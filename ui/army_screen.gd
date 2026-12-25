@@ -90,6 +90,7 @@ var _acc := 0.0
 var _sig := -1
 var _fit_key := ""
 var _narrow := Vector2.ZERO          # nits-3: the narrow layout in use (page art px, ui scale); x = 0: desktop
+var _tap := false                    # small-6: the arrows of the class are a finger wide: narrow, or a phone held sideways
 var _tabs_row: HBoxContainer
 var _list_pad: MarginContainer       # round the list: holds the scroll bar's room in the narrow layout
 var _small: Array = []               # buttons drawn compact (static ones)
@@ -237,6 +238,10 @@ func _fit_width(vp: Vector2) -> void:
 		_list_pad.add_theme_constant_override(&"margin_right", (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale if w > 0.0 else 0)
 		_show_gaps(w <= 0.0)
 		_fit_key = ""
+	_tap = w > 0.0 or (vp.x >= 320.0 and GameTheme.scale_for(vp) == 1)      # at scale 1 a "<" of 12 art px is 12 px
+	var picks := body.find_child("PickRow", false, false) as Control if _tap else null
+	if picks != null:
+		EconPhone.fingers(EconPhone.parts(picks))
 	if w <= 0.0:
 		return
 	_show_gaps(false)
@@ -324,13 +329,13 @@ func _refresh(force: bool) -> void:
 		if tab == T_RAIDS:
 			_tick_raids()
 		_sync_market(false)
-		if _narrow.x > 0.0:
+		if _tap:
 			_fit()
 		return
 	_sig = sig
 	_rebuild()
 	_sync_market(force)
-	if _narrow.x > 0.0:
+	if _tap:
 		_fit()                       # the arms market's own rows
 
 ## Lane v021-simp-build: Supply shows once I have a squad or a turret; Relations once another player is in the world.

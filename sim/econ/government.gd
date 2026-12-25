@@ -77,6 +77,8 @@ var min_wage := 0                    # mills/day, labour class; 0 = off
 var pub_wage := PackedInt64Array()   # mills/day per class for public jobs
 var pub_cpi := 0                     # CPI at the last public pay review (pay follows the cost of living; 0 = none yet)
 var reserve := PackedInt64Array()    # per Defs resource: the state office keeps this much in colony stock
+var reserve_own := {}                # Defs resource -> true: the player set that reserve himself (reserve_kept); no entry: the
+                                     # charter's. Saved only when there is one: a save without it has the charter's only
 var subsidy := PackedInt64Array()    # bp per good
 var pub_jobs: Array = []             # [bldg_id, sector_index, lab, skl, pro] per public building, id order
 var owed_w := PackedInt64Array()     # public wages owed (arrears) per class, mills
@@ -114,6 +116,7 @@ func reset() -> void:
 	min_wage = 0
 	pub_wage = F.zeros(DE.CLS_COUNT)
 	reserve = F.zeros(Defs.RES_COUNT)
+	reserve_own = {}
 	subsidy = F.zeros(DE.G)
 	pub_jobs = []
 	owed_w = F.zeros(DE.CLS_COUNT)
@@ -144,6 +147,7 @@ func charter_init(inp: Dictionary) -> void:
 		pub_wage[c] = DE.WAGE_LAB_START * int(DE.CLS_WAGE_MULT_BP[c]) / DE.BP
 	benefit = F.mulbp(DE.WAGE_LAB_START, DE.BENEFIT_START_BP)
 	var rs: Array = inp.get("reserve", [])
+	reserve_own = {}
 	for r in Defs.RES_COUNT:
 		reserve[r] = int(rs[r]) if r < rs.size() else 0
 	# Lane fs-econ (qa-1216 #7, run1 charter_store_kept: stone 74 -> 69 at signing; run2 s23: the office offered the
@@ -595,7 +599,45 @@ func set_reserve(r: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 	if r >= 0 and r < reserve.size():
 		var old: int = reserve[r]
 		reserve[r] = maxi(0, n)
+		if cause == DE.Cause.PLAYER:
+			reserve_own[r] = true
+		else:
+			reserve_own.erase(r)
 		_policy(News.POL_RESERVE, cause, old, reserve[r], r)
+
+## small-5: reserve r is the town's own number again, by the charter's rule (Colony.econ_reserve_auto): reserve_kept
+## counts it like the charter's, and a player's number no longer stands for good.
+func auto_reserve(r: int, cause: int = DE.Cause.PLAYER) -> void:
+	if r < 0 or r >= reserve.size():
+		return
+	var hst = econ().host()
+	var old: int = reserve[r]
+	var was_own: bool = reserve_own.has(r)
+	reserve_own.erase(r)
+	reserve[r] = maxi(0, int(hst.econ_reserve_auto(r, _is_bres(r)))) if hst != null and hst.has_method("econ_reserve_auto") else 0
+	# small-6: a line of its own, also where the number stays: the last one said "your decision", and that is over
+	if was_own or old != reserve[r]:
+		econ().news.log(DE.NewsKind.POLICY_CHANGE, News.POL_RESERVE_AUTO, cause,
+			F.ratio_bp(reserve[r] - old, old) if old > 0 else DE.BP, reserve[r], r)
+
+## Lane reserve-cap (space-032 seeds 5 and 7: the charter's reserve of a building material is all the public store held
+## that day, workshops and research huts never went under it, and two towns of twelve stood still for good): what counts of
+## good r's reserve. One the player set himself: all of it. The charter's: at most one building's worth (host
+## econ_build_floor), in a citizens town and for the building materials the charter sets; any other reserve as it stands.
+func reserve_kept(e, hst, r: int) -> int:
+	if r < 0 or r >= reserve.size():
+		return 0
+	var n: int = reserve[r]
+	if n <= 0 or reserve_own.has(r) or e.cit_hand.is_empty() or not hst.has_method("econ_build_floor"):
+		return n
+	return mini(n, int(hst.econ_build_floor(r))) if _is_bres(r) else n
+
+## Is r a building material (_build_res, read once)?
+func _is_bres(r: int) -> bool:
+	if _bres.is_empty():
+		for q in _build_res():
+			_bres[int(q)] = true
+	return _bres.has(r)
 
 func set_subsidy(g: int, bp: int, cause: int = DE.Cause.PLAYER) -> void:
 	if g >= 0 and g < DE.G:
@@ -1084,6 +1126,8 @@ func _subsidies(e) -> void:
 ## it is big, posts a supply tender (contracts, auto-awarded to the cheapest); a surplus above reserve + 10 % goes on
 ## sale a quarter at a time, at market but never below the reference cost (model 3.5 default policy: while the price is
 ## under market.ref_cost the office's offer comes back to storage). No purchases while the state is in arrears.
+## Lane reserve-cap: under the charter's own reserve it takes its offer back as before, but buys only up to what of that
+## reserve counts (reserve_kept) or the public works want, whichever is more.
 func _state_office(e, hst, r: int) -> void:
 	var m = e.market
 	var ct = e.contracts
@@ -1110,16 +1154,16 @@ func _state_office(e, hst, r: int) -> void:
 	# here; before, it sold a stored meal as one market meal, of which a family's purchase landed a third.
 	var div := host_div(e, g)
 	var stock: int = hst.econ_stock(r) * div
-	var tgt: int = reserve[r] * div
 	var want: int = _build_want(e, hst, r)
-	tgt = maxi(tgt, want)
+	var buy: int = maxi(reserve_kept(e, hst, r) * div, want)
+	var tgt: int = _sells_to(r, div, want)
 	if stock < tgt:
 		var back: int = m.withdraw(DE.ACC_GOV, g, tgt - stock)
 		if back > 0:
 			_store(m, hst, r, g, back)
 			stock = hst.econ_stock(r) * div
 		var pending := int(ct.state_pending(g)) if ct.has_method("state_pending") else 0
-		var short: int = tgt - stock - pending
+		var short: int = buy - stock - pending
 		if short <= 0:
 			return
 		if in_arrears():
@@ -1143,11 +1187,11 @@ func _state_office(e, hst, r: int) -> void:
 				if short <= 0:
 					return
 		var own: bool = _bres.has(r)           # false: only the town's level ups and works ask for it (Colony.econ_works_want)
-		if pending == 0 and (want <= 0 or own or _makers(e, g)) and short >= TENDER_MIN_UNITS and short * DE.BP >= tgt * TENDER_SHARE_BP and ct.has_method("post_state"):
+		if pending == 0 and (want <= 0 or own or _makers(e, g)) and short >= TENDER_MIN_UNITS and short * DE.BP >= buy * TENDER_SHARE_BP and ct.has_method("post_state"):
 			if int(ct.post_state(g, short, TENDER_DAYS, F.mulbp(short * m.price(g), TENDER_BUDGET_BP))) >= 0:
 				return
 		m.bid(DE.ACC_GOV, g, maxi(div, F.mulbp(short, STATE_BUY_BP)), DE.CAT_GOV)
-	elif stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP):
+	elif _past_band(stock, tgt):
 		if m.price(g) < int(m.ref_cost[g]):
 			var back2: int = m.withdraw(DE.ACC_GOV, g, int(m.offered(DE.ACC_GOV, g)))
 			if back2 > 0:
@@ -1178,6 +1222,27 @@ func host_div(e, g: int) -> int:
 		return 1
 	return maxi(1, int(e.households._meal_div(e)))
 
+## The stock, in market units, the state office sells good r down to: the whole reserve or what the public works want.
+func _sells_to(r: int, div: int, want: int) -> int:
+	return maxi(reserve[r] * div, want)
+
+## The office sells only from a band above that number on (lane firm-goods: one line for it and for office_above).
+func _past_band(stock: int, tgt: int) -> bool:
+	return stock * DE.BP > tgt * (DE.BP + STATE_BAND_BP)
+
+## Lane home-planks: units of the public store past that number, all that companies can ever be sold of it. What companies
+## wait for beyond that comes from the market, so nobody has to leave it in the store for them.
+## Lane firm-goods: 0 inside the band. With 330 in store and a number of 300 the homes left 30 for companies that the
+## office never put on sale: both waited for good.
+func office_above(e, hst, r: int) -> int:
+	var g: int = DE.good_of_res(r)
+	if g < 0:
+		return 0
+	var div := host_div(e, g)
+	var stock: int = int(hst.econ_stock(r)) * div
+	var tgt := _sells_to(r, div, _build_want(e, hst, r))
+	return (stock - tgt) / div if _past_band(stock, tgt) else 0
+
 ## Lane fs-fix-econ #1 (R7): what the public works want on hand of building material r (host econ_build_want: one
 ## building's worth plus the open public sites' need), in a chartered citizens town only; 0 for a good that is not a
 ## building material (_build_res: meals and cloth stay on the reserve rule) or with a host that has no such call.
@@ -1188,10 +1253,7 @@ func _build_want(e, hst, r: int) -> int:
 		ww = int(wants[r]) if not wants.is_empty() else 0
 	if e.cit_hand.is_empty() or not hst.has_method("econ_build_want"):
 		return ww
-	if _bres.is_empty():
-		for q in _build_res():
-			_bres[int(q)] = true
-	if not _bres.has(r):
+	if not _is_bres(r):
 		return ww
 	return maxi(ww, int(hst.econ_build_want(r)))
 
@@ -1543,7 +1605,54 @@ func to_dict() -> Dictionary:
 		"borrowed_py": borrowed_py, "repaid_py": repaid_py, "bal_y0": bal_y0, "pub_cpi": pub_cpi, "land_next": land_next,
 		"office_next": office_next, "unpaid_d": F.unpack(_unpaid_d), "owed_i": owed_i, "paid_bp": paid_bp,
 		"q_bonds": q_bonds, "bond_dir": bond_dir, "int_due_q": int_due_q, "stop_q": stop_q, "restructures": restructures,
-		"restruct_h": restruct_h}.merged({"keep_cash": keep_cash} if keep_cash != 0 else {})
+		"restruct_h": restruct_h}.merged({"keep_cash": keep_cash} if keep_cash != 0 else {}).merged(
+		{"reserve_own": _own_list()} if not reserve_own.is_empty() or not _own_guess(true).is_empty() else {})
+
+func _own_list() -> Array:
+	var out: Array = reserve_own.keys()
+	out.sort()
+	return out
+
+## small-5: the goods whose reserve the player changed last, read from the news the save keeps (the last NEWS_RING
+## things), oldest first. A save from v0.3.0 to v0.3.2 does not say whose a number is, but it has this; a change that has
+## left the news is told by _own_guess's second look, or stays the town's.
+## small-6: a reserve put back on Auto is the town's, whatever came before. `auto`: count it as well (to_dict's question,
+## "is there anything a reader could take for the player's?", so a save after Auto still says that nothing is his).
+func _own_by_news(auto := false) -> Array:
+	var news = econ().news
+	var by := {}
+	for i in news.count:
+		var j: int = posmod(news.head - news.count + i, DE.NEWS_RING) * DE.NEWS_FIELDS
+		if news.ring[j + 2] != DE.NewsKind.POLICY_CHANGE:
+			continue
+		if news.ring[j + 3] == News.POL_RESERVE or (auto and news.ring[j + 3] == News.POL_RESERVE_AUTO):
+			by[int(news.ring[j + 7])] = [int(news.ring[j + 4]), int(news.ring[j + 6])]
+		elif news.ring[j + 3] == News.POL_RESERVE_AUTO:
+			by.erase(int(news.ring[j + 7]))
+	var out: Array = []
+	for r in reserve.size():
+		if by.has(r) and by[r][0] == DE.Cause.PLAYER and by[r][1] == reserve[r]:
+			out.append(r)
+	return out
+
+## The goods whose reserve is the player's by all that a save without `reserve_own` tells, sorted: by the news, and those he
+## holds from a minister (officials.holds: he overruled one on it and has not handed it back). to_dict writes an empty
+## list where this would guess wrong (after Auto). A module on its own, with no economy round it, has nothing to tell by.
+func _own_guess(auto := false) -> Array:
+	if econ() == null:
+		return []
+	var out := _own_by_news(auto)
+	for r in reserve.size():
+		if not out.has(r) and econ().officials.held_by("reserve:" + String(Defs.RES_IDS[r])) >= 0:
+			out.append(r)
+	out.sort()
+	return out
+
+## After the whole economy is loaded (econ.from_dict; the news and the officials come after this module).
+func loaded(d: Dictionary) -> void:
+	if not d.has("reserve_own"):
+		for r in _own_guess():
+			reserve_own[r] = true
 
 func from_dict(d: Dictionary) -> void:
 	reset()
@@ -1553,6 +1662,9 @@ func from_dict(d: Dictionary) -> void:
 	min_wage = int(d.get("min_wage", 0))
 	pub_wage = F.pack(d.get("pub_wage", []), DE.CLS_COUNT)
 	reserve = F.pack(d.get("reserve", []), Defs.RES_COUNT)
+	for r in d.get("reserve_own", []):
+		if int(r) >= 0 and int(r) < Defs.RES_COUNT:
+			reserve_own[int(r)] = true
 	subsidy = F.pack(d.get("subsidy", []), DE.G)
 	pub_jobs = _int_rows(d.get("pub_jobs", []))
 	owed_w = F.pack(d.get("owed_w", []), DE.CLS_COUNT)
@@ -1584,7 +1696,7 @@ func snapshot_part() -> Dictionary:
 	return {"tax": {"income": tax[0], "profit": tax[1], "sales": tax[2], "land": tax[3], "income_cls": tax_cls.duplicate()},
 		"benefit": benefit, "min_wage": min_wage, "pub_wage": pub_wage.duplicate(),
 		"cash": e.ledger.bal(DE.ACC_GOV), "debt": e.ledger.loan(DE.ACC_GOV), "payroll_day": public_payroll_day(),
-		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "subsidy": subsidy.duplicate(),
+		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "reserve_own": _own_list(), "subsidy": subsidy.duplicate(),
 		"pub_jobs": pub_jobs.duplicate(true)}
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L4 bodies.

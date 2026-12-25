@@ -32,6 +32,7 @@ var _run_key := ""
 var _run_mode := 0
 var _run_stamp: Array = []    # the map when that search started
 var _run_asked := 0           # msec: when the search on now was last asked for
+var _run_from := 0            # msec: when it started
 var _world = null
 
 func clear() -> void:
@@ -87,10 +88,10 @@ func _gone_since(n: int) -> bool:
 func busy() -> bool:
 	return _run != null
 
-## The way from `me` to `to` by `mode`: {st, mode (picked), foot (it walks), route, pts, secs, fuel, why, no_port}.
-## st FINDING starts the search if none is on. `why` is set when the search failed.
+## The way from `me` to `to` by `mode`: {st, mode (picked), foot (it walks), route, pts, secs, fuel, why, no_port, secs_on}.
+## st FINDING starts the search if none is on; secs_on = how long it runs (-1: another one goes first). `why` is set when the search failed.
 func ask(sim, me: int, to: int, mode: int) -> Dictionary:
-	var way := {"st": BAD, "mode": mode, "foot": mode == DT.M_FOOT, "route": "", "pts": [], "secs": 0.0, "fuel": 0, "why": "", "no_port": ""}
+	var way := {"st": BAD, "mode": mode, "foot": mode == DT.M_FOOT, "route": "", "pts": [], "secs": 0.0, "fuel": 0, "why": "", "no_port": "", "secs_on": 0}
 	if sim == null or not LettersView.player_ok(sim, me) or not LettersView.player_ok(sim, to) \
 			or sim.players[me].colony == null or sim.players[to].colony == null:
 		return way
@@ -132,6 +133,7 @@ func ask(sim, me: int, to: int, mode: int) -> Dictionary:
 	elif _run == null or now - _run_asked > 1500:      # two offers on screen ask in turn: one search after the other
 		_run_asked = now
 		_start(key, eff, a, b)
+	way.secs_on = (now - _run_from) / 1000 if _run_key == key else -1
 	return way
 
 ## [my port id, their port id] of the kind `mode` needs (0 = none).
@@ -146,6 +148,7 @@ func _start(key: String, mode: int, a: Vector2i, b: Vector2i) -> void:
 	_run_key = key
 	_run_mode = mode
 	_run_stamp = _map_stamp()
+	_run_from = Time.get_ticks_msec()
 	searches += 1
 	if mode == DT.M_FOOT:
 		_run = job_fn.call(_world, a, b) if job_fn.is_valid() else CourierRoute.Job.new(_world, a, b)
@@ -193,7 +196,9 @@ static func words(way: Dictionary, why: String, who: String) -> Array:
 	if why == "" or int(way.st) == OK or not _is_road(way, why, who):
 		return [why, false]
 	if int(way.st) == FINDING:
-		return ["Finding the way to %s's colony..." % who, true]
+		var n := int(way.get("secs_on", 0))
+		return ["Finding the way to %s's colony..." % who
+			+ (" %d s so far" % n if n > 0 else (" Another search goes first." if n < 0 else "")), true]
 	if String(way.why) == "":
 		return [why, false]
 	return [(String(way.no_port) + " " if way.no_port != "" else "") + String(way.why), false]

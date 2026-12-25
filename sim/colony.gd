@@ -3143,10 +3143,11 @@ func _haul_in(a: Dictionary, b: Dictionary, r: int) -> bool:
 ## (a quarry's rock never comes back), says so once: "dry" marks it until something is found again.
 ## Called only when a worker found nothing (at most once per 3 s per worker).
 ## rock-path: one of the town's quarries that still counts rock, but every walk to it failed, is marked too (DRY_FAR).
-func _check_exhausted(b: Dictionary) -> void:
+## tick-730: `some` = the caller knows that it still counts some.
+func _check_exhausted(b: Dictionary, some := false) -> void:
 	if int(b.get("dry", 0)) != 0:
 		return
-	if _gather_tiles_at(b) > 0:
+	if some or _gather_tiles_at(b) > 0:
 		if _town_quarry(b) and _all_skipped(b):
 			_rock_far(b)
 		return
@@ -4050,14 +4051,15 @@ func _tick_rock() -> void:
 	var sec := tick / 30
 	for b in _quarries():
 		if (int(b.id) + sec) % 25 == 0 and _town_quarry(b):
-			if _gather_tiles_at(b) > 0:
+			var some := _gather_near(b) or _gather_tiles_at(b) > 0   # tick-730: the flood only when a short walk can't tell
+			if some:
 				if int(b.get("dry", 0)) == DRY_FAR:
 					_try_rock(b)
 				else:
 					b.erase("dry")
 			elif int(b.get("dry", 0)) == DRY_FAR:
 				b.erase("dry")               # others cut that rock: it is used up like any other now
-			_check_exhausted(b)
+			_check_exhausted(b, some)
 			if int(b.get("dry", 0)) != 0 and int(b.workers) > 0:
 				set_workers(int(b.id), 0)
 	if sandbox or sec % 25 != pid % 25:
@@ -4853,6 +4855,63 @@ func _gather_tiles_at(b: Dictionary) -> int:
 		if reach[(off.y + r) * w2 + off.x + r] == 1:
 			n += 1
 	return n
+
+const NEAR_TRIES := 4        # nearest tiles the short walk tries
+
+## tick-730: true = _gather_tiles_at(b) is over 0, known without its flood (~1 ms, the heaviest tick of a small town's
+## first hour): one of the nearest tiles it counts has a walk to the building's ring, step by step straight at it. Such a
+## walk stays inside the square the flood covers and steps as the flood does (four ways, on passable ground), so the
+## flood would join it too. False = not known: ask _gather_tiles_at.
+func _gather_near(b: Dictionary) -> bool:
+	var d := def(b.kind)
+	var r := int(d.radius)
+	if r > RING_MAX:
+		return false
+	var sz: Vector2i = d.size
+	var mid := Vector2i(sz.x / 2, sz.y / 2)
+	var c := Vector2i(posmod(int(b.x) + mid.x, Defs.WORLD_W), int(b.y) + mid.y)
+	var rings := _rings(r)
+	var tries := 0
+	for j: int in _gather_cands(2 * int(b.id) + 1, c, r, _gather_tab(b.kind, true)):
+		if tries == NEAR_TRIES:
+			return false
+		tries += 1
+		if _straight_walk(b, sz, mid + rings[j]):
+			if reach_verify and _gather_tiles_at(b) == 0:
+				_verify_fail("_gather_near", c)
+			return true
+	return false
+
+## Can a colonist beside tile p (from b's top-left) walk to b's ring, each step nearer to it? Reads only.
+func _straight_walk(b: Dictionary, sz: Vector2i, p: Vector2i) -> bool:
+	var ring := Rect2i(-1, -1, sz.x + 2, sz.y + 2)
+	var foot := Rect2i(Vector2i.ZERO, sz)
+	if ring.grow(1).has_point(p):            # beside the ring: a ring tile next to it will do
+		for oy in range(-1, 2):
+			for ox in range(-1, 2):
+				var q := p + Vector2i(ox, oy)
+				if q != p and ring.has_point(q) and not foot.has_point(q) and world.passable(b.x + q.x, b.y + q.y):
+					return true
+		return false
+	var to := Vector2i(clampi(p.x, -1, sz.x), clampi(p.y, -1, sz.y))
+	var at := p + (to - p).sign()
+	if not world.passable(b.x + at.x, b.y + at.y):
+		return false
+	while at != to:                          # (the ring's nearest tile: the last step lands on it)
+		var way := to - at
+		var a := at + Vector2i(signi(way.x), 0)
+		var z := at + Vector2i(0, signi(way.y))
+		if absi(way.y) > absi(way.x):
+			var k := a
+			a = z
+			z = k
+		if a != at and world.passable(b.x + a.x, b.y + a.y):
+			at = a
+		elif z != at and world.passable(b.x + z.x, b.y + z.y):
+			at = z
+		else:
+			return false
+	return true
 
 ## perf5: a stamp of the terrain edits in the chunks a (2r+1)^2 square round `c` touches: the sum of their
 ## World.edit_ver counters (each only grows, so any edit there changes the sum) plus World.load_ver above them.
@@ -6383,6 +6442,16 @@ func econ_pantry() -> Object:
 func econ_build_want(r: int) -> int:
 	return int(cit_host.build_want(r)) if cit_host != null else 0
 
+## Lane reserve-cap: one building's worth of resource r alone (HostColony._build_floor).
+func econ_build_floor(r: int) -> int:
+	return int(cit_host._build_floor(r)) if cit_host != null else 0
+
+## small-5: the reserve of r the town sets itself, by the charter's rule (the charter's inputs, Government.reset_to): two of
+## each food a person; of a building material (`bres`) what the public store holds, and one building's worth at least.
+func econ_reserve_auto(r: int, bres: bool) -> int:
+	var n: int = agents.size() * 2 if Defs.FOOD_EAT_ORDER.has(r) else 0
+	return maxi(n, maxi(econ_build_floor(r), int(cit.public_stock(r)))) if bres and cit != null else n
+
 ## v0.3.1: what the town needs from the market so that its level ups get finished, per resource; empty when nothing
 ## waits (then every other number stays what it was). Bricks, concrete and glass for open level ups and for sites that
 ## take them; the goods of a town kiln, cement works or glassworks that is still a site; and for each of those that
@@ -6768,6 +6837,8 @@ func canonical_keys() -> PackedStringArray:
 		k.append("rock")
 	if not ways.is_empty():
 		k.append("ways")
+	if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:   # lane net-slices: as to_dict()
+		k.append("walls")
 	k.sort()
 	return k
 
@@ -6846,6 +6917,9 @@ func canonical_part(key: String, lo := 0, hi := -1) -> String:
 		"ways":
 			if not ways.is_empty():
 				v = ways
+		"walls":
+			if walls.n > 0 or walls.nav_version != 0 or walls.broken != 0:
+				v = walls.to_dict()
 	return JSON.stringify(v, "", true)
 
 ## The rows of `rows` (buildings or agents) whose id is in [lo, hi) (hi < 0: no upper bound), in their order.

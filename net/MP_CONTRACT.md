@@ -169,6 +169,12 @@ Load: no key = one player. The world counter takes the largest `next_id` of all 
 no re-record). `mp_world()` adds player 0's identity and `player_state(p)` for every p >= 1. `Lockstep.state_hash`
 (MP-NET's) keeps calling it; slicing uses `world_state()`, `player_state()` and `colony.canonical_part()`.
 
+Every part `state_array()` appends must also have a slice (`Lockstep.WORLD_SLICES`, `player_state()` or a colony key):
+the machines compare slices, never the full hash, so a part without one can differ unseen. `w:defences` = guns,
+traps and who mans a tower; `w:war` = raids, civ wars, town fights; `w:traffic` = letters, transport;
+`w:rules` = players on their way in; colony key `walls`.
+`tests/test_net_slices_all.gd` reads the source of `state_array()` and names a part that was forgotten.
+
 ### 7. What each lane may rely on, and what it owes
 
 **MP-NET** (`net/*`):
