@@ -74,6 +74,15 @@ if [[ " $WHAT " == *" range "* ]]; then
 				[ "$(grep -c "HC HOUR" "$cn")" = 1 ] && [ "$(grep -c "HC GONE" "$cn")" = 1 ] || { echo "TREE BAD $x!gone"; bad=$((bad + 1)); }
 				x+="_gone"; continue
 			fi
+			if [ "$f" = grow ]; then      # base!grow = every day what a home could grow with, each full home asked, and every death (lane firm-goods)
+				hg="$d/sim/citizens/home_growth.gd"; hc="$d/sim/citizens/host_colony.gd"
+				sed -i -e 's/^\tvar big: PackedInt32Array = fams\[1\]$/&\n\tprint("HC GDAY day=%d people=%d big=%d running=%d stats=%s" % [int(c.host.cit_day()), people, big.size(), int(c.host.cit_upgrades_running()), str(c._stats).replace(" ", "")])/' \
+					-e 's/^\tvar spare: Dictionary = offer\[1\]$/&\n\tprint("HC GOFFER day=%d room=%d money=%s steps=%s spare=%s store=%d above=%d" % [int(c.host.cit_day()), room, str(money), str(steps), str(spare), int(c.host.c.econ_stock(3)), int(c.host.c.econ.gov.office_above(c.host.c.econ, c.host.c, 3))])/' \
+					-e 's/^\t\tif not steps.has(at):$/\t\tif at >= 0:\n\t\t\tprint("HC GHOME day=%d family=%d n=%d level=%d share=%d price=%d couple=%s" % [int(c.host.cit_day()), h, n, at, n * int(money[0]) \/ int(money[1]), int(steps[at][0]) if steps.has(at) else -1, _couple(c, h)])\n&/' "$hg"
+				sed -i 's/^func died(a: Dictionary, cause: String) -> void:$/&\n\tprint("HC DIED day=%d id=%d age=%d cause=%s" % [int(sim.tick) \/ 18000, int(a.id), (int(sim.tick) - int(a.get("born", 0))) \/ 18000, cause])/' "$hc"
+				[ "$(grep -c "HC G[A-Z]* day" "$hg")" = 3 ] && [ "$(grep -c "HC DIED" "$hc")" = 1 ] || { echo "TREE BAD $x!grow"; bad=$((bad + 1)); }
+				x+="_grow"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
