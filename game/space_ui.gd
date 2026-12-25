@@ -41,6 +41,7 @@ const UNLOAD_TIP := "Everyone and everything gets off the ship here. Goods stora
 const APART_TIP := " The empty ship has no fuel, so it is then taken apart and its parts go to storage."
 const STAY := "You stay on %s."        # the question before a ship flies home without my hero
 const STAY_WHY := "Another rocket has to come and get you."
+const STAY_UP_WHY := "The ship has to land again to get you."      # before it goes up into orbit without him
 const FULL_QUIET_MS := 180000         # a new town that starts full was told so in its own words: the red box waits
 const SAY_MS := 7000
 const NEW_FULL := "Your new town on %s is full. %d goods wait on the ship: build Storage, then take them off."
@@ -158,6 +159,10 @@ func _add_orbit() -> void:
 		main.mp_confirm.ask(head, words, yes, "Not now", go, Callable())
 		main.mp_confirm.no_btn.grab_focus())
 	orbit.spot_wanted.connect(_orbit_spot)
+	orbit.up_wanted.connect(func(id: int, go: Callable):
+		var r: Dictionary = main.uni.ship(id)
+		if not r.is_empty():
+			_ask_up_from(int(r["from"]), id, int(r.kind), int(r.pad), go))
 	orbit.turn_pressed.connect(_turn_back)
 	orbit.back_pressed.connect(orbit.close)
 	orbit.close_pressed.connect(func():
@@ -575,22 +580,31 @@ func _back(r: Dictionary) -> int:
 func _can_go_back(r: Dictionary) -> bool:
 	return main.uni.why_launch(main.me, -int(r.id), _back(r)) == ""
 
-## Would ship `id` leave my hero behind on planet `body`: it flies home, he stands there, and no other ship of mine with
-## fuel does.
-func _left_behind(id: int, body: int, to: int) -> bool:
-	if to != HOME or body == HOME or main.uni.where(main.me) != body:
+## Would my hero stay behind on planet `body` when ship `id` (0 = not loaded yet) leaves pad `pad`: he stands there, and no
+## other ship of mine that can take him home does.
+func _left_behind(id: int, body: int, pad: int) -> bool:
+	if body == HOME or main.uni.where(main.me) != body:
 		return false
 	for r: Dictionary in main.uni.ships(main.me):
-		if int(r.id) != id and int(r.phase) == 0 and int(r["from"]) == body and r.fuel:
+		if int(r.id) != id and int(r.phase) == 0 and int(r["from"]) == body and r.fuel and int(r.kind) != Ships.Kind.PLATFORM:
 			return false
+	var s = main.uni.bodies.get(body)
+	var p = s.player(main.me) if s != null else null
+	if p != null and p.colony != null:
+		for b in p.colony.buildings:         # a rocket that was never loaded is no ship yet
+			if b.kind == Pad.KIND and int(b.id) != pad and b.done and Pad.state(b) == Pad.READY and Pad.kind_of(b) != Ships.Kind.PLATFORM:
+				return false
 	return true
 
-## Runs `go`, after a question when my hero stays behind. Enter is "Not now".
-func _ask_stay(id: int, body: int, to: int, go: Callable) -> void:
-	if not _left_behind(id, body, to):
+## Runs `go`, after a question when ship `id` flies to `to` and my hero stays behind. Enter is "Not now".
+func _ask_stay(id: int, body: int, to: int, go: Callable, pad := 0) -> void:
+	_ask_left(to == HOME and _left_behind(id, body, pad), body, STAY_WHY, "Launch anyway", go)
+
+func _ask_left(left: bool, body: int, why: String, yes: String, go: Callable) -> void:
+	if not left:
 		go.call()
 		return
-	main.mp_confirm.ask(STAY % main.uni.body_name(body), STAY_WHY, "Launch anyway", "Not now", go, Callable())
+	main.mp_confirm.ask(STAY % main.uni.body_name(body), why, yes, "Not now", go, Callable())
 	main.mp_confirm.no_btn.grab_focus()
 
 # ---------------------------------------------------------------- the pad
@@ -684,7 +698,22 @@ func _up(pad: int) -> Dictionary:
 		cmd["body"] = here()
 	return cmd
 
-func _go_up(pad: int) -> void:
+## The same question before a ship goes up into orbit. It can land again where I have a town. A platform never could take
+## him home: no question.
+func _ask_up(pad: int) -> void:
+	var body := here()
+	if main.uni.orbit_why(main.me, _up(pad)) != "":
+		return
+	_ask_up_from(body, int(_ship(pad).get("id", 0)), _kind(pad), pad, _go_up.bind(pad, body))
+
+func _ask_up_from(body: int, id: int, kind: int, pad: int, go: Callable) -> void:
+	_ask_left(kind != Ships.Kind.PLATFORM and _left_behind(id, body, pad), body,
+		STAY_UP_WHY if main.uni.population(main.me, body) >= 0 else STAY_WHY, "Go up anyway", go)
+
+## `body`: the planet it was asked on, as in _launch.
+func _go_up(pad: int, body: int) -> void:
+	if here() != body:
+		return
 	var cmd := _up(pad)
 	if main.uni.orbit_why(main.me, cmd) != "":
 		return
@@ -748,9 +777,9 @@ func _flight(what: String, pad: int) -> void:
 			main._enqueue_ui_command(Commands.space_unload(main.sim.tick, pad))
 		"launch":
 			if why_not(pad, _ship(pad), _pick(pad)) == "":
-				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()))
+				_ask_stay(int(_ship(pad).id), here(), goal(), _launch.bind(pad, here()), pad)
 		"up":
-			_go_up(pad)
+			_ask_up(pad)
 
 ## `body`: the planet it was asked on. A question can stand for a while: everything is looked at again.
 func _launch(pad: int, body: int) -> void:

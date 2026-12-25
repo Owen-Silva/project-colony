@@ -124,6 +124,9 @@ func _send_up(t, m, _s, _pad: int) -> void:
 	if up == null:
 		return
 	up.pressed.emit()
+	# My hero stands there and no other ship can fetch him: since space-small-2 it asks first, as Launch does.
+	t.check(u.where(0) == to and m.mp_confirm.is_open() and int(u.fleet.ship(1).ph) == Ships.Ph.LOADING, "it asks before it leaves him there")
+	m.mp_confirm.yes_btn.pressed.emit()
 	u.step()
 	var r: Dictionary = u.fleet.ship(1)
 	t.check(int(r.ph) == Ships.Ph.WAY and int(r.to) == to and int(r.from) == to and r.has("stay"), "on its way up there: %s" % [r])

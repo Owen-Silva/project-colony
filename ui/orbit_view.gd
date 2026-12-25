@@ -30,6 +30,7 @@ signal command(cmd: Dictionary)
 signal ask_wanted(title: String, body: String, yes: String, on_yes: Callable)
 ## The ground opens to pick a tile: `check` (x, y) -> "" or why not, `done` takes the tile.
 signal spot_wanted(what: Dictionary, check: Callable, done: Callable)
+signal up_wanted(ship: int, go: Callable)      # a ship on the ground shall go up: `go` sends it
 signal turn_pressed(ship: int)          # a blocked ship shall fly back
 signal back_pressed                     # to where he came from
 signal close_pressed                    # all space screens go
@@ -725,7 +726,7 @@ func _fill_extras() -> void:
 			if body != HOME:
 				up["body"] = body            # its pad stands here, not in my home town
 			list.append(["down%d" % id, "%s stands on the ground." % r.name, [["OrbitUp%d" % id, "Send up", _why(up),
-				"%s goes up into orbit over %s. That takes 10 seconds." % [r.name, uni.body_name(body)], order.bind(up)]]])
+				"%s goes up into orbit over %s. That takes 10 seconds." % [r.name, uni.body_name(body)], func(): up_wanted.emit(id, order.bind(up))]]])
 		elif int(r.phase) == Ships.Ph.WAITING and int(r.to) == body and blocks(raw):
 			var b := blockade(id)
 			var back: int = uni.target() if body == HOME else HOME

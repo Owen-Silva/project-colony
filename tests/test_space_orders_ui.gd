@@ -363,7 +363,7 @@ func _stay(t, m, _s, pad: int) -> void:
 	var ask = m.mp_confirm
 	var who: int = int(u.bodies[to].player(0).colony.agents[0].id)
 	Fly._do(u, Commands.space_load(0, -id, {"people": [who]}), 0, to)
-	t.check(ui._left_behind(id, to, 0) and not ui._left_behind(id, 0, to), "only on the way home")
+	t.check(ui._left_behind(id, to, -id) and not ui._left_behind(id, 0, -id), "never at home")
 	var btn: Button = ui.card.row.launch_btn
 	for yes in [false, true]:
 		ui.open_ship(id)
@@ -388,6 +388,95 @@ func _stay(t, m, _s, pad: int) -> void:
 	ask.yes_btn.pressed.emit()
 	u.step()
 	t.check(int(u.ship(id).phase) == 1 and int(u.ship(id).to) == 0, "and goes: %s" % [u.ship(id)])
+
+## Go up on the planet away, on the ship's card and as Send up in the view of the orbit: it asks as Launch does, and only
+## when no other ship of mine there could take him.
+func scene_test_space_go_up_asks(t) -> void:
+	_with_town(t, "space_go_up/", _go_up_asks)
+
+func _go_up_asks(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var ui = m.space_ui
+	var ask = m.mp_confirm
+	var to: int = u.target()
+	Fly._do(u, Commands.space_load(0, pad, {"hero": true, "people": Fly._people(u, 4)}))
+	var id: int = u.fleet.next_id - 1
+	var spot: Vector2i = u.good_spots(to, 0)[0]
+	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
+	Fly._arrive(u, id)
+	m.show_body(to)
+	m._process(0.016)
+	t.check(ui.here() == to and u.where(0) == to, "setup: I stand on the other planet")
+	var btn: Button = ui.card.row.up_btn
+	var town = u.bodies[to]
+	var press := func(orbit: bool) -> void:
+		if ask.is_open():
+			ask._answer(false)
+		if orbit:
+			ui.open_orbit(to)
+			var b := ui.orbit.root.find_child("OrbitUp%d" % id, true, false) as Button
+			t.check(b != null and not b.disabled, "Send up can be pressed")
+			if b != null:
+				b.pressed.emit()
+		else:
+			ui.open_ship(id)
+			t.check(btn.is_visible_in_tree() and not btn.disabled, "Go up can be pressed: '%s'" % btn.tooltip_text)
+			btn.pressed.emit()
+		u.step()
+	var down := func(n: String) -> void:          # it went at once: back to the ground for the next look
+		t.check(not ask.is_open() and int(u.ship(id).phase) == 1, "%s: no question, it goes: %s" % [n, u.ship(id)])
+		var r: Dictionary = u.fleet.ship(id)
+		r.ph = 0
+		r["from"] = to
+		r["pad"] = -id
+		r["fuel"] = 1
+		r.erase("stay")
+	for orbit in [false, true]:
+		var n := "Send up" if orbit else "Go up"
+		press.call(orbit)
+		t.check(ask.is_open() and ask.title_label.text == SpaceUi.STAY % u.body_name(to) and ask.body_label.text == SpaceUi.STAY_UP_WHY and ask.yes_btn.text == "Go up anyway",
+			"%s asks: '%s' '%s'" % [n, ask.title_label.text, ask.body_label.text])
+		t.check(int(u.ship(id).phase) == 0, "%s: nothing leaves before the answer" % n)
+		ask.no_btn.pressed.emit()
+		u.step()
+		t.check(not ask.is_open() and int(u.ship(id).phase) == 0, "%s: Not now, and it stays" % n)
+		press.call(orbit)
+		ask.yes_btn.pressed.emit()
+		u.step()
+		down.call("%s anyway" % n)
+		# another ship there that can fly: he can take that one
+		var other: int = u.fleet.add(0, 0, to, u.tick)
+		var o: Dictionary = u.fleet.ship(other)
+		o["fuel"] = 1
+		o["pad"] = -other
+		press.call(orbit)
+		down.call("%s beside another ship" % n)
+		o["kind"] = 2                              # a platform never takes him anywhere
+		press.call(orbit)
+		t.check(ask.is_open(), "%s beside a platform asks" % n)
+		ask.no_btn.pressed.emit()
+		u.fleet.drop(other)
+		# a rocket that stands ready on a pad there
+		var at := PadTest._spot(town, 9, 9)
+		var b := PadTest._add(town, "launch_pad", at.x, at.y)
+		b["rk"] = {"s": Pad.STEPS.size(), "n": 0}
+		press.call(orbit)
+		down.call("%s beside a ready rocket" % n)
+		b.rk["n"] = 0
+		b.rk["s"] = 1
+		press.call(orbit)
+		t.check(ask.is_open(), "%s beside a rocket that is not built asks" % n)
+		ask.no_btn.pressed.emit()
+		town.player(0).colony._remove_building(b)
+		# the ship is a platform itself
+		u.fleet.ship(id)["kind"] = 2
+		press.call(orbit)
+		down.call("%s of a platform" % n)
+		u.fleet.ship(id)["kind"] = 0
+	# he is aboard: he goes along
+	ui.orbit.close()
+	Fly._do(u, Commands.space_load(0, -id, {"hero": true}), 0, to)
+	t.check(u.where(0) == -id and not ui._left_behind(id, to, -id), "aboard nobody is left: %d" % u.where(0))
 
 ## My news from two planets on one line of screen: each is read once, with its planet's name when I look elsewhere.
 func scene_test_space_news_from_everywhere(t) -> void:
