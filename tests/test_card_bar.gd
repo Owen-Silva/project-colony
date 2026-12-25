@@ -2,9 +2,9 @@ extends RefCounted
 ## Lane v034-join: no building's card lies over the hotbar and the pack box on a big window. small-9 gave the reason a
 ## line of its own above the details; with few details left to scroll the smelter's card then lay over the "Pack" bar.
 ## Every kind of building, in five states, in a new world and in a town with citizens.
-## The minimap shows over the open card, as after N: the least room a card can have. Without it cards are wider.
-## COLONY_CARD_BAR=all: small windows too, the big ones without the minimap as well (counted, not judged), and one line
-## per card, to compare two trees. 568x320 is a low window, where the cards may lie over the bar: never judged.
+## Twice at the big sizes: with the minimap up, as after N (the least room a card can have), and with it hidden, which is
+## how the game opens a card.
+## COLONY_CARD_BAR=all: small windows too, and one line per card, to compare two trees. 568x320 is a low window, where the cards may lie over the bar: never judged.
 ## KNOWN: cards that lay over the bar in v0.3.3 too. Each has all five red lines at once (no way in, worn, on fire): title,
 ## red lines and buttons alone are taller than the room over the bar, so nothing is left that could scroll. Any other
 ## kind or state over the bar is red.
@@ -23,7 +23,9 @@ const LOW := Vector2i(568, 320)
 const KNOWN := ["saltpeter_works", "airport", "coal_generator", "dock", "harbour", "house", "mine", "oil_pump", "shelter",
 	"stone_house", "storage", "warehouse"]
 const KNOWN_320 := ["town_hall"]
-const SCROLL_MAX := 85          # of 230 cards: so many had to scroll at 1280x720 in v0.3.3
+# of 230 cards, how many may scroll their middle part (cards where only the details scroll are printed, not judged)
+const SCROLL_MAX := 85          # minimap up: so many did at 1280x720 in v0.3.3
+const SCROLL_HIDDEN := {"new": 0, "town": 3}          # minimap hidden
 const SMALL := [Vector2i(844, 390), Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320)]
 const CASES := ["nobody", "at work", "at its target", "no power, worn, fire", "no way in, worn, fire"]
 
@@ -44,7 +46,7 @@ func _walk(t, town: bool) -> void:
 	var views: Array = []
 	for vp: Vector2i in SIZES + (SMALL if all else []):
 		views.append([vp, true])
-	for vp: Vector2i in (SIZES if all else []):
+	for vp: Vector2i in SIZES:
 		views.append([vp, false])
 	for view: Array in views:
 		var vp: Vector2i = view[0]
@@ -63,6 +65,8 @@ func _walk(t, town: bool) -> void:
 		var n := 0
 		var lay := 0
 		var scroll := 0
+		var details := 0           # only the details scroll
+		var titles := {}           # kinds whose title takes two lines
 		var wide := {}
 		var over: Array = []
 		var bad: Array = []
@@ -74,6 +78,10 @@ func _walk(t, town: bool) -> void:
 				n += 1
 				if r.scroll:
 					scroll += 1
+				elif r.details:
+					details += 1
+				if r.lines > 1:
+					titles[kind] = true
 				if r.need > wide.get(kind, [0.0])[0]:
 					wide[kind] = [r.need, r.row]
 				var known: bool = case == CASES[4] and (kind in KNOWN or vp.x == 320 and kind in KNOWN_320)
@@ -85,15 +93,16 @@ func _walk(t, town: bool) -> void:
 					bad.append("%s (%s): %s" % [kind, case, r.bad])
 				if all:
 					print("CARD %s %s (%s) %s%s%s" % [name, kind, case, r.box, " OVER" if r.over else "", r.parts])
-		print("  card_bar %s: %d cards, %d over the bar %s (%d not known), %d scroll" % [name, n, lay, m.hud_colony._hotbar_rect(), over.size(), scroll])
+		print("  card_bar %s: %d cards, %d over the bar %s (%d not known), %d scroll, %d more only their details, %d titles on two lines %s" % [name, n, lay, m.hud_colony._hotbar_rect(), over.size(), scroll, details, titles.size(), titles.keys()])
 		if all:
 			for kind: String in wide:
 				print("WIDE %s %s %.1f %s" % [name, kind, wide[kind][0], wide[kind][1]])
-		if vp in SIZES and map:
-			t.check(n > 200, "%s: only %d cards seen" % [vp, n])
-			t.check(over.is_empty(), "%s: %d of %d cards over the hotbar / pack box %s: %s" % [vp, over.size(), n, m.hud_colony._hotbar_rect(), over.slice(0, 8)])
-			t.check(scroll <= SCROLL_MAX, "%s: %d of %d cards must be scrolled, at most %d" % [vp, scroll, n, SCROLL_MAX])
-			t.check(bad.is_empty(), "%s: %d of %d cards not whole: %s" % [vp, bad.size(), n, bad.slice(0, 6)])
+		if vp in SIZES:
+			var most: int = SCROLL_MAX if map else SCROLL_HIDDEN["town" if town else "new"]
+			t.check(n > 200, "%s: only %d cards seen" % [name, n])
+			t.check(over.is_empty() and (map or lay == 0), "%s: %d of %d cards over the hotbar / pack box %s: %s" % [name, over.size() if map else lay, n, m.hud_colony._hotbar_rect(), over.slice(0, 8)])
+			t.check(scroll <= most, "%s: %d of %d cards must be scrolled, at most %d" % [name, scroll, n, most])
+			t.check(bad.is_empty(), "%s: %d of %d cards not whole: %s" % [name, bad.size(), n, bad.slice(0, 6)])
 		elif vp in SMALL and vp != LOW:
 			t.check(over.is_empty(), "%s: %d of %d cards over the hotbar / pack box: %s" % [vp, over.size(), n, over.slice(0, 8)])
 		m.get_parent().queue_free()
@@ -175,7 +184,8 @@ func _card(hud, m, kind: String, case: String) -> Dictionary:
 		elif hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and hc._mid_box.size.y < 24 * k - 0.5:
 			say = "only %d px of its middle part show" % hc._mid_box.size.y        # two lines and a half
 		out = {"box": box, "over": box.intersects(hc._hotbar_rect()), "bad": say, "need": hc.panel.get_combined_minimum_size().x / k,
-			"row": _widest(hc.panel), "scroll": hc._mid_box.size.y < hc._mid.size.y - 1.0, "parts": " mid %d of %d, details %d of %d, hint %d, red %d" % [hc._mid_box.size.y,
+			"row": _widest(hc.panel), "scroll": hc._mid_box.size.y < hc._mid.size.y - 1.0,
+			"details": hc._info_box.size.y < hc._info.size.y - 1.0, "lines": hc._title.get_line_count(), "parts": " mid %d of %d, details %d of %d, hint %d, red %d" % [hc._mid_box.size.y,
 			hc._mid.size.y, hc._info_box.size.y, hc._info.size.y, hc._hint.size.y if hc._hint.visible else 0.0,
 			hc._alert.size.y if hc._alert.visible else 0.0]}
 	m.deselect()
