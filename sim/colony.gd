@@ -3328,8 +3328,8 @@ func _way_none(r: int) -> String:
 	var from := int(_way_note(r).get("buy", 0))
 	var me = port_host.player(pid) if port_host != null and from > 0 else null
 	if me != null and me.trade != null:
-		return none + ", so buy %s from %s on the Trade screen" % [good, me.trade.civ_name(port_host, from - 1)]
-	return none + (", so offer another player a deal for %s" % good if from < 0 else "")
+		return none + ": trade with %s for %s" % [me.trade.civ_name(port_host, from - 1), good]
+	return none + (": trade with another player for %s" % good if from < 0 else "")
 
 ## Who the town can get good r from: the id + 1 of the first civilization its traders reach that has some to sell now,
 ## else -1 = another player, 0 = nobody.
