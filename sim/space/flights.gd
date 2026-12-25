@@ -427,7 +427,11 @@ static func _land(u, pid: int, id: int, x: int, y: int) -> String:
 			return why
 		if int(r.ph) == Ships.Ph.ORBIT:
 			u.orbit.leaves(u, r)
-	return u.fleet.choose(id, Vector2i(x, y), u.tick)
+	why = u.fleet.choose(id, Vector2i(x, y), u.tick)
+	var left: int = u.orbit.held(u, r) if why == "" else 0
+	if left > 0:
+		tell(u, pid, -1, "Your ship comes down in %d seconds. Until then it can still be shot at." % ((left + 29) / 30))
+	return why
 
 static func _name(u, pid: int, id: int, text) -> String:
 	if id == NOT or not text is String:
@@ -505,6 +509,10 @@ static func _check_pad(u, r: Dictionary) -> void:
 static func _arrive(u, r: Dictionary) -> void:
 	if u.orbit.blocked(u, r):
 		return
+	if r.has("down") and r.has("fled"):  # out of an attack that runs: landing is no way out of the fire
+		if u.orbit.held(u, r) > 0:
+			return
+		u.orbit.let_down(u, r)
 	var pid := int(r.pid)
 	var to := int(r.to)
 	if r.has("stay"):                    # up there it stays: no planet is opened or woken for it

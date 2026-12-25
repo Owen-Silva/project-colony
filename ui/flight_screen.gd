@@ -239,7 +239,9 @@ func show_flight(uni, r: Dictionary, free: bool, wait_s: float, landing := false
 	_p = 1.0 if there else clampf(1.0 - left / float(maxi(1, int(r.end) - int(r.start))), 0.0, 1.0)
 	_write(line, "%s is above %s" % [r.name, to] if there else "%s flies to %s" % [r.name, to])
 	_write(card_line, line.text + ".")
-	var t := "Pick a place to land." if there else "%s left" % Map.time_text(left)
+	var held := int(r.get("held", 0)) if there else 0
+	var t := "It lands in %s. Until then it can be shot at." % Map.time_text(held) if held > 0 else \
+		("Pick a place to land." if there else "%s left" % Map.time_text(left))
 	_write(time, t)
 	_write(card_time, "" if there else t)
 	var stop: Dictionary = blocked_fn.call(int(r.id)) if there and blocked_fn.is_valid() else {}

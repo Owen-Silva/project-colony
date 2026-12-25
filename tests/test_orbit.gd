@@ -776,22 +776,96 @@ func test_orbit_landing_is_no_way_out(t) -> void:
 					_down(u, a, Vector2i(-1, -1))
 				"no place there any more":
 					a.at = [5, 0]
-					Orbit.Flights.fly(u)
 				"flown off", "flown off on its way down":
 					F._do(u, Commands.space_launch(0, -int(a.id), u.target()), 1)
-			t.check(int(a.ph) == (Ships.Ph.ORBIT if how in ["taken back at once", "no place there any more"] else Ships.Ph.WAY) \
-				and a.has("down") == how.begins_with("held up"), "%s: where it is now: %s" % [what, a])
-			_flown(u, Orbit.LEAVE - Orbit.ROUND)
+			for late in 2:                              # at once, and just before its time is over
+				t.check(int(a.ph) == (Ships.Ph.ORBIT if how == "taken back at once" else Ships.Ph.WAY) \
+					and a.has("down") == (how.begins_with("held up") or how.begins_with("no place")), "%s: where it is now: %s" % [what, a])
+				if late == 0:
+					_flown(u, Orbit.LEAVE - Orbit.ROUND)
 			t.check(_hp(u, a) == was - 9 * d, "%s: hit in every round of its 10 seconds: %d after %d, %d each" % [what, _hp(u, a), was, d])
 			var row := Orbit._find(u, g[1], 1, 0)
 			t.check(int(row.rest) == 0, "%s: the attack still counts as one" % what)
 			_flown(u, Orbit.ROUND)
 			t.check(int(row.rest) == (0 if both else u.tick + Orbit.REST), "%s: %s: %s" % [what, "the other one goes on" if both else "now the rest begins", row])
+			if how.begins_with("no place"):
+				t.check(int(a.ph) == Ships.Ph.ORBIT and not a.has("down"), "%s: its time is over, no ground there: up again: %s" % [what, a])
 			if how == "held up and taken back":
 				_down(u, a, Vector2i(-1, -1))
 				t.check(int(a.ph) == Ships.Ph.ORBIT, "%s: up there again: %s" % [what, a])
 			_flown(u, 5 * Orbit.ROUND)
 			t.check(_hp(u, a) == was - 9 * d and not a.has("fled"), "%s: then it is safe: %s" % [what, a])
+
+## Out of a running attack it comes down only when its 10 seconds are over: shot at in every round until then, and he reads why.
+## Out of no attack, or when nobody may shoot any more, it lands at once.
+func test_orbit_down_out_of_the_fire(t) -> void:
+	for how in ["under fire", "stopped before", "the attack is off", "the attack's time is up", "no attack"]:
+		var g := _pulled(false, 0)
+		var u = g[0]
+		var a: Dictionary = g[2]
+		var was := _hp(u, a)
+		var wait: int = Orbit.LEAVE
+		if how == "no attack":
+			_clear(u)
+			a = Away._ship(u, 1, 0, FIGHTER)
+		elif how == "stopped before":               # the time counts from the order that took it out
+			_task(u, 1, [a], STAND)
+			_flown(u, 3 * Orbit.ROUND)
+			wait -= 3 * Orbit.ROUND
+		_down(u, a, u.good_spots(0, 1).back())
+		if how == "no attack":
+			t.check(int(u.ship(int(a.id)).held) == 0 and _said(u, "comes down in") == 0, "%s: nothing to wait for" % how)
+			_flown(u, 1)
+			t.check(int(a.ph) == Ships.Ph.LOADING, "%s: it lands at once: %s" % [how, a])
+			continue
+		t.check(int(u.ship(int(a.id)).held) == wait, "%s: it waits %d ticks: %s" % [how, wait, u.ship(int(a.id)).held])
+		t.check(_said(u, "comes down in %d seconds. Until then it can still be shot at." % (wait / 30)) == 1, "%s: he reads why" % how)
+		if how.begins_with("the attack"):
+			if how == "the attack's time is up":
+				u.orbit.rows[0].end = u.tick + Orbit.ROUND
+			_flown(u, Orbit.ROUND)
+			if how == "the attack is off":
+				Away._leave(u, 0)
+			_flown(u, 1)
+			t.check(int(a.ph) == Ships.Ph.LOADING, "%s: nobody shoots any more, it lands: %s" % [how, a])
+			continue
+		_flown(u, wait - 1)
+		t.check(int(a.ph) == Ships.Ph.WAY and _hp(u, a) == was - 9 * int(g[5]), "%s: up there and hit in every round: %d after %d, %s" % [how, _hp(u, a), was, a])
+		_flown(u, 1)
+		t.check(int(a.ph) == Ships.Ph.LOADING and int(a.from) == 0 and not a.has("fled") and not a.has("down"), "%s: down when its time is over: %s" % [how, a])
+
+## The same in the real game over a planet that sleeps: it wakes for the ship, and a save in between changes nothing.
+func test_orbit_down_out_of_the_fire_asleep_and_saved(t) -> void:
+	var g := Away._war(false)
+	var u = g[0]
+	var to: int = g[1]
+	Away._sleep(u, to)
+	t.check(u.asleep(to), "it sleeps")
+	while u.tick % Orbit.ROUND != 0:
+		u.step()
+	var a := Away._ship(u, 0, to, FIGHTER, ATTACK, 1)
+	Away._ship(u, 1, to, PLATFORM)
+	Away._attack(u, to, 0, 1)
+	for i in Orbit.ROUND + 5:
+		u.step()
+	t.check(_hp(u, a) < 2400 and u.asleep(to), "a fight over a planet that sleeps: %d" % _hp(u, a))
+	var at: Vector2i = u.good_spots(to, 0).back()
+	F._do(u, Commands.space_land(0, int(a.id), at.x, at.y), 0)
+	t.check(int(a.ph) == Ships.Ph.WAY and a.has("fled"), "told to come down: %s" % [a])
+	var until: int = int(a.get("fled", 0)) / Orbit.FLED
+	while u.tick < until - 100:
+		u.step()
+	var v = F._copy(u)
+	t.check(v.space_hash() == u.space_hash() and F._hash(v) == F._hash(u), "the save keeps it")
+	for w in [u, v]:
+		var r: Dictionary = w.fleet.ship(int(a.id))
+		while w.tick < until - 1:
+			w.step()
+		t.check(int(r.ph) == Ships.Ph.WAY and _hp(w, r) < 2400, "still up there: %s" % [r])
+		for i in 2:
+			w.step()
+		t.check(int(r.ph) == Ships.Ph.LOADING and int(r.from) == to and not w.asleep(to), "down when its time is over: %s" % [r])
+	t.check(v.space_hash() == u.space_hash() and F._hash(v) == F._hash(u), "and both are the same game")
 
 ## Told to land before the first shot = never in a fight, and with his only fighter the attack is called off.
 func test_orbit_landing_in_the_warning(t) -> void:
@@ -922,6 +996,8 @@ func test_orbit_pulled_out_then_gone(t) -> void:
 		match how:
 			"down":
 				_down(u, a, u.good_spots(g[1], 1).back())
+				_ticks(u, Orbit.LEAVE - Orbit.ROUND - 1)
+				u.home.tick += 1                            # its time is over: it lands before the ships shoot again
 				Orbit.Flights.fly(u)
 				t.check(int(a.ph) == Ships.Ph.LOADING and int(a.from) == g[1], "it stands on the ground: %s" % [a])
 			"lost":

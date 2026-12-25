@@ -733,6 +733,8 @@ func _fill_extras() -> void:
 				["OrbitTurn%d" % id, "Turn back", b.turn_why,
 					"%s flies back to %s." % [r.name, uni.body_name(back)], func(): turn_pressed.emit(id)],
 				["OrbitRun%d" % id, "Run through", b.run_why, b.cost, run.bind(id)]]])
+		elif int(r.held) > 0 and int(r.to) == body:
+			list.append(["held%d" % id, "%s lands in %s. Until then it can be shot at." % [r.name, mmss(int(r.held))], []])
 	var rows := _rows_of(_extra_list, list.map(func(e): return e[0]), func(i: int) -> Dictionary:
 		var v := _list(_extra_list, "OrbitExtra%d" % (i + 1), 2)
 		var l := _label(v, "Line", "", true)

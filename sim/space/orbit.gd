@@ -164,6 +164,20 @@ static func _late_in(late: Dictionary, s: Dictionary, id: int, now: int) -> void
 		late[id] = []
 	late[id].append(s)
 
+## A ship told to come down out of an attack that runs: how many ticks it is still a target and has to wait. 0 = down it goes.
+static func held(u, s: Dictionary) -> int:
+	if not s.has("down") or not s.has("fled") or int(s.fled) / FLED <= u.tick:
+		return 0
+	for r: Dictionary in u.orbit.rows:
+		if int(r.end) > 0 and int(r.body) == int(s.to) and int(r.by) == int(s.pid) and int(s.fled) >> int(r.foe) & 1 == 1 and _live(r):
+			return int(s.fled) / FLED - u.tick
+	return 0
+
+## Its time is over: nobody's target any more, and from now on it waits for its place.
+static func let_down(u, s: Dictionary) -> void:
+	s.t1 = u.tick
+	s.erase("fled")
+
 ## The planet a ship that flies is over: where it waits to come down, and until it is there the one it left. -1 = on the ground.
 static func _over(s: Dictionary, now: int) -> int:
 	if int(s.ph) == Ships.Ph.ORBIT:

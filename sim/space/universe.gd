@@ -914,6 +914,7 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"at": fleet.spot(r), "hero": l.has("hero"), "people": (l.get("people", []) as Array).size(),
 		"soldiers": Manifest.soldiers_in(l), "goods": goods,
 		"kind": kind, "hp": int(r.get("hp", Ships.HP_MAX[kind])), "hp_max": int(Ships.HP_MAX[kind]),
+		"held": Orbit.held(self, r) if over else 0,
 		"task": int(r.get("task", 0)) if ph == Ships.Ph.ORBIT else -1, "shots": int(Ships.SHOTS[kind]) - int(r.get("sh", 0)),
 		"route": r.get("route", {}),
 		"load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
