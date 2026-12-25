@@ -200,6 +200,40 @@ func scene_test_hover_box_keeps_off_the_build_panel(t) -> void:
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
 
+## Key 1 under a still mouse, on a small phone: the building behind the Build panel does not get its hover box back.
+func scene_test_hover_box_stays_away_under_the_build_panel(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var ul = UL.new()
+	var m = ul._main_at(t, Vector2i(320, 568))
+	m._attach(load("res://tests/test_crew_wage.gd")._town(43, true))
+	m.sim.paused = true
+	if m.landing_laws != null and m.landing_laws.is_open():
+		m.landing_laws.close()
+	ul._settle(m, [], true)
+	m.hud_survival.close_help()
+	var cv = m.selection.cit_view
+	m.build_mode.enter()
+	ul._settle(m, [m.build_mode.dock], true)
+	var dock: Rect2 = m.build_mode.dock.get_global_rect()
+	m.build_mode.leave(true)
+	var at := Vector2.INF
+	for i in range(8, int(dock.size.y) - 8, 8):
+		for j in range(8, int(dock.size.x) - 8, 8):
+			if at == Vector2.INF and not cv.hover_at(dock.position + Vector2(j, i)).is_empty():
+				at = dock.position + Vector2(j, i)
+	t.check(at != Vector2.INF, "something with a hover box stands where the panel opens (%s)" % dock)
+	if at != Vector2.INF:
+		m.mouse_override = at
+		for d: float in [0.01, 0.2, 0.2]:
+			cv._hover(d)
+		t.check(cv.tip_layer.visible, "the hover box is up at %s" % at)
+		m.build_mode.enter()
+		for d: float in [0.01, 0.2, 0.2, 0.2]:
+			cv._hover(d)
+			t.check(not cv.tip_layer.visible, "the panel is under the mouse: no hover box ('%s')" % cv.tip.position)
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
 ## The pointer goes onto a button: the hover box of the building behind it goes at once.
 func scene_test_hover_box_goes_when_a_button_is_under_the_mouse(t) -> void:
 	var keep: int = GameTheme.ui_scale

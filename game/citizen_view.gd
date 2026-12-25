@@ -852,15 +852,20 @@ func _hover(delta: float) -> void:
 	_hover_t += delta
 	if _hover_t < HOVER_S or _hover_t - delta >= HOVER_S:
 		return
-	if _covered() or main.get_viewport().gui_get_hovered_control() != null:
+	if _covered() or _on_panel():
 		return
 	var hit := hover_at(sp)
 	if not hit.is_empty():
 		_show_tip(hit.text, sp, hit.what, int(hit.get("own", -2)))
 
+## The pointer is on a panel or a button. The Build dock is asked by its place too: it can come up (key 1) under a still
+## mouse, and the viewport names no control under the pointer until the mouse moves.
+func _on_panel() -> bool:
+	return main.get_viewport().gui_get_hovered_control() != null or _dock_rect().has_point(main._mouse_pos())
+
 ## The pointer is on a panel or a button now, or the Build dock came up (key 1) or grew under the tooltip.
 func _in_the_way() -> bool:
-	if main.get_viewport().gui_get_hovered_control() != null:
+	if _on_panel():
 		return true
 	var d := _dock_rect()
 	return d != _tip_dock and d.intersects(Rect2(tip.position, tip.get_combined_minimum_size()))

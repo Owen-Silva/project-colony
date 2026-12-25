@@ -81,7 +81,7 @@ func _tip() -> void:
 	say("tip: up %s at %s, mouse %s" % [up, cv.tip.get_global_rect(), best])
 	await qa.shot("%s_tip_1_%s" % [tag, pre])
 	await qa.tap(KEY_1)
-	await qa.wait(0.5)
+	await qa.wait(1.5)                 # long enough for the box to come back, if it does
 	say("tip after key 1: panel shown %s, box up %s, over the panel %s" % [main.build_mode.dock.is_visible_in_tree(), cv.tip_layer.visible,
 		cv.tip_layer.visible and main.build_mode.dock.get_global_rect().intersects(cv.tip.get_global_rect())])
 	await qa.shot("%s_tip_2_%s" % [tag, pre])
