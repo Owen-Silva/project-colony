@@ -28,7 +28,7 @@ wait
 bad=0
 for s in ${SEEDS:-1 2 3 4}; do for side in $SIDES; do
 	f=$OUT/${side}_$s.log
-	grep -aE "^(HASH|TOWN3) " "$f" | cut -c1-900 | sed "s/^/$side /"
+	grep -aE "^(HASH|TOWN3|CLOSED|CLOSEDB|CLOSEDSUM) " "$f" | cut -c1-900 | sed "s/^/$side /"
 	grep -am 5 -E "SCRIPT ERROR|Parse Error|Error calling" "$f" && bad=1
 	[ "$side" = new ] && { grep -aqE "^TOWN3 .* end=days .* OK$" "$f" || bad=1; }
 done; done
