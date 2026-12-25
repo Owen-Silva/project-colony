@@ -1329,7 +1329,10 @@ func _run(ty: String, cmd: Dictionary) -> void:
 			set_present(pid_on, ty == "player_online", soon)
 			if player(pid_on) != null:      # v0.3.1 away: "While you were away"
 				if ty == "player_offline": AwayBook.start(player(pid_on), tick)
-				else: AwayBook.finish(player(pid_on), tick)
+				else:
+					AwayBook.finish(player(pid_on), tick)
+					var home = player(pid_on).colony
+					if home != null and home.families != null: home.families.wake(home, _on_the_road(home))
 			if relations != null and player(pid_on) != null:
 				if ty == "player_online" and diplo != null and away(pid_on): diplo.warnings_wait(self, pid_on)
 				relations.set_presence(pid_on, ty == "player_online", tick)   # relations.gd H8 (host-stamped)
@@ -1398,15 +1401,18 @@ func _relief() -> void:
 ## The acting player's families, once a second. While he is away nobody of his grows older, couriers on the road included.
 func _families_step() -> void:
 	var rest := away(colony.pid)
-	families.step(colony, rest)
-	if not rest:
-		return
-	if not colony.agents.is_empty():
+	families.step(colony, rest, _on_the_road(colony) if rest or families.rest_left > 0 else [])
+	if rest and not colony.agents.is_empty():
 		note_away(colony.pid, "rest", 30, "")
-	if tick % Defs.DAY_TICKS == 0 and letters != null and colony.couriers > 0:
+
+## The couriers of town c (sim/letters.gd): people of the town who are not in c.agents.
+func _on_the_road(c) -> Array:
+	var out := []
+	if letters != null and c.couriers > 0:
 		for cr in letters.couriers:
-			if int(cr.pid) == colony.pid:
-				Families.rest_day(cr.agent, tick)
+			if int(cr.pid) == c.pid:
+				out.append(cr.agent)
+	return out
 
 ## Colony.note_away: `kind` of sim/away_book.gd happened in pid's town.
 func note_away(pid: int, kind: String, n: int, cause: String) -> void:

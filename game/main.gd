@@ -1742,22 +1742,7 @@ func _on_new_world(id: String) -> void:
 
 ## Lane exchange-start: a plain full-screen card over everything while the game is busy for a few seconds.
 func _busy_card(text: String) -> CanvasLayer:
-	var layer := CanvasLayer.new()
-	layer.name = "BusyCard"
-	layer.layer = 120
-	var bg := ColorRect.new()
-	bg.color = Color(0.07, 0.08, 0.1, 0.92)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(bg)
-	var lbl := Label.new()
-	lbl.text = text
-	lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 26)
-	layer.add_child(lbl)
-	add_child(layer)
-	return layer
+	return load("res://game/lock_wait.gd").card(self, text)
 
 ## Lane server-mode step 0: land a world that has only its meta (Create New World, and + New world, whose
 ## Create writes no save) and save it at once: the one recipe for both. "" = landed and saved, else why not

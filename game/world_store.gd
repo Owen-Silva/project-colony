@@ -33,6 +33,7 @@ const RESERVED := ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "
 var root: String
 var _frac := {}          # id -> fractional play seconds not yet written
 var load_note := ""      # set by load_sim: "" or what the player must be told (an older save was loaded, files kept)
+var refused := ""   # why the last rename_world / write_into / delete_world was false: "name" (empty), "held" (another process has the world), "files"; "" = done
 var undo_notes := {}     # id -> what write_into's undoing of a restore had to tell: told when the world is next opened
 var _backed := {}        # id -> the in-game day whose world.day<N>.json this store already wrote in this run
 var _thread: Thread = null   # save_sim_start's writer: one save at a time (every save, load and delete waits for it)
@@ -260,6 +261,7 @@ func create_world(name: String, seed: int, difficulty: int, planet_name: String)
 ## Blank (after clean_text) is refused; a name another world uses gets a " (2)" suffix.
 func rename_world(id: String, name: String) -> bool:
 	name = clean_text(name)
+	refused = "name"
 	return name != "" and write_into(id, func() -> bool:
 		var m := world_meta(id)
 		if m.is_empty():
@@ -270,8 +272,9 @@ func rename_world(id: String, name: String) -> bool:
 ## Lane bid-order: the title page writes into a world's folder only through this: `job` (true = written) runs under the
 ## world's lock and after a restore that was cut off half way is undone, as when the world is opened. A file written before
 ## that would be neither from before the restore nor from the backup, and the mix of both would stay (server_backup.gd).
-## False, and nothing written, when another process has the world or the undoing can not be finished now.
+## False, and nothing written, when another process has the world or the undoing can not be finished now (`refused` says which).
 func write_into(id: String, job: Callable) -> bool:
+	refused = "files"
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
 		return false
 	save_wait()
@@ -279,6 +282,7 @@ func write_into(id: String, job: Callable) -> bool:
 	var lock = load("res://game/world_lock.gd")   # (both preload this file)
 	var mine: bool = int(lock.read(dir).get("pid", 0)) == lock.me()
 	if not mine and not lock.take(dir, "game").is_empty():
+		refused = "held"
 		return false
 	var u: Dictionary = load("res://game/server_backup.gd").undo_restore(dir)
 	if u.note != "":
@@ -288,15 +292,27 @@ func write_into(id: String, job: Callable) -> bool:
 	var ok: bool = u.error == "" and job.call()
 	if not mine:
 		lock.release(dir, "game")
+	if ok:
+		refused = ""
 	return ok
 
+## Lane small-7: under the world's lock too (which goes with the folder): a world another process has open stays whole.
 func delete_world(id: String) -> bool:
+	refused = "files"
 	if not _valid_id(id) or not DirAccess.dir_exists_absolute(world_dir(id)):
 		return false
 	save_wait()
+	var lock = load("res://game/world_lock.gd")
+	if not lock.take(world_dir(id), "game").is_empty():
+		refused = "held"
+		return false
 	_frac.erase(id)
 	_backed.erase(id)
-	return _remove_tree(world_dir(id))
+	if not _remove_tree(world_dir(id)):
+		lock.release(world_dir(id), "game")
+		return false
+	refused = ""
+	return true
 
 static func _remove_tree(dir: String) -> bool:
 	dir = dir if dir.ends_with("/") else dir + "/"

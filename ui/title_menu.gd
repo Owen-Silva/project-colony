@@ -127,6 +127,13 @@ const TYPE_TEXT := {
 # Rename / delete
 var _rename_edit: LineEdit
 var _delete_label: Label
+var _rename_note: Label          # lane small-7: why Save / Delete did nothing (hidden while there is nothing to say)
+var _delete_note: Label
+# Lane small-7: the wait for another program at the world's guard (_when_free)
+const LockWait = preload("res://game/lock_wait.gd")
+var _lock_wait: RefCounted
+var _lock_then: Callable
+var _lock_card: CanvasLayer
 
 func _ready() -> void:
 	layer = 20
@@ -150,6 +157,7 @@ func _ready() -> void:
 		_pages["join"] = _pages["multiplayer"]   # the old Join page's name (main's _net_ended) opens the same page
 		_pages["names"] = _page_names()
 		get_viewport().size_changed.connect(func(): _fit_multiplayer.call_deferred())
+	get_viewport().size_changed.connect(func(): _fit_ask.call_deferred())
 	_options = OptionsPanel.new()
 	_options.name = "Options"
 	_options.settings = settings
@@ -262,7 +270,7 @@ func current_page() -> String:
 ## Esc: a sub-page goes to its parent page; home does nothing. Options' own Sound page goes back to Options first
 ## (ui-follow: Esc on Title > Options > Sound went straight home).
 func back() -> void:
-	if _page == "home":
+	if _page == "home" or _lock_wait != null:
 		return
 	if _page == "options" and _options != null and _options.has_method("back") and _options.back():
 		return
@@ -507,6 +515,7 @@ func show_page(name: String) -> void:
 	_page = name
 	_overlay.visible = name != "home"
 	var cur: Control = _pages.get(name)
+	_fit_ask()                                   # (before it is shown: it then comes up at its width, in the middle)
 	for k in _pages:
 		_pages[k].visible = _pages[k] == cur     # (two names may share a page: "join" = "multiplayer")
 	_lock_design(name != "home")
@@ -527,11 +536,13 @@ func show_page(name: String) -> void:
 		"rename":
 			var m := _sel_meta()
 			_rename_edit.text = row_name(m)
+			_say_refused(_rename_note, true, "")
 			_rename_edit.grab_focus()
 			_rename_edit.select_all()
 		"delete":
 			var m2 := _sel_meta()
 			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % row_name(m2)
+			_say_refused(_delete_note, true, "")
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
@@ -771,7 +782,42 @@ func _sel_meta() -> Dictionary:
 
 func play_selected() -> void:
 	if _selected != "" and store != null and not store.world_meta(_selected).is_empty():
-		play_world.emit(_selected)
+		_when_free(_selected, play_world.emit.bind(_selected))
+
+## Lane small-7: `then` runs at once (its answer is ours) unless another program stands at world id's guard: then after the
+## wait for it, with a card up and the window drawing (false). One at a time, and no page changes meanwhile.
+func _when_free(id: String, then: Callable) -> bool:
+	if _lock_wait != null:
+		return false
+	if store == null or id == "" or not is_inside_tree() or not LockWait.needed(store.world_dir(id)):
+		return then.call() == true
+	_lock_then = then
+	_lock_card = LockWait.card(self, "Opening the world...")
+	get_viewport().gui_disable_input = true
+	_lock_wait = LockWait.new(store.world_dir(id))
+	set_process(true)
+	return false
+
+func _process(_delta: float) -> void:
+	if _lock_wait == null:
+		set_process(false)
+	elif _lock_wait.done():
+		var then := _lock_then
+		_lock_wait_over()
+		then.call()
+
+func _lock_wait_over() -> void:
+	if _lock_wait == null:
+		return
+	_lock_wait.finish()
+	_lock_wait = null
+	_lock_then = Callable()
+	_lock_card.queue_free()
+	_lock_card = null
+	get_viewport().gui_disable_input = false
+
+func _exit_tree() -> void:
+	_lock_wait_over()
 
 ## Lane sm2-lock: main would not open world <id>: another process has it (line says which). A world running as a
 ## server (port > 0) offers Join the Server instead, the way Run as server joins it.
@@ -1221,6 +1267,7 @@ func _page_rename() -> Control:
 	_rename_edit.max_length = 40
 	_rename_edit.text_submitted.connect(func(t: String): rename_selected(t))
 	v.add_child(_rename_edit)
+	_rename_note = _why_label(v, "RenameNote")
 	var r := _hrow(v)
 	_button(r, "Save", func(): rename_selected(_rename_edit.text))
 	_button(r, "Cancel", back)
@@ -1228,16 +1275,47 @@ func _page_rename() -> Control:
 
 ## Test hook + Save: rename the selected world (display name only), back to the list.
 func rename_selected(name: String) -> bool:
+	return _when_free(_selected, _rename_now.bind(name))
+
+func _rename_now(name: String) -> bool:
 	var ok: bool = store != null and _selected != "" and store.rename_world(_selected, name)
+	_say_refused(_rename_note, ok, "The new name could not be saved. Try again in a moment.")
 	if ok and _page == "rename":
 		show_page("worlds")
 	return ok
+
+## Lane small-7: why Save or Delete did nothing, on the page itself (hidden when it worked and when the page opens).
+const HELD_LINE := "This world is open somewhere else. Close it there first."
+func _why_label(parent: Node, n: String) -> Label:
+	var l := _label(parent, "", 16)
+	l.name = n
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", ERR_INK)
+	l.visible = false
+	return l
+
+func _say_refused(note: Label, ok: bool, files_line: String) -> void:
+	if note == null:
+		return
+	var why: String = store.refused if store != null else ""
+	note.text = "" if ok else HELD_LINE if why == "held" else "Type a name first." if why == "name" else files_line
+	note.visible = note.text != ""
+
+## Lane small-7: the two small pages were 520 px in every window, so a phone held upright cut them off on the right, the
+## line above with them. Narrower than that they take the window less 8 px each side, as the names page does.
+func _fit_ask() -> void:
+	for k in ["rename", "delete"]:
+		var page: Control = _pages.get(k)
+		if page != null and is_instance_valid(page) and page.is_inside_tree():
+			(page.get_child(0) as Control).custom_minimum_size.x = clampf(page.get_viewport_rect().size.x - 16.0, 0.0, 520.0)
 
 func _page_delete() -> Control:
 	var v := _panel("Delete World", 520)
 	_delete_label = _label(v, "", 18)
 	_delete_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_delete_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_delete_note = _why_label(v, "DeleteNote")
 	var r := _hrow(v)
 	_button(r, "Delete", func(): delete_selected()).name = "ConfirmDelete"
 	_button(r, "Cancel", back)
@@ -1245,7 +1323,11 @@ func _page_delete() -> Control:
 
 ## Test hook + the confirm page's Delete: delete the selected world, back to the list.
 func delete_selected() -> bool:
+	return _when_free(_selected, _delete_now)
+
+func _delete_now() -> bool:
 	var ok: bool = store != null and _selected != "" and store.delete_world(_selected)
+	_say_refused(_delete_note, ok, "Not every file could be deleted. Try again in a moment.")
 	if ok:
 		_selected = ""
 		if _page == "delete":
@@ -1891,6 +1973,9 @@ func _mp_path(id: String) -> String:
 func _emit_host(id: String) -> void:
 	_names_mode = ""
 	_names_wait = false
+	_when_free(id, _host_now.bind(id))
+
+func _host_now(id: String) -> void:
 	if _as_server:   # main runs the server and joins it (its join session is not bound here: its retries end often)
 		save_pvp_for_server(id)
 		server_world.emit(id)

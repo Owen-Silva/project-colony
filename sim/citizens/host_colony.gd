@@ -1506,7 +1506,7 @@ func _party(p: Dictionary) -> Array:
 				_fields(a)
 				if ls != Families.ADULT:
 					a["ls"] = ls
-					a["born"] = DC.arrival_born(int(c.tick), ls, int(a.id), int(sim.seed))
+					a["born"] = DC.arrival_born(int(c.tick), ls, int(a.id), int(sim.seed)) + (int(c.families.rest_left) if c.families != null else 0)
 				g.append(int(a.id))
 		if not g.is_empty():
 			groups.append(g)
