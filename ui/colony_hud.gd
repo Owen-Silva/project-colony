@@ -1475,7 +1475,7 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			# and the menu bar. The whole middle part scrolls above them, as it does for a card taller than the screen.
 			return _scroll_mid(top + pinned, x, sz, bottom, on)
 		else:
-			tight = GameTheme.ui_scale >= 2      # a phone's narrow card stays as it was
+			tight = root.size.y >= GameTheme.px(LOW_SCREEN)      # a low window's card stays as it was
 	# small-9: the reason line above takes room, so the hint gives some before the details scroll: its first sentence stays.
 	if (tight or _info.visible and full > room) and _hint.visible and _hint.text == HINT_STORE:
 		_hint.text = HINT_REMOVE
