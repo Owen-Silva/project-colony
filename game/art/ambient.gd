@@ -26,6 +26,7 @@ const WX := {
 	"petal_storm": [0.8, Vector2(-60, 30), Color(0.98, 0.72, 0.82, 0.9), 2],
 }
 
+const REAL_WX := ["rain", "downpour", "snow", "blizzard", "sandstorm", "fog"]   # weather a day can bring: live weather draws these
 static var view_biome := 0     # Biomes.B biome id under the camera (not a set slot or material row; 0 = TEMPERATE: no weather)
 
 ## Lane look-lk6: the title screen's living layers in the game (birds + ground shadows, campfire smoke, dawn mist),
@@ -126,6 +127,7 @@ static var _mist_src: Array = []        # its Rect2 per bank shape
 const WIND_PX := 24.0                   # px/s a leaf drifts in a full-strength wind
 
 var weather := ""              # the STORM kind drawn now ("" = none)
+var live_weather := false      # the world has live weather: REAL_WX is not decoration there (colony_view sets it)
 var _wx: Node2D                # one canvas item draws every particle (one draw call)
 var _wp := PackedVector2Array()   # particle positions (this node's local px)
 var _wf := PackedFloat32Array()   # per-particle speed factor 0.7-1.3 (and phase)
@@ -277,7 +279,7 @@ func _weather(delta: float) -> void:
 	var kind := ""
 	if view_biome > 0 and view_biome < Biomes.STORM.size():
 		kind = Biomes.STORM[view_biome]
-	if not WX.has(kind):
+	if not WX.has(kind) or (live_weather and kind in REAL_WX):   # live weather falls when it is really there
 		kind = ""
 	if kind != weather:
 		weather = kind
