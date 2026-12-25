@@ -13,7 +13,7 @@ extends RefCounted
 ##   5 the town doesn't look dead: each active firm keeps 1..cap visible workers = min(cap, ceil(econ workers / 5));
 ##   6 no starvation spike: deaths and hungry samples after the charter <= before (same window length);
 ##   7 deterministic (same seed, same hash) and save/load right after signing keeps the hash.
-## The suite runs the short town (charter at half a day, one day after); the long one (charter on day 8, three days
+## The suite runs the short town (charter after a day and a half, one day after); the long one (charter on day 8, three days
 ## after) runs on cloud: tools/cloud_cit_charter.sh (COLONY_CIT_CHARTER=1).
 
 const Defs = preload("res://sim/defs.gd")
@@ -29,6 +29,9 @@ const Families = preload("res://sim/families.gd")
 
 const SEED := 31
 const FAMILIES := 20
+# The short town signs after a day and a half. In its first ticks the families leave the sandbox's workplaces to gather
+# for themselves (26 at work, then 2, under both skies), so at half a day there was hardly a job to keep; by now 12 are back.
+const SIGN := Defs.DAY_TICKS * 3 / 2
 const SAMPLE := 300                # hungry samples every 5 game seconds
 const HUNGRY := 3                  # a.hun at or above this counts as a hungry sample
 const FOOD_DAYS := 2               # public food left after the sandbox stock is trimmed
@@ -420,10 +423,10 @@ func _check(t, r: Dictionary, tag: String) -> void:
 
 # --- Tests -------------------------------------------------------------------------------------------------------
 
-## The suite's town: sign at half a day, run one day on (hungry windows: half a day each side).
+## The suite's town: sign after a day and a half, run one day on (hungry windows: half a day each side).
 func test_citizens_charter_handover_short(t) -> void:
 	if _short.is_empty():
-		_short = _scenario(SEED, Defs.DAY_TICKS / 2, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
+		_short = _scenario(SEED, SIGN, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
 	_check(t, _short, "short")
 
 ## The long gate: sign on day 8, three days on (three-day windows). Cloud only (COLONY_CIT_CHARTER=1).
@@ -437,8 +440,8 @@ func test_citizens_charter_handover_day8(t) -> void:
 ## 7: the same seed signs to the same state, twice (charter mid-run).
 func test_citizens_charter_deterministic(t) -> void:
 	if _short.is_empty():
-		_short = _scenario(SEED, Defs.DAY_TICKS / 2, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
-	var again := _scenario(SEED, Defs.DAY_TICKS / 2, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
+		_short = _scenario(SEED, SIGN, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
+	var again := _scenario(SEED, SIGN, Defs.DAY_TICKS + 600, Defs.DAY_TICKS / 2)
 	t.check(int(again.get("hash", 0)) == int(_short.get("hash", 1)), "same seed, same hash (%s vs %s)" % [str(again.get("hash")), str(_short.get("hash"))])
 
 ## Save and load right after signing: the loaded world hashes the same, and still does 2000 ticks on.
