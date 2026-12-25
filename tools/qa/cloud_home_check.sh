@@ -2,15 +2,16 @@
 # Lanes home-check and home-keep, cloud only: tools/qa/home_check.gd on this tree ("new") and on the base of lane
 # home-keep ("old"). WHAT = play (the play town on SEEDS maps, three public buildings placed after signing), towns
 # (bricks_town.gd's towns SEEDS), late (the play town on maps 1, 2 and 4 with three more public buildings after homes have
-# grown, base against this tree, 75 days; judge by its table and the LATE line) or several. Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same),
-# then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
+# grown, base against this tree, 75 days; judge by its table and the LATE line), range (the play town, DAYS days, with
+# ARGS, on every commit in TREES) or several. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already.
+# Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same), then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "home_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_home_check.sh"
 set -u
 . tools/qa/cloud_capped.sh
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OLD=${OLD:-bd015683bab7c3ec5d2c61e90768fa4a5e6cea68}
 WALL=${WALL:-5400}
-SEEDS=${SEEDS:-1 2 3 4}
+SEEDS=${SEEDS-1 2 3 4}
 WHAT=${WHAT:-play towns}
 OUT=$PWD/home_out
 mkdir -p "$OUT"
@@ -28,11 +29,12 @@ bash tools/godot_import.sh "$G" /tmp/homeold "$OUT/import_old.log" || { echo "HO
 parse /tmp/homeold || { echo "HOME GATE BAD parse old"; exit 1; }
 one() {   # log tree args...
 	local log=$1 d=. keep=floor
-	[ "$2" = old ] && d=/tmp/homeold keep=state
+	[ "$2" = old ] && d=/tmp/homeold keep=${OLDKEEP:-state}
+	[[ "$2" == /* ]] && d=$2
 	shift 2
 	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|SITE|SITES|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|COMPANY|SITE|SITES|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
 for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
@@ -45,6 +47,15 @@ if [[ " $WHAT " == *" play "* ]]; then
 		slot; one "play_$side" $side --town=play --days=60 &
 		slot; one "play_jobs_$side" $side --town=play --jobs=1 --days=60 &
 		for sd in $SEEDS; do slot; one "sites${sd}_$side" $side --town=play --seed="$sd" --sites=1 --days=60 & done
+	done
+fi
+if [[ " $WHAT " == *" range "* ]]; then
+	i=0
+	for x in $TREES; do
+		i=$((i + 1)); d=/tmp/tree$i
+		git worktree add -q "$d" "$x" && cp tools/qa/bricks_town.gd tools/qa/home_check.gd "$d/tools/qa/" \
+			&& bash tools/godot_import.sh "$G" "$d" "$OUT/import_$i.log" && parse "$d" || { bad=$((bad + 1)); continue; }
+		slot; one "range${i}_${x:0:9}" "$d" --town=play --days="${DAYS:-40}" ${ARGS:-} &
 	done
 fi
 if [[ " $WHAT " == *" towns "* ]]; then
@@ -61,12 +72,12 @@ fi
 wait
 n=0
 echo "=== SUMS"
-for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log; do
+for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$OUT"/range*.log; do
 	[ -e "$f" ] || continue
 	n=$((n + 1))
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
-	grep -aE "^HC (SUM|SITES)" "$f" | cut -c1-900
+	grep -aE "^HC (SUM|SITES|COMPANY)" "$f" | cut -c1-900
 done
 if [[ " $WHAT " == *" late "* ]]; then
 	python3 - "$OUT" <<'PY' || bad=$((bad + 1))
