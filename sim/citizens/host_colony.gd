@@ -1016,7 +1016,7 @@ func bank_places() -> int:
 
 ## Lane v021-crewwage: the public-building jobs of a chartered town (citizens.crew_places adds them to the places
 ## set): every finished public building with workers, at Owen's + / - count (cit_staff; 0 = stopped), else its cap.
-## A quarry with nothing to cut or no way to its rock (dry) has none. The Works crew tab's "Running public buildings"
+## A quarry with nothing to cut or no way to its rock (dry) has none, nor has a mine whose deposit is used up. The Works crew tab's "Running public buildings"
 ## list shows the same (`places` of pub_staff_rows), so the places add up on screen. The treasury pays them (no public-food test after the charter). Integer; per tick cache.
 func pub_staff_jobs() -> int:
 	var t: int = int(c.tick)
@@ -1027,8 +1027,8 @@ func pub_staff_jobs() -> int:
 	for b in c.buildings:
 		if not _state_staffs(b) or not b.done:
 			continue
-		if b.kind == "quarry" and int(b.get("dry", 0)) != 0:   # left-fix: a worked-out quarry has no work, so nobody
-			continue                                          # is hired for it; its count stays for when it works again
+		if _pub_worked_out(b):   # left-fix: a worked-out quarry (small-5: or mine) has no work, so nobody is hired
+			continue             # for it; its count stays for when it works again
 		var cap := Levels.crew_max(b)
 		if cap > 0:
 			_psj += int(held.get(int(b.id), cap))
@@ -1037,7 +1037,7 @@ func pub_staff_jobs() -> int:
 ## Lane v021-crewwage: the public buildings the crew can staff, ascending id: [{id, kind, name, staff, cap, want,
 ## set}] (staff = workers now, want = the count kept: Owen's or the cap, set = Owen set it). Read only (UI).
 ## Lane v021-crewsim: + why = pub_staff_why (the reason a row is under its count; "" when nothing holds it back).
-## Lane rock-path: + places = what pub_staff_jobs counts for it: want, or 0 while a quarry is dry (its count is kept).
+## Lane rock-path: + places = what pub_staff_jobs counts for it: want, or 0 while a quarry or mine is worked out (its count is kept).
 func pub_staff_rows() -> Array:
 	var out: Array = []
 	for b in c.buildings:
@@ -1050,9 +1050,16 @@ func pub_staff_rows() -> Array:
 		var bid := int(b.id)
 		out.append({"id": bid, "kind": String(b.kind), "name": Levels.name_of(b), "staff": int(b.workers),
 			"cap": cap, "want": int(held.get(bid, cap)), "set": held.has(bid), "why": pub_staff_why(bid),
-			"places": 0 if b.kind == "quarry" and int(b.get("dry", 0)) != 0 else int(held.get(bid, cap))})
+			"places": 0 if _pub_worked_out(b) else int(held.get(bid, cap))})
 	out.sort_custom(func(a, b2) -> bool: return int(a.id) < int(b2.id))
 	return out
+
+## Lane small-5: nothing left to dig at public building b: a quarry with no rock it can cut or reach (dry), or a mine
+## (any building on a deposit) whose deposit is used up. Automation._can_work sends nobody there. One look, no scan.
+func _pub_worked_out(b: Dictionary) -> bool:
+	if b.kind == "quarry":
+		return int(b.get("dry", 0)) != 0
+	return bool(Defs.bdef(b.kind).get("deposit", false)) and c.deposit_left(int(b.get("dep", -1))) <= 0
 
 ## Lane v021-crewsim (research hut #63 stood at 0 of 2 in the crewwage shots while the farm filled): why public
 ## building bid has fewer staff than the count it keeps, in the order the staffing pass (_staff_step ->
@@ -2234,7 +2241,7 @@ func _take_post(a: Dictionary) -> bool:
 				or (cit.chartered and int(b.workers) >= pub_staff_want(int(bid))):
 			posts.erase(bid)
 			continue
-		if b.kind == "quarry" and int(b.get("dry", 0)) != 0:   # cross-fix a6: no work there now; the job waits
+		if _pub_worked_out(b):   # cross-fix a6: no work there now; the job waits
 			continue
 		posts[bid] = int(posts[bid]) - 1
 		if int(posts[bid]) <= 0:
