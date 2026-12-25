@@ -1166,6 +1166,8 @@ class ChainPlayer extends S3.S3Player:
 	## The step in the game's words, "" = it names none.
 	func _step_of(line: String, r: int) -> String:
 		var t := line.to_lower().replace("for an outpost at ", "build an outpost at ").replace(", and build a ", " and a ")
+		for way in ["north-east", "north-west", "south-east", "south-west", "north", "south", "east", "west"]:
+			t = t.replace("explore %s to find" % way, "explore to find")   # lane way-words: the game names the direction, he looks all round anyway
 		for k in ["no more %s is in reach" % WAY_WORD[r], "explore to find", "build an outpost at", "at your outpost", "build a mine on the",
 				"build a mine at the", "most for now"]:
 			var i := t.find(k)

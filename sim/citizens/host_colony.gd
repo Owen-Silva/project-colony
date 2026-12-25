@@ -817,7 +817,8 @@ static func no_crew_reason(col) -> String:
 	return NO_CREW
 
 ## Crew kept off the public jobs for the public sites: half the crew (rounded up) while a public site is open, so
-## the site's goods are fetched or gathered and it gets built; none otherwise. After the charter, with only families'
+## the site's goods are fetched or gathered and it gets built (but the first hand of a quarry or mine whose good is
+## missing goes before them: _first_hands); none otherwise. After the charter, with only families'
 ## paid homes growing (births-fix: with every crew member at a job they stood half done for good), just the hands those
 ## homes can use, never over that half: a grown town nearly always has one growing, and half the crew would never be at
 ## its jobs. The crew goes to them after every public site and level up (Levels.think_upgrade).
@@ -844,6 +845,59 @@ func _home_hands() -> int:
 				and not c._skip_unreachable(u):
 			n += Levels.max_builders(int(u.up))
 	return n
+
+## Lane way-words: of the crew kept free for a site, the hands that stay free even while a good is missing: a quarter, one
+## at least (so many empty quarries never leave a single builder); a lone crew member may dig, and is free again once the
+## good is there.
+func _staff_floor(keep: int) -> int:
+	var crew: int = cit.crew_ids().size()
+	return mini(keep, maxi(int(crew > 1), crew / 4))
+
+## Lane way-words: the goods the town waits for, one bit each (1 << good): what the open public sites and level ups still
+## need past the public store, and what a public workshop that should be at work has not even one batch of.
+func _goods_missing() -> int:
+	var bits := 0
+	for r in Defs.RES_COUNT:
+		if _site_need(0, r) > cit.held(0, r):
+			bits |= 1 << r
+	for b in c.buildings:
+		if not b.done or not _state_staffs(b) or int(held.get(int(b.id), 1)) <= 0:
+			continue
+		var ins: Array = Automation.inputs(b)
+		if ins.is_empty() or not Automation._can_work(c, b) or pub_stocked(b, 3):
+			continue
+		for i in ins:
+			if cit.held(0, int(i[0])) < int(i[1]):
+				bits |= 1 << int(i[0])
+	return bits
+
+## Lane way-words: true for a mine, a quarry or a camp (never a food job, those have their own rule) that digs a good in bits.
+func _digs_of(b, bits: int) -> bool:
+	if bits == 0 or FOOD_KINDS.has(String(b.kind)):
+		return false
+	var d := Defs.bdef(b.kind)
+	if not d.has("gather") and not d.get("deposit", false):
+		return false
+	var r: int = Automation.output_res(c, b)
+	return r >= 0 and (bits >> r) & 1 == 1
+
+## Lane way-words (the long space play: outposts stood, their mines had nobody, and the site that waited for the coal kept
+## half the crew free for good): the first hand of every finished digger of a missing good, the older building first.
+## Owen's 0 stays 0. Returns the free crew left.
+func _first_hands(free: int, bits: int, least: int) -> int:
+	var col = c
+	for b in col.buildings:
+		if free <= least:
+			break
+		if int(b.workers) > 0 or not b.done or not _state_staffs(b) or not _digs_of(b, bits):
+			continue
+		if int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation._can_work(col, b) or pub_stocked(b, 3):
+			continue
+		if col.cit_jobs and not _crew_fits(String(b.kind)):
+			continue
+		col.set_workers(int(b.id), 1)
+		free -= int(b.workers)
+	return free
 
 func _staff_step(tick: int) -> void:
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
@@ -878,11 +932,19 @@ func _staff_step(tick: int) -> void:
 	elif short and free > 0:
 		free = _food_fill(free)
 	var keep := staff_keep()
+	var bits := 0
+	if keep > 0:
+		bits = _goods_missing()
+		if bits != 0:
+			free = _first_hands(free, bits, _staff_floor(keep))
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).
 		# Lane crew-work: a person Owen put somewhere (cit_post) is never the one given back: only the unpinned count.
-		var most = _busiest(low or short)
+		# Lane way-words: nor is the last hand that digs a missing good, unless too few are free to build at all.
+		var most = _busiest(low or short, bits)
+		if most == null and bits != 0 and free < _staff_floor(keep):
+			most = _busiest(low or short)
 		if most != null:
 			col.set_workers(int(most.id), int(most.workers) - 1)
 		return
@@ -1132,7 +1194,10 @@ func pub_staff_why(bid: int) -> String:
 		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
-	if free <= staff_keep():
+	var keep := staff_keep()
+	if free <= keep:
+		if int(b.workers) == 0 and free > _staff_floor(keep) and _digs_of(b, _goods_missing()):
+			return ""                  # lane way-words: its first hand comes at the next pass
 		return "Free crew finish a building first."
 	return ""
 
@@ -1318,13 +1383,16 @@ func _food_fill(free: int) -> int:
 		free -= 1
 	return free
 
-## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped.
-func _busiest(skip_food: bool):
+## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped; digs = the
+## missing goods (_goods_missing) whose diggers keep their last hand.
+func _busiest(skip_food: bool, digs := 0):
 	var most = null
 	var most_n := 0
 	for b in c.buildings:
 		if b.done and _state_staffs(b) and int(b.workers) > 0:
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
+				continue
+			if int(b.workers) == 1 and _digs_of(b, digs):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
 			if n > 0 and (most == null or n >= most_n):
@@ -2297,13 +2365,14 @@ func _post_left(b) -> void:
 	if b != null and b.done and _state_staffs(b):
 		posts[int(b.id)] = int(posts.get(int(b.id), 0)) + 1
 
+## Lane way-words: a site on fire or one nobody can walk to just now keeps nobody free (like _home_hands and _site_need).
 func _public_site_open() -> bool:
 	for b in c.buildings:
-		if not b.done and int(b.get("own", 0)) == 0:
+		if not b.done and int(b.get("own", 0)) == 0 and int(b.get("fire", 0)) <= 0 and not c._skip_unreachable(b):
 			return true
 	for id in c._upg:              # panel-1222: a public level up needs free hands the same way
 		var u = c.building(int(id))
-		if u != null and int(u.get("own", 0)) == 0:
+		if u != null and int(u.get("own", 0)) == 0 and int(u.get("fire", 0)) <= 0 and not c._skip_unreachable(u):
 			return true
 	return false
 
