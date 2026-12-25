@@ -96,15 +96,19 @@ func take() -> void:
 ## small-9: how far the page is taller than its room on the screen, px (a full stock on a phone that lies down). The strip
 ## stood below the screen's edge there, and the news with it.
 func _past() -> float:
-	var room := _panel.get_parent() as CenterContainer
-	return ceilf(_panel.get_combined_minimum_size().y - room.size.y) if room != null else 0.0
+	var room := _room()
+	return ceilf(_panel.get_combined_minimum_size().y - room) if room > 0.0 else 0.0
+
+## The height the page may have: that of what its centring box stands in. (The box itself grows with the page.)
+func _room() -> float:
+	var mid := _panel.get_parent() as CenterContainer
+	return mid.get_parent_area_size().y if mid != null else 0.0
 
 func _sums() -> Vector2:
 	var h := 0.0
 	for box in _holds:
 		h += box.part.get_combined_minimum_size().y
-	var room := _panel.get_parent() as CenterContainer
-	return Vector2(h, room.size.y if room != null else 0.0)
+	return Vector2(h, _room())
 
 func _process(dt: float) -> void:
 	if not visible:
