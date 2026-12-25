@@ -8,6 +8,7 @@ const Automation = preload("res://sim/automation.gd")
 const Industry = preload("res://sim/industry.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
 const FirstT = preload("res://tests/test_brick_first.gd")
+const CrewT = preload("res://tests/test_crew_post.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
 const R = Defs.Res
 
@@ -103,3 +104,108 @@ func test_light_first_before_the_charter(t) -> void:
 	var gen := FirstT._shop(s, "coal_generator")
 	FirstT._hold(c, R.COAL, 60)
 	t.check(not c.cit.chartered and c.cit_host.avail_for(gen, R.COAL) == 60 - FirstT._need(c, R.COAL), "all but what sites need: %d" % c.cit_host.avail_for(gen, R.COAL))
+
+# --- The first worker -------------------------------------------------------------------------------------------------
+
+static func _free(h) -> int:
+	var n := 0
+	for aid in h.cit.crew_ids():
+		var a = h.c.agent(int(aid))
+		n += 1 if a != null and h._free_crew(a) else 0
+	return n
+
+## _town(200) with 150 coal, a public site open and no more free crew than stay free for it; the station stands empty
+## and cold on one grid with a company's machine shop that has a worker. [colony, station, shop, sim]
+static func _dark(t) -> Array:
+	var w := _town(200)
+	var s = w[3]
+	var c = w[0]
+	var h = c.cit_host
+	var gen: Dictionary = w[1]
+	h.cit.gov.crew_set = true          # nobody hires, and no workshop rests, while the test looks
+	h.cit.idle_mode = 0
+	h.cit.pub[R.FOOD] = int(h.cit.pub[R.FOOD]) + 5000
+	c.stock[R.FOOD] = int(c.stock[R.FOOD]) + 5000
+	for b in c.buildings:
+		if b.done and h._state_staffs(b):
+			c.set_workers(int(b.id), 0)
+			h.held[int(b.id)] = 0
+	h.held.erase(int(gen.id))
+	CrewT.new()._crew(s, 6)
+	var shop := FirstT._shop(s, "machine_shop")
+	c.set_workers(int(shop.id), 1)
+	shop["eo"] = 1
+	BrickT._add(s, "power_pole", Vector2i(int(gen.x) - 1, int(gen.y) - 1))
+	var guard := 0
+	while _free(h) > h.staff_keep() and guard < 20:
+		guard += 1
+		FirstT._shop(s, "mason")
+	FirstT._hold(c, R.COAL, 150)
+	c.power.refresh(c)
+	t.check(int(shop.workers) == 1 and c.power.net_of(int(gen.id)) != 0 and c.power.net_of(int(gen.id)) == c.power.net_of(int(shop.id)),
+		"setup: station and shop on one grid, %d at the shop" % int(shop.workers))
+	t.check(h._public_site_open() and _free(h) > 0 and _free(h) <= h.staff_keep() and int(gen.workers) == 0,
+		"setup: a site is open, %d free, %d stay free for it" % [_free(h), h.staff_keep()])
+	return [c, gen, shop, s]
+
+static func _pass(h) -> void:
+	h._staff_step(h.STAFF_TICKS - 1)
+
+func test_light_first_empty_station_gets_one(t) -> void:
+	var w := _dark(t)
+	var h = w[0].cit_host
+	t.check(h.pub_staff_why(int(w[1].id)) == "", "somebody comes, so no reason is shown: '%s'" % h.pub_staff_why(int(w[1].id)))
+	_pass(h)
+	t.check(int(w[1].workers) == 1, "one goes to the dark station: %d" % int(w[1].workers))
+	for i in 8:
+		_pass(h)
+		t.check(int(w[1].workers) == 1, "and stays, pass %d" % i)
+
+## Also once it burns: without it the grid would be short again.
+func test_light_first_last_worker_stays(t) -> void:
+	var w := _dark(t)
+	var c = w[0]
+	var h = c.cit_host
+	for b in c.buildings:
+		if b.done and h._state_staffs(b):
+			c.set_workers(int(b.id), 1 if b == w[1] else 0)
+	t.check(int(w[1].workers) == 1, "setup: only the station has a worker")
+	t.check(h._busiest(false) == null, "cold: nobody is taken from it")
+	w[1]["fuel"] = 100
+	t.check(h._busiest(false) == null, "burning: nobody is taken from it")
+	w[2]["fire"] = 1
+	t.check(h._busiest(false) == w[1], "nothing wants power: its worker may go to the site")
+
+func test_light_first_nobody_without_need(t) -> void:
+	var w := _dark(t)
+	var c = w[0]
+	var h = c.cit_host
+	var id := int(w[1].id)
+	var none := func(why: String) -> void:
+		_pass(h)
+		t.check(int(w[1].workers) == 0, "%s: %d" % [why, int(w[1].workers)])
+	t.check(h.staff(id, 0) == "", "the player sets 0")
+	none.call("the player's 0 stays")
+	h.held.erase(id)
+	FirstT._hold(c, R.COAL, 0)
+	t.check(h.pub_staff_why(id) == "Free crew finish a building first.", "no coal: '%s'" % h.pub_staff_why(id))
+	none.call("no coal, nobody")
+	FirstT._hold(c, R.COAL, 150)
+	w[2]["fire"] = 1
+	none.call("nothing wants power")
+	w[2].erase("fire")
+	w[1]["eo"] = 1
+	none.call("a company staffs its own")
+	w[1].erase("eo")
+	var two := FirstT._shop(w[3], "coal_generator")
+	c.set_workers(int(two.id), 0)
+	h.held[int(two.id)] = 0
+	two["fuel"] = 100
+	c.power.refresh(c)
+	t.check(c.power.net_of(int(two.id)) == c.power.net_of(id), "setup: a second station on the grid")
+	if _free(h) <= h.staff_keep():
+		none.call("another station gives enough")
+	h.held.erase(id)
+	two["fuel"] = 0
+	_pass(h)
+	t.check(int(w[1].workers) == 1, "and with that one cold somebody comes: %d" % int(w[1].workers))

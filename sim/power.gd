@@ -299,6 +299,18 @@ func _spare(c, b: Dictionary) -> Dictionary:
 				break
 	return {"grid": true, "spare": spare}
 
+## Lane power-coal: would the network generator b stands on be short of power without b? Summed afresh like spare_for (a
+## sim decision asks). False when no pole reaches it or nothing there wants power.
+func short_without(c, b: Dictionary) -> bool:
+	if _look == null:
+		_look = get_script().new()
+	return _look._short_without(c, b)
+
+func _short_without(c, b: Dictionary) -> bool:
+	_resum(c)
+	var n: Dictionary = _g_by.get(net_of(int(b.id)), {})
+	return not n.is_empty() and int(n.demand) > int(n.supply) - gen_output(c, b, wind_pct(c))
+
 ## Ids of the networks building b is on, or would join once it draws power (its new wires would tie them together).
 func _nets_at(b: Dictionary) -> PackedInt32Array:
 	var out := PackedInt32Array()

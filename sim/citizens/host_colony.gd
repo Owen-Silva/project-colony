@@ -865,6 +865,8 @@ func _staff_step(tick: int) -> void:
 		free = _food_first(free)
 	elif short and free > 0:
 		free = _food_fill(free)
+	if free > 0:
+		free = _light_fill(free)
 	var keep := staff_keep()
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
@@ -1130,7 +1132,7 @@ func pub_staff_why(bid: int) -> String:
 		if cit.crew_money() and cit.crew_ids().size() < cit.crew_places():
 			return "All crew are busy; more join at sunrise. The state hires them."
 		return "All crew are busy: add crew places above."
-	if free <= staff_keep():
+	if free <= staff_keep() and not (int(b.workers) == 0 and _light_first(b)):
 		return "Free crew finish a building first."
 	return ""
 
@@ -1316,7 +1318,32 @@ func _food_fill(free: int) -> int:
 		free -= 1
 	return free
 
-## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped.
+## Lane power-coal: one free crew member to each of the town's own coal stations that stands empty while its grid needs
+## it, before anyone is kept free for a public site (a new station stood dark for 26 hours beside an open site). Returns
+## the free crew left.
+func _light_fill(free: int) -> int:
+	for b in c.buildings:
+		if free <= 0:
+			break
+		if int(b.workers) == 0 and town_station(b) and (not c.cit_jobs or _crew_fits(String(b.kind))) and _light_first(b):
+			c.set_workers(int(b.id), 1)
+			free -= int(b.workers)
+	return free
+
+## The town's own coal station b needs its first worker: its grid is short of power without it, there is coal it may burn
+## and the count the player set (held) is not 0.
+func _light_first(b: Dictionary) -> bool:
+	if not b.done or not town_station(b) or not Levels.row(b).has("craft") or int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation._can_work(c, b):
+		return false
+	var ins: Array = Automation.inputs(b)
+	for row in ins:
+		var r := int(row[0])
+		if int(b.inp[r]) + int(b.inp_inc[r]) <= 0 and avail_for(b, r) <= 0:
+			return false
+	return not ins.is_empty() and c.power.short_without(c, b)
+
+## The busiest public building with an unpinned worker (the newer on a tie); skip_food = food jobs skipped. Never the
+## last worker of a coal station whose grid needs it (lane power-coal).
 func _busiest(skip_food: bool):
 	var most = null
 	var most_n := 0
@@ -1325,7 +1352,7 @@ func _busiest(skip_food: bool):
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
-			if n > 0 and (most == null or n >= most_n):
+			if n > 0 and (most == null or n >= most_n) and not (int(b.workers) == 1 and _light_first(b)):
 				most = b
 				most_n = n
 	return most
