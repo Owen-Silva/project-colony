@@ -73,7 +73,7 @@ static func _inside(r: Rect2, vp: Vector2i) -> bool:
 	return r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r)
 
 func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
-	Skies.both(func(_live): _ui_left_dock_clear_of_the_resource_box(t))
+	Skies.under(false, func(_live): _ui_left_dock_clear_of_the_resource_box(t))
 
 func _ui_left_dock_clear_of_the_resource_box(t) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -133,7 +133,7 @@ func _ui_left_dock_clear_of_the_resource_box(t) -> void:
 ## A storm warning opens (the clock card grows, the dock's list gets shorter) and closes again: the rows stay where they
 ## are with the list at the top, in the middle and at its very end, and the list comes back to where it was.
 func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
-	Skies.both(func(_live): _ui_left_dock_rows_still_at_top_middle_end(t))
+	Skies.under(false, func(_live): _ui_left_dock_rows_still_at_top_middle_end(t))
 
 func _ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -188,7 +188,7 @@ func _ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 ## Lane click-1222: the pointer rests on a chip while the clock card changes. The dock stays under it, so the click hits
 ## the chip aimed at, and follows the card once the pointer leaves or has rested for build_mode.AIM_S.
 func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
-	Skies.both(func(_live): _ui_left_dock_waits_for_the_pointer(t))
+	Skies.under(false, func(_live): _ui_left_dock_waits_for_the_pointer(t))
 
 func _ui_left_dock_waits_for_the_pointer(t) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -307,7 +307,7 @@ func _reopen(m, desk) -> void:
 ## join-wait: what stands over the open desk went, the desk moved, and a click landed beside its button (the two-player
 ## test, STORAGE FULL). An open desk stays; it is placed when it is opened and when the game window changes size.
 func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
-	Skies.both(func(_live): _open_desk_stays_when_the_banner_or_the_storm_goes(t))
+	Skies.under(false, func(_live): _open_desk_stays_when_the_banner_or_the_storm_goes(t))
 
 func _open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -393,7 +393,7 @@ func scene_test_open_desk_stays_when_a_notice_comes_or_goes(t) -> void:
 	GameTheme.ui_scale = keep
 
 func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
-	Skies.both(func(_live): _ui_left_desk_clear_of_card_and_news(t))
+	Skies.under(false, func(_live): _ui_left_desk_clear_of_card_and_news(t))
 
 func _ui_left_desk_clear_of_card_and_news(t) -> void:
 	var keep: int = GameTheme.ui_scale

@@ -25,6 +25,9 @@ const KNOWN := [
 		"supply.gd": "_sq _tu amt away_t cap h_key h_kind req req_t",
 		"walls.gd": "_slot flags hp key kind",
 	}],
+	["the sky for the soldiers: army.tick works it out from the clock and the weather table at the start of every army tick, before anything reads it (tests/test_sun_siege.gd)", {
+		"army.gd": "_sun_hit_n _sun_n0 _sun_nlen _sun_sight_n _wx_lhit _wx_lsight _wx_lut_d _wx_tab env_sun env_wx",
+	}],
 	["an answer kept to save work: asked again it is worked out from saved things and comes out the same", {
 		"arms_market.gd": "_idle_due _idle_n _mv _mv_n _of_due _of_n _rq_due _rq_n",
 		"army.gd": "_avoid _dg_sea _dg_w _posts _sqft difficulty",
@@ -38,7 +41,7 @@ const KNOWN := [
 		"government.gd": "_bres _g_of_r",
 		"host_colony.gd": "_aidx _apass _away_par _bf _bf_key _commons _commons_far _fs_bid _fs_econ _fs_kind _fs_lv _fs_need "
 			+ "_fs_set _fs_snap _fs_want",
-		"inner": "adj army at b beds blk bsig cx cy edges epoch full gen id lab lblk lm lm_gc lz n sblk ser snap "
+		"inner": "adj army at b beds blk bsig cx cy edges epoch full gen id lab lblk lm lm_gc lz n sblk ser snap tab tab_at "
 			+ "warm_calls warm_i",
 		"letters.gd": "_cum",
 		"los.gd": "_ca _cg _ck _gen",
