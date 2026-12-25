@@ -40,6 +40,7 @@ const STALL_D := 8                  # no progress for 8 days while the payer can
 const QUEUE_D := 60                  # no progress for 60 days while it can (waiting for builders / materials): SHORTAGE
 const KEEP_DONE_H := 72              # finished / cancelled projects stay visible for status() this long
 const MAT_HEADSTART_BP := 1000       # site work up to 10 % can start before any material arrives
+const CREW_WAIT_H := 24              # hours without work for want of goods, then the in-house crew goes home until they come
 ## Material mix by zone (value shares, bp).
 const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 6000], ["cut_stone", 4000]],
 	[["planks", 4000], ["cut_stone", 3000], ["iron", 3000]], [["planks", 7000], ["cut_stone", 3000]]]
@@ -925,6 +926,14 @@ func remaining_cost(pid: int) -> int:
 	for mt in p.mats:
 		c += maxi(0, int(mt[1]) - int(mt[2])) * m.prices[int(mt[0])]
 	return c
+
+## Lane site-order. True when nobody has had anything to do on project pid for CREW_WAIT_H hours because goods are missing:
+## all the work its goods allow is done. A site that has work left but no hands, or all its goods, does not wait for goods.
+func waits_for_goods(pid: int) -> bool:
+	var p = _find(pid)
+	if p == null or not _live(p) or not bool(p.approved) or _mat_frac(p) >= DE.BP:
+		return false
+	return int(p.done_mh) >= int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP and econ().h - int(p.last_h) >= CREW_WAIT_H
 
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
 func cost_estimate(kind: String, lvl: int) -> int:

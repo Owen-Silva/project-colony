@@ -582,6 +582,9 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 ## builders draws its construction loan as it goes: when the cash no longer covers what the build still needs at today's
 ## prices (a long queue, inflation, materials made do with builder-hours), the firm borrows the shortfall within its
 ## credit line (collateral = the work done + the project's value), so a site is not abandoned an hour from completion.
+## Lane site-order: a crew that has had nothing to do for want of goods goes home, unpaid (it used to be paid every day of
+## the wait: that, not its place in the line, is what most given-up founding sites spent their money on). It is asked back
+## once goods are there. Nothing is kept for it: crew_n and the project's crew stay, the site says it (waits_for_goods).
 func _crew_day(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var si: int = kind[fid]
@@ -608,10 +611,13 @@ func _crew_day(e, fid: int) -> void:
 			want_c[fid * DE.CLS_COUNT + c] = 0
 			e.labor.post(acct, c, 0, wage_c[fid * DE.CLS_COUNT + c], DE.Cause.CREDIT_TIGHT)
 		return
-	_post_crew(e, fid, crew_n[fid], false)
+	if e.construction.waits_for_goods(proj[fid]):
+		_post_crew(e, fid, 0, false, DE.Cause.SHORTAGE)
+	else:
+		_post_crew(e, fid, crew_n[fid], false)
 
 ## Post an in-house crew of n by the builder sector's class mix at the market wage x CREW_WAGE_BP.
-func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
+func _post_crew(e, fid: int, cnt: int, force: bool, cause: int = DE.Cause.DEMAND_UP) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var sb := DE.sector("builder")
 	var w := PackedInt64Array()
@@ -624,7 +630,7 @@ func _post_crew(e, fid: int, cnt: int, force: bool) -> void:
 		if force or split[c] != want_c[i] or absi(wage - wage_c[i]) * 100 > wage_c[i]:
 			want_c[i] = split[c]
 			wage_c[i] = wage
-			e.labor.post(acct, c, split[c], wage, DE.Cause.DEMAND_UP)
+			e.labor.post(acct, c, split[c], wage, cause)
 
 ## Milli-units one worker makes per day now (trait, technology, shock losses).
 func _upw(fid: int, si: int) -> int:
