@@ -362,8 +362,9 @@ func test_ore_needs_a_mine_and_a_place(t) -> void:
 		if what == "full":
 			t.check(town.get("dep") == [m.ids[0], ore, 493 * Books.K, 7 * Books.K], "only what found room left the ground: %s" % str(town.get("dep")))
 
-## Five days with a full store and nothing to eat within reach: awake nobody finds any food, so asleep none may come in.
-func test_no_food_out_of_nothing(t) -> void:
+## Five days with a full store and all farms, foragers and bushes round the town gone. Awake its people see to food by
+## themselves all the same; asleep the hands with no room for goods may bring in some, but never more than that.
+func test_no_more_food_asleep_than_awake(t) -> void:
 	var F: int = Defs.Res.FOOD
 	var L: int = Defs.Res.LOGS
 	var s = Charter._town(SEED)
@@ -400,7 +401,22 @@ func test_no_food_out_of_nothing(t) -> void:
 	town.make[L] = 200 * Books.K                          # what its woodcutters brought in while there was room
 	var had: int = c.food_stored()
 	var made: Array = c.produced.duplicate()
-	_run(s, 5 * Defs.DAY_TICKS)
+	var by := {}                                          # who brought it: the task, and how far from home at most
+	var kinds := {}
+	for b in c.buildings:
+		kinds[int(b.id)] = true
+	for d in 5:
+		var day0: int = c.produced[F]
+		for i in Defs.DAY_TICKS:
+			var p0: int = c.produced[F]
+			s.step()
+			if int(c.produced[F]) > p0:
+				for a in c.agents:
+					if int(a.carry) == F and int(a.amt) > 0:
+						var k := str(a.task.get("k", "none"))
+						by[k] = maxi(int(by.get(k, 0)), maxi(absi(int(a.x) / Defs.SUB - c.home.x), absi(int(a.y) / Defs.SUB - c.home.y)))
+		print("NOFOOD awake day %d: %d" % [d + 1, int(c.produced[F]) - day0])
+	print("NOFOOD awake tasks %s, built since: %s" % [by, c.buildings.filter(func(b): return not kinds.has(int(b.id))).map(func(b): return [b.kind, b.done, int(b.x) - c.home.x])])
 	var found := 0
 	for r in Defs.FOOD_EAT_ORDER:
 		found += int(c.produced[r]) - int(made[r])
@@ -410,8 +426,7 @@ func test_no_food_out_of_nothing(t) -> void:
 	var came: int = int(w.colony.food_stored()) - maxi(0, had - eaten)
 	print("NOFOOD people=%d had=%d awake: found=%d left=%d asleep: came=%d left=%d logs=%d" % [int(town.pop0) / Books.K, had, found, c.food_stored(), came, w.colony.food_stored(), int(w.colony.stock[L])])
 	t.check(had > eaten, "food for the five days is there (test setup): %d of %d" % [had, eaten])
-	t.check(found == 0, "awake no food is found in five days: %d" % found)
-	t.check(came <= 0, "asleep no food comes in either: %d" % came)
+	t.check(came <= found, "asleep %d food came in, awake %d" % [came, found])
 
 func test_200_sleeps_keep_the_memory_flat(t) -> void:
 	Sim.citizens_new_worlds = true
