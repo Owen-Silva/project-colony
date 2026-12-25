@@ -451,3 +451,76 @@ func scene_test_farzoom_the_title_keeps_no_pictures(t) -> void:
 		m.call(way)
 		t.check(m.chunks._ftiles.is_empty() and m.chunks._fpool.is_empty() and m.chunks._fback.is_empty(), way + ": %d + %d tiles are kept" % [m.chunks._ftiles.size(), m.chunks._fpool.size()])
 		m.queue_free()
+
+## What _far_covered() has to answer: the question put to every earlier tile, one after the other.
+static func _covered(r, q: Rect2) -> bool:
+	var left: Array = [q]
+	for ft in r._fback:
+		var c: Rect2 = r._far_rect(ft)
+		var next: Array = []
+		for a: Rect2 in left:
+			var i := a.intersection(c)
+			if not i.has_area():
+				next.append(a)
+				continue
+			next.append_array([Rect2(a.position, Vector2(a.size.x, i.position.y - a.position.y)),
+				Rect2(a.position.x, i.end.y, a.size.x, a.end.y - i.end.y),
+				Rect2(a.position.x, i.position.y, i.position.x - a.position.x, i.size.y),
+				Rect2(i.end.x, i.position.y, a.end.x - i.end.x, i.size.y)].filter(func(b): return b.size.x > 0.02 and b.size.y > 0.02))
+		left = next
+		if left.is_empty():
+			return true
+	return false
+
+## Lane small-8: each new tile asked every earlier tile whether it is still covered (4K: 49 ms in one frame of the wheel).
+## Now it asks the few under it. While the wheel turns this way and that and the camera moves, the answers are the same.
+func scene_test_farzoom_asks_only_the_tiles_under_it(t) -> void:
+	var size := Vector2(1920, 1080)
+	var r = _make(t)
+	r.far_period_fixed = 1000000
+	r.far_fps_fixed = 60.0
+	r.set_zoom(0.25)
+	for i in 120:
+		_glide_frame(r, 0.25, 0.25, size)
+		r.drain_async()
+	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
+	var z := 0.25
+	var yes := 0
+	var no := 0
+	var wrong := 0
+	var stale := 0
+	var most := 0
+	var twice := 0
+	for goal: float in [0.5, 0.25, 0.6, 0.3, 0.8, 0.4, 0.25, 0.7, 0.25, 0.5, 0.25]:
+		for i in 7:
+			z = goal if i == 6 else lerpf(z, goal, 0.4)
+			c += Vector2(37.0, -11.0)
+			r.set_zoom(z, goal)
+			var grid := {}
+			for ft in r._fback:
+				var side: float = ft.px / ft.z
+				if not grid.has(side):
+					grid[side] = {}
+				grid[side][ft.key] = grid[side].get(ft.key, 0) + 1
+				twice += int(grid[side][ft.key] > 1)
+			stale += int(grid != r._fgrid)
+			most = maxi(most, r._fback.size())
+			var tw: float = r.far_tile_px() / r._tz
+			var view := size / z
+			var vis := Rect2(c - view * 0.5, view)
+			for ty in range(floori(vis.position.y / tw) - 1, floori(vis.end.y / tw) + 2):
+				for tx in range(floori(vis.position.x / tw) - 1, floori(vis.end.x / tw) + 2):
+					for q: Rect2 in [Rect2(Vector2(tx, ty) * tw, Vector2(tw, tw)).intersection(vis), Rect2(Vector2(tx + 0.3, ty + 0.6) * tw, Vector2(tw, tw) * 0.8)]:
+						var want := _covered(r, q)
+						yes += int(want)
+						no += int(not want)
+						wrong += int(r._far_covered(q) != want)
+			r.update_view(c.x, c.y, view)
+			r.drain_async()
+	print("  farzoom earlier tiles: asked %d, covered %d, at most %d tiles, one place twice %d times" % [yes + no, yes, most, twice])
+	t.check(yes > 500 and no > 500 and most > 60 and twice > 0, "this proves nothing: %d covered, %d not, %d tiles, twice %d" % [yes, no, most, twice])
+	t.check(wrong == 0, "%d of %d answers are not those of a walk over all earlier tiles" % [wrong, yes + no])
+	t.check(stale == 0, "in %d frames the places were not those of the earlier tiles" % stale)
+	r.far_close()
+	t.check(r._fgrid.is_empty(), "closed: %d sides are kept" % r._fgrid.size())
+	r.get_parent().queue_free()

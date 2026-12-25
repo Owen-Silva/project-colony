@@ -32,6 +32,11 @@ one $R 's/^\t_far_drop()  *# the earlier zoom.*$/\tpass/' test_farzoom scene_tes
 one $R 's/^\t_far_trim(view)$/\tpass/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
 one $R 's/^\tvar over := -one - .*$/\tvar over := -one \/ 2/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
 one $R 's/^const FAR_LET_GO := .*$/const FAR_LET_GO := 1000/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
+one $R 's/^\t\t\t_far_grid(_ftiles\[t\], 1)$/\t\t\tpass/' test_farzoom scene_test_farzoom_asks_only_the_tiles_under_it
+one $R 's/^\t\t_far_grid(_fback\[0\], -1)$/\t\tpass/' test_farzoom scene_test_farzoom_asks_only_the_tiles_under_it
+one $R 's/^\t\t\t_far_grid(_fback\[i\], -1)$/\t\t\tpass/' test_farzoom scene_test_farzoom_asks_only_the_tiles_under_it
+one $R 's/^\t_fgrid.clear()$/\tpass/' test_farzoom scene_test_farzoom_asks_only_the_tiles_under_it
+one $R 's/^\t\t\t\t\tall = false$/\t\t\t\t\tpass/' test_farzoom scene_test_farzoom_asks_only_the_tiles_under_it
 one game/main.gd 's/^\tchunks.far_close()$/\tpass/' test_farzoom scene_test_farzoom_the_title_keeps_no_pictures
 one game/command_mode.gd 's/_set_zoom(z1, _z_to)/_set_zoom(z1)/' test_command_view scene_test_opening_tells_the_glides_end
 one game/command_mode.gd 's/_restore_zoom, e), _restore_zoom)/_restore_zoom, e))/' test_command_view scene_test_opening_tells_the_glides_end

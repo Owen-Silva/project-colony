@@ -111,6 +111,7 @@ var _ftiles := {}              # unwrapped tile key -> FarTile
 var _fpool: Array = []
 var _tz := 0.5                 # the zoom the far tiles are drawn for: the camera's, or the end of its glide (set_zoom's goal)
 var _fback: Array = []         # FarTiles of the zoom before, shown scaled until the new ones cover them
+var _fgrid := {}               # ... by place: tile side in world px -> {tile key: how many} (_far_grid)
 var _fnew := {}                # chunk key -> 0 its own ground changed, 1 a neighbour's, since _fback stands in: drawn before the rest
 var _soft := false             # the tiles are on screen at another zoom than their own (_far_soft)
 var _spells := 0               # times the far view came on (the first two: _far_first)
@@ -707,6 +708,7 @@ func _far_drop() -> void:
 	for ft: FarTile in _fback:
 		_far_pool(ft)
 	_fback.clear()
+	_fgrid.clear()
 	_fnew.clear()
 
 func _far_free(t: Vector2i) -> void:
@@ -730,11 +732,13 @@ func _far_behind() -> void:
 			if _ftiles[t].dirty:                   # (one beside the screen, changed and not drawn again yet)
 				_far_marked(_far_rect(_ftiles[t]))
 			_fback.append(_ftiles[t])
+			_far_grid(_ftiles[t], 1)
 	_ftiles.clear()
 	n = _fback.size() - n                          # the ones on screen until now: all stay
 	var over := _far_back_px() - FAR_BACK_MAX * FAR_TILE * FAR_TILE
 	while over > 0 and _fback.size() > n:
 		over -= _fback[0].px * _fback[0].px
+		_far_grid(_fback[0], -1)
 		_far_pool(_fback.pop_front())
 
 ## Hidden tiles keep their pictures for the next glide. Kept: one screen and the earlier tiles of a wheel (all a glide out
@@ -806,13 +810,41 @@ func far_late_tiles() -> int:
 	var fps := far_fps_fixed if far_fps_fixed > 0.0 else Engine.get_frames_per_second()
 	return clampi(ceili(FAR_LATE_HZ / maxf(fps, 1.0)), FAR_GLIDE_TILES, FAR_LATE_MAX)
 
+## _fback's tiles by their place: a new tile asks only for the few under it (a 4K window asked 416 times over 640 tiles in
+## one frame of the wheel). The same place can be there twice, so it is a count.
+func _far_grid(ft: FarTile, n: int) -> void:
+	var tw := ft.px / ft.z
+	var at: Dictionary = _fgrid.get_or_add(tw, {})
+	var m: int = at.get(ft.key, 0) + n
+	if m > 0:
+		at[ft.key] = m
+		return
+	at.erase(ft.key)
+	if at.is_empty():
+		_fgrid.erase(tw)
+
 ## The earlier tiles show all of world rect r.
 func _far_covered(r: Rect2) -> bool:
+	if not r.has_area():
+		return false
+	var under: Array[Rect2] = []
+	for tw: float in _fgrid:
+		var at: Dictionary = _fgrid[tw]
+		var x0 := floori(r.position.x / tw)
+		var y0 := floori(r.position.y / tw)
+		var x1 := maxi(x0, floori((r.end.x - 0.01) / tw))
+		var y1 := maxi(y0, floori((r.end.y - 0.01) / tw))
+		var all := true
+		for y in range(y0, y1 + 1):
+			for x in range(x0, x1 + 1):
+				if at.has(Vector2i(x, y)):
+					under.append(Rect2(Vector2(x, y) * tw, Vector2(tw, tw)))
+				else:
+					all = false
+		if all:
+			return true                            # tiles of one zoom join without a gap
 	var left: Array[Rect2] = [r]
-	for ft: FarTile in _fback:
-		var c := _far_rect(ft)
-		if not c.intersects(r):
-			continue
+	for c in under:
 		var next: Array[Rect2] = []
 		for a: Rect2 in left:
 			var i := a.intersection(c)
@@ -857,6 +889,7 @@ func _far_back_done(vis: Rect2) -> void:
 				for tx in range(floori(see.position.x / tw), floori((see.end.x - 0.01) / tw) + 1):
 					need = need or not _ftiles.has(Vector2i(tx, ty))
 		if not need:
+			_far_grid(_fback[i], -1)
 			_far_pool(_fback[i])
 			_fback.remove_at(i)
 
