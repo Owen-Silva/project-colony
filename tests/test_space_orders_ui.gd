@@ -522,6 +522,7 @@ func _sleeper(t, m, _s, pad: int) -> void:
 	t.check(m.space_ui.view.button.visible, "asleep, the button is still there")
 	# (no pad at home any more and no ship: the town asleep is all he has out there)
 	u.home.player(0).colony.building(pad).done = false
+	u.fleet.rows.clear()
 	t.check(u.ships(0).is_empty(), "setup: no ship of mine: %s" % [u.ships(0)])
 	t.check(m.space_ui.has_space(), "and there is something to look at in space")
 	u.home.player(0).colony.building(pad).done = true
@@ -560,8 +561,10 @@ func _fewer(t, m, s, pad: int) -> void:
 	u.step()
 	ls.refresh(u, s)
 	u.step()
-	on = ls.aboard()
-	t.check(int(on.goods.get(bread, 0)) == 10 and int(on.goods.get(logs, 0)) == 20 and on.goods.size() == 2, "the ship holds the plan, 10 bread and 20 logs: %s" % [on.goods])
+	var goods := {}                       # (the ship itself: the window may be closed by now, and then reads nothing)
+	for g in ls.ship_on(u, s, 0, pad).get("goods", []):
+		goods[int(g[0])] = int(goods.get(int(g[0]), 0)) + int(g[1])
+	t.check(int(goods.get(bread, 0)) == 10 and int(goods.get(logs, 0)) == 20 and goods.size() == 2, "the ship holds the plan, 10 bread and 20 logs: %s" % [goods])
 	t.check(int(c.stock[bread]) >= had + 5, "the bread is back in town: %d, was %d" % [int(c.stock[bread]), had])
 
 ## Windows opened at home, then my screen turns to the other planet: none stays open over it, still reading the old ground.
