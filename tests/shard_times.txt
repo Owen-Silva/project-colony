@@ -436,6 +436,7 @@
 186 test_sfx_files.gd
 124 test_ship_art.gd
 603 test_ships.gd
+30000 test_ships_1224.gd alone
 1079 test_simfix.gd
 2555 test_simfix2.gd
 4070 test_simfix3.gd
@@ -444,7 +445,11 @@
 433 test_simfix4b.gd
 665 test_simfollow_family_keeps.gd
 374 test_simp_c.gd
+2842 test_site_crew.gd
 20000 test_site_queue.gd
+12000 test_small7.gd
+15000 test_small7_age.gd
+12000 test_small7_firms.gd
 3748 test_small_rules.gd
 7436 test_small_screens.gd
 2811 test_smallfix.gd
