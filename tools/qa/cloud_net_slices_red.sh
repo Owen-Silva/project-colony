@@ -50,7 +50,7 @@ CASES = [
     ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
     ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
     ("econ_whole", C, "v = econ.to_dict() if hi < 0 else econ.piece(lo)", "v = econ.to_dict()", T + "the_economy_comes_in_pieces", "not its piece 0 alone"),
-    ("econ_piece_lost", E, "return 1 + ceili(float(MOD_KEYS.size()) / PIECE_MODS)", "return ceili(float(MOD_KEYS.size()) / PIECE_MODS)", T + "the_economy_comes_in_pieces", "together they are the save's words"),
+    ("econ_piece_lost", E, "return 1 + (MOD_KEYS.size() + PIECE_MODS - 1) / PIECE_MODS", "return (MOD_KEYS.size() + PIECE_MODS - 1) / PIECE_MODS", T + "the_economy_comes_in_pieces", "together they are the save's words"),
     ("econ_turn_lost", L, " + (Econ.pieces() - 1 if k.has(\"econ\") else 0)", "", T + "the_economy_comes_in_pieces", "each has its turn"),
     ("econ_handover", E, "\telif not cit_hand.is_empty():\n\t\td[\"cit\"] = cit_hand.duplicate(true)\n", "", T + "the_economy_comes_in_pieces", "together they are the save's words"),
     # The guard over the save: a value saved and in no slice is named.

@@ -9,7 +9,7 @@ C, P, S, D = "sim/colony.gd", "sim/citizens/host_colony.gd", "ui/survival_hud.gd
 T = "test_stone_dry"
 A = "sim/way_ahead.gd"
 OLD = [
-    ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
+    ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b, some)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
     ("2", "no 'another one' without a place", C, "\t\t_dry_line(b, _dry_end(found))", "\t\t_dry_line(b, _dry_end(true))", T, "test_empty_quarry_with_no_rock_near_home"),
     ("3", "the last worker goes free", C, "\t\t\t\tset_workers(int(b.id), 0)\n\tif sandbox", "\t\t\t\tpass\n\tif sandbox", T, "test_empty_quarry_lets_its_crew_go"),
     ("4", "the early warning", C, "\t\tif daily and int(produced[R.STONE]) > 0:", "\t\tif false:", T, "test_warning_before_the_rock_is_gone"),
@@ -27,7 +27,7 @@ OLD = [
     ("16", "the price before the click", D, "\t\t_sync_outpost(sim)\n", "\t\tpass\n", T, "scene_test_price_and_reason_before_the_click"),
     ("17", "none seen: explore", C, "\tn[\"out\"] = int(at >= 0)\n", "\tn[\"out\"] = 1\n", T, "test_way_out_says_explore_until_rock_is_seen"),
     ("18", "looked at again every day", C, "\t\trock.erase(\"ops\") ", "\t\tpass # ", T, "test_way_out_says_explore_until_rock_is_seen"),
-    ("19", "only rock he has seen", C, "\t\t\t\tif ex.is_explored(x0 + i % w, y0 + i / w):", "\t\t\t\tif true:", T, "test_rock_in_the_dark_is_not_told"),
+    ("19", "only rock he has seen", C, "seen[ci] = 1 if ex.is_explored(x0 + i % w, y0 + i / w) else 2\n", "seen[ci] = 1\n", T, "test_rock_in_the_dark_is_not_told"),
     ("20", "seen: no 'explore'", C, "\tn[\"out\"] = int(at >= 0)\n", "\tn[\"out\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
     ("21", "the early warning's step", C, "[int(rock.get(\"out\", 2))]", "[2]", T, "test_early_warning_says_the_true_step"),
     ("22", "no outpost left to build", C, "\tif Outp.at_cap(self):\n\t\tvar spent", "\tif false:\n\t\tvar spent", T, "test_way_out_when_no_outpost_may_be_built"),
@@ -43,7 +43,7 @@ OLD = [
     ("31", "the warning beside a working outpost", C, "\t\telif found:                      # an outpost's quarry works already\n", "\t\telif false:\n", T, "test_early_warning_with_an_outpost_at_work"),
     ("32", "an outpost without rock is no way", C, " and not _op_bare(int(e.bid)):", ":", T, "test_outpost_without_rock_is_not_the_way"),
     ("33", "rock across a river doesn't count", C, " and _out_stone(p, ex) >= OUT_STONE:", ":", T, "test_rock_split_by_a_river_is_not_told"),
-    ("34", "the rest of a refused place's block", C, "\t\tif i > 255 or l.size() >= 4 + OUT_GROUNDS:", "\t\tif true:", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
+    ("34", "the rest of a refused place's block", C, "\t\ti += 1\n\treturn _out_next(l, k, i, ex)\n", "\t\ti = 256\n\treturn _out_next(l, k, i, ex)\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
     ("35", "not the same ground again", C, "\t\tif vain:\n", "\t\tif false:\n", T, "test_a_refused_place_leaves_the_rest_of_its_block"),
     ("36", "the place is told", C, "\t\tn[\"ox\"] = int(best[at])\n", "\t\tn[\"ox\"] = 0\n", T, "test_way_out_names_the_rock_already_seen"),
     ("37", "one town a tick", C, "\t\tif port_host.look_tick == tick:\n", "\t\tif false:\n", T, "test_two_towns_look_in_turns"),
