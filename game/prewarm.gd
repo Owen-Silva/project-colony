@@ -9,7 +9,6 @@ extends Node
 ## Lane prewarm2: so this node pays all of it at world load, behind a COVER: a full-screen still of the last frame the
 ## player saw (the title / the create screen), frozen on top of everything while the real screens draw under it at
 ## full alpha (the 2D renderer draws every item; nothing is culled under an opaque one). One stage per drawn frame:
-##   WAIT  a planet's land is still being painted (chunk_renderer's landing bake): nothing is warmed yet. See below.
 ##   0  REAL Build mode at the hero zoom (build_mode.enter: the brass frame + dock AND the
 ##      world-space build-zone preview, whose outline draw state is its own compile; its enter glide is held)
 ##   1  the world at MID_ZOOM, Build still on   (the 1..1.5x band the glide crosses, and the first zoom out)
@@ -19,12 +18,16 @@ extends Node
 ##   then the zoom and the map are put back and the cover goes: the first frame the player sees is the normal hero
 ##   view, already compiled.
 ##   No Build mode to enter (title up, no sim): stage 0 shows only build_mode.ui, as before.
-## Lane small-4 (WAIT): the stages used to run from the world's first frame, while the bake was out and the view still
-## drew the stand-in plains. They warmed the wrong land: the planet's own material was drawn below 1.5x for the first
-## time on the player's press (llvmpipe, empty caches: 1.35 s for Build or Command, 1.24 s for the first zoom out). So
-## the node waits until the planet's land is in and complete (the landing cover's own end, and its own time cap), and
-## the stand-in land is not drawn meanwhile: compiling it costs seconds and nobody sees it. At the end the landing
-## cover takes over once more for its fade.
+##   A planet whose land is still being painted (chunk_renderer's landing bake): the stages above run meanwhile with
+##   the land left out (no stage 1: nothing else draws differently there), then
+##   WAIT        until the land is in,
+##   LAND_HERO, LAND_MID, LAND_FAR  the land in its three ways, one frame each. See below.
+## Lane small-4 (WAIT, LAND_*): the stages used to run while the bake was out and the view still drew the stand-in
+## plains. They warmed the wrong land: the planet's own material was drawn below 1.5x for the first time on the player's
+## press (llvmpipe, empty caches: 1.35 s for Build or Command, 1.24 s for the first zoom out). So the land has stages of
+## its own once it is in and complete (the landing cover's own end, and its own time cap). The stand-in land is never
+## drawn (compiling it costs seconds and nobody sees it), and all the rest is warmed while the bake is out: doing it
+## afterwards too makes the loading longer. At the end the landing cover takes over once more for its fade.
 ## While Build is on under the cover its _input is off (keys and clicks reach nothing hidden); the cover eats clicks.
 ## View only: no sim state, no commands (Build's enter/leave send none; the menu registry reads build_mode.is_active),
 ## so replay and hashes cannot move. The camera zoom is not
@@ -71,7 +74,10 @@ static var force := false         # tests: prewarm on the headless display too
 var main
 var stage := -1                   # -1 = not started; see the table above; DONE_STAGE = finished
 const DONE_STAGE := 99
-const WAIT := -2                  # the cover is up, the planet's land is not in yet
+const WAIT := 10                  # all but the land is warm, the planet's land is not in yet
+const LAND_HERO := 11             # the planet's land: through the offscreen buffer,
+const LAND_MID := 12              # ... straight to the screen,
+const LAND_FAR := 13              # ... and mipmapped
 var map_frames := 0
 var cover: CanvasLayer = null
 var _f0 := 0                      # Engine.get_frames_drawn() when the current stage was set up
@@ -85,7 +91,8 @@ var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
 var bar: ProgressBar = null       # ... with the landing bake's progress, as on the landing cover
 var _waited := false              # there was a landing to wait for
-var _land_off := false            # the renderer skips the world (its nodes stay as they are)
+var _land_off := false            # the renderer skips the ground (its node stays as it is)
+var _world_off := false           # ... and everything else in the world
 var _swatch: Array = []           # the FAR_ZOOM stage's swatch roots (the world one, the labels one); freed after that frame
 static var _sash_tex: ImageTexture = null   # the swatch's NPOT mipmapped strip stand-in (made once)
 
@@ -113,15 +120,13 @@ func _init(p_main) -> void:
 	name = "Prewarm"
 	process_priority = -1000   # before main._process: a zoom set here is the one main lays the chunks out for
 
-## Main calls it right after add_child: the cover, then stage 0, or the wait for the planet's land before it.
+## Main calls it right after add_child: the cover, then stage 0 (without the land while a planet's is not in yet).
 func start() -> void:
 	done = true
 	_put_cover()
 	if _landing():
 		_waited = true
-		stage = WAIT
-		_draw_land(false)
-		return
+		_draw(false, true)
 	_begin()
 
 ## A landing's loading cover is up and stays (the bake is out, or the screen's trees are not in yet).
@@ -132,19 +137,20 @@ func _landing() -> bool:
 	var c = r.cover
 	return is_instance_valid(c) and not c.is_queued_for_deletion() and not c.fading
 
-## Skip the world in the renderer only: no node changes, so main and the views under it notice nothing. (The ground
-## is drawn in a viewport of its own at the hero zoom, so it needs its own switch.)
-func _draw_land(on: bool) -> void:
-	if on != _land_off:
+## Skip the ground, or the whole world, in the renderer only: no node changes, so main and the views under it notice
+## nothing. (The ground is drawn in viewports of its own at the hero and the far zoom: it has its own switch.)
+func _draw(land: bool, world: bool) -> void:
+	if land and world and not _land_off and not _world_off:
 		return
-	_land_off = not on
-	for n in [main.get("world_root"), main.get("chunks")]:
+	_land_off = not land
+	_world_off = not world
+	for it in [[main.get("world_root"), world], [main.get("chunks"), land]]:
+		var n = it[0]
 		if is_instance_valid(n) and n is CanvasItem:
-			RenderingServer.canvas_item_set_visible(n.get_canvas_item(), on and n.visible)
+			RenderingServer.canvas_item_set_visible(n.get_canvas_item(), it[1] and n.is_visible_in_tree())
 
 ## Stage 0: the Build screen. Safe to call with parts missing.
 func _begin() -> void:
-	_draw_land(true)
 	var bm = main.get("build_mode")
 	if bm != null and bm.has_method("enter") and not bm.is_active():
 		bm.enter()
@@ -218,9 +224,9 @@ func _put_label() -> void:
 	_sync_bar()
 
 func _sync_bar() -> void:
-	if bar == null or stage != WAIT:
-		return                       # (the land is in: the bar stays full)
-	var f: float = main.chunks.bake_progress()
+	if bar == null or not _waited or main.get("chunks") == null or not is_instance_valid(main.chunks):
+		return
+	var f: float = main.chunks.bake_progress()      # (-1 once the land is in: the bar stays full)
 	bar.value = f if f >= 0.0 else 1.0
 	bar.visible = true
 
@@ -237,15 +243,20 @@ func _process(_d: float) -> void:
 		return
 	if label == null and cover != null and Time.get_ticks_msec() - _t0 >= LABEL_MS:
 		_put_label()
-	if stage == WAIT:
+	if _waited:
 		if main.get("playing") == false:
-			done = false                 # back at the title before the land was in (the host left): the next world warms
+			done = false                 # back at the title before the land was warm (the host left): the next world warms
 			finish()
 			queue_free()
 			return
 		_sync_bar()
+		if _land_off:
+			_draw(false, not _world_off)  # again: a parent shown again (the map closed) shows its children too
+	if stage == WAIT:
 		if not _landing():
-			_begin()
+			_draw(true, true)
+			stage = LAND_HERO
+			_f0 = Engine.get_frames_drawn()
 		return
 	if Engine.get_frames_drawn() <= _f0:
 		return                       # the current stage has not been drawn yet
@@ -257,10 +268,10 @@ func _process(_d: float) -> void:
 func step() -> void:
 	_f0 = Engine.get_frames_drawn()
 	match stage:
-		0:
+		0 when not _waited:
 			_zoom_to(MID_ZOOM)
 			stage = 1
-		1:
+		0, 1:
 			_zoom_to(FAR_ZOOM)
 			_sync_labels()
 			_put_swatch()
@@ -279,7 +290,20 @@ func step() -> void:
 			var mv = main.get("map_view")
 			var busy: bool = mv != null and mv.visible and not mv.regions.pending.is_empty()
 			if map_frames >= MAP_MAX or (map_frames >= MAP_MIN and not busy) or not _map:
-				_end()
+				if _waited:
+					_close_map()
+					_draw(false, false)      # nothing more to warm in the world: the machine is the painters' now
+					stage = WAIT
+				else:
+					_end()
+		WAIT:
+			pass
+		LAND_HERO:
+			_zoom_to(MID_ZOOM)
+			stage = LAND_MID
+		LAND_MID:
+			_zoom_to(FAR_ZOOM)
+			stage = LAND_FAR
 		_:
 			_end()
 
@@ -457,21 +481,25 @@ func finish() -> void:
 		return
 	_over = true
 	stage = DONE_STAGE
-	_draw_land(true)
+	_draw(true, true)
 	_drop_swatch()
 	_leave_build()
 	_put_zoom_back()
 	_put_build_back()
-	if _map:
-		var mv = main.map_view
-		if mv != null and is_instance_valid(mv) and mv.visible:
-			main.close_map()   # (the world shown again, no slide state)
-		_map = false
+	_close_map()
 	if cover != null and is_instance_valid(cover):
 		cover.queue_free()
 	cover = null
 	label = null
 	bar = null
+
+func _close_map() -> void:
+	if not _map:
+		return
+	_map = false
+	var mv = main.map_view
+	if mv != null and is_instance_valid(mv) and mv.visible:
+		main.close_map()   # (the world shown again, no slide state)
 
 func _exit_tree() -> void:
 	finish()   # (freed early: a quit to the title inside the prewarm frames)

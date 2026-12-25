@@ -238,13 +238,28 @@ func scene_test_prewarm_waits_for_the_planets_land(t) -> void:
 	if p == null:
 		m.queue_free()
 		return
+	# everything but the land, while the land is being painted
+	t.check(m.build_mode.is_active() and p._own_build and p.get("_land_off") == true and p.get("_world_off") == false, "the Build screen is warmed meanwhile, without the stand-in land")
+	for k in [KEY_B, KEY_V, KEY_M]:
+		_tap(t, k)
+	t.check(m.build_mode.is_active() and not m.command.is_active() and not m.map_view.visible, "the cover takes the keys")
+	p.step()
+	t.check(p.stage == 2 and m.zoom < 1.0 and p.get("_land_off") == true, "... at the far zoom too")
+	p.step()
+	t.check(p.stage == 3 and m.map_view.visible and is_equal_approx(m.zoom, z0), "... then the map")
+	var n := 0
+	while p.stage == 3 and n < 20:
+		p.step()
+		n += 1
+	t.check(p.stage == Prewarm.WAIT and p.get("_land_off") == true and p.get("_world_off") == true and p.cover != null, "then it waits for the land, still covered (%d)" % n)
+	t.check(not m.map_view.visible and not m.build_mode.is_active() and is_equal_approx(m.zoom, z0), "... with nothing left open")
 	var early := 0
 	var late := 0
 	var frames := 0
 	var t0 := Time.get_ticks_msec()
-	while not m.build_mode.is_active() and Time.get_ticks_msec() - t0 < 30000:
+	while p.stage == Prewarm.WAIT and Time.get_ticks_msec() - t0 < 30000:
 		p._process(0.016)
-		if m.build_mode.is_active():
+		if p.stage != Prewarm.WAIT:
 			break
 		if frames == 0:
 			for k in [KEY_B, KEY_V, KEY_M]:
@@ -256,14 +271,14 @@ func scene_test_prewarm_waits_for_the_planets_land(t) -> void:
 		early += int(not is_equal_approx(m.zoom, z0))
 		late += int(p.cover == null)
 		OS.delay_msec(5)
-	t.check(m.build_mode.is_active() and p._own_build, "then real Build mode, as on a world whose land is in (%d frames)" % frames)
-	t.check(not m.chunks.bake_pending() and not m.chunks.planet.gen1, "Build is warmed on the planet's own land, not on the stand-in")
+	t.check(p.stage == Prewarm.LAND_HERO, "then the land has its turn (%d frames)" % frames)
+	t.check(not m.chunks.bake_pending() and not m.chunks.planet.gen1, "it is the planet's own land, not the stand-in")
 	t.check(BioFlash._bare(m) == 0, "... with every piece of ground and every tree on the screen")
 	t.check(frames > 0 and early == 0 and late == 0, "the cover stayed up and the camera stayed put while it waited (%d, %d)" % [early, late])
 	t.check(p.get("bar") != null and p.bar.visible and is_equal_approx(p.bar.value, 1.0), "the loading bar is on the cover, and full")
-	t.check(p.get("_land_off") == false, "the land is drawn again")
+	t.check(p.get("_land_off") == false and p.get("_world_off") == false, "the land is drawn again")
 	var zooms := [m.zoom]
-	var n := 0
+	n = 0
 	while p.cover != null and n < 20:
 		p.step()
 		if not is_equal_approx(m.zoom, zooms[-1]):
@@ -301,12 +316,16 @@ func scene_test_prewarm_waits_for_a_guest_too(t) -> void:
 	var p = m.get_node_or_null("Prewarm")
 	t.check(p != null and m.chunks.bake_pending(), "a guest's first world warms up as well")
 	if p != null:
+		var n := 0
+		while p.stage != Prewarm.WAIT and n < 20:
+			p.step()
+			n += 1
 		p._process(0.016)
-		t.check(p.cover != null and not m.build_mode.is_active(), "... and waits for the land")
+		t.check(p.stage == Prewarm.WAIT and p.cover != null and not m.build_mode.is_active(), "... and waits for the land")
 		BioFlash._until_swap(t, m)
 		BioFlash._until_down(m, m.chunks.cover)
 		p._process(0.016)
-		t.check(m.build_mode.is_active() and p._own_build and not m.chunks.planet.gen1, "... then Build on his planet's own land")
+		t.check(p.stage == Prewarm.LAND_HERO and p.get("_land_off") == false and not m.chunks.planet.gen1, "... then his planet's own land")
 		p.finish()
 		t.check(not m.build_mode.is_active() and m.world_root.visible, "nothing left open")
 		p.queue_free()
