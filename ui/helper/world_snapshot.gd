@@ -792,8 +792,8 @@ static func _problems(c, b, deep: bool) -> String:
 		var s := _status(c, b)
 		if s != "" and not (s == "on fire" and int(b.get("fire", 0)) > 0):
 			p.append(s)
-	elif int(b.get("unreach", 0)) != 0:
-		p.append("unreachable")
+	elif int(b.get("unreach", 0)) != 0 and _status(c, b) != "":
+		p.append(_status(c, b))
 	return ", ".join(p)
 
 ## What stands on a tile I can see: my building, else a rival's (my explored map shows it).

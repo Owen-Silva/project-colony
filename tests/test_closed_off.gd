@@ -1,6 +1,6 @@
 extends RefCounted
 ## Lane closed-off: a finished building whose last way in is built shut (a power pole on the last free tile round it).
-## What its card, the status word, the helper's list and the messages say while nobody can get in, and after it is open again.
+## The card, the helper's list, the news and the shortage line say so in the same words, and stop when it is open again.
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -9,8 +9,13 @@ const CH = preload("res://ui/colony_hud.gd")
 const SH = preload("res://ui/survival_hud.gd")
 const Snap = preload("res://ui/helper/world_snapshot.gd")
 const TCW = preload("res://tests/test_coal_way.gd")
+const TW = preload("res://tests/test_words_1222.gd")
+const ShutIn = preload("res://sim/shut_in.gd")
 const T := Defs.Terrain
-const SHUT_TICKS := 7200      # four minutes: more than UNREACH_RETRY_TICKS several times over
+const LINE := "Nobody can get in: buildings stand all round it.\nTake one of them away to open a way."
+const ONE_LINE := "Nobody can get in: buildings stand all round it. Take one of them away to open a way"
+const NEWS := "The woodcutter is shut in by buildings: take one away."
+const SHUT_TICKS := 2400      # 80 s; the old line stayed 55 s after the way was open
 
 # --- Helpers ---
 
@@ -62,69 +67,79 @@ static func _one_gap(t, c, b: Dictionary) -> Vector2i:
 	t.check(false, "%s: no tile round it leads to the crate" % b.kind)
 	return Vector2i(-1, -1)
 
-static func _words(s, b: Dictionary) -> String:
-	return "status '%s' | card '%s' | helper '%s'" % [s.colony.building_status(b), CH.alert_line(s, b).replace("\n", " / "),
-		Snap._problems(s.colony, b, true)]
-
-## Runs n ticks and says each change of the words, and each new message. [first tick with a red line, first without one].
-static func _watch(s, b: Dictionary, n: int, tag: String) -> Array:
-	var was := _words(s, b)
-	print("  [%s] tick 0: %s" % [tag, was])
-	var on := 0 if CH.alert_line(s, b) != "" else -1
-	var off := 0 if on < 0 else -1
+## n ticks, the words read each second: each time the red line is `want` (and the helper has it too, or no way word).
+## The new messages.
+static func _hold(t, s, b: Dictionary, n: int, want: String, tag: String) -> Array:
+	var c = s.colony
+	var said: Array = []
 	var seen := {}
 	for e in s.events:
 		seen[String(e)] = true
-	for i in n:
-		s.step()
+	var wrong := 0
+	for i in n + 1:
+		if i > 0:
+			s.step()
 		for e in s.events:
 			if not seen.has(String(e)):
 				seen[String(e)] = true
-				print("  [%s] tick %d message: %s" % [tag, i + 1, e])
-		var now := _words(s, b)
-		if now != was:
-			was = now
-			print("  [%s] tick %d: %s" % [tag, i + 1, now])
-		if CH.alert_line(s, b) == "":
-			off = i + 1 if off < 0 else off
-		else:
-			on = i + 1 if on < 0 else on
-	return [on, off]
+				said.append(String(e))
+		if i % 30 != 0:
+			continue
+		var card := CH.alert_line(s, b)
+		var helper := Snap._problems(c, b, true)
+		var ok: bool = card == want and helper.contains(ONE_LINE) == (want == LINE) and not helper.contains("unreachable")
+		if not ok:
+			wrong += 1
+			if wrong <= 3:
+				t.check(false, "%s, tick %d: card '%s' helper '%s'" % [tag, i, card.replace("\n", " / "), helper])
+	t.check(wrong == 0, "%s: wrong words %d times" % [tag, wrong])
+	return said
 
-## b works for a while, is shut in by a pole, and is opened again.
-static func _shut_and_open(t, s, b: Dictionary, workers: int, tag: String) -> void:
+## b works for a while, is shut in by a pole, and is opened again. [the messages while shut, those after].
+static func _shut_and_open(t, s, b: Dictionary, workers: int, tag: String) -> Array:
 	var c = s.colony
 	if workers > 0:
 		s.enqueue(Commands.set_workers(s.tick, int(b.id), workers))
 	var gap := _one_gap(t, c, b)
 	if gap.x < 0:
-		return
+		return [[], []]
 	for i in 1500:
 		s.step()
-	t.check(CH.alert_line(s, b) == "", "%s: open, no red line: '%s'" % [tag, CH.alert_line(s, b)])
+	t.check(not ShutIn.shut_in(c, b), "%s: one free side is not shut in" % tag)
+	_hold(t, s, b, 0, "", tag + " open")
 	var pole := _put(t, c, "power_pole", gap)
-	t.check(c._ring_goals(b).is_empty(), "%s: shut in" % tag)
-	print("  [%s] shut with %d workers" % [tag, int(b.workers)])
-	print("  [%s] shut: first red line at tick %d (-1 never)" % [tag, _watch(s, b, SHUT_TICKS, tag + " shut")[0]])
+	t.check(c._ring_goals(b).is_empty() and ShutIn.shut_in(c, b), "%s: shut in" % tag)
+	var shut := _hold(t, s, b, SHUT_TICKS, LINE, tag + " shut")
 	if b.kind == "woodcutter":
-		print("  [%s] advice for logs: %s" % [tag, SH._short_advice(c, Defs.Res.LOGS)])
+		t.check(int(b.get("dry", 0)) == 2, "woodcutter: the town knows its trees can't be reached (%d)" % int(b.get("dry", 0)))
+		t.check(SH._short_advice(c, Defs.Res.LOGS) == NEWS, "advice for logs: '%s'" % SH._short_advice(c, Defs.Res.LOGS))
+	var mark := int(b.get("unreach", 0))
 	c._remove_building(pole)
-	print("  [%s] open: first tick without red line %d (-1 never)" % [tag, _watch(s, b, SHUT_TICKS, tag + " open")[1]])
+	print("  [%s] mark %d when opened" % [tag, mark])
+	if tag == "storage":
+		t.check(mark != 0 and c.building_status(b) == "unreachable", "storage: the town's own mark is still up, the card must not follow it")
+	var after := _hold(t, s, b, SHUT_TICKS, "", tag + " open again")
+	if b.kind == "woodcutter":
+		t.check(not SH._short_advice(c, Defs.Res.LOGS).contains("shut in"), "open again, advice: '%s'" % SH._short_advice(c, Defs.Res.LOGS))
+		print("  [%s] workers %d dry %d advice '%s'" % [tag, int(b.workers), int(b.get("dry", 0)), SH._short_advice(c, Defs.Res.LOGS)])
+	print("  [%s] said shut %s, open %s" % [tag, shut, after])
+	return [shut, after]
 
-# --- What is said today ---
+# --- The four that were measured ---
 
-func test_closed_off_woodcutter(t) -> void:
+func test_woodcutter(t) -> void:
 	var s = _sim()
-	_shut_and_open(t, s, _put(t, s.colony, "woodcutter", _bed(s)), 2, "woodcutter")
+	var said := _shut_and_open(t, s, _put(t, s.colony, "woodcutter", _bed(s)), 2, "woodcutter")
+	t.check(said[0].count(NEWS) == 1 and not said[0].any(func(e): return e.contains("can't reach any more")), "news %s" % [said[0]])
 
-func test_closed_off_storage_in_use(t) -> void:
+func test_storage_in_use(t) -> void:
 	var s = _sim()
 	var q := _bed(s)
 	var w := _put(t, s.colony, "woodcutter", q + Vector2i(2, 5))
 	s.enqueue(Commands.set_workers(s.tick, int(w.id), 2))
 	_shut_and_open(t, s, _put(t, s.colony, "storage", q), 0, "storage")
 
-func test_closed_off_mine(t) -> void:
+func test_mine(t) -> void:
 	var s = _sim()
 	var c = s.colony
 	c.tech.done["mining"] = true
@@ -134,6 +149,148 @@ func test_closed_off_mine(t) -> void:
 			return
 	t.check(false, "no coal near home a mine can stand on")
 
-func test_closed_off_shelter(t) -> void:
+func test_shelter(t) -> void:
 	var s = _sim()
 	_shut_and_open(t, s, _put(t, s.colony, "shelter", _bed(s)), 0, "shelter")
+
+# --- What is not "shut in" ---
+
+## Each free side by itself is a way in.
+func test_one_free_side(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var b := _put(t, c, "storage", _bed(s))
+	var ring := _ring(b)
+	for g: Vector2i in ring:
+		c.wall_block(g.x, g.y, true)
+	t.check(ShutIn.shut_in(c, b), "all sides built on")
+	for g: Vector2i in ring:
+		var side: bool = (g.x >= int(b.x) and g.x < int(b.x) + int(b.w)) or (g.y >= int(b.y) and g.y < int(b.y) + int(b.h))
+		if not side:
+			continue                         # a corner: no step from there into a building between two others
+		c.wall_block(g.x, g.y, false)
+		t.check(ShutIn.look(c, b) == ShutIn.OPEN and CH.alert_line(s, b) == "", "free at %s: %d" % [g, ShutIn.look(c, b)])
+		c.wall_block(g.x, g.y, true)
+
+## A free yard with a fence round it: shut in; with a gate in the fence: not.
+func test_a_yard(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var b := _put(t, c, "storage", _bed(s))
+	var yard := {"x": int(b.x) - 1, "y": int(b.y) - 1, "w": int(b.w) + 2, "h": int(b.h) + 2}
+	var fence := _ring(yard)
+	for g: Vector2i in fence:
+		c.wall_block(g.x, g.y, true)
+	t.check(ShutIn.shut_in(c, b), "a closed yard")
+	c.wall_block(fence[2].x, fence[2].y, false)
+	t.check(ShutIn.look(c, b) == ShutIn.OPEN, "a gate: %d" % ShutIn.look(c, b))
+
+## Water round it, also with a pole on the one dry tile: the words about a path or a bridge stay.
+func test_water_keeps_its_words(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var b := _put(t, c, "storage", _bed(s))
+	var ring := _ring(b)
+	for g: Vector2i in ring:
+		s.world.set_tile(g.x, g.y, T.WATER)
+	b["unreach"] = s.tick + 100
+	var old := "Workers can't reach this building\n" + CH.UNREACH_STEP
+	t.check(CH.alert_line(s, b) == old, "water: '%s'" % CH.alert_line(s, b))
+	t.check(Snap._problems(c, b, true).contains("unreachable"), "helper: '%s'" % Snap._problems(c, b, true))
+	for g: Vector2i in _ring({"x": int(b.x) - 1, "y": int(b.y) - 1, "w": int(b.w) + 2, "h": int(b.h) + 2}):
+		s.world.set_tile(g.x, g.y, T.WATER)
+	s.world.set_tile(ring[2].x, ring[2].y, T.GRASS)
+	t.check(CH.alert_line(s, b) == old, "one dry tile: '%s'" % CH.alert_line(s, b))
+	_put(t, c, "power_pole", ring[2])
+	t.check(CH.alert_line(s, b) == old, "a pole on it: '%s'" % CH.alert_line(s, b))
+
+## A way in, but water round the only trees: the old words stay, also with the town's mark up.
+func test_trees_out_of_reach(t) -> void:
+	var s = _sim()
+	var c = s.colony
+	var q := _bed(s)
+	var b := _put(t, c, "woodcutter", q)
+	var r := int(Defs.bdef("woodcutter").radius) + 3
+	var stand := Rect2i(q.x + 6, q.y - 4, 3, 9)
+	for y in range(q.y - r, q.y + r + 1):
+		for x in range(q.x - r, q.x + r + 1):
+			if stand.has_point(Vector2i(x, y)):
+				continue
+			if stand.grow(1).has_point(Vector2i(x, y)):
+				s.world.set_tile(x, y, T.WATER)
+			elif s.world.tile(x, y) in [T.FOREST, T.STUMP]:
+				s.world.set_tile(x, y, T.GRASS)
+	t.check(c.gather_tiles("woodcutter", b.x, b.y) == 0 and c.gather_count("woodcutter", b.x, b.y, false) > 0, "trees, none to walk to")
+	for mark in [0, s.tick + 100]:
+		b["unreach"] = mark
+		t.check(ShutIn.look(c, b) == ShutIn.OPEN and CH.alert_line(s, b) == "Workers can't reach anything to gather", "mark %d: '%s'" % [
+			mark, CH.alert_line(s, b)])
+
+# --- The game does not notice the asking ---
+
+func test_the_game_is_the_same(t) -> void:
+	var sims: Array = []
+	for k in 2:
+		var s = _sim()
+		var c = s.colony
+		var q := _bed(s)
+		var w := _put(t, c, "woodcutter", q + Vector2i(2, 5))
+		s.enqueue(Commands.set_workers(s.tick, int(w.id), 2))
+		var b := _put(t, c, "storage", q)
+		sims.append([s, b, _one_gap(t, c, b), {}])
+	var asked := 0
+	var differ := -1
+	for i in Defs.DAY_TICKS:
+		for k in 2:
+			var e: Array = sims[k]
+			if i == 1500:
+				e[3] = _put(t, e[0].colony, "power_pole", e[2])
+			elif i == 9000:
+				e[0].colony._remove_building(e[3])
+			e[0].step()
+		if i % 30 == 0:
+			var c = sims[0][0].colony
+			var had := [c._reach_memo.hash(), c.world.gen_count]
+			for b in c.buildings:
+				ShutIn.look(c, b)
+				asked += 1
+			t.check(had == [c._reach_memo.hash(), c.world.gen_count], "tick %d: the asking left something behind" % i)
+			for b in c.buildings:
+				ShutIn.status(c, b)
+		if differ < 0 and i % 300 == 299 and sims[0][0].state_hash() != sims[1][0].state_hash():
+			differ = i
+	t.check(asked > 1000 and differ < 0, "a day, asked %d times: hashes differ at tick %d" % [asked, differ])
+
+# --- The card, in real time ---
+
+## The open card, refreshed 4 times a second as the game does: the line comes and goes within a second, and is not asked
+## at every refresh.
+func scene_test_card_follows_within_a_second(t) -> void:
+	var m = t._new_main()
+	var s = m.sim
+	var c = s.colony
+	var b := _put(t, c, "storage", _bed(s))
+	var gap := _one_gap(t, c, b)
+	m.hud_colony.show_building(s, int(b.id))
+	var al = m.hud_colony.panel.find_child("UnreachableLine", true, false)
+	t.check(al != null and not al.visible, "open: no red line")
+	var pole := {}
+	for want in [true, false]:
+		if want:
+			pole = _put(t, c, "power_pole", gap)
+		else:
+			c._remove_building(pole)
+		m.hud_colony.show_building(s, int(b.id))
+		t.check(al.visible != want, "asked again at once: every refresh would pay for it")
+		var n := 0
+		while al.visible != want and n < 12:
+			OS.delay_msec(250)
+			m.hud_colony.show_building(s, int(b.id))
+			n += 1
+		t.check(n <= 4 and al.visible == want and (not want or al.text == LINE), "shut %s: after %d refreshes of 250 ms: %s '%s'" % [
+			want, n, al.visible, al.text])
+	pole = _put(t, c, "power_pole", gap)
+	m.hud_colony.show_building(s, int(c.buildings[0].id))
+	m.hud_colony.show_building(s, int(b.id))
+	t.check(al.visible and al.text == LINE, "opened anew: said at once")
+	m.queue_free()

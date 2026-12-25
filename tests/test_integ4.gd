@@ -104,6 +104,13 @@ func scene_test_menu_slot_2_is_command_mode(t) -> void:
 	m.press_menu(m.menus.slot_of("tech"))
 	m.queue_free()
 
+## Water on every tile round b: the red line is only for a building nobody can walk to (lane closed-off).
+static func _water(s, b: Dictionary) -> void:
+	for y in range(int(b.y) - 1, int(b.y) + int(b.h) + 1):
+		for x in range(int(b.x) - 1, int(b.x) + int(b.w) + 1):
+			if x < int(b.x) or x >= int(b.x) + int(b.w) or y < int(b.y) or y >= int(b.y) + int(b.h):
+				s.world.set_tile(x, y, Defs.Terrain.WATER)
+
 func test_panel_red_line_when_unreachable(t) -> void:
 	var s = Sim.new()
 	s.new_game(1)
@@ -113,17 +120,19 @@ func test_panel_red_line_when_unreachable(t) -> void:
 	q.done = true
 	t.check(ColonyHud.alert_line(s, q) == "", "reachable quarry has a red line: '%s'" % ColonyHud.alert_line(s, q))
 	q["unreach"] = s.tick + 10
+	_water(s, q)
 	t.check(ColonyHud.alert_line(s, q) == "Workers can't reach anything to gather", "quarry: '%s'" % ColonyHud.alert_line(s, q))
 	q.done = false
 	t.check(ColonyHud.alert_line(s, q) == "Builders can't reach this site\n" + ColonyHud.UNREACH_STEP, "site: '%s'" % ColonyHud.alert_line(s, q))
-	var st: Dictionary = c._new_building("storage", c.home.x + 9, c.home.y + 6)
+	var st: Dictionary = c._new_building("storage", c.home.x + 14, c.home.y + 6)
 	st.done = true
 	st["unreach"] = s.tick + 10
-	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building\n" + ColonyHud.UNREACH_STEP, "storage: '%s'" % ColonyHud.alert_line(s, st))
 	t.check(ColonyHud.no_walk_route_line(c, st) == "", "land-joined storage got a no-route line")
+	_water(s, st)
+	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building\n" + ColonyHud.UNREACH_STEP, "storage: '%s'" % ColonyHud.alert_line(s, st))
 
 ## polish2 item 5: when the sim's own reach test (Colony._cut_off) says no walk joins the crate to the building,
-## the red line says why and what to do; the same building on joined ground keeps the short line.
+## the red line says why and what to do; the same building on joined ground says nothing (closed-off: the mark is old).
 func test_panel_red_line_says_no_walking_route(t) -> void:
 	var s = Sim.new()
 	s.new_game(1)
@@ -133,7 +142,7 @@ func test_panel_red_line_says_no_walking_route(t) -> void:
 	st.done = true
 	st["unreach"] = s.tick + 10
 	t.check(not c._cut_off(int(st.x), int(st.y), Vector2i(int(st.w), int(st.h))), "storage near home starts cut off")
-	t.check(ColonyHud.alert_line(s, st) == "Workers can't reach this building\n" + ColonyHud.UNREACH_STEP, "joined: '%s'" % ColonyHud.alert_line(s, st))
+	t.check(ColonyHud.alert_line(s, st) == "", "joined: '%s'" % ColonyHud.alert_line(s, st))
 	# Ring the storage with water (sim terrain): now no walk joins it to the crate.
 	for y in range(int(st.y) - 2, int(st.y) + int(st.h) + 2):
 		for x in range(int(st.x) - 2, int(st.x) + int(st.w) + 2):
