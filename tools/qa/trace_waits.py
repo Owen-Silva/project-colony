@@ -4,7 +4,9 @@
                                the town's HASH must be the one of the same tree without them
   trace_waits.py sum LOG...    the tables out of the logs
 Rows: HC WAIT once a day for every open company site, HC DONE / HC GONE when it ends, HC DEAL for every line of
-construction.line_up (pid:front:miss:h0:cash:units), HC BROKE for every company that closes."""
+construction.line_up (pid:front:miss:h0:cash:units), HC BROKE for every company that closes, HC CREW every hour for every site with its own crew (hands, work done, work its goods
+allow), HC HOME for a crew sent home for want of goods, HC MATCH for every day's hiring by class (out of work, places, hired,
+hired by building sites). `sum` ends with HC BACK (goods there -> first work) and HC PEOPLE (what became of those sent home)."""
 import re
 import sys
 from collections import Counter, defaultdict
@@ -60,7 +62,17 @@ def patch(tree):
         ("\tvar b := buyers.duplicate()\n", "\tvar tw := \"\"\n\tfor i in line.size():\n\t\tvar r: Array = line[i]\n"
          "\t\ttw += \"%d:%d:%d:%d:%d:%d,\" % [r[3], r[0], r[1], r[2], int(e.ledger.bal(r[4])), take[i]]\n"
          "\tprint(\"HC DEAL h=%d good=%d price=%d pool=%d rows=%s\" % [e.h, g, pr, pool, tw])\n\tvar b := buyers.duplicate()\n"),
+        ("\t\t\tvar add: int = w * CREW_H_PER_DAY * 1000 / DE.HOURS_PER_DAY\n", "\t\t\tvar add: int = w * CREW_H_PER_DAY * 1000 / DE.HOURS_PER_DAY\n"
+         "\t\t\tprint(\"HC CREW h=%d pid=%d fid=%d w=%d crew=%d before=%d cap=%d bp=%d\" % [h, int(p.pid), own - DE.ACC_FIRM, w, int(p.crew), before, cap_mh, _mat_frac(p)])\n"),
     ], ROW)
+    put(tree + "/sim/econ/labor.gd", [
+        ("\thh.emp_c[c] = mini(emp, hh.lf_c[c])\n\tvac_c[c] = vsum - hires\n", "\thh.emp_c[c] = mini(emp, hh.lf_c[c])\n\tvac_c[c] = vsum - hires\n"
+         "\tvar tw := 0\n\tfor a in range(DE.ACC_FIRM, n_acct):\n\t\ttw += got[a] if e.firms.status_of(a - DE.ACC_FIRM) == DE.FS_BUILDING else 0\n"
+         "\tprint(\"HC MATCH h=%d c=%d pool=%d places=%d hired=%d sites=%d lf=%d\" % [e.h, c, pool, vsum, hires, tw, hh.lf_c[c]])\n"),
+    ])
+    home = "\t\t_post_crew(e, fid, 0, false, DE.Cause.SHORTAGE)\n"
+    if home in open(tree + "/sim/econ/firms.gd", encoding="utf-8", newline="").read():     # (a tree before the rule sends nobody home)
+        put(tree + "/sim/econ/firms.gd", [(home, "\t\tprint(\"HC HOME h=%d fid=%d pid=%d n0=%d n1=%d n2=%d\" % [e.h, fid, proj[fid], e.labor.workers_at(acct, 0), e.labor.workers_at(acct, 1), e.labor.workers_at(acct, 2)])\n" + home)])
     put(tree + "/sim/econ/firms.gd", [
         ("func _bankrupt(e, fid: int, cause: int, gone := false) -> void:\n", "func _bankrupt(e, fid: int, cause: int, gone := false) -> void:\n"
          "\tprint(\"HC BROKE h=%d fid=%d si=%d cause=%d st=%d proj=%d cash=%d loan=%d distress=%d age_d=%d pay_d=%d int_d=%d\" % [e.h, fid, kind[fid], cause, status[fid], proj[fid], e.ledger.bal(DE.ACC_FIRM + fid), e.ledger.loan(DE.ACC_FIRM + fid), distress_d[fid], age_d[fid], pay_d[fid], int_d[fid]])\n"),
@@ -69,6 +81,86 @@ def patch(tree):
 
 def num(d):
     return {k: int(v) if re.fullmatch(r"-?\d+", v) else v for k, v in d.items()}
+
+
+def crews(logs):
+    """HC BACK: from the hour a waiting site has work again (goods came) to its first hour with hands. HC PEOPLE: the hiring
+    draws from all who are out of work alike, so of n sent home n x hired / out of work find a place that day."""
+    every, tot = [], Counter()
+    for t, log in enumerate(logs):
+        st, ends, cohorts, c, ev = {}, {}, [], Counter(), []
+        for l in open(log, encoding="utf-8", errors="replace"):
+            m = re.match(r"HC (CREW|HOME|MATCH|DONE|GONE) ", l)
+            if not m:
+                continue
+            what, d = m.group(1), num(dict(re.findall(r"(\w+)=(\S*)", l)))
+            if what == "CREW":
+                s = st.setdefault(d["pid"], {"wait": False, "home": False, "ev": None, "had": False})
+                if d["w"] > 0:
+                    s["had"] = True
+                if d["cap"] <= d["before"]:
+                    s["wait"] = True
+                elif s["wait"]:
+                    s["wait"] = False
+                    s["ev"] = {"t": t, "pid": d["pid"], "h": d["h"], "home": s["home"], "back": -1, "half": -1, "w": 0, "crew": d["crew"], "full": d["bp"] >= 10000}
+                    ev.append(s["ev"])
+                    s["home"] = False
+                x = s["ev"]
+                if x and d["cap"] > d["before"]:
+                    if x["back"] < 0 and d["w"] > 0:
+                        x["back"], x["w"] = d["h"] - x["h"], d["w"]
+                    if x["half"] < 0 and d["w"] * 2 >= d["crew"]:
+                        x["half"] = d["h"] - x["h"]
+                    if d["w"] == 0:
+                        c["work, no hands, goods came %s" % ("after going home" if x["home"] else "with the crew kept")] += 1
+                elif d["cap"] > d["before"] and d["w"] == 0:
+                    c["work, no hands, %s" % ("lost them" if s["had"] else "first hiring")] += 1
+                c["crew hours paid with nothing to do"] += d["w"] if d["cap"] <= d["before"] else 0
+            elif what == "HOME":
+                n = [d["n0"], d["n1"], d["n2"]]
+                if sum(n) > 0:
+                    if d["pid"] in st:
+                        st[d["pid"]]["home"] = True
+                    c["times sent home"] += 1
+                    c["sent home"] += sum(n)
+                    c["jobless hours x1000"] += sum(n) * (23 - d["h"] % 24) * 1000
+                    cohorts += [[k, float(n[k]), 0, n[k]] for k in range(3) if n[k]]
+            elif what == "MATCH":
+                c["out of work after the hiring"] += d["pool"] - d["hired"]
+                c["work force"] += d["lf"]
+                for x in cohorts:
+                    if x[0] == d["c"] and x[1] > 0.01:
+                        took = x[1] * d["hired"] / max(1, d["pool"])
+                        c["taken by a site x1000"] += int(1000 * took * d["sites"] / max(1, d["hired"]))
+                        c["taken x1000"] += int(1000 * took)
+                        if x[2] == 0:
+                            c["taken the first day x1000"] += int(1000 * took)
+                        x[1] -= took
+                        x[2] += 1
+                        c["jobless hours x1000"] += int(24000 * x[1])
+            else:
+                ends[d["pid"]] = (what, d["h"])
+        for x in ev:
+            x["end"] = ends.get(x["pid"], ("OPEN", 0))[0]
+        every += ev
+        tot.update(c)
+        back(["town=%d" % t], ev, c)
+    back(["ALL"], every, tot)
+    for x in sorted(every, key=lambda x: (x["back"] >= 0, -x["back"]))[:12]:
+        print("HC BACK1 town=%d pid=%d goods_h=%d went_home=%s all_goods=%s back_after=%dh with=%d/%d half_after=%dh site=%s" % (x["t"], x["pid"], x["h"], x["home"], x["full"], x["back"], x["w"], x["crew"], x["half"], x["end"]))
+
+
+def back(tag, ev, c):
+    for home in (True, False):
+        e = [x for x in ev if x["home"] == home]
+        b = sorted(x["back"] for x in e if x["back"] >= 0)
+        print("HC BACK %s %s: goods came=%d back: median=%s max=%s hours, over 24h=%d over 48h=%d never=%d | never by end: %s" % (tag[0], "crew had gone home" if home else "crew had stayed", len(e),
+              b[len(b) // 2] if b else "-", b[-1] if b else "-", sum(x > 24 for x in b), sum(x > 48 for x in b), len(e) - len(b), dict(Counter(x["end"] for x in e if x["back"] < 0))))
+    n = max(1, c["sent home"])
+    print("HC PEOPLE %s sent home=%d in %d times | jobless days each=%.2f | found work the first day=%.0f%% ever=%.0f%% (at a building site %.0f%%) | town: out of work=%.2f%% | crew days paid with nothing to do=%d | hours with %s" % (
+        tag[0], c["sent home"], c["times sent home"], c["jobless hours x1000"] / 24000 / n, c["taken the first day x1000"] / 10 / n, c["taken x1000"] / 10 / n,
+        100 * c["taken by a site x1000"] / max(1, c["taken x1000"]), 100 * c["out of work after the hiring"] / max(1, c["work force"]), c["crew hours paid with nothing to do"] // 24,
+        {k: v for k, v in sorted(c.items()) if k.startswith("work, no")}))
 
 
 def summary(logs):
@@ -150,3 +242,4 @@ if __name__ == "__main__":
         patch(sys.argv[2])
     else:
         summary(sys.argv[2:])
+        crews(sys.argv[2:])
