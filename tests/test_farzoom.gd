@@ -124,11 +124,11 @@ func scene_test_farzoom_motion_cells_cover_moving_water(t) -> void:
 	r.get_parent().queue_free()
 
 ## One frame of a camera glide: the zoom step, then the view. [tiles drawn, screen points with no tile under them].
-static func _glide_frame(r, z: float, goal: float) -> Array:
+static func _glide_frame(r, z: float, goal: float, size := Vector2(1280, 720)) -> Array:
 	var n0: int = r.far_renders
 	r.set_zoom(z, goal)
 	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
-	var view := Vector2(1280, 720) / z
+	var view := size / z
 	r.update_view(c.x, c.y, view)
 	var holes := 0
 	if r.far:
@@ -216,16 +216,40 @@ func scene_test_farzoom_glide_between_far_zooms(t) -> void:
 		for i in 2:
 			z = lerpf(z, goal, 0.3)
 			holes2 += _glide_frame(r, z, goal)[1]
-	var kept: int = r._fback.size()
+	var kept: int = ceili(r._far_back_px() / 65536.0)
 	for i in 20:
 		z = 0.6 if i > 3 else lerpf(z, 0.6, 0.5)
 		holes2 += _glide_frame(r, z, 0.6)[1]
-	t.check(holes2 == 0 and kept <= ChunkRenderer.FAR_BACK_MAX, "a turning wheel: %d points without ground, %d earlier tiles" % [holes2, kept])
+	t.check(holes2 == 0 and kept <= ChunkRenderer.FAR_BACK_MAX, "a turning wheel: %d points without ground, %d earlier tiles (of 256 px)" % [holes2, kept])
 	t.check(_tiles_exact(r, 0.6), "a turning wheel ends at other tiles than 0.6x")
 	# dropped halfway: the zoom it stands at counts
 	_glide_frame(r, 0.55, 0.3)
 	_view(r, 0.55)
 	t.check(_tiles_exact(r, 0.55), "a dropped glide keeps the tiles of its end")
+	r.get_parent().queue_free()
+
+## A wide screen shows more small tiles at 0.25x than FAR_BACK_MAX: all of them stand in when the wheel turns in, so no
+## frame draws the holes anew (in the cloud 64 tiles in the wheel's first frame, 230 ms against 77).
+func scene_test_farzoom_a_wide_screen_wheels_in(t) -> void:
+	var r = _make(t)
+	var size := Vector2(1920, 1080)
+	r.far_period_fixed = 0
+	r.set_zoom(0.25)
+	for i in 120:                                  # every chunk of the wide view is built
+		_glide_frame(r, 0.25, 0.25, size)
+		r.drain_async()
+	r.far_period_fixed = 1000000
+	var small: int = r._ftiles.size()
+	var most := 0
+	var holes := 0
+	for i in range(1, 80):
+		var f: Array = _glide_frame(r, 0.5 if i >= 11 else lerpf(0.25, 0.5, i / 11.0), 0.5, size)
+		most = maxi(most, f[0])
+		holes += f[1]
+	print("  farzoom 1920x1080 0.25x -> 0.5x: %d small tiles, at most %d new ones in a frame, holes %d" % [small, most, holes])
+	t.check(small > ChunkRenderer.FAR_BACK_MAX, "only %d small tiles: this proves nothing" % small)
+	t.check(most <= ChunkRenderer.FAR_GLIDE_TILES and holes == 0, "wheel in on a wide screen: %d tiles drawn in one frame, %d points without ground" % [most, holes])
+	t.check(_tiles_exact(r, 0.5), "wheel in on a wide screen: not the tiles of 0.5x in the end")
 	r.get_parent().queue_free()
 
 ## Where a frame takes long, 3 tiles a frame would leave the earlier ones on screen for seconds after the wheel. Once the

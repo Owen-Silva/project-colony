@@ -93,7 +93,7 @@ const FAR_PREFETCH := 2
 const FAR_GLIDE_TILES := 3       # new tiles a frame under a camera glide where the earlier ones still cover the ground
 const FAR_LATE_HZ := 180.0      # and a second once the glide has ended: a slow machine catches up in fewer frames
 const FAR_LATE_MAX := 9          # (never more than this in one)
-const FAR_BACK_MAX := 96         # earlier tiles kept at most (a fast wheel changes the glide's end again and again)
+const FAR_BACK_MAX := 96         # earlier tiles kept at most, a small one = a quarter (a fast wheel changes the glide's end again and again)
 const FAR_LAP := 1.0 / 16.0       # px a tile reaches over its right and lower neighbour while the camera scales it (_far_soft)
 const FAR_REFRESH_FRAMES := 3
 const FAR_MAX_HZ := 15.0
@@ -711,16 +711,25 @@ func _far_pool(ft: FarTile) -> void:
 	ft.spr.visible = false
 	_fpool.append(ft)
 
-## The glide ends at another zoom: the drawn tiles stay behind the ones to come.
+## The glide ends at another zoom: the drawn tiles stay behind the ones to come. Of the zooms before that, what
+## FAR_BACK_MAX has room for: it is a limit in pixels, as a wide screen shows 160 small tiles at 0.25x, and one of those
+## thrown away here would be drawn anew in the next frame.
 func _far_behind() -> void:
+	var n := _fback.size()
 	for t: Vector2i in _ftiles.keys():
 		if _ftiles[t].last < 0:
 			_far_free(t)                           # never drawn
 		else:
 			_fback.append(_ftiles[t])
 	_ftiles.clear()
-	while _fback.size() > FAR_BACK_MAX:
+	n = _fback.size() - n                          # the ones on screen until now: all stay
+	var over := _far_back_px() - FAR_BACK_MAX * FAR_TILE * FAR_TILE
+	while over > 0 and _fback.size() > n:
+		over -= _fback[0].px * _fback[0].px
 		_far_pool(_fback.pop_front())
+
+func _far_back_px() -> int:
+	return _fback.reduce(func(sum: int, ft: FarTile) -> int: return sum + ft.px * ft.px, 0)
 
 ## World px square of a tile (unwrapped), without its lap.
 func _far_rect(ft: FarTile) -> Rect2:
