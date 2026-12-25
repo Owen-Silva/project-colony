@@ -66,7 +66,7 @@ func _settle(m) -> void:
 	for i in 4:                    # (what the engine does at idle time: a wrapped line knows its height only after its width)
 		for l in m.find_children("*", "Label", true, false):
 			l.update_minimum_size()
-		for f in ["_fit_ask", "_fit_multiplayer", "_fit_pages"]:
+		for f in ["_fit_ask", "_fit_more_options", "_fit_multiplayer", "_fit_pages"]:
 			if m.has_method(f):
 				m.call(f)
 		_lists(m)
@@ -178,8 +178,11 @@ func scene_test_small10_wide_as_built(t) -> void:
 # --- point 5: the decoration and the real weather ---------------------------------------------------------------
 
 func _decor(t, biome: int, live: bool) -> Node2D:
+	var sv := SubViewport.new()           # (a window as wide as the game's: a few kinds are thin, "fog" is 7 bits here)
+	sv.size = Vector2i(1280, 720)
+	t.root.add_child(sv)
 	var a: Node2D = Ambient.new()
-	t.root.add_child(a)
+	sv.add_child(a)
 	a.set_process(false)
 	a.setup(Art.get_set(), 11)
 	Ambient.view_biome = biome
@@ -195,7 +198,7 @@ func scene_test_small10_decoration_leaves_weather_to_the_sky(t) -> void:
 		var kind: String = Biomes.STORM[b]
 		var a := _decor(t, b, false)
 		t.check(a.weather == kind and a._wp.size() > 0, "no live weather, %s: '%s' with %d bits, as before" % [kind, a.weather, a._wp.size()])
-		a.free()
+		a.get_parent().free()
 		a = _decor(t, b, true)
 		if kind in ["rain", "downpour", "snow", "blizzard", "sandstorm", "fog"]:
 			t.check(a.weather == "" and a._wp.size() == 0 and (a._wx == null or not a._wx.visible), "live weather, %s: '%s' with %d bits falls on a clear day" % [kind, a.weather, a._wp.size()])
@@ -205,12 +208,12 @@ func scene_test_small10_decoration_leaves_weather_to_the_sky(t) -> void:
 			t.check(a._flocks.is_empty() and not a.spawn_flock(), "live weather, %s: no birds in the real storm" % kind)
 		else:
 			t.check(a.weather == kind and a._wp.size() > 0, "live weather, %s: '%s' with %d bits stays" % [kind, a.weather, a._wp.size()])
-		a.free()
+		a.get_parent().free()
 	var c := _decor(t, Biomes.STORM.find("downpour"), false)   # "/weather on" in a running world
 	c.set("live_weather", true)
 	c._process(0.1)
 	t.check(c.weather == "" and c._wp.size() == 0 and not c._wx.visible, "switched on while it falls: '%s', %d bits, shown %s" % [c.weather, c._wp.size(), c._wx.visible])
-	c.free()
+	c.get_parent().free()
 	Ambient.view_biome = 0
 
 ## The world view tells the decoration, every frame.
