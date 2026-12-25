@@ -194,10 +194,10 @@ func test_b1_why_the_outposts_quarry_is_empty(t) -> void:
 	t.check(crew.size() == 2, "two crew")
 	var mill := 0
 	for i in 8:                                    # the town had crew of its own: all of them to work
-		if c.cit.crew_ids().any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))):
+		if Array(c.cit.crew_ids()).any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))):
 			mill = cp._build(s, "woodcutter")
 			c.set_workers(mill, Levels.crew_max(c.building(mill)))
-	t.check(mill > 0 and not c.cit.crew_ids().any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))), "nobody on the crew is free")
+	t.check(mill > 0 and not Array(c.cit.crew_ids()).any(func(aid): return c.cit_host._free_crew(c.agent(int(aid)))), "nobody on the crew is free")
 	t.check(int(q.workers) == 0, "and nobody at the outpost's quarry")
 	t.check(c.rock_way().begins_with(idle + "all crew are busy"), "all at work: '%s'" % c.rock_way())
 	t.check(c.rock_way().length() <= 75, "fits: %d" % c.rock_way().length())
