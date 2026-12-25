@@ -216,13 +216,12 @@ func scene_test_hover_box_stays_away_under_the_build_panel(t) -> void:
 	ul._settle(m, [m.build_mode.dock], true)
 	var dock: Rect2 = m.build_mode.dock.get_global_rect()
 	m.build_mode.leave(true)
-	var at := Vector2.INF
-	for i in range(8, int(dock.size.y) - 8, 8):
-		for j in range(8, int(dock.size.x) - 8, 8):
-			if at == Vector2.INF and not cv.hover_at(dock.position + Vector2(j, i)).is_empty():
-				at = dock.position + Vector2(j, i)
-	t.check(at != Vector2.INF, "something with a hover box stands where the panel opens (%s)" % dock)
-	if at != Vector2.INF:
+	cv._process(0.3)                                                  # a scene test runs no frames: the view wakes here
+	var at := dock.get_center()
+	m.camera.position += (m.tile_to_screen(m.sim.colony.home) - at) / float(m.zoom)      # the crate stands where the panel opens
+	var there: bool = not cv.hover_at(at).is_empty()
+	t.check(there, "the crate has a hover box (panel %s, building %d)" % [dock, m.building_at(m.screen_to_tile(at))])
+	if there:
 		m.mouse_override = at
 		for d: float in [0.01, 0.2, 0.2]:
 			cv._hover(d)
