@@ -27,7 +27,6 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
-static var Growth = load(GROWTH) if ResourceLoader.exists(GROWTH) else null      # v0.3.1 has no such rule
 const GROWTH := "res://sim/citizens/home_growth.gd"
 const DC := preload("res://sim/citizens/defs_cit.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
@@ -49,6 +48,7 @@ class Errs extends Logger:
 			print("HC error: %s:%d: %s" % [file, line, why if why != "" else code])
 
 class Watch:
+	var Growth = load(GROWTH) if ResourceLoader.exists(GROWTH) else null      # v0.3.1 has no such rule
 	var tag := ""
 	var on := true
 	var signed := -1              # tick the charter was first seen
