@@ -645,7 +645,8 @@ func scene_test_save_safe_4_the_next_start_undoes_it(t) -> void:
 	_cut_real(dir, w[2], meta)
 	t.check(m.play_world(id) and int(m.sim.tick) == 40, "Play has the world of now (tick %d, '%s')" % [m.sim.tick if m.sim != null else -1, m.load_error])
 	t.check(not FileAccess.file_exists(dir + Backup.JOURNAL), "and the restore is cleared away")
-	App._end(m, was)
+	App._end(m, was)   # (it deletes the worlds of this game)
+	DirAccess.make_dir_recursive_absolute(dir)
 	_cut_real(dir, w[2], meta)
 	var sm = App._server(t, TMP, ["--server", id, "--port=%d" % App.free_port()])
 	var s = sm.server
