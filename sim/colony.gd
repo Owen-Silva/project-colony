@@ -549,10 +549,15 @@ func footprint(b: Dictionary) -> Array:
 func center(b: Dictionary) -> Vector2i:
 	return Vector2i(posmod(b.x + b.w / 2, Defs.WORLD_W), b.y + b.h / 2)
 
+## A sandbox town that never runs out: only the home town. A base on another planet keeps the rest of the sandbox (all
+## known, sites done at once) but holds what a ship brought, like any base: 230 goods landed, and it said 270,000.
+func endless() -> bool:
+	return sandbox and world.is_home()
+
 func capacity() -> int:
 	if _cap_hold >= 0:
 		return _cap_hold          # lane dawn: inside one idle search (see _think)
-	if sandbox:
+	if endless():
 		return SANDBOX_CAPACITY   # lane sandbox: storage never fills
 	var on := cit_host != null     # citizens (lane cit1b): the party's crate and home pantries in the same pass
 	# Capacity changes only when a building changes (_bld_key), Big storage is researched or the party's crate changes.
@@ -1183,7 +1188,7 @@ func placement_error(kind: String, x: int, y: int, lv: int = -1) -> String:
 ## words-1222: an outpost is far away, so it is not started while the town's store has none at all of a good it costs
 ## (a part of it is enough to start): "no stone, an outpost needs 20" ("" = fine). Sim state only, so every machine agrees.
 func outpost_short() -> String:
-	if sandbox:
+	if endless():
 		return ""
 	var cost := outpost_cost()
 	for r in cost.size():
@@ -1201,7 +1206,7 @@ const LOGS_PER_STONE := 2    # stone-dry: what an outpost's stone costs in logs 
 ## again. The one answer for the placement check, the site and every price the player reads.
 func outpost_cost() -> Array:
 	var base: Array = Defs.bdef(Outp.KIND).cost
-	if sandbox or not rock.has("none") or _town_held(R.STONE) >= int(base[R.STONE]):
+	if endless() or not rock.has("none") or _town_held(R.STONE) >= int(base[R.STONE]):
 		return base
 	var out := base.duplicate()
 	out[R.LOGS] = int(base[R.LOGS]) + LOGS_PER_STONE * int(base[R.STONE])
@@ -3419,7 +3424,7 @@ func _dug(kind: String) -> Dictionary:
 
 ## A mine dug the last of good `ore` out of its deposit. Its line waits for the look that finds the next step.
 func deposit_ended(ore: int) -> void:
-	if sandbox or not WAYS.has(ore):
+	if endless() or not WAYS.has(ore):
 		_event("A deposit is used up: the mine has nothing left to dig. Hold left click on it to remove it (refund), then build on another deposit.")
 		return
 	var n := _way_note(ore)
@@ -3441,7 +3446,7 @@ func _ops_now() -> int:
 ## Once a second, and a town's turn comes once an hour: the deposits near home are looked at once a day, and sooner when a
 ## town that runs low lost the place it knew or has another outpost. A look is only started here (_tick_way goes on).
 func _tick_ways() -> void:
-	if sandbox or tick / 30 % 25 != (pid + 12) % 25:
+	if endless() or tick / 30 % 25 != (pid + 12) % 25:
 		return
 	var daily := tick / 750 % 24 == pid % 24
 	for r: int in WAYS:
@@ -3682,7 +3687,7 @@ func _dry_end(place: bool) -> String:
 	var out := ", and no rock is left near home for another one."
 	if rock.has("told"):
 		return out
-	if not sandbox:
+	if not endless():
 		rock["told"] = 1
 	return out + " " + _way_line(R.STONE)
 
@@ -3763,7 +3768,7 @@ func _tick_rock() -> void:
 			_check_exhausted(b)
 			if int(b.get("dry", 0)) != 0 and int(b.workers) > 0:
 				set_workers(int(b.id), 0)
-	if sandbox or sec % 25 != pid % 25:
+	if endless() or sec % 25 != pid % 25:
 		return
 	if rock.has("none"):
 		_sites_in_logs()
@@ -4021,7 +4026,7 @@ func _rock_known() -> bool:
 
 ## Notes what a look for a place near home found, once the town's rock runs low (never in a sandbox).
 func _rock_note(p: Vector2i) -> void:
-	if sandbox:
+	if endless():
 		return
 	if p.x < 0:
 		rock["low"] = 1
