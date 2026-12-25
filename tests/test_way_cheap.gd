@@ -262,6 +262,13 @@ static func _towns(n: int, goods: Array):
 	s.step()
 	return s
 
+## The questions known ahead: [ticks left, state, ground ready since, nodes opened, begun again, tiles off].
+static func _questions(wa, tick: int) -> Array:
+	return wa.jobs.values().filter(func(j): return j.due - tick > -60).map(func(j): return [j.due - tick, j.state, j.ready, j.opened, j.again, WayAhead._guess(j) / WayAhead.PER_TILE])
+
+static func _looks(s) -> Array:
+	return s.players.map(func(p): return [p.colony.rock.get("look", [])] + p.colony.ways.values().map(func(w): return w.get("look", [])))
+
 ## Towns that look on the same ticks share the one piece a tick, and each has its ways in time.
 func test_towns_that_look_at_once(t) -> void:
 	_twins(t, _towns(4, [R.COAL]), _way_looks, "four towns")
@@ -271,9 +278,18 @@ func test_towns_that_look_at_once(t) -> void:
 func test_towns_that_look_for_two_goods(t) -> void:
 	var s = _towns(6, [R.COAL, R.IRON_ORE])
 	var n := 0
+	var late := []                           # where a way was not ready: [tick, the questions before it, the looks]
 	while n < 9000 and _way_looks(s):
+		var wa = s.world.way_ahead
+		var bad: int = wa.stats[1] + wa.stats[2] if wa != null else 0
+		var q: Array = _questions(wa, s.tick) if wa != null else []
+		var looks := _looks(s)
 		s.step()
 		n += 1
+		if wa != null and wa.stats[1] + wa.stats[2] > bad:
+			late.append([n, q, looks, _looks(s)])
+	for l in late:
+		print("way_cheap late: ", l)
 	var st: PackedInt64Array = s.world.way_ahead.stats if s.world.way_ahead != null else PackedInt64Array([0, 0, 0, 0, 0])
 	print("way_cheap two goods: ticks=%d stats=%s" % [n, st])
 	t.check(n > 240 and n < 9000 and st[0] >= 6, "they looked, %d ticks: %s" % [n, st])
