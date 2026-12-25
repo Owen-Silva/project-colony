@@ -343,11 +343,8 @@ func _dir_said(t, s, r: int, n: Dictionary, what: String, kind: String) -> void:
 	var ex = c._explore()
 	t.check(n.has("ex") and n.has("ey"), "the edge is kept: %s" % [n])
 	var at := Vector2i(int(n.get("ex", 0)), int(n.get("ey", 0)))
-	var dark := false
-	for off: Vector2i in [Vector2i(9, 0), Vector2i(-9, 0), Vector2i(0, 9), Vector2i(0, -9), Vector2i(17, 0), Vector2i(-17, 0), Vector2i(0, 17), Vector2i(0, -17)]:
-		var y: int = at.y + off.y
-		dark = dark or (y >= 0 and y < Defs.WORLD_H and not ex.is_explored(posmod(at.x + off.x, Defs.WORLD_W), y))
-	t.check(dark, "land nobody has seen lies beside %s" % at)
+	t.check(at.y >= 0 and not ex.is_explored(at.x, at.y), "nobody has seen the land at %s" % at)
+	t.check([Vector2i(4, 0), Vector2i(-4, 0), Vector2i(0, 4), Vector2i(0, -4)].any(func(o): return ex.is_explored(at.x + o.x, at.y + o.y)), "and it begins there")
 	var want := "explore %s to find %s, then build an outpost and a %s there" % [RaidWords.way([at.x, at.y], [c.home.x, c.home.y]), what, kind]
 	t.check(c.way_out(r) == want, "'%s', wanted '%s'" % [c.way_out(r), want])
 	t.check(c.way_out(r).length() <= 75, "fits: %d" % c.way_out(r).length())
@@ -364,6 +361,26 @@ func test_b2_explore_names_a_direction_for_rock(t) -> void:
 	SD._steps(d.s, SD.HOUR + SD.LOOK)
 	SD._next_day(d.s)
 	_dir_said(t, d.s, R.STONE, d.c.rock, "rock", "quarry")
+
+## The land the look waits for a way to is seen meanwhile: it goes on to land nobody has seen.
+func test_e_land_seen_during_the_look_is_not_named(t) -> void:
+	var w := CW._town(t, 500)
+	var s = w.s
+	var c = w.c
+	s.tick = (s.tick / Defs.DAY_TICKS + 1) * Defs.DAY_TICKS - 1
+	var l := []
+	for i in 9000:
+		s.step()
+		l = CW._note(c).get("look", [])
+		if not l.is_empty() and int(l[0]) == c.WAY_EDGE and int(l[3]) > 2:
+			break
+	t.check(not l.is_empty() and int(l[0]) == c.WAY_EDGE and int(l[3]) > 2, "it waits for a way: %s" % [l])
+	if l.is_empty():
+		return
+	var p: Vector2i = c._edge_at(int(l[2]))
+	c._explore().reveal_disc(s.world, p.x, p.y, 12)
+	CW._end(t, s)
+	_dir_said(t, s, R.COAL, CW._note(c), "coal", "mine")
 
 # --- B3: no place on land nobody has seen ---
 
