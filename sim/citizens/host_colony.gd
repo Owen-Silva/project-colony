@@ -179,6 +179,7 @@ var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
 var _fs_kind: Array = []
+var _fs_from := 0                 # small-7: within one _firm_sync nobody before this place in c.agents is idle; 0 outside it
 var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
 ## lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
 var _fr_tick2 := PackedInt64Array([-1, -1])
@@ -572,6 +573,7 @@ func _firm_sync() -> void:
 			_firm_shed(int(b.id), have - want)
 		elif have < want:
 			_firm_take(int(b.id), int(b.get("own", 0)), want - have)   # the owner of today: an heir's family, not the one at the charter
+	_fs_from = 0
 
 ## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
 func _firm_rows(e) -> void:
@@ -602,6 +604,7 @@ func _firm_shed(bid: int, n: int) -> void:
 		i -= 1
 		if int(a.b) == bid:
 			cit_set_job(int(a.id), DC.Job.NONE, 0)
+			_fs_from = mini(_fs_from, i + 1)      # they are free for the companies after this one
 			n -= 1
 
 func _firm_take(bid: int, owner: int, n: int) -> void:
@@ -614,13 +617,23 @@ func _firm_take(bid: int, owner: int, n: int) -> void:
 				cit_set_job(int(aid), DC.Job.BUILDING, bid)
 				if int(a.b) == bid:
 					n -= 1
-	for a in c.agents:
-		if n <= 0:
-			return
-		if _firm_idle(a):
-			cit_set_job(int(a.id), DC.Job.BUILDING, bid)
-			if int(a.b) == bid:
-				n -= 1
+	if n <= 0:
+		return
+	# Everybody before _fs_from has work: the search goes on where the last company of this sync stopped. (A free grown-up
+	# always gets the place: _firm_sync looked that the building stands, and nothing else in cit_set_job refuses one.)
+	var ags: Array = c.agents
+	var from := ags.size()
+	for i in range(_fs_from, ags.size()):
+		var a = ags[i]
+		if int(a.b) != 0 or not _firm_idle(a):
+			continue
+		cit_set_job(int(a.id), DC.Job.BUILDING, bid)
+		if int(a.b) == bid:
+			n -= 1
+			if n <= 0:
+				from = i + 1
+				break
+	_fs_from = from
 
 ## Lane econ-food: after the charter, once a day: while the public store holds under 4 meals a person, people out of
 ## work gather food by hand, as they did before it (one grown-up per ECON_SCALE unemployed, unpaid, at COMMONS_PCT of a
