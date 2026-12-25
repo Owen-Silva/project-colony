@@ -47,18 +47,33 @@ static func _stone(c, p: Vector2i) -> int:
 		n += c._claim_stone(p, i, c._explore())
 	return n
 
-## A room of open ground (x and y 13 tiles from p) in a mountain, and the one way out of it: 16 rows, one tile wide.
+## The ground from home to p and 40 tiles round both is open: water and mountains become gravel.
+static func _open(s, p: Vector2i) -> void:
+	var h: Vector2i = s.colony.home
+	var dx := Defs.wrap_dx(p.x, h.x)
+	for y in range(mini(h.y, p.y) - 40, maxi(h.y, p.y) + 41):
+		for x in range(mini(0, dx) - 40, maxi(0, dx) + 41):
+			var q := Vector2i(posmod(h.x + x, Defs.WORLD_W), y)
+			if not Defs.is_passable(s.world.tile(q.x, q.y)):
+				s.world.set_tile(q.x, q.y, T.GRAVEL)
+
+## A room of open ground (27 x 20 tiles) round p in a mountain. The one way out leaves it on the side away from home,
+## through six rows one tile wide: the walk to it is over 150 tiles longer than it looks, so the search from home goes
+## over nearly all the open ground first.
 static func _maze(s, p: Vector2i) -> void:
-	SD._fill(s, p.x - 18, p.y - 18, p.x + 18, p.y + 50, T.GRAVEL)
-	SD._fill(s, p.x - 15, p.y - 15, p.x + 15, p.y + 47, T.MOUNTAIN)
-	SD._fill(s, p.x - 13, p.y - 13, p.x + 13, p.y + 12, T.GRAVEL)
-	for j in 16:
-		var y := p.y + 14 + 2 * j
-		SD._fill(s, p.x - 13, y, p.x + 13, y, T.GRAVEL)
-		var gap := p.x - 13 if j % 2 == 0 else p.x + 13
-		SD._fill(s, gap, y - 1, gap, y - 1, T.GRAVEL)
-	SD._fill(s, p.x - 13, p.y + 45, p.x - 13, p.y + 47, T.GRAVEL)
+	var a := 1 if p.y >= s.colony.home.y else -1
+	SD._fill(s, p.x - 18, p.y - 24, p.x + 18, p.y + 24, T.GRAVEL)
+	_rows(s, p, a, -15, 15, -15, 19, T.MOUNTAIN)
+	_rows(s, p, a, -13, 13, -13, 6, T.GRAVEL)
+	for j in 6:
+		_rows(s, p, a, -13, 13, 8 + 2 * j, 8 + 2 * j, T.GRAVEL)
+	for j in 7:
+		var gap := -13 if j % 2 == 0 else 13
+		_rows(s, p, a, gap, gap, 7 + 2 * j, 7 + 2 * j, T.GRAVEL)
 	s.colony._reach_memo.clear()
+
+static func _rows(s, p: Vector2i, a: int, x0: int, x1: int, y0: int, y1: int, kind: int) -> void:
+	SD._fill(s, p.x + x0, p.y + mini(a * y0, a * y1), p.x + x1, p.y + maxi(a * y0, a * y1), kind)
 
 ## A dry town whose people have seen all the land as far as it looks, and no rock left in it.
 static func _seen_town(t):
@@ -85,13 +100,16 @@ static func _fill_up(c) -> int:
 func test_too_long_a_way_is_not_named(t) -> void:
 	var s = SD._dry_town(t, 0).s
 	var c = s.colony
-	var p := SD._far(t, s, true)
+	var a := 1 if c.home.y + 200 < Defs.WORLD_H else -1
+	var p := Vector2i(posmod(c.home.x + 104, Defs.WORLD_W), c.home.y + a * 104)
+	_open(s, p)
 	SD._clear(s, p, 90)
 	_maze(s, p)
 	t.check(SD._paint(s, p, 60) >= 56, "rock in the room")
 	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
 	c._reach_memo.clear()
 	t.check(not c._cut_off(p.x, p.y, Z) and TO.Outp.site_reach_error(c, "outpost", p.x, p.y, Z) == "", "there is a way, if a long one")
+	t.check(not c._site_way(p, Z), "too long for the rule that judges a site")
 	_look(t, s)
 	t.check(int(c.rock.out) == 0 and not c.rock.has("ox"), "not named: %s, room at %s" % [c.rock, p])
 	t.check(c.way_out(R.STONE) == SD.GO, "'%s'" % c.way_out(R.STONE))
@@ -118,19 +136,19 @@ func test_a_place_that_is_named_is_reached(t) -> void:
 
 # --- 2: with a place for the quarry ---
 
-## Rock between lanes one tile wide: an outpost finds two tiles of open ground there, a quarry finds none. Then with a second.
+## Rock in lanes one tile wide in a mountain: an outpost finds two tiles of open ground there, a quarry finds none. Then
+## with a second such place.
 func test_an_outpost_without_a_place_for_its_quarry_is_not_named(t) -> void:
 	var s = SD._dry_town(t, 0).s
 	var c = s.colony
-	var p := SD._far(t, s, true)
+	var p := Vector2i(posmod(c.home.x + 112, Defs.WORLD_W), c.home.y)
+	_open(s, p)
 	SD._clear(s, p, 90)
-	SD._fill(s, p.x - 29, p.y - 29, p.x + 29, p.y + 29, T.GRAVEL)
-	SD._fill(s, p.x - 26, p.y - 26, p.x + 26, p.y + 26, T.MOUNTAIN)
+	SD._fill(s, p.x - 45, p.y - 45, p.x + 45, p.y + 45, T.MOUNTAIN)
 	SD._fill(s, p.x, p.y, p.x + 1, p.y + 1, T.GRAVEL)
-	SD._fill(s, p.x - 9, p.y - 1, p.x + 26, p.y - 1, T.GRAVEL)
-	for dx in [-8, -4, 0, 4, 8]:
-		SD._fill(s, p.x + dx - 1, p.y - 9, p.x + dx + 1, p.y - 2, T.ROCK)
-		SD._fill(s, p.x + dx, p.y - 9, p.x + dx, p.y - 2, T.GRAVEL)
+	SD._fill(s, p.x - 46, p.y - 1, p.x + 10, p.y - 1, T.GRAVEL)
+	for dx in range(-10, 11, 2):
+		SD._fill(s, p.x + dx, p.y - 11, p.x + dx, p.y - 2, T.ROCK)
 	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 45)
 	c._reach_memo.clear()
 	t.check(c._out_stone(p, c._explore()) >= c.OUT_STONE, "stone enough round it: %d" % c._out_stone(p, c._explore()))
@@ -208,6 +226,10 @@ func test_all_land_seen_and_somebody_sells(t) -> void:
 	_fits(t, s.colony.way_out(R.STONE))
 	s = _loaded(s0)
 	var tr = s.player(0).trade
+	for id: int in s.civs.civ_ids():
+		var o = tr._cs(s, id)
+		if o != null:
+			o.goods = int(o.goods) + int(tr._civ_stock(s, o, s.tick)[1][1])      # its stores are full
 	var cid := -1
 	for id: int in s.civs.civ_ids():
 		if tr.offers(s, id).has(R.STONE):
@@ -296,18 +318,25 @@ func test_coal_behind_too_long_a_way_is_not_named(t) -> void:
 	CW._show(s, c.OUT_R)
 	CW._day(t, s)
 	var n := CW._note(c).duplicate(true)
-	var far: Array = CW._coal(c, c.OUT_R).filter(func(d): return int(d.cx) == int(n.get("ox", -1)) and int(d.cy) == int(n.get("oy", -1)))
-	t.check(far.size() == 1, "coal farther out: %s" % [n])
+	t.check(int(n.get("out", -1)) == 1, "coal farther out: %s" % [n])
+	# Far enough off to both sides that the search from home can't go over all the ground: more than it may, half as much again.
+	var far: Array = CW._coal(c, 130).filter(func(d):
+		var x := absi(Defs.wrap_dx(int(d.cx), c.home.x))
+		var y := absi(int(d.cy) - c.home.y)
+		return maxi(x, y) > 80 and maxi(x, y) < 130 and (x + 50) * (y + 50) > 8500 * mini(c.FAR_W_MAX, 1 + maxi(x, y) / c.FAR_D))
+	t.check(not far.is_empty(), "coal to the side and up or down: %s" % [CW._coal(c, c.OUT_R).map(func(d): return [Defs.wrap_dx(int(d.cx), c.home.x), int(d.cy) - c.home.y])])
 	if far.is_empty():
 		return
 	for d in CW._coal(c, c.OUT_R + 40):
 		if int(d.id) != int(w.d.id) and int(d.id) != int(far[0].id):
 			CW._leave(c, d, 0)
+	_open(s, Vector2i(int(far[0].cx), int(far[0].cy)))
 	_maze(s, Vector2i(int(far[0].cx), int(far[0].cy)))
 	s.player(0).explore.reveal_disc(s.world, int(far[0].cx), int(far[0].cy), 60)
 	c._reach_memo.clear()
 	var m: Vector2i = c._way_spot(R.COAL, far[0], c._explore())
 	t.check(m.x >= 0 and not c._cut_off(m.x, m.y, Z), "a mine could stand there, if one got there: %s" % m)
+	t.check(not c._site_way(m, Z), "too long for the rule that judges a site")
 	CW._day(t, s)
 	n = CW._note(c)
 	t.check(int(n.get("out", -1)) == 0 and not n.has("ox"), "not named: %s" % [n])
