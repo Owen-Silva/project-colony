@@ -3349,7 +3349,9 @@ func _way_idle(r: int) -> Dictionary:
 			return b
 	return {}
 
-## Why nobody works there, as the building's own panel says it (its first words), in one short line.
+## Why nobody works there, as the building's own panel says it (its first words), in one short line. With crew to spare it
+## asks for a hand (the staffing pass serves the other empty buildings first, maybe). The crew kept free for a site or a
+## home never comes by itself, and the site may wait for just this good: so not "a building first", as the panel says.
 func _way_empty(b: Dictionary) -> String:
 	var line := "your outpost's %s has no workers" % b.kind
 	var why := "put some in it"
@@ -3359,10 +3361,13 @@ func _way_empty(b: Dictionary) -> String:
 		elif cit.crew_ids().is_empty():
 			why = "the town has no crew"
 		else:
-			why = cit_host.pub_staff_why(int(b.id))
+			var said: String = cit_host.pub_staff_why(int(b.id))
 			for at: String in [".", ";", ":"]:
-				why = why.get_slice(at, 0)
-			why = "free crew get there soon" if why == "" else why[0].to_lower() + why.substr(1)
+				said = said.get_slice(at, 0)
+			if said.begins_with("Free crew"):
+				why = "free crew are kept for building"
+			elif said != "":
+				why = said[0].to_lower() + said.substr(1)
 	return line if line.length() + why.length() > 73 else line + ": " + why
 
 ## Good r is dug out as far as the town looks, and all of that land is seen: who sells it, if anybody does.

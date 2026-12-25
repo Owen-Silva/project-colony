@@ -102,6 +102,13 @@ func test_b1_why_the_outposts_quarry_is_empty(t) -> void:
 	t.check(int(q.workers) == 0, "and nobody at the outpost's quarry")
 	t.check(c.rock_way().begins_with(idle + "all crew are busy"), "all at work: '%s'" % c.rock_way())
 	t.check(c.rock_way().length() <= 75, "fits: %d" % c.rock_way().length())
+	var busy: int = int(c.building(mill).workers)
+	c.set_workers(mill, 0)
+	t.check(c.cit_host.staff_keep() == 0 and c.rock_way() == idle + "put some in it", "hands to spare: '%s'" % c.rock_way())
+	t.check(cp._build(s, "mason", true) > 0, "a site opens")
+	c.set_workers(mill, busy - 1)                  # one is free, and half of the crew is kept
+	t.check(c.rock_way() == idle + "free crew are kept for building", "kept for the site: '%s'" % c.rock_way())
+	t.check(c.rock_way().length() <= 75, "fits: %d" % c.rock_way().length())
 	c.set_workers(mill, 0)
 	c.set_workers(int(q.id), 1)
 	t.check(int(q.workers) == 1 and not c.rock_way().begins_with(idle), "gone with a worker: '%s'" % c.rock_way())

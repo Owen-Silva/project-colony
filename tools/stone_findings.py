@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B11) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B12) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -122,6 +122,7 @@ OLD = [
     ("B9", "no mine's place in the dark", C, "if free and _way_seen_at(p, size) and not _enclosed", "if free and not _enclosed", "test_way_words", "test_d_a_place_for_a_mine_in_the_dark_is_not_named"),
     ("B10", "the unseen land itself is kept", C, "\t\tvar at := _edge_dark(int(l[2]))\n", "\t\tvar at := _edge_at(int(l[2]))\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),
     ("B11", "land seen meanwhile is not named", C, "\t\tif dark and (not _cut_off", "\t\tif (not _cut_off", "test_way_words", "test_e_land_seen_during_the_look_is_not_named"),
+    ("B12", "the crew kept free is not promised", C, "\t\t\tif said.begins_with(\"Free crew\"):\n", "\t\t\tif false:\n", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
 ]
 
 
