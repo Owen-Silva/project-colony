@@ -1,7 +1,7 @@
 extends SceneTree
 ## Lane orbit-join: the screens the merge touched, for the eye and with a ruler, in the real game. The pad panel (four flight
 ## buttons, Unload all, Cargo route), the travel map (a ship on a route, a ship with its route off in orbit over its planet, a
-## blockaded planet, five ships at one planet), Players (the desk and the list of the menu; war, and a shield at home with a fight on another planet)
+## blockaded planet, five ships at one planet), the landing window of a flight, Players (the desk and the list of the menu; war, and a shield at home with a fight on another planet)
 ## and every tab of the army screen. A screen that scrolls is pictured page by page.
 ## The ruler, on every picture: no words cut off, nothing outside its panel or the window, no button on another one, every
 ## button reachable by scrolling and, in a window held upright, no smaller than the phone pages' own floor
@@ -122,6 +122,7 @@ func _run() -> void:
 	await qa.wait(7.0)                                   # the first news is over
 	await _pads()
 	await _maps()
+	await _landing()
 	await _players()
 	await _army()
 	_end()
@@ -235,6 +236,12 @@ func _pad_close() -> void:
 func _missing(names: Array) -> Array:
 	return names.filter(func(n): return qa.node(n, main.hud_colony.panel) == null)
 
+## Which of these buttons are not wholly in view while the panel stands at its top.
+func _below(names: Array) -> Array:
+	return names.filter(func(n):
+		var b = qa.node(n, main.hud_colony.panel)
+		return b == null or not QA.rect_of(_box(b, main.hud_colony.panel)).grow(0.5).encloses(QA.rect_of(b)))
+
 func _full(kind: int) -> void:
 	pad["rk"] = {"s": Pad.STEPS.size(), "n": 0, "k": kind}
 
@@ -242,6 +249,7 @@ func _pads() -> void:
 	_full(Ships.Kind.FIGHTER)
 	if await _pad_open():
 		check("fighter: the four flight buttons", _missing(FLIGHT).is_empty(), str(_missing(FLIGHT)))
+		check("fighter: all four in view without scrolling", _below(FLIGHT).is_empty(), str(_below(FLIGHT)))
 		await _pic("pad_1_fighter", main.hud_colony.panel)
 	await _pad_close()
 	_full(Ships.Kind.TRANSPORT)
@@ -249,6 +257,7 @@ func _pads() -> void:
 	if await _pad_open():
 		var gone := _missing(FLIGHT + ["FlightUnload", "FlightRoute"])
 		check("transport with people aboard: all six buttons", gone.is_empty(), str(gone))
+		check("transport: the four flight buttons in view without scrolling", _below(FLIGHT).is_empty(), str(_below(FLIGHT)))
 		await _pic("pad_2_loaded", main.hud_colony.panel)
 	await _pad_close()
 
@@ -341,7 +350,7 @@ func _crowd() -> void:
 	var from := MapTest.new()
 	var g := MapTest.Galaxy.new(5, 100)
 	var m := MapTest.SpaceMap.new()
-	root.add_child(m)
+	ui.space_map.get_parent().add_child(m)               # in the game's own layer: over the HUD, under its messages
 	for at: Array in [[1, 100], [4, 900], [5, 100]]:
 		m.open_travel(g, from._all(g), "Zen Orsak", {"target": at[0], "tick": at[1], "ships": from._crowd(at[0])})
 		await qa.wait(0.6)
@@ -350,6 +359,24 @@ func _crowd() -> void:
 		await qa.shot("map_4_crowd_%d" % at[0])
 	m.queue_free()
 	await qa.wait(0.2)
+
+# --- The landing window ----------------------------------------------------------------------------------------------
+
+func _landing() -> void:
+	ui.pick_place(to, 0)
+	var pk = ui.picker
+	if not check("the landing window opens", await qa.until(func(): return pk.is_open(), 10.0)):
+		return
+	check("its places come in", await qa.until(func(): return not pk.looking(), 40.0))
+	await qa.wait(2.0)
+	await _pic("land_1_open", pk.panel)
+	if qa.node("Place2") != null:
+		await qa.scroll_into_view(qa.node("Place2"))
+		await qa.click(qa.node("Place2"))
+		await qa.wait(1.5)
+		await _pic("land_2_second", pk.panel)
+	pk.close()
+	await qa.wait(0.4)
 
 # --- Players ---------------------------------------------------------------------------------------------------------
 

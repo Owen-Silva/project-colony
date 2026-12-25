@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lane orbit-join: the pad panel, the travel map, Players and the army screen after the merge, pictured and measured from a small
+# Lane orbit-join: the pad panel, the travel map, the landing window, Players and the army screen after the merge, pictured and measured from a small
 # phone up to a big window.
 # Run through cloudtest with a screen, Godot unpacked next to the project:
 #   cloudtest --committed --detach --name orbit-screens --display --timeout 40 --artifacts "shots/**" --setup "$SGL" -- "bash tools/qa/cloud_orbit_screens_shots.sh"
