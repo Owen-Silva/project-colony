@@ -82,7 +82,9 @@ Always stop it with Stop Server.cmd, or **Stop server & Leave** in the game's pa
 or pulling the plug also ends it, but without saving: up to 3 minutes are lost. Double-click **Start Server.cmd** and it
 goes on from the last save.
 
-In the game's chat, `/sun on` and `/weather on` can not be undone in a world. A new world has both off.
+A world you make in the game has the real sun and live weather from the start. A world from before v0.3.3 has both off. To
+turn them on: stop the server, open the world in the game, type `/sun on` and `/weather on` in the chat, save, and close the
+game. It can not be undone.
 
 ## Go back to a backup
 
