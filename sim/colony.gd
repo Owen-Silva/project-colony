@@ -216,9 +216,7 @@ var works_ask := {}
 var rock := {}
 # coal-way: the same for the goods in deposits, a note for each by its word ("coal"): "low", "told", "say", "left" and "look" as
 # above; "dep", "op", "x", "y" = a place for a mine (its deposit, the outpost whose land it is in or 0, the tile); "ok" 1 = an
-# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ex", "ey" = where the land nobody has seen begins;
-# "dark" = there is some near home, only on land nobody has seen ("dim": so far, while the look is on);
-# "ops" = the outposts at that look. Hashed and saved
+# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ops" = the outposts at that look. Hashed and saved
 # (key "ways") only when not empty.
 var ways := {}
 var fx: Array = []
@@ -3300,9 +3298,6 @@ func way_out(r: int) -> String:
 	var k: String = WAYS[r].kind
 	var what: String = WAYS[r].what
 	var n := _way_note(r)
-	var idle := {} if n.is_empty() else _way_idle(r)
-	if not idle.is_empty():
-		return _way_empty(idle)
 	if n.has("dep"):                             # a place for a mine is known
 		if _dug(k).has(int(n.dep)):
 			return ""                            # taken since: the next look says what then
@@ -3312,8 +3307,6 @@ func way_out(r: int) -> String:
 		return "build a %s at your outpost" % k
 	if n.has("ok") or (r != R.STONE and n.has("look") and not n.has("out")):
 		return ""                                # an outpost's mine still digs, or the first look isn't over
-	if n.has("dark"):                            # lane way-words: there is some near home, on land nobody has seen
-		return "explore to find %s near home" % what
 	if Outp.at_cap(self):
 		var spent := _op_spent()
 		var most := "your %d outposts are the most for now" % op_count()
@@ -3325,45 +3318,10 @@ func way_out(r: int) -> String:
 		0:
 			if n.has("all"):
 				return _way_none(r)
-			if n.has("ex"):                      # lane way-words: where the land nobody has seen begins
-				return "explore %s to find %s, then build an outpost and a %s there" % [_way_edge(n), what, k]
 			return "explore to find %s farther out, then build an outpost and a %s there" % [what, k]
 		1:
 			return "build an outpost at %s and a %s there" % [_way_seen(r), k]
 	return "build an outpost at %s farther away and a %s there" % [what, k]
-
-## Lane way-words: a finished mine (stone: quarry) of the town's on an outpost's land that has some of good r left and
-## nobody at work ({} = none), so no other one is named while it stands empty. Not one that burns or is out of reach.
-func _way_idle(r: int) -> Dictionary:
-	var k: String = WAYS[r].kind
-	for b in buildings:
-		if b.kind != k or not b.done or int(b.workers) > 0 or int(b.get("own", 0)) != 0 or b.has("eo"):
-			continue
-		if WAYS[r].has("dep"):
-			var d := int(b.get("dep", -1))
-			if d < 0 or int(world.deposit(d).kind) != int(WAYS[r].dep) or deposit_left(d) <= 0:
-				continue
-		elif int(b.get("dry", 0)) != 0:
-			continue
-		if int(b.get("fire", 0)) <= 0 and not _skip_unreachable(b) and claim_op(b) > 0:
-			return b
-	return {}
-
-## Why nobody works there, as the building's own panel says it (its first words), in one short line.
-func _way_empty(b: Dictionary) -> String:
-	var line := "your outpost's %s has no workers" % b.kind
-	var why := "put some in it"
-	if cit != null and cit_host != null:
-		if int(cit_host.held.get(int(b.id), 1)) <= 0:
-			why = "you set it to 0"
-		elif cit.crew_ids().is_empty():
-			why = "the town has no crew"
-		else:
-			why = cit_host.pub_staff_why(int(b.id))
-			for at: String in [".", ";", ":"]:
-				why = why.get_slice(at, 0)
-			why = "free crew get there soon" if why == "" else why[0].to_lower() + why.substr(1)
-	return line if line.length() + why.length() > 73 else line + ": " + why
 
 ## Good r is dug out as far as the town looks, and all of that land is seen: who sells it, if anybody does.
 func _way_none(r: int) -> String:
@@ -3421,15 +3379,11 @@ func _way_seen(r: int) -> String:
 func _from_home(x: int, y: int) -> String:
 	return "%d tiles %s" % [Defs.tile_dist(Vector2i(x, y), home), RaidWords.way([x, y], [home.x, home.y])]
 
-## The direction of the unseen land that the last look found a way to (_edge_tick): "south-east".
-func _way_edge(n: Dictionary) -> String:
-	return RaidWords.way([int(n.ex), int(n.ey)], [home.x, home.y])
-
 func _way_line(r: int) -> String:
 	var w := way_out(r)
 	if w == "":
 		return ""
-	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") or _way_note(r).has("all") or _way_note(r).has("dark") else _op_lock())
+	return w[0].to_upper() + w.substr(1) + "." + ("" if _way_note(r).has("dep") or _way_note(r).has("all") else _op_lock())
 
 ## The next step for the card of a building that good r is missing from: _way_line, or, where home has enough of it and so
 ## no note, the mine nobody has built yet ("" = nothing to add). Reads only; the HUD asks while such a card is open.
@@ -3440,23 +3394,15 @@ func way_card(r: int) -> String:
 	var k: String = WAYS[r].kind
 	if not tech.kind_unlocked(k):
 		return "Research %s first." % tech.name_of(String(def(k).get("tech", "")))
-	var at := _way_place(r)
-	if at == 2:
-		return "Explore to find %s near home." % WAYS[r].what
-	return "Build a %s at the %s near home." % [k, WAYS[r].what] if at == 1 else ""
+	return "Build a %s at the %s near home." % [k, WAYS[r].what] if _way_undug(r) else ""
 
+## Good r lies near home where a mine can be built, and no mine of the town (a site counts) has any of it left to dig.
 func _way_undug(r: int) -> bool:
-	return _way_place(r) > 0
-
-## Good r lies near home where a mine can be built, and no mine of the town (a site counts) has any of it left to dig:
-## 1 = on land the town has seen, 2 = only on land nobody has seen, 0 = no.
-func _way_place(r: int) -> int:
 	var k: String = WAYS[r].kind
 	var on := _dug(k)
 	for id: int in on:
 		if id >= 0 and int(world.deposit(id).kind) == int(WAYS[r].dep) and deposit_left(id) > 0:
-			return 0
-	var found := 0
+			return false
 	var size: Vector2i = def(k).size
 	var rad := Defs.COLONY_RADIUS
 	for d in world.deposits_in_rect(home.x - rad, home.y - rad, 2 * rad + 1, 2 * rad + 1):
@@ -3469,20 +3415,8 @@ func _way_place(r: int) -> int:
 				continue
 			tries -= 1
 			if placement_error(k, p.x, p.y) == "" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
-				if _way_seen_at(p, size):
-					return 1
-				found = 2
-	return found
-
-## Lane way-words: the town has seen all the ground of a building of this size at p.
-func _way_seen_at(p: Vector2i, size: Vector2i) -> bool:
-	var ex = _explore()
-	if ex == null:
-		return true
-	for i in size.x * size.y:
-		if not ex.is_explored(posmod(p.x + i % size.x, Defs.WORLD_W), p.y + i / size.x):
-			return false
-	return true
+				return true
+	return false
 
 ## Nothing but open ground near home under a building of this size at p (the cheap half of placement_error).
 func _way_clear(p: Vector2i, size: Vector2i) -> bool:
@@ -3548,7 +3482,7 @@ func _tick_way() -> void:
 			if int(l[3]) > 1 or _my_turn():
 				var e := _edge_tick(l)
 				if e > 0:
-					_way_all(r, n, e, l)
+					_way_all(r, n, e == 2)
 					_way_answer(r, n)
 		elif int(l[0]) == WAY_OUT and int(l[2]) > 1:
 			l[2] = int(l[2]) - 1
@@ -3581,8 +3515,6 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 	var on := _dug(k)
 	var o = building(int(l[1])) if int(l[1]) > 0 else null
 	var tries := LOOK_TRIES
-	if int(l[1]) == 0 and int(l[2]) == 0 and int(l[3]) == 0:
-		n.erase("dim")
 	if int(l[1]) == 0 or o != null:
 		var at := center(o) if o != null else home
 		var rad := Defs.OUTPOST_R if o != null else Defs.COLONY_RADIUS
@@ -3604,24 +3536,16 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 					elif Defs.tile_dist(Vector2i(int(b.x), int(b.y)), home) > Defs.COLONY_RADIUS:
 						l[5] += units            # an outpost's land may reach over a mine at home
 				elif o == null or l.size() == 6:
-					var feet: int = d.tiles.size() * 4       # lane way-words: the places he has seen, then the others
-					while int(l[3]) < 2 * feet:
-						var p := _way_foot(d, int(l[3]) % feet)
-						var seen: bool = int(l[3]) < feet
-						if _way_seen_at(p, size) != seen:
-							l[3] = int(l[3]) + 1
-							continue
+					while int(l[3]) < d.tiles.size() * 4:
 						if tries == 0:
 							return false
 						tries -= 1
+						var p := _way_foot(d, int(l[3]))
 						l[3] = int(l[3]) + 1
 						if placement_error(k, p.x, p.y) == "" and Industry.mine_deposit(self, p.x, p.y, size, 1 << int(d.kind)) == int(d.id):
 							if o == null:
 								l[4] += units
-							if not seen:
-								if o == null:
-									n["dim"] = 1
-							elif l.size() == 6:
+							if l.size() == 6:
 								l.append_array([int(d.id), int(l[1]), p.x, p.y])
 							break
 			l[2] = int(l[2]) + 1
@@ -3648,8 +3572,7 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 		n.erase("told")
 		if not n.has("say"):
 			return true
-	var dim := n.has("dim")
-	for k2 in ["ok", "dep", "op", "x", "y", "dark", "dim"]:
+	for k2 in ["ok", "dep", "op", "x", "y"]:
 		n.erase(k2)
 	if l.size() > 6:
 		for k2 in ["out", "ox", "oy"]:
@@ -3661,11 +3584,6 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 		return true
 	if int(l[5]) > 0 and not n.has("say"):
 		n["ok"] = 1
-		return true
-	if dim:
-		for k2 in ["out", "ox", "oy"]:
-			n.erase(k2)
-		n["dark"] = 1
 		return true
 	if Outp.at_cap(self) or _explore() == null:
 		return true
@@ -3865,15 +3783,10 @@ func _out_forget(n: Dictionary, x: int, y: int) -> void:
 		for k in ["out", "ox", "oy"]:
 			n.erase(k)
 
-## The look for unseen land l is over with answer e (_edge_tick): the note keeps where it begins, or that all is seen.
-func _way_all(r: int, n: Dictionary, e: int, l: Array) -> void:
-	for k in ["all", "buy", "ex", "ey"]:
-		n.erase(k)
-	if e == 3:
-		var at := _edge_at(int(l[2]))
-		n["ex"] = at.x
-		n["ey"] = at.y
-	if e == 2:
+func _way_all(r: int, n: Dictionary, all: bool) -> void:
+	n.erase("all")
+	n.erase("buy")
+	if all:
 		n["all"] = 1
 		n["buy"] = _way_seller(r)
 
@@ -3886,7 +3799,7 @@ func _edge_at(at: int) -> Vector2i:
 			home.y / b * b - OUT_R + bi / nb * b + (at & 15) / 4 * 4 + 1)
 
 ## One tick of the look for seen ground the town's people get to with land beside it that nobody has seen, OUT_R tiles from
-## home at most: 0 = it goes on, 3 = there is some, at the look's cell, 1 = the look gives up, 2 = all of it is seen.
+## home at most: 0 = it goes on, 1 = there is some (or the look gives up), 2 = all of it is seen.
 ## look = [LOOK_EDGE or WAY_EDGE, 0, cell, ticks until the way there is asked for, blocks asked for].
 func _edge_tick(l: Array) -> int:
 	var ex = _explore()
@@ -3899,7 +3812,7 @@ func _edge_tick(l: Array) -> int:
 			_warm_way(p, Vector2i.ONE)
 			return 0
 		if not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():
-			return 3
+			return 1
 		l[2] = int(l[2]) + 1
 	var blocks := EDGE_BLOCKS
 	while int(l[2]) >> 4 < _out_blocks().size():
@@ -4221,7 +4134,7 @@ func _tick_look() -> void:
 		var e := _edge_tick(l)
 		if e == 0:
 			return
-		_way_all(R.STONE, rock, e, l)
+		_way_all(R.STONE, rock, e == 2)
 		rock.erase("look")
 		_look_answer(0, not rock.has("none"))
 	else:
@@ -4272,8 +4185,7 @@ func _look_answer(op: int, found: bool) -> void:
 			var none := _way_none(R.STONE)
 			_event(line + none[0].to_upper() + none.substr(1) + ".")
 		elif found and op_count() == 0:
-			var way: String = ["Keep %d stone for an outpost, and explore " + (_way_edge(rock) + " to find rock for it.%s" if rock.has("ex") \
-					else "to find rock farther out for it.%s"),
+			var way: String = ["Keep %d stone for an outpost, and explore to find rock farther out for it.%s",
 				"Keep %d stone for an outpost at " + _way_seen(R.STONE) + ", and build a quarry there.%s",
 				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
 			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
