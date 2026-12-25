@@ -355,10 +355,15 @@ func _crowd() -> void:
 	ui.space_map.get_parent().add_child(m)               # in the game's own layer: over the HUD, under its messages
 	main.hud.status_off("crowd", true)                   # as the game's own map does (game/space_ui.gd): no PAUSED line, no alarm
 	for at: Array in [[1, 100], [4, 900], [5, 100]]:
-		m.open_travel(g, from._all(g), "Zen Orsak", {"target": at[0], "tick": at[1], "ships": from._crowd(at[0])})
+		var ships: Array = from._crowd(at[0])
+		if at[0] == 1:
+			ships[-1].merge({"phase": 2, "held": 250}, true)                      # told to land out of a fight: how the line reads
+		m.open_travel(g, from._all(g), "Zen Orsak", {"target": at[0], "tick": at[1], "ships": ships})
 		await qa.wait(0.6)
 		var names: Array = m._system_names().map(func(n): return int(n[0][1]))
 		check("five ships at planet %d: every name is there" % at[0], [-1001, -1002, at[0], 0].all(func(id): return id in names), str(names))
+		var name_at: Rect2 = m.card_title.get_global_rect()
+		check("five ships at planet %d: the card shows the whole name" % at[0], m.card_scroll.get_global_rect().grow(1.0).encloses(name_at), "%s in %s" % [name_at, m.card_scroll.get_global_rect()])
 		await qa.shot("map_4_crowd_%d" % at[0])
 	main.hud.status_off("crowd", false)
 	m.queue_free()

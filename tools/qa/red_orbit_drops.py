@@ -165,6 +165,7 @@ RULES = [
     ("an older save says nobody is new", [(REST, 'e[1].get("new", books.towns.map(func(t): return int(t.pid)))', 'e[1].get("new", [])', 1)], O, ["orbit_an_older_save_does_not_know_who_is_new"]),
     ("the save leaves out that nobody is new", [(REST, '\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', '\t\t\tif not u.naps[e[0]]["new"].is_empty():\n\t\t\t\te[1]["new"] = u.naps[e[0]]["new"].duplicate()', 1)], O, ["orbit_an_older_save_does_not_know_who_is_new"]),
     ("Land asks about an empty ship as nobody else does", [("ui/orbit_view.gd", "Routes.BARE if load_.is_empty() else load_, PROBE", "load_, PROBE", 1)], "test_orbit_view", ["orbit_view_land_empty", "orbit_view_land_why"]),
+    ("the planet's name is cut in half by its ships", [("ui/space_map.gd", "\tif inside != (need > have):\n", "\tif false:\n", 1)], "test_orbit_view", ["orbit_view_map_on_a_phone"]),
     ("Land asks a fighter for a colonist", [("ui/orbit_view.gd", "\treturn Flights.for_kind(int(r.kind), no)\n", "\treturn no\n", 1)], "test_orbit_view", ["orbit_view_land_empty"]),
     ("no town, no Army screen", [(SCREEN, "_colony() == null and _my_squads().is_empty(), 1, panel", "_colony() == null, 1, panel", 1)], J, ["joined_army_screen_without_a_town"]),
     ("raids are offered without a town", [(SCREEN, "T_RECRUIT: town, T_RAIDS: town,", "T_RECRUIT: town, T_RAIDS: true,", 1)], J, ["joined_army_screen_without_a_town"]),

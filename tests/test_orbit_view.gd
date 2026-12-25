@@ -599,6 +599,12 @@ func scene_test_orbit_view_map_on_a_phone(t) -> void:
 		t_.check(sm.back_btn.get_combined_minimum_size().y >= 28.0 * k and sm.orbit_btn.get_combined_minimum_size().y >= 28.0 * k, "a finger can press Back and Show orbit")
 		sm._shape(640.0)
 		t_.check(not sm.halves.vertical and sm.ship_list.get_parent() == sm.side_col and sm.back_btn.custom_minimum_size.y == 17.0 * k, "a wide window: as it was")
+		sm.ship_list.visible = true
+		for have in [60.0, 60.0, 2000.0, 2000.0]:    # many ships must not squeeze the planet's name out of the card
+			sm._fit_ships(have * k)
+			var into: Node = sm.card if have < 100.0 else sm.side_col
+			t_.check(sm.ship_list.get_parent() == into, "%d px high: the ships are in %s" % [have, sm.ship_list.get_parent().name])
+			t_.check(have > 100.0 or sm.ship_list.get_index() == sm.card_sub.get_index() + 1, "under the planet's name")
 		sm.close())
 
 ## On a phone of 320 the flight's card was 322 wide: its large line did not wrap.

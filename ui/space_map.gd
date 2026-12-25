@@ -476,8 +476,24 @@ func _shape(art_w: float) -> void:
 	ship_list.reparent(card if narrow else side_col, false)
 	if narrow:
 		card.move_child(ship_list, card_sub.get_index() + 1)
+	_fit_ships.call_deferred()
 	for b in panel.find_children("*", "Button", true, false):
 		GameTheme.set_min(b, Vector2(0, THUMB if narrow else 17))
+
+## Many ships would leave the card less room than the planet's picture and name need: then they go into its list, as on a phone.
+func _fit_ships(have := side_col.size.y) -> void:
+	if narrow or not ship_list.visible:
+		return
+	var inside := ship_list.get_parent() == card
+	var need := card_sub.position.y + card_sub.size.y + ship_list.get_combined_minimum_size().y
+	for c: Control in [open_btn, go_btn, orbit_btn]:
+		if c.visible:
+			need += c.get_combined_minimum_size().y
+	need += (4 * 4 + (8 if inside else 0)) * _k()        # the gaps; a little more to come back out, so that it never goes to and fro
+	if inside != (need > have):
+		ship_list.reparent(side_col if inside else card, false)
+		if not inside:
+			card.move_child(ship_list, card_sub.get_index() + 1)
 
 ## The panel fills the screen above the menu bar.
 func _fit() -> void:
@@ -728,6 +744,7 @@ func _fill_travel() -> void:
 			b.visible = act != ""
 			if b.text != act:
 				b.text = act
+	_fit_ships.call_deferred()
 
 func _card_picture() -> Texture2D:
 	if level_system >= 0 and selected >= 0:
