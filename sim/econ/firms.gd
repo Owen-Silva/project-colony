@@ -1034,6 +1034,10 @@ func _bankrupt(e, fid: int, cause: int, gone := false) -> void:
 	proj_val[fid] = 0
 	if p >= 0:
 		e.construction.cancel(p, DE.Cause.BANKRUPTCY)
+	# Lane firm-goods: its bids and its signed contracts end with it. Its number goes to the next company within a day,
+	# and until the contract's own hour of the day that one bought and worked for a site it never signed.
+	m.drop_bids(acct)
+	e.contracts.firm_gone(fid)
 	_settle(e, fid, acct)
 	var c0: int = cell[fid]
 	occ.erase(fid)

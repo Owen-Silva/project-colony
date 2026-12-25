@@ -1,0 +1,122 @@
+extends RefCounted
+## Lane firm-goods: what a company leaves behind when it closes. Its number goes to the next company within a day, so
+## nothing of the old one may still hang on it: not a signed contract, not a bid, not goods it had paid for.
+
+const Defs = preload("res://sim/defs.gd")
+const DE = preload("res://sim/econ/defs_econ.gd")
+const Con = preload("res://sim/econ/construction.gd")
+const SQ = preload("res://tests/test_site_queue.gd")      # its town, companies, sites and offers
+const RICH := SQ.RICH
+const OWNERS := DE.ACC_HH + DE.Cls.OWN
+const LOT := 7777
+
+var q := SQ.new()
+
+func _bids_of(e, acct: int) -> int:
+	var n := 0
+	for i in range(0, e.market.bq.size(), 4):
+		n += int(int(e.market.bq[i + 1]) == acct)
+	return n
+
+## A town where builder fid has signed for a public sawmill: [e, planks, fid, contract, its project].
+func _signed(t) -> Array:
+	var r := q._town()
+	var e = r[0]
+	var g: int = r[1]
+	var fid := q._firm(e, "builder", g, RICH)
+	while fid % DE.HOURS_PER_DAY < 4 or fid % DE.HOURS_PER_DAY > 20:      # its own hour comes after hour 0 (contract 0's)
+		fid = q._firm(e, "builder", g, RICH)
+	e.firms.activate(fid, 1)
+	e.firms.cell[fid] = LOT
+	var ct = e.contracts
+	var cid: int = ct.post({"kind": "build", "budget": int(e.ledger.bal(DE.ACC_GOV)) / 2, "bkind": "sawmill", "cell": -1, "days": 30})
+	t.check(cid >= 0, "setup: posted (%s)" % ct.last_error())
+	ct.bids(cid)
+	var why: String = ct.award(cid, fid)
+	t.check(why == "", "setup: signed (%s)" % why)
+	var it: Dictionary = ct._find(cid)
+	return [e, g, fid, it, int(it.pid)]
+
+## The hour of the bankruptcy itself: the contract fails, its site ends, its bids go, the rest is tendered without it.
+func test_firmgone_contract_fails_at_once(t) -> void:
+	var a := _signed(t)
+	var e = a[0]
+	var fid: int = a[2]
+	var it: Dictionary = a[3]
+	var py := DE.ACC_FIRM + fid
+	var p: Dictionary = e.construction._by_pid[a[4]]
+	t.check(e.construction._payer(p) == py, "setup: the builder pays for the town's site")
+	var other := q._firm(e, "shop", a[1], RICH)
+	e.market.bq = PackedInt64Array()
+	e.market.bid(DE.ACC_FIRM + other, a[1], 3, DE.CAT_INPUT)
+	e.market.bid(py, a[1], 5, DE.CAT_CONSTRUCTION)
+	e.market.bid(DE.ACC_FIRM + other, a[1], 4, DE.CAT_INPUT)
+	var n: int = e.contracts.items.size()
+	var owed: int = e.contracts._earned(it) - int(it.paid)
+	var own: int = e.ledger.bal(OWNERS)
+	var cash: int = e.ledger.bal(py)
+	t.check(owed > 0, "setup: the state owes it the advance (%d)" % owed)
+	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	t.check(e.firms.status_of(fid) == DE.FS_LIQUIDATING, "setup: it closes")
+	t.check(String(it.state) == "failed", "the contract fails at the bankruptcy: %s" % it.state)
+	t.check(String(p.state) == "cancelled", "its site ends with it: %s" % p.state)
+	t.check(_bids_of(e, py) == 0 and e.market.bq == PackedInt64Array([a[1], DE.ACC_FIRM + other, 3, DE.CAT_INPUT, a[1], DE.ACC_FIRM + other, 4, DE.CAT_INPUT]),
+		"its bids are gone, the others' stand: %s" % str(e.market.bq))
+	t.check(e.contracts.items.size() == n + 1 and int(e.contracts.items[n].excl) == fid, "the rest is tendered again without it")
+	t.check(int(it.paid) == e.contracts._earned(it) and int(e.ledger.bal(OWNERS)) - own == cash + owed, "what was earned is paid to it, so to its owners: %d of %d" % [int(e.ledger.bal(OWNERS)) - own - cash, owed])
+	t.check(int(e.ledger.bal(py)) == 0 and e.ledger.check().is_empty(), "its account is empty, the books balance")
+
+## The real hours: burned down after the contract's own hour, the number is given to a new company before the next one.
+func test_firmgone_replacement_pays_nothing(t) -> void:
+	var a := _signed(t)
+	var e = a[0]
+	var g: int = a[1]
+	var fid: int = a[2]
+	var it: Dictionary = a[3]
+	var host = q._host
+	var n := 0
+	while n < 48 and int(e.h) % DE.HOURS_PER_DAY != 2:
+		e.hour(host)
+		n += 1
+	t.check(e.firms.status_of(fid) == DE.FS_ACTIVE and String(it.state) == "awarded", "setup: at work")
+	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	n = 0
+	while n < 24 and e.firms.status_of(fid) != DE.FS_FREE:
+		e.hour(host)
+		n += 1
+	t.check(e.firms.status_of(fid) == DE.FS_FREE and int(e.h) % DE.HOURS_PER_DAY != 0 and n < 22, "setup: its number is free after %d hours, before the contract's hour" % n)
+	var sel := DE.ACC_FIRM + fid
+	var now := q._firm(e, "tavern", g, RICH)
+	t.check(now == fid, "setup: the next company has its number (%d, %d)" % [now, fid])
+	e.firms.inv_out[now] = 500
+	var cash: int = e.ledger.bal(sel)
+	var other := q._firm(e, "tavern", g, 1)
+	for mt in e.construction._by_pid[a[4]].mats:
+		e.market.supply_add(DE.ACC_FIRM + other, int(mt[0]), 5000)
+	n = 0
+	while n < 30 and int(e.h) % DE.HOURS_PER_DAY != 1:
+		e.hour(host)
+		n += 1
+	t.check(int(e.ledger.bal(sel)) == cash, "the new company paid nothing for a site it never signed: %d of %d left" % [int(e.ledger.bal(sel)), cash])
+	t.check(int(e.firms.inv_out[now]) == 500, "and gave nothing: %d of 500 left" % int(e.firms.inv_out[now]))
+	var bought := 0
+	for i in DE.G:
+		bought += e.market.take_filled(sel, i)
+	t.check(bought == 0, "nothing was bought in its name: %d" % bought)
+
+## What the state could not pay at the bankruptcy goes to the owners later, not to the company that has the number now.
+func test_firmgone_late_pay(t) -> void:
+	var a := _signed(t)
+	var e = a[0]
+	var fid: int = a[2]
+	var it: Dictionary = a[3]
+	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	e.firms._finish_liq(e, fid)
+	var now := q._firm(e, "tavern", a[1], 10)
+	t.check(now == fid, "setup: the next company has its number")
+	it.paid = e.contracts._earned(it) - 1000                    # (as if the treasury had been 1000 short)
+	var cash: int = e.ledger.bal(DE.ACC_FIRM + now)
+	var own: int = e.ledger.bal(OWNERS)
+	e.contracts.day(0)
+	t.check(int(e.ledger.bal(DE.ACC_FIRM + now)) == cash and int(e.ledger.bal(OWNERS)) - own == 1000, "the 1000 go to the old one's owners: %+d for them, %+d for the new company" % [
+		int(e.ledger.bal(OWNERS)) - own, int(e.ledger.bal(DE.ACC_FIRM + now)) - cash])

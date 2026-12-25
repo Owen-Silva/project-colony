@@ -337,7 +337,7 @@ func day(_d: int) -> void:
 		for it in items:
 			var x := _earned(it) - int(it.paid)
 			if x > 0:
-				it.paid = int(it.paid) + int(e.gov.pay_bill(DE.ACC_FIRM + int(it.fid), x, DE.Tag.CONTRACT_PAY, DE.Cause.CONTRACT))
+				it.paid = int(it.paid) + int(e.gov.pay_bill(_payee(e, it), x, DE.Tag.CONTRACT_PAY, DE.Cause.CONTRACT))
 	for it in items:
 		if it.state == "awarded" and _complete(it) and int(it.paid) >= int(it.price):
 			it.state = "done"
@@ -427,6 +427,26 @@ func _work(e, it: Dictionary, today: int) -> void:
 		it.penalty = int(it.penalty) + int(e.ledger.pay_upto(DE.ACC_FIRM + fid, DE.ACC_GOV, fee, DE.Tag.CONTRACT_PENALTY, DE.Cause.CONTRACT))
 	if today - int(it.due_d) >= FAIL_AFTER_DAYS:
 		_fail(e, it, today, _why_firm(e, fid))
+
+## Company fid went bankrupt (firms._bankrupt): what it had signed fails now, not at the contract's next hour of the day,
+## and what the state still owes it is paid while the account is its own.
+func firm_gone(fid: int) -> void:
+	var e = econ()
+	var sr := int(e.firms.serial_of(fid))
+	for i in items.size():                       # (the tenders _fail posts for the rest come after these)
+		var it: Dictionary = items[i]
+		if it.state == "awarded" and int(it.fid) == fid and (int(it.serial) == -1 or int(it.serial) == sr):
+			_fail(e, it, _today(), DE.Cause.BANKRUPTCY)
+			var x := _earned(it) - int(it.paid)
+			if x > 0:
+				e.gov.ensure_cash(x, DE.Cause.CONTRACT)
+				it.paid = int(it.paid) + int(e.gov.pay_bill(DE.ACC_FIRM + fid, x, DE.Tag.CONTRACT_PAY, DE.Cause.CONTRACT))
+
+## Whom the state pays for contract it: its company, or the owners' purse once that one's number is free or another's.
+func _payee(e, it: Dictionary) -> int:
+	if int(it.serial) != -1 and int(e.firms.serial_of(int(it.fid))) != int(it.serial):
+		return DE.ACC_HH + DE.Cls.OWN
+	return DE.ACC_FIRM + int(it.fid)
 
 ## Terminate: what was delivered stays paid for, the rest is re-tendered with the unspent budget (failed firm out).
 func _fail(e, it: Dictionary, today: int, cause: int) -> void:

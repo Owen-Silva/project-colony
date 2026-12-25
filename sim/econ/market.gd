@@ -222,6 +222,14 @@ func bid(buyer_acct: int, g: int, qty: int, cat: int) -> void:
 	if g >= 0 and g < DE.G and qty > 0 and g != DE.FREIGHT:
 		bq.append_array(PackedInt64Array([g, buyer_acct, qty, cat]))
 
+## A closing company's bids: none of them is cleared any more.
+func drop_bids(buyer_acct: int) -> void:
+	var out := PackedInt64Array()
+	for i in range(0, bq.size(), 4):
+		if bq[i + 1] != buyer_acct:
+			out.append_array(bq.slice(i, i + 4))
+	bq = out
+
 ## Units of g delivered to buyer_acct by cleared bids since the last call; clears the entry.
 func take_filled(buyer_acct: int, g: int) -> int:
 	var i := buyer_acct * DE.G + g
