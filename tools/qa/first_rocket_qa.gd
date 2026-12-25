@@ -505,6 +505,9 @@ func _city() -> void:
 		note("Developed city %s: %s; stage %s; launch pad %s; people %d; generators %d" % [when, _tech(), main.sim.colony.tech.sandbox,
 			"no row" if row == null else "LOCKED '%s'" % main.build_mode.dock._lock_of(Pad.KIND) if main.build_mode.dock.is_locked(Pad.KIND) else "open",
 			main.sim.colony.population(), _count(GEN)])
+		check("the launch pad can be picked, %s" % when, row != null and not main.build_mode.dock.is_locked(Pad.KIND))
+		if when == "as it starts":
+			check("a launch pad stands", _count(Pad.KIND) == 1)
 		await qa.shot("21-city-%s" % ("before" if when == "as it starts" else "after"))
 		await qa.tap(KEY_1)
 		await qa.wait(0.6)
