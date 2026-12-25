@@ -68,3 +68,94 @@ func scene_test_small9_reason_colour(t) -> void:
 	t.check(not hc._why.visible, "no reason: no line")
 	m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+# --- 3: the outline of a hero who swims is red, and says why, before the click ----------------------------------------
+
+const Maps = preload("res://tests/test_map_overlays.gd")
+const SWIM := "You can't build while swimming."
+
+## Water, or land again, under the hero.
+static func _swim(s, on: bool) -> void:
+	var h: Vector2i = s.hero_tile()
+	s.world.set_tile(h.x, h.y, Defs.Terrain.WATER if on else Defs.Terrain.GRASS)
+
+func scene_test_small9_outline_knows_he_swims(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var m = HUD.new()._main_at(t, SIZES[0])
+	var s = m.sim
+	_swim(s, false)
+	var h: Vector2i = s.hero_tile()
+	var at := Vector2i(-1, -1)
+	var ring := []
+	for dy in range(-12, 13):
+		for dx in range(-12, 13):
+			ring.append(Vector2i(posmod(h.x + dx, Defs.WORLD_W), h.y + dy))
+	for p: Vector2i in ring:
+		if at.x < 0 and s.placement_error("house", p.x, p.y) == "" and p != h:
+			at = p
+	t.check(at.x >= 0 and m.my_placement_error("house", at.x, at.y) == "", "on land a house may stand at %s: '%s'" % [at, m.my_placement_error("house", at.x, at.y)])
+	var on_land: String = m.road_error(at)
+	_swim(s, true)
+	t.check(s.hero_swimming(), "he swims")
+	var n: int = s.events.size()
+	s._run("place", {"id": "house", "x": at.x, "y": at.y})
+	var said := String(s.events[-1]) if s.events.size() > n else ""
+	t.check(said == SWIM, "the game refuses the click: '%s'" % said)
+	t.check(m.my_placement_error("house", at.x, at.y) == said, "the house: '%s'" % m.my_placement_error("house", at.x, at.y))
+	t.check(m.road_error(at) == said, "the road: '%s'" % m.road_error(at))
+	m.build_kind = "house"
+	m._update_ghost_at(Vector2(640, 300))
+	t.check(not m.ghost_ok and not m.colony_view.ghost_ok, "the outline is red")
+	t.check(m.hud_colony._tip_box.visible and GameTheme.note_text(m.hud_colony.tip).contains(SWIM), "the tip says why: '%s'" % m.hud_colony.tip.text)
+	t.check(m.refusal_words(SWIM, "Can't lay road: ") == SWIM, "a whole sentence keeps its own words")
+	_swim(s, false)
+	t.check(m.my_placement_error("house", at.x, at.y) == "" and m.road_error(at) == on_land, "on land again: as before")
+	m.build_kind = ""
+	m.get_parent().queue_free()
+	GameTheme.ui_scale = keep
+
+## The army's own tool on the big map: walls, traps, guns and the barracks.
+func scene_test_small9_wall_tool_knows_what_refuses_it(t) -> void:
+	var maps = Maps.new()
+	var rig: Array = maps._rig(t)
+	var s = rig[0]
+	var ov = rig[2]
+	var c = s.colony
+	var home: Vector2i = c.home
+	rig[4].map_view.origin = Vector2(home.x, home.y)
+	_swim(s, false)
+	for r in c.stock.size():
+		c.stock[r] = 500
+	var at := Vector2i(-1, -1)
+	for dy in range(3, 15):
+		for dx in range(-10, 11):
+			var p := Vector2i(posmod(home.x + dx, Defs.WORLD_W), home.y + dy)
+			if at.x < 0 and s._wall_tile_why(c, p.x, p.y) == "" and not s.shore_tile(p.x, p.y):
+				at = p
+	ov.start_place("palisade")
+	ov.map_input(Maps._move(Maps._at(ov, at.x, at.y)))
+	t.check(ov._run_ok.size() == 1 and ov._run_ok[0] == 1 and ov._why == "", "on land, with the goods: green ('%s')" % ov._why)
+	_swim(s, true)
+	ov._process(0.1)
+	t.check(ov._run_ok[0] == 0 and ov._why == SWIM, "he swims now, the mouse at rest: red, '%s'" % ov._why)
+	_swim(s, false)
+	ov._process(0.1)
+	t.check(ov._run_ok[0] == 1 and ov._why == "", "on land again: green ('%s')" % ov._why)
+	var cost: Array = Defs.BUILDINGS_ARMY["palisade"]["cost"]
+	var good := -1
+	for r in cost.size():
+		if good < 0 and int(cost[r]) > 0:
+			good = r
+	c.stock[good] = int(cost[good]) - 1
+	ov._process(0.1)
+	t.check(ov._run_ok[0] == 0 and ov._why == "not enough %s" % Defs.RES_NAMES[good], "the store is empty: red, '%s'" % ov._why)
+	var n: int = s.events.size()
+	s._run("wall", {"kind": "palisade", "x": at.x, "y": at.y, "x2": at.x, "y2": at.y})
+	t.check(s.events.size() > n and c.walls.piece_at(at.x, at.y) < 0, "and the game refuses the click: %s" % [s.events.slice(n)])
+	c.stock[good] = 500
+	ov.cancel_place()
+	ov.start_place("coastal_gun")
+	ov.map_input(Maps._move(Maps._at(ov, at.x, at.y)))
+	t.check(ov._run_ok[0] == 0 and ov._why != "", "a coastal gun inland: red, '%s'" % ov._why)
+	ov.cancel_place()
+	Maps._free(rig)

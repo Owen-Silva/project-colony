@@ -282,7 +282,7 @@ func lay_row(a: Vector2i, b: Vector2i) -> bool:
 		if first_err == "":
 			first_err = err
 	if first_err != "":
-		main.hud.toast("Can't lay road: " + first_err)
+		main.hud.toast(main.refusal_words(first_err, "Can't lay road: "))
 	return false
 
 # --- Drawing --------------------------------------------------------------------------------------------------
@@ -293,6 +293,8 @@ func _draw_key() -> String:
 	var k := "%d,%d,%s,%s,%s,%s,%s" % [tl.x, tl.y, main.zoom, main.build_kind, _row_on, _row_from, _row_to]
 	if main.build_kind == Outposts.KIND:          # v0.2.3: the claim ring follows the ghost
 		k += ",%s,%s,%s" % [main.ghost_tile, main.ghost_ok, main.colony_view.ghost_kind]
+	if _row_on:                                   # the row's colours follow the hero into the water
+		k += "," + String(MeView.swim_why(main.sim, main.me))
 	return k + ",%d" % Outposts.claims_of(my_colony()).size()
 
 func _draw_preview() -> void:

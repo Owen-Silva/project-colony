@@ -1914,6 +1914,9 @@ func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
 func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
+	var wet: String = MeView.swim_why(sim, me)          # small-9: the sim refuses this before it looks at the ground
+	if wet != "":
+		return wet
 	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
 
 ## first-hour job 6: "too far from the colony" (sim words, others compare them) as the whole rule and the way home.
@@ -1922,6 +1925,8 @@ static func land_rule() -> String:
 	return "You can build within %d tiles of your own landing place." % Defs.COLONY_RADIUS
 
 func refusal_words(err: String, pre := "") -> String:
+	if err == MeView.E_SWIM:
+		return err                       # a whole sentence: not about this spot
 	if err != Outposts.E_TOO_FAR:
 		return pre + err
 	var home: Vector2i = my_colony().home
@@ -2774,6 +2779,9 @@ func on_just_placed() -> bool:
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
 func road_error(t: Vector2i) -> String:
 	var c = my_colony()
+	var wet: String = MeView.swim_why(sim, me)
+	if wet != "":
+		return wet
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
