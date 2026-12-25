@@ -1,6 +1,7 @@
 extends RefCounted
 ## small-5: a plant's card names the other plant it cannot do without. An electronics plant runs on glass and is built with
 ## concrete, and only a glassworks and a cement works make those: its card said "from parts and glass" and no more.
+## What it takes to build is the material, with who makes it: bricks in the store or from a trade do as well as a kiln.
 
 const Defs = preload("res://sim/defs.gd")
 const Tech = preload("res://sim/tech.gd")
@@ -22,6 +23,27 @@ static func _needs(kind: String) -> Array:
 		if int(row.cost[r]) > 0:
 			out.append(_maker(r))
 	return out.filter(func(m): return m != "")
+
+## The materials `kind` is built with that a plant makes.
+static func _mats(kind: String) -> Array:
+	var cost: Array = Defs.BUILDINGS_LEVELS[kind].cost
+	return range(cost.size()).filter(func(r): return int(cost[r]) > 0 and _maker(r) != "").map(func(r): return String(Defs.RES_IDS[r]).replace("_", " "))
+
+func test_plant_cards_say_the_material(t) -> void:
+	t.check(_mats("cement_works") == ["bricks"] and _mats("electronics_plant") == ["concrete", "glass"], "setup: %s, %s" % [_mats("cement_works"), _mats("electronics_plant")])
+	for kind: String in Defs.BUILDINGS_LEVELS:
+		var texts: Array = [String(Defs.BUILDINGS_LEVELS[kind].desc)]
+		for node in Tech.LEVELS_NODES:
+			if (node.kinds as Array).has(kind):
+				texts.append(String(node.desc))
+		for s: String in texts:
+			t.check(not s.contains(" to build."), "%s: a plant is no condition for building it: %s" % [kind, s])
+			if _mats(kind).is_empty():
+				continue
+			var at := s.find("Building ")
+			t.check(at >= 0, "%s: its card says what building it takes: %s" % [kind, s])
+			for m: String in _mats(kind):
+				t.check(at >= 0 and s.substr(at).contains(m + " ("), "%s is built with %s: %s" % [kind, m, s])
 
 func test_plant_cards_name_what_they_need(t) -> void:
 	t.check(_needs("electronics_plant").has("glassworks") and _needs("electronics_plant").has("cement works"), "setup: %s" % str(_needs("electronics_plant")))
