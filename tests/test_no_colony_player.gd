@@ -196,7 +196,7 @@ static func _player_cmds(s) -> Array:
 		Commands.set_priority(0, id, 1), Commands.auto_assign(0, false), Commands.road(0, h.x + 3, h.y, h.x + 8, h.y),
 		Commands.road_remove(0, h.x + 3, h.y, h.x + 8, h.y), Commands.bridge(0, h.x + 5, h.y + 5, h.x + 9, h.y + 5, "wood"),
 		Commands.bridge_upgrade(0, id), Commands.line(0, id, id, 0), Commands.line_del(0, 1), Commands.vessel(0, 1),
-		Commands.board(0, id, id), Commands.waypoint_add(0, h.x, h.y, "Sam's town", 2), Commands.waypoint_edit(0, 1, "Town", 1),
+		Commands.vessel_del(0, 1), Commands.board(0, id, id), Commands.waypoint_add(0, h.x, h.y, "Sam's town", 2), Commands.waypoint_edit(0, 1, "Town", 1),
 		Commands.waypoint_ko_auto(0, true), Commands.waypoint_hide(0, 1, true), Commands.waypoint_delete(0, 1),
 		Commands.order(0, "clear", [], h.x + 2, h.y + 2, h.x + 6, h.y + 6), Commands.order(0, "clear", [h.x + 2, h.y + 2]),
 		{"type": "trade", "tick": 0, "civ": 0, "op": "send", "give": {"logs": 5}, "want": {"stone": 1}},
