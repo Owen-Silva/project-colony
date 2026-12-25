@@ -12,11 +12,11 @@ const FIRMS := [1, 10, 50]
 const PER := 2
 const ROUNDS := 40
 
-## `n` standing shops of nobody, known to the town by id only (nothing draws or walks here). Their ids.
+## `n` standing workshops of nobody, known to the town by id only (nothing draws or walks here). Their ids.
 static func shops(c, n: int) -> Array:
 	var ids := []
 	for i in n:
-		var b: Dictionary = c._new_building("shop", c.home.x, c.home.y)
+		var b: Dictionary = c._new_building("weaver", c.home.x, c.home.y)
 		b.done = true
 		c._by_id[b.id] = b
 		ids.append(int(b.id))

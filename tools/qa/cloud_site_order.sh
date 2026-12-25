@@ -31,8 +31,10 @@ def quick(f):
     return not (got.endswith(" 0 failed") and not got.startswith("0 ") and errors(out) == 0)
 FILES = os.environ.get("FILES") or "test_site_crew,test_small7_age,test_small7_firms,test_cit_births_fix,test_firm_gone,test_firm_goods,test_econ_l5,test_econ_levels,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
 FILES = FILES.split(",")
+ALONE = [f for f in FILES if re.search(r"^\d+ %s\.gd alone" % f, open("tests/shard_times.txt").read(), re.M)]   # (they check a time budget)
 with ThreadPoolExecutor(4) as pool:
-    bad = sum(pool.map(quick, FILES))
+    bad = sum(pool.map(quick, [f for f in FILES if f not in ALONE]))
+bad += sum([quick(f) for f in ALONE])
 print("SITE ORDER quick files=%d bad=%d" % (len(FILES), bad))
 # The red proof: each part of the repair taken out by itself.
 K, F = "sim/econ/construction.gd", "sim/econ/firms.gd"
