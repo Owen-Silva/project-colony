@@ -433,8 +433,9 @@ func test_joined_a_peace_without_a_town(t) -> void:
 		for v in [u, two[1]]:
 			for i in _men(v.bodies[to], 1):
 				v.bodies[to].army.kill(i)
-			R._steps(v, 2)
-			t.check(_men(v.bodies[to], 1).is_empty() and v.home.relations.pact_of(0, 1) == 0, "%s: nobody left, no treaty: %d" % [what, v.home.relations.pact_of(0, 1)])
+			t.check(_men(v.bodies[to], 1).is_empty(), "%s: nobody left" % what)
+			R._steps(v, Orbit.ROUND)             # his ship's attack, which the peace ended, closes with its next round
+			t.check(not v.home.relations.men_between(0, 1) and v.home.relations.pact_of(0, 1) == 0, "%s: nobody left, no treaty: %d" % [what, v.home.relations.pact_of(0, 1)])
 		t.check(F._hash(two[1]) == F._hash(u), "%s: on both alike" % what)
 
 # --- Cargo routes and the orbit ----------------------------------------------------------------------------------------
