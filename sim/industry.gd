@@ -98,7 +98,7 @@ static func think_craft(c, a: Dictionary, b: Dictionary) -> void:
 	if uses_crafts(d):
 		think_crafts(c, a, b, d)
 		return
-	if not d.has("craft"):   # a power station of level 6 or 7 burns nothing: there is nothing to make
+	if not d.has("craft"):   # lane site-queue / small-rules: a level that burns nothing (solar tower, fusion reactor): its operators stay
 		a.wait = 60
 		return
 	var rc: Dictionary = d.craft

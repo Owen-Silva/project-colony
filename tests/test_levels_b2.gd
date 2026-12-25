@@ -296,3 +296,57 @@ func test_lvb2_row_is_def_at(t) -> void:
 			for again in 2:
 				t.check(is_same(Levels.row({"kind": kind, "lv": l}), Levels.def_at(kind, l)) \
 					or Levels.def_at(kind, l).is_empty(), "%s L%d: row is not def_at's" % [kind, l])
+
+## Lane site-queue: a solar tower and a fusion reactor burn nothing, so their rows have no "craft". Their operators were
+## sent to think about one all the same: a script error at every thought.
+func test_lvb2_plant_without_fuel_keeps_its_workers(t) -> void:
+	var r: Array = TB.arena(5156)
+	var c = r[1]
+	var h: Vector2i = r[2]
+	var id: int = c.place_checked("coal_generator", h.x + 14, h.y + 30)
+	t.check(id > 0, "plant placed (%d)" % id)
+	if id <= 0:
+		return
+	c.debug_complete(id)
+	var b = c.building(id)
+	c.storm_now = false
+	c.cold_now = false
+	for lv: int in [6, 7]:
+		_set_lv(c, b, lv)
+		b.fuel = 0
+		var w := _agent(c, "craft", b)
+		w.task = {}
+		w.wait = 0
+		c._think_worker(w, b)
+		t.check(w.task.is_empty() and int(w.wait) == 60, "L%d: the operator stays at his place (wait %d, task %s)" % [lv, int(w.wait), str(w.task)])
+		b.workers = 1
+		t.check(PowerScr.gen_output(c, b, 50) == int(Levels.GEN[lv]), "L%d gives its power without coal: %d" % [lv, PowerScr.gen_output(c, b, 50)])
+		# Raised while a stoker was on his way, at work, or called off in mid-cycle: no error, no coal lost.
+		_set_lv(c, b, 5)
+		b.inp[R.COAL] = 10
+		var go := _agent(c, "craft", b)
+		var at := _agent(c, "craft", b)
+		Industry.arrive_craft(c, at)
+		var off: Dictionary = at.duplicate(true)
+		var took := 10 - int(b.inp[R.COAL])
+		_set_lv(c, b, lv)
+		Industry.arrive_craft(c, go)
+		Industry.finish_craft(c, at)
+		t.check(go.task.is_empty() and at.task.is_empty() and int(b.inp[R.COAL]) == 10 - took and int(b.fuel) > 0, "L%d: both are free again, and the coal of the finished cycle is fuel" % lv)
+		Industry.release_craft(c, off)
+		t.check(took > 0 and int(b.inp[R.COAL]) == 10, "L%d: the coal of a called off cycle is back (%d taken)" % [lv, took])
+
+## No other kind counts as a craft building at a level that has no recipe.
+func test_lvb2_every_craft_level_has_a_recipe(t) -> void:
+	var bare: Array = []
+	var seen := 0
+	for kind: String in Levels.FAMILY:
+		var base := Defs.row_lv(kind)
+		if not base.has("craft") and not Industry.uses_crafts(base):
+			continue
+		for lv in range(Levels.min_level(kind), Levels.max_level(kind) + 1):
+			var d := Levels.def_at(kind, lv)
+			seen += 1
+			if not d.has("craft") and not Industry.uses_crafts(d):
+				bare.append("%s %d" % [kind, lv])
+	t.check(seen > 20 and bare == ["coal_generator 6", "coal_generator 7"], "%d craft levels, without a recipe: %s" % [seen, str(bare)])
