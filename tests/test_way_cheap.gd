@@ -165,13 +165,13 @@ static func _twins(t, s, looks: Callable, what: String, least := 0) -> void:
 		n += 1
 		if s.world.way_ahead != null:
 			most = maxi(most, s.world.way_ahead.pieces - p0)
+		if s.events != s2.events or (n % 20 == 0 and s.state_hash() != s2.state_hash()):
+			t.check(false, "%s: another game after %d ticks: %s, without it %s" % [what, n, s.events, s2.events])
+			return
 		if n == 150:                             # a third one joins in the middle of the wait
 			var s3 = WO._loaded(s)
 			t.check(s3.world.way_ahead == null and s3.state_hash() == s.state_hash(), what + ": nothing of it is in the save")
 			s2 = s3
-		if s.events != s2.events or (n % 20 == 0 and s.state_hash() != s2.state_hash()):
-			t.check(false, "%s: another game after %d ticks: %s, without it %s" % [what, n, s.events, s2.events])
-			return
 		if n >= least and not looks.call(s):
 			break
 	t.check(n > 240 and n < 9000, "%s: it looked, and the look ended: %d ticks" % [what, n])
@@ -179,7 +179,7 @@ static func _twins(t, s, looks: Callable, what: String, least := 0) -> void:
 		t.check(false, what + ": nothing was worked out ahead")
 		return
 	t.check(s.state_hash() == s2.state_hash(), what + ": the same hash at the end")
-	var st: PackedInt64Array = s.world.way_ahead.stats if s.world.way_ahead != null else none
+	var st: PackedInt64Array = s.world.way_ahead.stats
 	print("way_cheap %s: ticks=%d known=%d ended_when_asked=%d not_known=%d begun=%d again=%d" % [what, n, st[0], st[1], st[2], st[3], st[4]])
 	t.check(st[0] > 0 and st[2] == 0 and st[1] == 0, "%s: every way was worked out before it was asked: %s" % [what, st])
 	t.check(most == 1, "%s: %d pieces in one tick" % [what, most])
