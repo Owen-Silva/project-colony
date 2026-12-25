@@ -127,6 +127,8 @@ const TYPE_TEXT := {
 # Rename / delete
 var _rename_edit: LineEdit
 var _delete_label: Label
+var _rename_note: Label          # lane small-7: why Save / Delete did nothing (hidden while there is nothing to say)
+var _delete_note: Label
 
 func _ready() -> void:
 	layer = 20
@@ -527,11 +529,13 @@ func show_page(name: String) -> void:
 		"rename":
 			var m := _sel_meta()
 			_rename_edit.text = row_name(m)
+			_say_refused(_rename_note, true, "")
 			_rename_edit.grab_focus()
 			_rename_edit.select_all()
 		"delete":
 			var m2 := _sel_meta()
 			_delete_label.text = "Delete \"%s\"?\nThe world and its saves are gone for good." % row_name(m2)
+			_say_refused(_delete_note, true, "")
 			_pages["delete"].find_child("ConfirmDelete", true, false).grab_focus()
 		"options":
 			_options.open()
@@ -1221,6 +1225,7 @@ func _page_rename() -> Control:
 	_rename_edit.max_length = 40
 	_rename_edit.text_submitted.connect(func(t: String): rename_selected(t))
 	v.add_child(_rename_edit)
+	_rename_note = _why_label(v, "RenameNote")
 	var r := _hrow(v)
 	_button(r, "Save", func(): rename_selected(_rename_edit.text))
 	_button(r, "Cancel", back)
@@ -1229,15 +1234,35 @@ func _page_rename() -> Control:
 ## Test hook + Save: rename the selected world (display name only), back to the list.
 func rename_selected(name: String) -> bool:
 	var ok: bool = store != null and _selected != "" and store.rename_world(_selected, name)
+	_say_refused(_rename_note, ok, "The new name could not be saved. Try again in a moment.")
 	if ok and _page == "rename":
 		show_page("worlds")
 	return ok
+
+## Lane small-7: why Save or Delete did nothing, on the page itself (hidden when it worked and when the page opens).
+const HELD_LINE := "This world is open somewhere else. Close it there first."
+func _why_label(parent: Node, n: String) -> Label:
+	var l := _label(parent, "", 16)
+	l.name = n
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_color_override("font_color", ERR_INK)
+	l.visible = false
+	return l
+
+func _say_refused(note: Label, ok: bool, files_line: String) -> void:
+	if note == null:
+		return
+	var why: String = store.refused if store != null else ""
+	note.text = "" if ok else HELD_LINE if why == "held" else "Type a name first." if why == "name" else files_line
+	note.visible = note.text != ""
 
 func _page_delete() -> Control:
 	var v := _panel("Delete World", 520)
 	_delete_label = _label(v, "", 18)
 	_delete_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_delete_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_delete_note = _why_label(v, "DeleteNote")
 	var r := _hrow(v)
 	_button(r, "Delete", func(): delete_selected()).name = "ConfirmDelete"
 	_button(r, "Cancel", back)
@@ -1246,6 +1271,7 @@ func _page_delete() -> Control:
 ## Test hook + the confirm page's Delete: delete the selected world, back to the list.
 func delete_selected() -> bool:
 	var ok: bool = store != null and _selected != "" and store.delete_world(_selected)
+	_say_refused(_delete_note, ok, "Not every file could be deleted. Try again in a moment.")
 	if ok:
 		_selected = ""
 		if _page == "delete":
