@@ -73,6 +73,18 @@ func _stands() -> bool:
 	return not main.chunks.bake_pending() and main.chunks.cover == null and _objects_wait() == 0 \
 		and not MapView.palette_waits() and MapView._pal_planet == Bake.current()
 
+## Squares on the screen without their ground.
+func _holes() -> int:
+	var c = main.chunks
+	var px := float(Defs.CHUNK_SIZE * Defs.TILE_PX)
+	var half: Vector2 = root.get_visible_rect().size / float(main.zoom) * 0.5
+	var at: Vector2 = main.camera.position + Vector2(c.origin_x, c.origin_y)
+	var n := 0
+	for y in range(maxi(floori((at.y - half.y) / px), 0), mini(floori((at.y + half.y) / px), Defs.WORLD_HEIGHT_CHUNKS - 1) + 1):
+		for x in range(floori((at.x - half.x) / px), floori((at.x + half.x) / px) + 1):
+			n += int(not c._live.has(Vector2i(x, y)))
+	return n
+
 ## A press and what follows until all stands (or `most` frames).
 func _press_one(what: String, light: String, most := 900) -> Dictionary:
 	var c = main.chunks
@@ -90,6 +102,11 @@ func _press_one(what: String, light: String, most := 900) -> Dictionary:
 	var quiet: Array = _quiet.get("%s %s" % [_name(want), light], [0.0, 0.0])
 	var out := {"call": call, "own": 0.0, "stands": 0.0, "frame": 0.0}
 	_say("%s to %s: call %.1f (%s), looks there %s, cover %s, swap %.1f, extras %.1f" % [what, _name(want), call, steps, not pend, cover, 0.0 if pend else c.landing_swap_ms, 0.0 if pend else float(set.ms.get("extras", 0.0))])
+	if main.space_ui.here() != want:               # it was asleep: the press wakes it first
+		await qa.until(func(): return main.space_ui.here() == want, 30.0)
+		_say("%s to %s: asleep, there after %.0f ms" % [what, _name(want), (Time.get_ticks_usec() - t0) / 1000.0])
+		t0 = Time.get_ticks_usec()
+		call = 0.0
 	var from := t0
 	var rows: Array = []
 	var worst := [0.0, -1, null]
@@ -101,7 +118,7 @@ func _press_one(what: String, light: String, most := 900) -> Dictionary:
 		if i == 0:
 			out.frame = f[0]
 			f = [f[0] - call, f[1], f[2], f[3] - call]
-			first = {"built": c.built_total - built}
+			first = {"built": c.built_total - built, "holes": _holes(), "trees": _objects_wait()}
 		elif f[0] > worst[0]:
 			worst = [f[0], i + 1, f]
 		if i < 5 or (was and not c.bake_pending()):
@@ -117,8 +134,8 @@ func _press_one(what: String, light: String, most := 900) -> Dictionary:
 		_say("%s to %s: %s" % [what, _name(want), r])
 	if worst[2] != null:
 		_say("%s to %s: longest later frame %d: %s" % [what, _name(want), worst[1], _parts_line(worst[2])])
-	_say("SUM %s to %s: press + frame %.0f (quiet %.0f, draw %.0f), own ground after %.0f, all stands after %.0f, bakes %d, squares %d, first frame %d" % [
-		what, _name(want), out.frame, quiet[0], quiet[1], out.own, out.stands, Bake.bakes - b0, c.built_total - n0, first.built])
+	_say("SUM %s to %s: press + frame %.0f (quiet %.0f, draw %.0f), own ground after %.0f, all stands after %.0f, bakes %d, squares %d, first frame %d, holes in it %d, trees wait %d" % [
+		what, _name(want), out.frame, quiet[0], quiet[1], out.own, out.stands, Bake.bakes - b0, c.built_total - n0, first.built, first.holes, first.trees])
 	check("%s to %s arrives and stands" % [what, _name(want)], main.space_ui.here() == want and out.stands > 0.0)
 	return out
 
@@ -276,6 +293,20 @@ func _run() -> void:
 		await qa.frames(3)
 	_say("SUM quick: there middle %.0f longest %.0f, back middle %.0f longest %.0f, bakes finished %d" % [_mid(there), there.max(), _mid(back), back.max(), Bake.bakes - b0])
 	await qa.until(_stands, 20.0)
+	for z: float in [0.5, 0.25]:                   # further away: many more squares on the screen
+		main._set_zoom(z)
+		await qa.wait(1.0)
+		await qa.until(_stands, 20.0)
+		await _quiet_frames("home z%.2f" % z)
+		for i in 2:
+			await _press_one("far %.2f %d" % [z, i], "z%.2f" % z)
+			await qa.frames(10)
+			if i == 0:
+				await _quiet_frames("planet z%.2f" % z)
+			await _press_one("far %.2f %d" % [z, i], "z%.2f" % z)
+			await qa.frames(10)
+	main._set_zoom(1.0)
+	await qa.wait(1.0)
 	await _pieces()
 	await _press_one("last", "day")
 	await qa.wait(1.0)
