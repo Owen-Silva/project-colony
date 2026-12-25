@@ -4,6 +4,8 @@ extends RefCounted
 ## the tick, so stepping c.tick gives fresh rolls without running the whole sim).
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
+const Weather = preload("res://sim/weather.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Hazards = preload("res://sim/hazards.gd")
@@ -199,11 +201,18 @@ func _strikes(s, burn, n: int) -> int:
 	return hits
 
 func test_fire_safety_lightning_rods(t) -> void:
+	Sky.both(func(live): _fire_safety_lightning_rods(t, live))
+
+func _fire_safety_lightning_rods(t, live: bool) -> void:
 	var s = _sim(D.HARD, ["mining"])
 	var c = s.colony
 	var ids := _row(t, s, 3)
 	if ids.size() < 3:
 		return
+	if live:                                          # lightning comes from the storm over the home, not from storm_now
+		Sky.storm(s, 1000000)
+		s.step()
+		t.check(Weather.bolt_pct(c) == 100, "a storm with lightning over the home (%d%%)" % Weather.bolt_pct(c))
 	var keep: Dictionary = c.building(ids[0])
 	var n := 3000
 	var pre_burning := _strikes(s, keep, n)

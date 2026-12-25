@@ -12,6 +12,7 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
 const World = preload("res://sim/world.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -1231,7 +1232,8 @@ func _night_colony(diff: int, shelters: int, fires: int):
 	for i in fires:
 		_build(s, "campfire", h, true)
 	s.colony.add_colonists(7 - s.colony.population())
-	s.day_time = Defs.NIGHT_START - Defs.DUSK_CALL - 30
+	Sky.clock(s, Defs.NIGHT_START - Defs.DUSK_CALL - 30)
+	Sky.calm(s, Defs.DAY_TICKS)                   # the night's cold alone, no storm
 	return s
 
 ## Steps without creatures, so only the cold acts.
@@ -1241,6 +1243,9 @@ func _cold_steps(s, n: int) -> void:
 		s.step()
 
 func test_cold_shelter_campfire_difficulty() -> void:
+	Sky.both(func(_live): _cold_shelter_campfire_difficulty())
+
+func _cold_shelter_campfire_difficulty() -> void:
 	var into_night := Defs.DUSK_CALL + 30 + 30 * 100      # 100 s after nightfall
 	# Chill, one shelter (4 places) and no fire: 4 sleep warm, 3 out in the cold get downed, nobody dies.
 	var s = _night_colony(Defs.Difficulty.CHILL, 1, 0)
@@ -1276,6 +1281,9 @@ func test_cold_shelter_campfire_difficulty() -> void:
 	check(s.colony.population() == int(Defs.bdef("shelter")["beds"]), "Hard: %d alive, want %d" % [s.colony.population(), int(Defs.bdef("shelter")["beds"])])
 
 func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
+	Sky.both(func(_live): _stalkers_night_only_avoid_light_leave_at_dawn())
+
+func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	var s = _sim_on(Defs.Difficulty.HARD)
 	var h: Vector2i = s.colony.home
 	var fid := _build(s, "campfire", h, true)
@@ -1288,13 +1296,14 @@ func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 		break
 	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
-	s.day_time = 30 * 60
+	Sky.calm(s, Defs.DAY_TICKS)
+	Sky.clock(s, 30 * 60)
 	for i in 1500:
 		s.step()
 		check(s.creatures.count(STALKER) == 0, "a night stalker in daylight")
 		if s.creatures.count(STALKER) > 0:
 			return
-	s.day_time = Defs.NIGHT_START - 30
+	Sky.clock(s, Defs.NIGHT_START - 30)
 	var seen := {}
 	var closest := 1 << 30
 	var bad := 0
@@ -1317,12 +1326,12 @@ func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	check(bad == 0, "stalkers stood in campfire light %d times" % bad)
 	check(closest <= Defs.LIGHT_RADIUS + 3, "stalkers never came near the lit hero (closest %d tiles)" % closest)
 	check(s.hero_hp == Defs.HERO_HP and s.hero_down == 0, "hero hurt while standing in the light (hp %d)" % s.hero_hp)
-	s.day_time = Defs.DAY_TICKS - 60
+	Sky.clock(s, Defs.DAY_TICKS - 60)
 	_steps(s, 60 + Defs.DAWN_LEAVE_TICKS + 5)
 	check(s.creatures.count(STALKER) == 0, "%d stalkers still here after dawn" % s.creatures.count(STALKER))
 	# Peaceful: never any.
 	var p = _sim_on(Defs.Difficulty.PEACEFUL)
-	p.day_time = Defs.NIGHT_START - 30
+	Sky.clock(p, Defs.NIGHT_START - 30)
 	for i in 3000:
 		p.step()
 		if p.creatures.count(STALKER) > 0:

@@ -4,6 +4,7 @@ extends RefCounted
 ## Pure sim (no scene). Files: user://test_qafix_*.json only.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -352,8 +353,11 @@ func test_qafix_landing_not_in_a_pocket(t) -> void:
 ## Hard, no shelter, no campfire: a warning before dusk, and nobody dies in the first 60 s of
 ## the night. (Unfixed: the whole colony was dead 23-31 s after nightfall.)
 func test_qafix_hard_night_has_grace(t) -> void:
+	Sky.both(func(_live): _qafix_hard_night_has_grace(t))
+
+func _qafix_hard_night_has_grace(t) -> void:
 	var s = _sim(Defs.Difficulty.HARD)
-	s.day_time = Defs.NIGHT_START - 30 * 77
+	Sky.clock(s, Defs.NIGHT_START - 30 * 77)
 	s.events.clear()
 	var warned := false
 	var pop0: int = s.colony.population()

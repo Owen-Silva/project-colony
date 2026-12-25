@@ -5,6 +5,7 @@ extends RefCounted
 ## Plus the HUD's dusk warning a game minute before dark.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Creatures = preload("res://sim/creatures.gd")
@@ -41,7 +42,8 @@ func _night_among_stalkers(t, s) -> bool:
 	s.prev_y = s.hero_y
 	s.hero_hp = Defs.HERO_HP
 	s.hero_guard = 0
-	s.day_time = Defs.NIGHT_START
+	Sky.clock(s, Defs.NIGHT_START, spot.x)           # night where the hero stands
+	Sky.calm(s, Defs.DAY_TICKS)                      # the stalkers alone, no storm
 	for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
 		var c: Dictionary = s.creatures.spawn(Defs.Creature.STALKER, spot + o)
 		c.cd = 0
@@ -63,6 +65,9 @@ func _run_night(s) -> Array:
 	return [kos, low]
 
 func test_chill_full_health_hero_survives_the_night(t) -> void:
+	Sky.both(func(_live): _chill_full_health_hero_survives_the_night(t))
+
+func _chill_full_health_hero_survives_the_night(t) -> void:
 	var s = _sim(Defs.Difficulty.CHILL)
 	if not _night_among_stalkers(t, s):
 		return
@@ -71,9 +76,12 @@ func test_chill_full_health_hero_survives_the_night(t) -> void:
 	t.check(int(r[1]) < Defs.HERO_HP, "Chill: the stalkers never bit (lowest hp %d): they must still scare" % int(r[1]))
 	t.check(int(r[1]) >= mini(Creatures.CHILL_BITE_FLOOR, int(Defs.HERO_COLD_FLOOR[Defs.Difficulty.CHILL])),
 		"Chill: hp fell to %d" % int(r[1]))
-	t.check(s.day_time < Defs.NIGHT_START, "the run did not reach sunrise (day_time %d)" % s.day_time)
+	t.check(Sky.hour(s, s.hero_tile().x) < Defs.NIGHT_START, "the run did not reach sunrise (hour %d)" % Sky.hour(s, s.hero_tile().x))
 
 func test_hard_night_stalkers_still_knock_out(t) -> void:
+	Sky.both(func(_live): _hard_night_stalkers_still_knock_out(t))
+
+func _hard_night_stalkers_still_knock_out(t) -> void:
 	var s = _sim(Defs.Difficulty.HARD)
 	if not _night_among_stalkers(t, s):
 		return

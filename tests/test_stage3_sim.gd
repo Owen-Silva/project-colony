@@ -5,6 +5,8 @@ extends RefCounted
 ## v5 saves (+ v4 migration) and determinism. Pure sim (no scene). Files: t.tmp_dir only.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
+const Weather = preload("res://sim/weather.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -387,8 +389,16 @@ func test_s3_wind_follows_the_weather(t) -> void:
 		var a: int = Power.wind_pct_at(tk, false)
 		t.check(a >= Defs.WIND_PCT[0] and a <= Defs.WIND_PCT[1], "wind %d out of range at %d" % [a, tk])
 		t.check(Power.wind_pct_at(tk, true) == 2 * a, "storm should double the wind at %d" % tk)
-	var s = _sim(D.PEACEFUL, POWER_TECH + ["wind_power"])
+	Sky.both(func(live): _wind_storm(t, live))
+
+## The storm that turns the wheels twice as fast: any storm of the old clock, a severe gale on Hard under the live sky
+## (WeatherDefs.GALE_ON, GALE_WIND_PCT; rain brings no wind there).
+func _wind_storm(t, live: bool) -> void:
+	var s = _sim(D.HARD if live else D.PEACEFUL, POWER_TECH + ["wind_power"])
 	var c = s.colony
+	if live:
+		Sky.calm(s, 3000)
+		s.step()
 	var p := _area(s, 3, 1)
 	var tb := _put(t, s, "wind_turbine", p.x, p.y)
 	var pole := _put(t, s, "power_pole", p.x + 2, p.y)
@@ -398,7 +408,12 @@ func test_s3_wind_follows_the_weather(t) -> void:
 	t.check(calm == Power.wind_pct_at(c.tick, false), "colony wind")
 	t.check(c.power.output_of(b) == 4 * calm / 100 and c.power.net_of(tb) == c.power.net_of(pole), "turbine output %d at %d%%" % [c.power.output_of(b), calm])
 	t.check(c.power.network(c.power.net_of(tb)).supply == c.power.output_of(b), "network supply")
-	_cheat(s, "weather", ["storm", 30])
+	if live:
+		s.wx_force = PackedInt32Array()
+		Weather.force(s, Weather.GALE, c.home.x, c.home.y, 3000, 3)
+		s.step()
+	else:
+		_cheat(s, "weather", ["storm", 30])
 	t.check(c.storm_now, "storm cheat")
 	c.power.tick_second(c, {})
 	var storm: int = c.power.wind_pct(c)

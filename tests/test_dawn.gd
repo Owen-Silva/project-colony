@@ -6,6 +6,7 @@ extends RefCounted
 ## (about 56 jobless adults), taken through one night to the dawn.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const Colony = preload("res://sim/colony.gd")
@@ -25,12 +26,11 @@ static func _night_town(sd: int):
 	for b in c.buildings:
 		if int(b.workers) > 0:
 			c.set_workers(int(b.id), 0)
-	s.day_time = Defs.NIGHT_START + 30
-	s.storm_t = 0
-	s.storm_next = s.tick + Defs.DAY_TICKS * 4       # no storm in the test window
+	Sky.clock(s, Defs.NIGHT_START + 30)
+	Sky.calm(s, Defs.DAY_TICKS * 4)                  # no storm in the test window
 	for i in 600:
 		s.step()
-	s.day_time = Defs.DAY_TICKS - 3
+	Sky.clock(s, Defs.DAY_TICKS - 3)
 	s.step()
 	s.step()                                          # day_time = DAY_TICKS - 1: the call is still on
 	return s
@@ -49,6 +49,9 @@ static func _decided(a: Dictionary) -> bool:
 
 ## The old behaviour fails here: every jobless colonist searched in the dawn tick (56 > 4).
 func test_dawn_idle_searches_per_tick_capped(t) -> void:
+	Sky.both(func(_live): _dawn_idle_searches_per_tick_capped(t))
+
+func _dawn_idle_searches_per_tick_capped(t) -> void:
 	var s = _night_town(7)
 	var c = s.colony
 	t.check(c.night_call, "still night before the dawn step")
@@ -87,6 +90,9 @@ func test_dawn_idle_searches_per_tick_capped(t) -> void:
 ## Per tick, never more than the budget of idle searches, through the whole dawn burst (counted by hand: the colonists
 ## whose task or wait was empty before the step and set after it).
 func test_dawn_budget_every_tick(t) -> void:
+	Sky.both(func(_live): _dawn_budget_every_tick(t))
+
+func _dawn_budget_every_tick(t) -> void:
 	var s = _night_town(11)
 	var c = s.colony
 	var jl := _jobless(c)
@@ -113,6 +119,9 @@ func test_dawn_budget_every_tick(t) -> void:
 ## Same seed, same game; a save made in the middle of the dawn burst loads and plays on exactly like the unbroken
 ## run (the budget is derived per tick, nothing about it is saved).
 func test_dawn_same_game_and_save_mid_burst(t) -> void:
+	Sky.both(func(_live): _dawn_same_game_and_save_mid_burst(t))
+
+func _dawn_same_game_and_save_mid_burst(t) -> void:
 	var s1 = _night_town(5)
 	var s2 = _night_town(5)
 	for i in 4:
