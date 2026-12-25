@@ -362,7 +362,8 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 		var box := _army_up(m)
 		_army_calm(m, box)
 		for pg: Array in _pages(m) + [["Build", m.inventory, func(): m.inventory.open(m.sim)],
-				["Build, full stock", m.inventory, func(): m.sim.colony.stock.fill(9999); m.inventory.open(m.sim)]]:   # its widest
+				["Build, full stock", m.inventory, func(): m.sim.colony.stock.fill(9999); m.inventory.open(m.sim)],   # its widest and longest
+				["Build, the stock grows", m.inventory, func(): _stock_grows(m, box)]]:
 			var scr = pg[1]
 			var who := "%s %s" % [vp, pg[0]]
 			(pg[2] as Callable).call()
@@ -391,6 +392,16 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 			t.check(box.visible, "%s shut, the card is back" % who)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## The stock gets full while the page is open and the card is up on it.
+func _stock_grows(m, box) -> void:
+	m.sim.colony.stock.fill(0)
+	m.inventory.open(m.sim)
+	_page_calm(m, m.inventory)
+	_army_calm(m, box, [m.inventory.root])
+	m.sim.colony.stock.fill(9999)
+	m.inventory.refresh(m.sim)
+	m.inventory.panel.find_child("NewsRoom", true, false)._process(0.3)
 
 ## A button, a field, or a tile made of parts that takes the click itself (the Build page's).
 static func _takes_click(c: Control) -> bool:

@@ -47,7 +47,7 @@ ui/colony_hud.gd|s/ and _hint.text == HINT_STORE:/ and false:/|test_uifix_hud|sc
 ui/hud.gd|s/return c.get_child_count() == 0 or c is Container and not c is ScrollContainer/return c.get_child_count() == 0/|test_phone_hud|scene_test_small9_free_place_time
 ui/inventory.gd|s/^\tNewsRoom.add(panel, mid, .side.)/\tpass/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 ui/inventory.gd|s/^\t_tip_lock.autowrap_mode = .*/\tpass/|test_small9|scene_test_small9_hover_card_of_every_tile
-ui/inventory.gd|s/^\t\tl.size = Vector2(w, 0)/\t\tpass/|test_small9|scene_test_small9_hover_card_in_the_middle_and_with_a_long_name
+ui/news_room.gd|s/^\tvar past := .*/\tvar past := 0.0/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 ui/inventory.gd|s/^\tif p.x < g: .*/\tif false:/|test_small9|scene_test_small9_hover_card_in_the_middle_and_with_a_long_name
 ui/hud.gd|s/^\treturn _in_sight(r)/\treturn r/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 R
