@@ -36,6 +36,7 @@ var load_note := ""      # set by load_sim: "" or what the player must be told (
 var _backed := {}        # id -> the in-game day whose world.day<N>.json this store already wrote in this run
 var _thread: Thread = null   # save_sim_start's writer: one save at a time (every save, load and delete waits for it)
 var _tmp_only := {}      # id -> true: load_sim found world.tmp.json as the only good save and could not put it in place
+var _stuck := {}         # id -> true: load_sim could not read world.json, loaded world.prev.json, and the bad file is still there
 static var gate := Callable()   # tests only: gate.call(op, from, to) before a move, a copy or a delete; false = it fails
 var _saving := {}        # what _thread saves: _job's dictionary (the thread sets copied; read after it ends)
 
@@ -337,10 +338,12 @@ func save_wait() -> Dictionary:
 ## day_copy: this save also makes the day's copy; copied: it did. in_place: the new world.json is there.
 func _job(id: String, day: int) -> Dictionary:
 	return {"id": id, "day": day, "day_copy": not (_backed.has(id) and int(_backed[id]) == day), "copied": false, "in_place": false,
-		"tmp_only": _tmp_only.has(id)}
+		"tmp_only": _tmp_only.has(id), "stuck": _stuck.has(id)}
 
 ## got: what the writer gave back. No reason and no new file = it broke off.
 func _landed(job: Dictionary, got) -> String:
+	if not job.stuck:
+		_stuck.erase(job.id)   # (the bad file is out of the way, whatever became of the save)
 	if got is String and got != "":
 		return got
 	if not job.in_place:
@@ -357,7 +360,10 @@ func _landed(job: Dictionary, got) -> String:
 static func _write_copy(dir: String, d: Dictionary, job: Dictionary) -> String:
 	return _write_save(dir, SaveSystem.to_text(d), job)
 
+## With job.stuck (world.json is there, load_sim could not read it) the bad file moves aside first. When it will not go,
+## world.prev.json is the only good save in place: it is not touched, and the new save waits in world.tmp.json.
 static func _write_save(dir: String, text: String, job: Dictionary) -> String:
+	job.stuck = job.stuck and FileAccess.file_exists(dir + SAVE_FILE) and _move(dir + SAVE_FILE, dir + _unread_name(dir)) != OK
 	if not _tmp_into_place(dir, bool(job.tmp_only)):
 		return "the last save still waits in %s and can not be moved into place" % TMP_FILE
 	var f := FileAccess.open(dir + TMP_FILE, FileAccess.WRITE)
@@ -368,6 +374,8 @@ static func _write_save(dir: String, text: String, job: Dictionary) -> String:
 	var j := JSON.new()
 	if j.parse(FileAccess.get_file_as_string(dir + TMP_FILE)) != OK:
 		return "save check failed (tmp file unreadable)"
+	if job.stuck:
+		return "%s is unreadable and can not be moved out of the way: this save waits in %s" % [SAVE_FILE, TMP_FILE]
 	if FileAccess.file_exists(dir + SAVE_FILE):
 		if FileAccess.file_exists(dir + PREV_FILE):
 			_remove(dir + PREV_FILE)
@@ -392,7 +400,7 @@ static func _tmp_into_place(dir: String, only: bool = false) -> bool:
 	var tick := _save_tick(dir + TMP_FILE)
 	if tick < 0 or (not only and tick <= _save_tick(dir + PREV_FILE)):
 		return true
-	if FileAccess.file_exists(dir + SAVE_FILE) and _move(dir + SAVE_FILE, dir + "world.unread-%d.json" % _now()) != OK:
+	if FileAccess.file_exists(dir + SAVE_FILE) and _move(dir + SAVE_FILE, dir + _unread_name(dir)) != OK:
 		return false
 	if _move(dir + TMP_FILE, dir + SAVE_FILE) == OK:
 		return true
@@ -402,6 +410,13 @@ static func _tmp_into_place(dir: String, only: bool = false) -> bool:
 	if FileAccess.file_exists(dir + COPY_FILE):
 		_remove(dir + COPY_FILE)
 	return false
+
+## A name no kept file has yet (on Windows a move over one would take it away first).
+static func _unread_name(dir: String) -> String:
+	var n := _now()
+	while FileAccess.file_exists(dir + "world.unread-%d.json" % n):
+		n += 1
+	return "world.unread-%d.json" % n
 
 ## After a landed save: copies world.json to world.day<N>.json (overwriting) the first time this store saves world id
 ## on day N, then deletes every world.day<N>.json but the KEEP_DAYS highest N. Never fails the save: a problem is a
@@ -452,6 +467,7 @@ func load_sim(id: String, sim) -> String:
 		return "bad world id"
 	var dir := world_dir(id)
 	_tmp_only.erase(id)
+	_stuck.erase(id)
 	if not FileAccess.file_exists(dir + SAVE_FILE) and _save_tick(dir + TMP_FILE) > _save_tick(dir + PREV_FILE) \
 			and _load_checked(dir + TMP_FILE, sim) == "":
 		_tmp_into_place(dir)   # (it can not be: the next save tries again before it writes)
@@ -467,7 +483,7 @@ func load_sim(id: String, sim) -> String:
 				return "%s; previous save: %s" % [err, err2]
 			notes.append("The last save was cut off: loaded what it had written (day %d)." % int(sim.day))
 			if FileAccess.file_exists(dir + SAVE_FILE):
-				notes.append(_keep_aside(dir, SAVE_FILE, "world.unread-%d.json" % _now(), "Bad file"))
+				notes.append(_keep_aside(dir, SAVE_FILE, _unread_name(dir), "Bad file"))
 			if FileAccess.file_exists(dir + SAVE_FILE) or not _tmp_into_place(dir, true):
 				_tmp_only[id] = true
 			load_note = " ".join(notes)
@@ -476,7 +492,9 @@ func load_sim(id: String, sim) -> String:
 		var why := "missing" if not FileAccess.file_exists(dir + SAVE_FILE) else "unreadable (%s)" % err.get_slice(" at ", 0)
 		notes.append("Latest save %s: loaded the one before it (day %d)." % [why, int(sim.day)])
 		if FileAccess.file_exists(dir + SAVE_FILE):
-			notes.append(_keep_aside(dir, SAVE_FILE, "world.unread-%d.json" % _now(), "Bad file"))
+			notes.append(_keep_aside(dir, SAVE_FILE, _unread_name(dir), "Bad file"))
+			if FileAccess.file_exists(dir + SAVE_FILE):
+				_stuck[id] = true
 	# A leftover tmp newer than what loaded is a save that never landed (an older or unparseable one is
 	# a failed write the save already reported; the next save writes over it).
 	if FileAccess.file_exists(dir + TMP_FILE) and _save_tick(dir + TMP_FILE) > int(sim.tick):

@@ -197,6 +197,50 @@ func test_save_safe_2_tmp_held_open(t) -> void:
 	t.check(st.save_sim(id, _sim(x[40]), 1) == "" and _tick(dir + "world.json") == 40 and _tick(dir + "world.prev.json") == 25, "and it saves")
 	_done()
 
+## A world.json that can not be read and will not go (a virus scanner holds it): world.prev.json is the world, and no save
+## may cost it, however often the player tries.
+func test_save_safe_2_an_unreadable_world_that_will_not_go(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var id: String = w[0]
+	var dir: String = w[1]
+	var x: Dictionary = w[2]
+	var last = _sim(x[40])
+	var held := func(op: String, from: String, to: String) -> bool:
+		return not ("world.json" in [from.get_file(), to.get_file()] and op in ["move", "remove"])
+	_lay(dir, {"world.json": "{ not json", "world.prev.json": x[25]})
+	WorldStore.gate = held
+	var s = Sim.new()
+	t.check(st.load_sim(id, s) == "" and s.tick == 25, "loaded the one before it (tick %d)" % s.tick)
+	for i in 2:
+		var err: String = st.save_sim(id, last, 1)
+		t.check(err.contains("world.tmp.json"), "try %d says where the save is: '%s'" % [i, err])
+		t.check(_text(dir + "world.prev.json") == x[25], "try %d: the good save is gone" % i)
+		t.check(_tick(dir + "world.tmp.json") == 40, "try %d: the new one waits, whole" % i)
+	var tmp := _text(dir + "world.tmp.json")
+	_put(dir + "world.tmp.json", tmp.left(tmp.length() / 2))   # the next try, cut off by a power cut
+	t.check(_start(id) >= 25, "a world still loads")
+	WorldStore.gate = Callable()
+	t.check(st.save_sim(id, last, 1) == "" and _start(id) == 40 and _tick(dir + "world.prev.json") == 25, "free again: it lands")
+	t.check(st.save_sim(id, last, 1) == "" and _tick(dir + "world.json") == 40 and _tick(dir + "world.prev.json") == 40, "and so does the next")
+	var steps := [0]   # free again, and that save stops after each of its steps
+	var landed := false
+	var n := 0
+	while not landed and n < 30:
+		_lay(dir, {"world.json": "{ not json", "world.prev.json": x[25]})
+		WorldStore.gate = held
+		var store = WorldStore.new(TMP)
+		store.load_sim(id, s)
+		t.check(store.save_sim(id, last, 1) != "", "held")
+		_stop_after(n, steps)
+		landed = store.save_sim(id, last, 1) == ""
+		WorldStore.gate = Callable()
+		t.check(store.save_sim(id, last, 1) == "" and _tick(dir + "world.json") == 40 if n % 2 == 1 else _start(id) >= 25, "stop after step %d: %s" % [n, DirAccess.get_files_at(dir)])
+		t.check(_start(id) >= 25, "stop after step %d, the next start: %s" % [n, DirAccess.get_files_at(dir)])
+		n += 1
+	t.check(landed and n >= 3, "the walk reached the whole save (%d steps)" % n)
+	_done()
+
 # --- 5: meta.json, mp.json ---------------------------------------------------------------------------
 
 func test_save_safe_5_a_failed_move_never_goes_back_two_writes(t) -> void:

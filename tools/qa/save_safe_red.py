@@ -12,6 +12,8 @@ REDS = {
                        "	if false and _save_tick(dir + TMP_FILE) >")]),
     # 2: a save writes over the only good copy
     "p2": (SAFE, WS, [("	if not _tmp_into_place(dir, bool(job.tmp_only)):", "	if false:")]),
+    # 2, second reader's point 1: a world.json that can not be read, nor moved, costs the good world.prev.json
+    "r1": (SAFE, WS, [("	job.stuck = job.stuck and", "	job.stuck = false and")]),
     # 5: a failed move puts the .old in the file's place; and a write goes over the .tmp that waits
     "p5": (SAFE, WS, [("	return _move(tmp, path) == OK\n\nstatic func _move",
                        "	if _move(tmp, path) == OK:\n		return true\n	if not FileAccess.file_exists(path) and FileAccess.file_exists(old):\n"
