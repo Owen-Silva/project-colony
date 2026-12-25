@@ -8,7 +8,7 @@
 **Sun and weather (new worlds)**
 - Daylight moves across the world, so it's evening in one town while it's noon in another.
 - Storms move over the map, and you can see them coming.
-- Worlds you already have stay as they are.
+- Worlds you already have stay as they are, and a world you host starts without the two.
 
 **Your town**
 - Towns no longer get stuck after the charter. Some kept everything in the store and never made electronics again; now a town keeps back only what one building needs.
