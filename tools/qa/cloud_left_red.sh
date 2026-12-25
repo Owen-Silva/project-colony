@@ -7,6 +7,7 @@
 # TIP=<sha> (a list written for another branch, whose tip was <sha>): only what that branch changed in the file since the
 # commit is taken out, change by change, and what this tree has besides stays. "kept N" = changes that no longer fit alone.
 # If that leaves a script that does not load, the row runs once more with the whole old file there.
+# Where nothing at all fits (this tree has changed the same lines), only the old words go back into them (left_words.py).
 # "commit..later" on a line = only what changed from commit to later is taken out (the file got other things after it).
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
@@ -24,7 +25,11 @@ while read -r f b tf x err; do
 		git diff "$b" "$tip" -- "$one" > one.diff
 		git apply -R --reject one.diff 2>/dev/null || echo "      $one: kept $(grep -c '^@@' "$one.rej" 2>/dev/null) of $(grep -c '^@@' one.diff)"
 		rm -f "$one.rej"
-		git diff --quiet -- "$one" && echo "      $one: nothing taken out"
+		if git diff --quiet -- "$one"; then
+			git diff -U0 "$b" "$tip" -- "$one" > one.diff
+			echo "      $one: $(python3 tools/qa/left_words.py one.diff "$one")"
+			git diff --quiet -- "$one" && echo "      $one: nothing taken out"
+		fi
 	done
 	run "$n" "$tf"
 	git checkout -q -- sim net game ui
