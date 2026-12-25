@@ -12,6 +12,8 @@ const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const WorldStore = preload("res://game/world_store.gd")
 const ServerMain = preload("res://game/server_main.gd")
+const Console = preload("res://ui/console.gd")
+const Settings = preload("res://ui/settings.gd")
 
 const KEY := "5e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e005e5e5e00"
 
@@ -163,6 +165,60 @@ func scene_test_server_app_lands_hosts_stops(t) -> void:
 	_drop_server(t, m2)
 	store.delete_world(id)
 
+## A new world on a server starts with the shared clock and the old storms, while a new single-player world has the real
+## sun and live weather; the new-world settings are put back, and a save keeps the sky it has.
+func scene_test_server_app_new_world_sky(t) -> void:
+	var dir := _tmp(t) + "server_app_sky/"
+	var store = WorldStore.new(dir + "worlds/")
+	var id := String(store.create_world("Srv Sky", 8642, Defs.Difficulty.CHILL, "").get("id", ""))
+	var port := free_port()
+	var sun: bool = Sim.sun_new_worlds
+	var wx: bool = Sim.weather_new_worlds
+	var m = _server(t, dir, ["--server", id, "--port=%d" % port])
+	var s = m.server
+	t.check(s != null and s.state == "ready" and s.sim != null, "the server is up")
+	if s == null or s.sim == null:
+		_drop_server(t, m)
+		store.delete_world(id)
+		return
+	if s.net != null:
+		s.net.log_lines = false
+	t.check(not s.sim.sun_on and not s.sim.sun_pending, "a new server world: the real sun is off")
+	t.check(not s.sim.weather_on and not s.sim.wx_pending, "a new server world: live weather is off")
+	t.check(Sim.sun_new_worlds == sun and Sim.weather_new_worlds == wx, "the new-world settings are back as they were")
+	var one = load("res://game/main.gd").new_sim(8642, Defs.Difficulty.CHILL)
+	t.check(one.sun_on and one.weather_on, "a new single-player world has both (sun %s, weather %s)" % [one.sun_on, one.weather_on])
+	_drop_server(t, m)
+	var back = Sim.new()
+	t.check(store.load_sim(id, back) == "" and not back.sun_on and not back.weather_on, "the server's save has both off too")
+	# To turn both on for that world its owner stops the server, opens the world in the game, types both and saves.
+	for line in ["/sun on", "/weather on"]:
+		var r: Dictionary = Console.parse(line, back.tick, back.seed, true, back)
+		t.check(r.cmd is Dictionary and not r.error, "%s is a command (%s)" % [line, r.reply])
+		if r.cmd is Dictionary:
+			back.enqueue(r.cmd)
+	for i in 3:
+		back.step()
+	t.check(store.save_sim(id, back, Settings.VERSION) == "", "saved after both were typed")
+	m = _server(t, dir, ["--server", id, "--port=%d" % port])
+	s = m.server
+	t.check(s != null and s.state == "ready" and s.sim != null and (s.sim.sun_on or s.sim.sun_pending) and (s.sim.weather_on or s.sim.wx_pending),
+		"the server goes on with the sun and live weather on or coming on")
+	if s != null and s.net != null:
+		s.net.log_lines = false
+	_drop_server(t, m)
+	# A world that was saved with both on (played alone first) is hosted as it was saved.
+	var id2 := String(store.create_world("Srv Sky On", 8642, Defs.Difficulty.CHILL, "").get("id", ""))
+	t.check(store.save_sim(id2, one, Settings.VERSION) == "", "the single-player world is saved")
+	m = _server(t, dir, ["--server", id2, "--port=%d" % port])
+	s = m.server
+	t.check(s != null and s.state == "ready" and s.sim != null and s.sim.sun_on and s.sim.weather_on, "a save with both on is hosted with both on")
+	if s != null and s.net != null:
+		s.net.log_lines = false
+	_drop_server(t, m)
+	store.delete_world(id)
+	store.delete_world(id2)
+
 ## Every way it can't start says why on one line and quits with its code: port busy 2, no world 3, bad --port 4.
 func scene_test_server_app_start_failures(t) -> void:
 	var dir := _tmp(t) + "server_app_fail/"
@@ -296,6 +352,9 @@ func scene_test_server_app_title_joins(t) -> void:
 		t.check(m._srv_pid == 0 and m.net.ended.is_connected(m._net_ended) and not m.net.ended.is_connected(m._server_ended),
 			"handed over to the normal joined-world handlers")
 		t.check(Contract.session() == m.net, "the join is MY session")
+		# The admin is a joined player here, so the console refuses both (HOST.md says how a server's owner turns them on).
+		for line in ["/sun on", "/weather on"]:
+			t.check(String(Console.parse(line, m.sim.tick, m.sim.seed, m.console._is_host(), m.sim).reply) == Console.HOST_ONLY, "%s is refused on a joined server" % line)
 		if m.net.has_method("stop_server"):
 			t.check(String(m.net.stop_server()) == "", "Stop server asked")
 			_pump(func(): return [srv.net, m.net], func(): return srv.state == "done" and m.net == null, 8000, func(): srv._process(0.0))
