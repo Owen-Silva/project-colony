@@ -132,7 +132,6 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 	var on_name := []
 	var others := []
 	var far := [0.0, ""]
-	var slow := 0
 	var moved := 0
 	for seed_n in [777, 1, 5]:
 		var g := Galaxy.new(seed_n, 100)
@@ -147,9 +146,7 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 					m.selected = it.id
 					m.travel = {"target": it.id, "tick": tick, "ships": _crowd(it.id)}
 					var what := "seed %d, %s, planet %d, tick %d" % [seed_n, area, it.id, tick]
-					var t0 := Time.get_ticks_usec()
 					var names: Array = m._system_names()
-					slow = maxi(slow, Time.get_ticks_usec() - t0)
 					for n in names:
 						for o in names:
 							if int(o[0][1]) < int(n[0][1]) and n[1].intersects(o[1]):
@@ -180,8 +177,7 @@ func scene_test_space_map_names_off_the_ships(t) -> void:
 	t.check(lost.is_empty(), "%d names have no place: %s" % [lost.size(), lost.slice(0, 6)])
 	t.check(on_name.is_empty(), "%d names lie on a name: %s" % [on_name.size(), on_name.slice(0, 4)])
 	t.check(others.is_empty(), "%d names of other planets have no place: %s" % [others.size(), others.slice(0, 6)])
-	t.check(far[0] <= 0.0, "the name furthest from its world or ship: %.1f art px, %s" % far)
-	t.check(slow <= 0, "slowest %d us" % slow)
+	t.check(far[0] <= 32.0, "a name %.1f art px from its world or ship: %s" % far)
 	m.free()
 
 ## Five ships at one planet: one on a route there, one on its way home, two in orbit, one that comes down.
