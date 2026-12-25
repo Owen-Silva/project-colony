@@ -310,6 +310,10 @@ func _drop() -> void:
 	if not check("the ground opens", await qa.until(func(): return pk.is_open(), 8.0)):
 		return
 	await qa.until(func(): return not pk.looking(), 12.0)
+	# the words about a place are worked out after the ground in view is drawn: on a slow machine later than half a second
+	var t0 := Time.get_ticks_msec()
+	await qa.until(func(): return not pk.lines.has(""), 20.0)
+	print("JOINQA note words of %d places after %d ms: %s" % [pk.lines.size(), Time.get_ticks_msec() - t0, pk.lines])
 	await qa.wait(0.5)
 	var ground = qa.node("Ground")
 	# the words of game/drop_search.gd line(): what the ground is, and how far from the town he has seen

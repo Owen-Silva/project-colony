@@ -409,12 +409,28 @@ func clear_ui() -> bool:
 		note("clear_ui: still open %s" % str(left))
 	return ok and not left.has("players panel")
 
-## Esc until the pause menu (hud.panel) shows, at most 4 presses; each press notes the layers it had to peel.
+## What stands over the whole game and takes an Esc before main sees it ("" = nothing): the title page, the loading picture
+## (game/prewarm.gd: it eats every key while it is up), the ground being painted (game/landing_cover.gd).
+func top_cover() -> String:
+	if main.title != null and main.title.visible:
+		return "title"
+	if main.find_child("PrewarmCover", true, false) != null:
+		return "loading picture"
+	if main.chunks != null and main.chunks.cover != null and is_instance_valid(main.chunks.cover) and main.chunks.cover.covering():
+		return "land being painted"
+	return ""
+
+## Esc until the pause menu (hud.panel) shows, at most 4 presses; each press notes the layers it had to peel. No press
+## while the world is still loading: a player waits for that too.
 func open_pause_menu() -> bool:
 	for i in 4:
 		if main.hud.panel.visible:
 			return true
-		note("open_pause_menu: Esc %d, open layers %s" % [i + 1, str(open_layers())])
+		var t0 := Time.get_ticks_msec()
+		var first := top_cover()
+		await until(func(): return top_cover() == "", 60.0)
+		note("open_pause_menu: Esc %d, title %s, playing %s, cover '%s' (was '%s', waited %d ms), open layers %s" % [i + 1,
+			str(main.title.visible), str(main.playing), top_cover(), first, Time.get_ticks_msec() - t0, str(open_layers())])
 		await qa.tap(KEY_ESCAPE)
 		await until(func(): return main.hud.panel.visible, 1.0)
 	return main.hud.panel.visible
