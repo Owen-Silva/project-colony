@@ -5,6 +5,7 @@
 #   orbit 1/2  only the first half of it (for a second run beside it)
 #   routes   the cargo routes: groups flights, routes and line2, or only those named in $2
 #   rest     cargo routes cost and screens (needs cloudtest --display), the space line's repairs, the space screens, one peace
+#   names '<rule>' ...  only these rules of red_orbit_drops.py (a part of the name will do); before that their tests as they are, green
 # Cloud only. Every script is loaded first and the run stops there on an error. Judge by the last line, "ALL RED OK|BAD <what>".
 set -u
 WHAT=${1:-orbit}
@@ -49,6 +50,18 @@ case "$WHAT" in
 			bash tools/qa/cloud_space_routes_red.sh $g | tee shots/redall/routes_$g.txt
 			grep -aq "^RED GATE OK" shots/redall/routes_$g.txt || bad=1
 		done
+		;;
+	names)
+		for f in ${GREEN:-test_one_peace test_orbit test_orbit_joined}; do
+			l=shots/redall/green_$f.txt
+			COLONY_TEST_ONLY=$f.gd timeout 600 "$G" --headless --path . -s tests/run_tests.gd > "$l" 2>&1
+			echo "== as it is, $f: $(grep -aE '[0-9]+ passed' "$l" | tail -1)"
+			grep -aE "^  \[|SCRIPT ERROR|Parse Error|Error calling" "$l" | cut -c1-300 | head -20
+			grep -aqE "[1-9][0-9]* passed, 0 failed" "$l" || bad=1
+			grep -aqE "SCRIPT ERROR|Parse Error|Error calling" "$l" && bad=1
+		done
+		python3 tools/qa/red_orbit_drops.py "$G" "${@:2}" 2>&1 | tee shots/redall/names.txt
+		grep -aq "^RED PROOFS OK" shots/redall/names.txt || bad=1
 		;;
 	*) echo "ALL RED BAD (no such group: $WHAT)"; exit 1 ;;
 esac
