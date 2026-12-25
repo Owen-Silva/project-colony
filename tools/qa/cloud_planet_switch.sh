@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # A press on the planet button, part by part: tools/qa/planet_switch_probe.gd (cloudtest --display). SWP lines are the answer.
+# SWP_GEN=1: home is an old world (its ground is never baked, as in space_flight_qa.gd); a new game has 2.
 # With a commit as argument the same probe also runs on that older tree, on the same machine, old new new old.
 # Judge by "FLYQA GATE OK|BAD" of each run and the closing "SWP GATE OK|BAD".
 set -u
@@ -20,7 +21,7 @@ one() {   # <name> <tree>
 	mkdir -p "$NEW/shots/$1"
 	echo "== $1 $R"
 	( cd "$2" && timeout -k 20 1000 "$G" --path . --resolution "$R" --rendering-driver opengl3 -s tools/qa/planet_switch_probe.gd \
-		--no-title --seed=${SWP_SEED:-20261} -- --out="$NEW/shots/$1" ) > "swp_$1.log" 2>&1
+		--no-title --seed=${SWP_SEED:-20261} --worldgen=${SWP_GEN:-2} -- --out="$NEW/shots/$1" ) > "swp_$1.log" 2>&1
 	echo "exit $?"
 	cp "swp_$1.log" "shots/$1/"
 	if [ -n "$OLD" ]; then
