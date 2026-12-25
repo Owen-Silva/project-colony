@@ -48,7 +48,8 @@ const MAT_SPLIT := [[], [["planks", 6000], ["cut_stone", 4000]], [["planks", 600
 ## Dictionaries in pid order: {pid, owner, kind, cell, work_h, done_mh (milli builder-hours), done_h (= done_mh / 1000,
 ## read by contracts and officials), mats [[g, need, got, bid]], materials_bp (share of the materials on site, by base
 ## value, bp), approved, state ("queued" | "active" | "done" | "cancelled"), contractor (-1), spent (mills), h0, crew,
-## bid_c, last_h (last progress hour), end_h, made (builder-hours that replaced missing materials)}.
+## bid_c, last_h (last progress hour), end_h, made (builder-hours that replaced missing materials)}; only when set: lv (level
+## above 1), x (1 = an expansion), fin (1 = the bank paid for its last hours once: finish_cost).
 var projects: Array = []
 var next_pid := 0
 var crew_h_last := 0                 # builder-hours the crews added last hour
@@ -947,6 +948,27 @@ func waits_for_goods(pid: int) -> bool:
 	if p == null or not _live(p) or not bool(p.approved) or _mat_frac(p) >= DE.BP:
 		return false
 	return int(p.done_mh) >= int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP and econ().h - int(p.last_h) >= CREW_WAIT_H
+
+## Lane site-finish. What the last hours of project pid cost, when that is all it wants: every good is on the site, nobody
+## has worked for CREW_WAIT_H hours, and the bank has not paid for its end before (finish_paid); else 0.
+func finish_cost(pid: int) -> int:
+	var p = _find(pid)
+	if p == null or not _live(p) or not bool(p.approved) or p.has("fin"):
+		return 0
+	if _mat_frac(p) < DE.BP or econ().h - int(p.last_h) < CREW_WAIT_H:
+		return 0
+	return remaining_cost(pid)
+
+## The bank has lent for the last hours of project pid: once per site.
+func finish_paid(pid: int) -> void:
+	var p = _find(pid)
+	if p != null:
+		p["fin"] = 1
+
+## The part of that loan its company still needs for the site, mills: not to be repaid before it is used.
+func finish_kept(pid: int) -> int:
+	var p = _find(pid)
+	return remaining_cost(pid) if p != null and p.has("fin") else 0
 
 ## Lane site-order. The in-house crew project pid has work for right now (its size), 0 = none: goods missing, all done, no crew.
 func crew_wanted(pid: int) -> int:

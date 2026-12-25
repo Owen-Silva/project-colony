@@ -589,6 +589,7 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 ## While it is at home its company borrows for the goods as one without a crew does.
 ## A crew that walked off unpaid is asked back once its site has work for it and the cash covers CREW_BACK_D days of its
 ## wages: nobody else ever works on a site with a crew of its own, so without this such a site stood until it was given up.
+## For the last hours the cash for just those is enough (_last_hours).
 func _crew_day(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var si: int = kind[fid]
@@ -608,8 +609,9 @@ func _crew_day(e, fid: int) -> void:
 	int_d[fid] = it
 	cap_book[fid] += it
 	if crew_n[fid] <= 0:
+		_last_hours(e, fid)
 		var back: int = e.construction.crew_wanted(proj[fid])
-		if back <= 0 or lg.bal(acct) < _crew_wages(e, back) * CREW_BACK_D:
+		if back <= 0 or lg.bal(acct) < mini(_crew_wages(e, back) * CREW_BACK_D, e.construction.remaining_cost(proj[fid])):
 			return
 		crew_n[fid] = back
 	if refused_d[fid] >= CREW_UNPAID_D:
@@ -622,6 +624,20 @@ func _crew_day(e, fid: int) -> void:
 		_post_crew(e, fid, 0, false, DE.Cause.SHORTAGE)
 	else:
 		_post_crew(e, fid, crew_n[fid], false)
+
+## Lane site-finish: a site that has all its goods and stands still because its company's money AND credit are used up (goods
+## bought dear, wages, interest) gets what its last hours cost, once per site (construction.finish_cost, bank.lend_finish):
+## the finished building is worth more to the bank than a ruin. While its own credit covers it, that is used.
+func _last_hours(e, fid: int) -> void:
+	var acct := DE.ACC_FIRM + fid
+	var left: int = e.construction.finish_cost(proj[fid])
+	var miss: int = left - e.ledger.bal(acct)
+	if left <= 0 or miss <= 0:
+		return
+	if e.bank.credit_limit(acct) >= miss:
+		e.bank.lend_to(acct, miss, proj_cause[fid])
+	elif e.bank.lend_finish(acct, miss, proj_val[fid], proj_cause[fid]) > 0:
+		e.construction.finish_paid(proj[fid])
 
 ## An in-house crew of cnt by the builder sector's class mix.
 func _crew_split(cnt: int) -> PackedInt64Array:
@@ -700,6 +716,8 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	# 4 interest (may overdraw: distress below)
 	var it: int = e.bank.charge_interest(acct)
 	int_d[fid] = it
+	if proj[fid] >= 0:
+		_last_hours(e, fid)
 	# 5 profit
 	var bal: int = lg.bal(acct)
 	var dep: int = cap_book[fid] * s_dep[si] / DE.BP / DE.QUARTER_DAYS
@@ -743,7 +761,7 @@ func _firm_day(e, fid: int, slot: int, ctx: PackedInt64Array) -> void:
 	_day_plan = false
 	# 10 finance: repay from cash above the reserve
 	cash = lg.bal(acct)
-	var res := reserve(fid)
+	var res: int = reserve(fid) + e.construction.finish_kept(proj[fid])
 	var ln: int = lg.loan(acct)
 	if status[fid] == DE.FS_ACTIVE and ln > 0 and cash > res:
 		var amt: int = ln / AMORT_DAYS + 1 + maxi(0, cash - 3 * res) / 2

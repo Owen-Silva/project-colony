@@ -29,7 +29,7 @@ def quick(f):
     print("QUICK", f, got, "errors", errors(out))
     print("\n".join(re.findall(r"^(?: *FAIL .*|  \[.*|GROW.*|RESCAP.*|SITEQUEUE.*|.*(?:SCRIPT ERROR|Parse Error).*)", out, re.M)[:30]))
     return not (got.endswith(" 0 failed") and not got.startswith("0 ") and errors(out) == 0)
-FILES = os.environ.get("FILES") or "test_site_crew,test_small7_age,test_small7_firms,test_cit_births_fix,test_firm_gone,test_firm_goods,test_econ_l5,test_econ_levels,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
+FILES = os.environ.get("FILES") or "test_site_finish,test_site_crew,test_small7_age,test_small7_firms,test_cit_births_fix,test_firm_gone,test_firm_goods,test_econ_l5,test_econ_levels,test_site_queue,test_levels_b2,test_levels,test_home_planks,test_reserve_cap,test_cit_home_growth,test_brick_first,test_bricks,test_fs_econ,test_fs_fix_econ,test_econ_l4,test_econ_l4_contracts,test_econ_market,test_econ_owed,test_econ_l7,test_panel1222,test_econ_ui,test_uifix_screens,test_econ_l3,test_firm_grow,test_charter_grace,test_net_growth"
 FILES = FILES.split(",")
 ALONE = [f for f in FILES if re.search(r"^\d+ %s\.gd alone" % f, open("tests/shard_times.txt").read(), re.M)]   # (they check a time budget)
 with ThreadPoolExecutor(4) as pool:
@@ -42,6 +42,8 @@ H, AGE, HIRE = "sim/citizens/host_colony.gd", "test_small7_age", "test_small7_fi
 Q = "test_site_crew"
 PRE = "test_sitecrew_"
 def q(*names): return [PRE + n for n in names]
+B, FIN = "sim/econ/bank.gd", "test_site_finish"
+def fin(*names): return ["test_sitefin_" + n for n in names]
 ERRORS_WANTED = []
 CASES = [
     ("base", F, "if e.construction.waits_for_goods(proj[fid]):", "if false:", Q, q("goes_home", "comes_back", "save_load")),
@@ -60,6 +62,15 @@ CASES = [
     ("work_left", K, "return int(p.done_mh) >= int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP and", "return", Q, q("who_waits")),
     ("goods_there", K, "or not bool(p.approved) or _mat_frac(p) >= DE.BP:", "or not bool(p.approved):", Q, q("who_waits")),
     ("no_permit", K, "or not bool(p.approved) or _mat_frac(p) >= DE.BP:", "or _mat_frac(p) >= DE.BP:", Q, q("who_waits")),
+    ("fin_crew_site", F, "\t\t_last_hours(e, fid)\n\t\tvar back", "\t\tvar back", FIN, fin("own_crew", "once", "value", "save_load")),
+    ("fin_growing", F, "\tif proj[fid] >= 0:\n\t\t_last_hours(e, fid)\n", "", FIN, fin("growing")),
+    ("fin_crew_back", F, "mini(_crew_wages(e, back) * CREW_BACK_D, e.construction.remaining_cost(proj[fid]))", "_crew_wages(e, back) * CREW_BACK_D", FIN, fin("own_crew")),
+    ("fin_kept", F, " + e.construction.finish_kept(proj[fid])", "", FIN, fin("kept")),
+    ("fin_goods", K, "_mat_frac(p) < DE.BP or econ()", "econ()", FIN, fin("goods_missing")),
+    ("fin_idle", K, " or econ().h - int(p.last_h) < CREW_WAIT_H", "", FIN, fin("not_while_working")),
+    ("fin_once", K, ' or p.has("fin"):', ":", FIN, fin("once")),
+    ("fin_value", B, "mini(project_limit(value), _room(e.ledger))", "_room(e.ledger)", FIN, fin("value")),
+    ("fin_shut_out", B, " or _shut_out(e, acct - DE.ACC_FIRM):", ":", FIN, fin("shut_out")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
