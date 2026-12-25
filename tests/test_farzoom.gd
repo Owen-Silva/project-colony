@@ -256,6 +256,9 @@ func scene_test_farzoom_a_wide_screen_wheels_in(t) -> void:
 ## glide has ended the new ones come by the clock (180 a second), never more than 9 in a frame; under the glide still 3.
 func scene_test_farzoom_a_slow_machine_catches_up(t) -> void:
 	var r = _make(t)
+	# Every chunk of a view is built in that view's frame, however slow this machine is: one still being built while the
+	# frames below are counted has its tile drawn again at once, on top of the new ones (changed ground does not wait).
+	r.budget_usec = 1 << 30
 	var lefts: Array = []
 	for row: Array in [[60.0, 3], [30.0, 6], [10.0, 9]]:   # frames a second, tiles in a frame
 		r.far_period_fixed = 0

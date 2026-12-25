@@ -12,6 +12,7 @@ const WHEELS := [[1.0, 0.5], [0.5, 0.25], [0.25, 0.5], [1.0, 0.25]]
 const STEPS := 18
 
 func _initialize() -> void:
+	await process_frame                       # (the root is not in the tree before; without it no far tile is made)
 	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
 	for size: Vector2 in SIZES:
 		for w: Array in WHEELS:
@@ -56,6 +57,8 @@ func _initialize() -> void:
 				upd = mini(upd, worst_u)
 				holder.free()
 			print("FAR COST size=%dx%d wheel=%s->%s covered_us=%d asked=%d earlier=%d update_us=%d most_drawn=%d in_view=%d" % [size.x, size.y, w[0], w[1], best, asked, earlier, upd, drawn, in_view])
+			if in_view == 0 or drawn == 0:
+				print("FAR COST BAD: no far tile was made, this measured nothing")
 	print("FAR COST done")
 	quit(0)
 

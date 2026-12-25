@@ -277,6 +277,7 @@ func scene_test_lvplace_the_hands_level_is_named(t) -> void:
 	for row: Array in [["coal_generator", 1, "Coal generator"], ["coal_generator", 6, "Solar tower (L6)"],
 			["coal_generator", 7, "Fusion reactor (L7)"], ["house", 1, "House"], ["house", 4, "Apartment block (L4)"]]:
 		m.set_hand("")
+		m._placed_kind = ""                                  # (nothing placed in this round yet)
 		m.recent = []
 		m.set_hand(row[0], true, row[1])
 		var cost: String = Contract.cost_text(Defs.bdef(row[0]).cost if row[1] == 1 else Levels.cost(row[0], row[1]))
