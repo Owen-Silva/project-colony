@@ -1596,11 +1596,6 @@ func side_rects() -> Array:
 		out.append(_extra.get_global_rect())
 	return out
 
-## Lane closed-off: the red line's status word, asked when the panel opens and then once a second, not at every refresh.
-const WAY_MS := 900              # refresh() comes every 250 ms: the fourth one asks
-var _way_at := 0
-var _way_word := ""
-
 func show_building(sim, id: int) -> void:
 	var c = Contract.colony(sim)
 	var b = c.building(id)
@@ -1867,6 +1862,10 @@ static func alert_line(sim, b: Dictionary, st := "?") -> String:
 ## Lane fs-final (simp-c finding): the home-side red line's next step. True to the sim: Pathfind walks only passable
 ## terrain past other buildings (World.passable), so moving what blocks the way or bridging water (bridges.gd clears
 ## the flag) gives a way there; a road only speeds walking (Defs.ROAD_SPEED_PCT) and makes no new way.
+## Lane closed-off: the red line's status word, asked when the panel opens and then once a second, not at every refresh.
+const WAY_MS := 900              # refresh() comes every 250 ms: the fourth one asks
+var _way_at := 0
+var _way_word := ""
 const SHUT_LINE := "Nobody can get in: buildings stand all round it.\nTake one of them away to open a way."
 const UNREACH_STEP := "Clear a path or build a bridge to it."
 
