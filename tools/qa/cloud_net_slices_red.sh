@@ -21,6 +21,8 @@ def run(name):
     return out
 # name, file, text, text instead, test that must fail, words its message must hold
 CASES = [
+    ("defences", L, "return hash(s.defences.canonical()) if s.defences != null and not s.defences.is_empty() else 0", "return 0", MOVES, "defences: w:defences moves"),
+    ("defences_unseen", L, "return hash(s.defences.canonical()) if s.defences != null and not s.defences.is_empty() else 0", "return 0", T + "found_and_repaired_defences", "a trap: named"),
     ("raids", L, "if not ra.is_empty(): wa", "if false: wa", MOVES, "raids: w:war moves"),
     ("civ_war", L, "if s.civ_war != null and s.civ_war.has_state(): wa", "if false: wa", MOVES, "civ_war: w:war moves"),
     ("town_fight", L, "if s.town_fight != null and s.town_fight.has_state(): wa", "if false: wa", MOVES, "town_fight: w:war moves"),

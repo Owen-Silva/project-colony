@@ -15,9 +15,11 @@ const Letters = preload("res://sim/letters.gd")
 const Transport = preload("res://sim/transport/transport.gd")
 const Slices = preload("res://tests/test_net_slices.gd")
 const TLS = preload("res://tests/test_lockstep.gd")
+const WD2 = preload("res://tests/test_army_wire_defences2.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 
-const NEW := ["w:war", "w:traffic", "w:rules"]
-const WORDS := {"w:war": "the world (raids and wars)", "w:traffic": "the world (letters, ships and planes)",
+const NEW := ["w:defences", "w:war", "w:traffic", "w:rules"]
+const WORDS := {"w:defences": "the world (guns and traps)", "w:war": "the world (raids and wars)", "w:traffic": "the world (letters, ships and planes)",
 	"w:rules": "the world (players on their way in)", "w:army": "the world (armies)"}
 
 ## Functions state_array() calls that only read or choose, so their own names are no parts of the hash.
@@ -26,8 +28,6 @@ const NOT_READ := ["mp_world", "_flush_hero"]
 const PLAIN := ["and", "or", "not", "if", "elif", "else", "for", "in", "var", "return", "null", "true", "false", "int",
 	"bool", "String", "Array", "Dictionary", "PackedInt32Array", "JSON", "Player", "range", "players", "colony", "func", "is", "as",
 	"p.hero", "p.colony", "p.pid"]
-## Lane orbit-join brings the slice "w:defences" together with sim/space/drops.gd. Until then this one part is a known gap.
-const LATER := {"defences": "res://sim/space/drops.gd"}
 
 ## part -> the slice that must show it. Names as in the source: a bare name is a field of Sim, "p." a player's seat, "h." his
 ## hero, "c." his colony. "p1" / "c1:stock": the part is changed on colony 1 (Sim's own hero_x and so on are colony 0's).
@@ -308,9 +308,6 @@ func test_net_slices_all_every_part_moves_its_slice(t) -> void:
 		t.check(s.state_hash() != full, part + ": the full hash moves")
 		h = _all(s)
 		var got := _changed(now, h)
-		if LATER.has(part) and not FileAccess.file_exists(LATER[part]):
-			print("NET SLICES known gap: %s (its slice comes with %s), slices that move now: %s" % [part, LATER[part], got])
-			continue
 		t.check(got.has(PARTS[part]), "%s: %s moves (moved: %s)" % [part, PARTS[part], got])
 	L.dispose()
 
@@ -319,7 +316,7 @@ func test_net_slices_all_every_part_moves_its_slice(t) -> void:
 func test_net_slices_all_same_after_a_load(t) -> void:
 	var L := _loop()
 	var s = L.host.sim
-	for part in ["c.walls", "raids", "town_fight", "letters", "transport", "joining"]:
+	for part in ["c.walls", "defences", "raids", "town_fight", "letters", "transport", "joining"]:
 		t.check(_change(s, part) == "", part + " is there")
 	var c = s.players[1].colony
 	t.check(c.canonical_part("walls") == JSON.stringify(c.to_dict()["walls"], "", true), "the walls' words are the save's")
@@ -328,7 +325,7 @@ func test_net_slices_all_same_after_a_load(t) -> void:
 	var err: String = SaveSystem.from_json(SaveSystem.to_json(s, 1), b)
 	t.check(err == "", "it loads: " + err)
 	t.check(_changed(_all(s), _all(b)) == [], "the same slices after a load: %s" % [_changed(_all(s), _all(b))])
-	t.check(NEW.all(func(k): return Lockstep.slice_hash(b, k) != 0), "and all three have something")
+	t.check(NEW.all(func(k): return Lockstep.slice_hash(b, k) != 0), "and every new one has something")
 	# What they cost.
 	for k in NEW + ["w:army", "w:creatures", "c1:walls"]:
 		var t0 := Time.get_ticks_usec()
@@ -406,6 +403,46 @@ func test_net_slices_all_found_and_repaired_walls(t) -> void:
 	for s in [L.host.sim, L.cl.sim]:
 		t.check(_wall(s) == "", "a palisade on both")
 	_heal(t, L, "a wall", "c1:walls", "Guest's colony (walls)", func(s): s.players[1].colony.walls.hp[0] -= 1)
+	L.dispose()
+
+## The host has a gun, a trap and a manned tower when a friend joins: the world he is sent has the same slice, 600 ticks
+## later (the gun shot at a bandit meanwhile) it is still the same, and a difference in a trap is found and repaired.
+func test_net_slices_all_found_and_repaired_defences(t) -> void:
+	var s = WD2._solo(WD2.SEED_D)
+	var at: Vector2i = WD2._free_block(s, s.colony, 12, 1)
+	t.check(at.x >= 0, "free ground")
+	if at.x < 0:
+		return
+	var x := func(n: int) -> int: return posmod(at.x + n, Defs.WORLD_W)
+	WD2._apply_now(s, [Commands.wall(0, at.x, at.y, at.x, at.y, "tower"), Commands.wall(0, x.call(5), at.y, x.call(5), at.y, "gun_turret")])
+	var u: int = WD2._soldier(s, AD.player_faction(0), x.call(2), at.y)
+	WD2._apply_now(s, [Commands.garrison(0, at.x, at.y, [u])])
+	t.check(s.defences.add_trap(x.call(11), at.y, 0, s.tick) == "", "a trap")
+	t.check(s.defences.t_key.size() == 1 and s.defences.r_key.size() == 1 and s.defences.garrison_tower(u) >= 0, "a gun, a trap, a man in the tower")
+	var L := TLS.Loop.new(0, s)
+	L.join()
+	for i in 20:
+		if L.cl.sim != null:
+			break
+		L.run(1)
+	_level(L)
+	var hs = L.host.sim
+	t.check(L.cl.sim != null and L.cl.sim.defences.garrison_tower(u) >= 0, "the friend is in, with the man in the tower")
+	t.check(Lockstep.slice_hash(hs, "w:defences") != 0 and _changed(_all(hs), _all(L.cl.sim)) == [], "the same on both when he joins: %s" % [_changed(_all(hs), _all(L.cl.sim))])
+	for q in [hs, L.cl.sim]:
+		q.army.spawn("militia", AD.Faction.BANDIT, x.call(8) * AD.SUB + AD.SUB / 2, at.y * AD.SUB + AD.SUB / 2)
+	var was: Array = Array(hs.defences.canonical())
+	var t0: int = hs.tick
+	for i in 700:
+		if hs.tick >= t0 + 600:
+			break
+		L.run(1)
+	_level(L)
+	t.check(hs.tick >= t0 + 600 and L.cl.sim.tick == hs.tick, "600 ticks later (%d, %d)" % [hs.tick - t0, L.cl.sim.tick - t0])
+	t.check(Array(hs.defences.canonical()) != was, "the gun was busy")
+	t.check(hs.defences.t_key.size() == 1 and hs.defences.r_key.size() == 1 and hs.defences.garrison_tower(u) >= 0, "all three still there")
+	t.check(L.desyncs.is_empty() and _changed(_all(hs), _all(L.cl.sim)) == [], "still the same: %s %s" % [L.desyncs, _changed(_all(hs), _all(L.cl.sim))])
+	_heal(t, L, "a trap", "w:defences", WORDS["w:defences"], func(q): q.defences.r_hp[0] -= 1)
 	L.dispose()
 
 ## A third player on his way in (his landing search is held, so he stays on the way).

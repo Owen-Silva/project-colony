@@ -114,7 +114,7 @@ const SLICE_IDS := 64             # buildings / agents per slice (ids lo..lo+63)
 # never depends on who made one first. Lane net-slices: every part of Sim.state_array() has a slice here, in a player's
 # "p" slice or in his colony's keys; a new part needs one too (tests/test_net_slices_all.gd names the one forgotten).
 const WORLD_SLICES := ["w:clock", "w:terrain", "w:creatures", "w:army", "w:civs", "w:queue", "w:deals", "w:diplo",
-	"w:relations", "w:war", "w:traffic", "w:rules"]
+	"w:relations", "w:defences", "w:war", "w:traffic", "w:rules"]
 
 var sim
 var is_host := false
@@ -1338,6 +1338,8 @@ static func slice_hash(s, nm: String) -> int:
 		"w:relations":                 # pacts, and who fought whom once a fight between players was recorded
 			var rc: PackedInt32Array = s.relations.canonical() if s.relations != null else PackedInt32Array()
 			return hash(rc) if not rc.is_empty() else 0
+		"w:defences":                  # guns, traps and who mans a tower
+			return hash(s.defences.canonical()) if s.defences != null and not s.defences.is_empty() else 0
 		# Lane net-slices: the parts that had no slice, grouped by meaning, one line each.
 		"w:war":                       # raids, a civilization's war with a colony, fights inside its towns
 			var wa: Array = []
@@ -1432,6 +1434,7 @@ func part_name(nm: String) -> String:
 		"w:deals": return "the world (deals between players)"
 		"w:diplo": return "the world (agreements with other civilizations)"
 		"w:relations": return "the world (pacts and fights between players)"
+		"w:defences": return "the world (guns and traps)"
 		"w:war": return "the world (raids and wars)"
 		"w:traffic": return "the world (letters, ships and planes)"
 		"w:rules": return "the world (players on their way in)"
