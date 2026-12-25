@@ -1,7 +1,7 @@
 extends RefCounted
 ## Lane exchange-start: the "Developed city" survival start (dev builds only; the title menu shows it when
-## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every tech researched (the
-## v0.2.1 modern tree and the space research too), a launch pad with power, at least one of every early buildable kind
+## game/dev_build.gd says so). A citizens world that starts where a long game gets to: every card a chartered town can
+## research is done (the space research too), a launch pad with power, at least one of every early buildable kind
 ## standing, the families' firms chartered (the
 ## citizens charter, so the Gov Economy tab is open) and the stock exchange OPEN with a real history: the economy is
 ## run hour by hour (Econ.hour, the same code the game runs) until the exchange opens on its own rules
@@ -206,15 +206,17 @@ static func setup_new(sim, families: int = FAMILIES, run_econ: bool = true) -> D
 	out.ms["total"] = Time.get_ticks_msec() - t0
 	return out
 
-## Lane space-test: "every tech" in a game with space in it: every card of the tree is done, and a launch pad stands with
-## four coal generators beside it. After the econ years, so those run as they always did.
+## Lane space-test: "every tech" in a game with space in it: every card a chartered town can research is done (levels 6 and 7
+## stay shut, as in every world but a sandbox), and a launch pad stands with four coal generators beside it. After the
+## econ years, so those run as they always did.
 const PAD_GENERATORS := 4
 static func _space(sim, out: Dictionary) -> void:
 	var c = sim.colony
 	if not c.tech.levels_on:
 		return
 	for n in c.tech.nodes():
-		c.tech.unlock(String(n.id))
+		if c.tech.node_open(String(n.id)):
+			c.tech.unlock(String(n.id))
 	var pad: int = _raise(sim, out, "launch_pad", c.home, 2)
 	if pad == 0:
 		return

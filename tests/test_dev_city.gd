@@ -264,16 +264,19 @@ func scene_test_dev_city_main_lands(t) -> void:
 	m.prefs.citizens = true
 	m.queue_free()
 
-## Lane space-test (B4): "every tech" is every card of the tree, and a launch pad stands with workers and power.
+## Lane space-test (B4): "every tech" is every card a chartered town can research, levels 6 and 7 stay shut as in every
+## other world, and a launch pad stands with workers and power.
 func test_dev_city_space(t) -> void:
 	var got := _city(SEED + 2)
 	var s = got[0]
 	var c = s.colony
 	var not_done: Array = []
 	for n in c.tech.nodes():
-		if not c.tech.done.has(String(n.id)):
+		if c.tech.node_open(String(n.id)) and not c.tech.done.has(String(n.id)):
 			not_done.append(String(n.id))
 	t.check(not_done.is_empty(), "every tech researched (not: %s)" % [not_done])
+	t.check(c.tech.level_unlocked(5) and c.tech.unlocked("space_flight"), "level 5 and the space research are open")
+	t.check(not c.tech.level_unlocked(6) and not c.tech.level_unlocked(7), "levels 6 and 7 stay shut")
 	t.check((got[1].missed as Array).is_empty(), "all of it found room (missed %s)" % [got[1].missed])
 	var pads: Array = c.buildings.filter(func(b): return String(b.kind) == "launch_pad" and b.done)
 	t.check(pads.size() == 1, "one launch pad stands (%d)" % pads.size())
