@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Lane build-smooth, cloud only: one line of the glide repair undone at a time, the test that guards it must fail.
+# Judge by "GLIDE RED PROOFS red=N of N".
+set -u
+[ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
+G=$PWD/Godot_v4.7.2-stable_linux.x86_64
+bash tools/godot_import.sh "$G" . import.log || exit 1
+red=0; n=0
+one() { # file, sed line, test file, test name
+	n=$((n + 1)); sed -i "$2" "$1"
+	if git diff --quiet -- "$1"; then echo "NOT CHANGED: $2"; return; fi
+	XDG_DATA_HOME="$PWD/home_$n" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$3 timeout 600 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 5000000 > "red_g$n.log"
+	git checkout -q -- "$1"
+	if grep -qE "^FAIL [a-z0-9_.]*:$4( |\$)" "red_g$n.log" && ! grep -qE 'SCRIPT ERROR|Parse Error' "red_g$n.log"; then red=$((red + 1)); echo "RED   $2 -> $4"; else echo "GREEN $2 -> $4"; fi
+	grep -E '^  \[|SCRIPT ERROR|Parse Error' "red_g$n.log" | cut -c1-220 | head -4
+}
+R=game/chunk_renderer.gd
+one $R 's/^\tif goal < 0.0:$/\tif true:/' test_farzoom scene_test_farzoom_glide_draws_each_tile_once
+one $R 's/^\t\t\t_far_behind()$/\t\t\t_far_drop()/' test_farzoom scene_test_farzoom_glide_between_far_zooms
+one $R 's/^\t\t_far_back_done(vis)$/\t\tpass/' test_farzoom scene_test_farzoom_glide_between_far_zooms
+one $R 's/and _far_covered(.*:$/and true:/' test_farzoom scene_test_farzoom_glide_between_far_zooms
+one $R 's/^\t\tif _glide_n > 2: .*$/\t\tif false:/' test_farzoom scene_test_farzoom_glide_between_far_zooms
+one game/command_mode.gd 's/_set_zoom(z1, _z_to)/_set_zoom(z1)/' test_command_view scene_test_opening_tells_the_glides_end
+one game/command_mode.gd 's/_restore_zoom, e), _restore_zoom)/_restore_zoom, e))/' test_command_view scene_test_opening_tells_the_glides_end
+echo "GLIDE RED PROOFS red=$red of $n"

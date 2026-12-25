@@ -122,3 +122,110 @@ func scene_test_farzoom_motion_cells_cover_moving_water(t) -> void:
 	t.check(bad == 0, "%d moving tiles in still cells (%d mixed)" % [bad, mixed])
 	print("  farzoom motion: %d live chunks, %d mixed tiles, %d still cells, water table %s" % [r._live.size(), mixed, still, not r._fkind.is_empty()])
 	r.get_parent().queue_free()
+
+## One frame of a camera glide: the zoom step, then the view. [tiles drawn, screen points with no tile under them].
+static func _glide_frame(r, z: float, goal: float) -> Array:
+	var n0: int = r.far_renders
+	r.set_zoom(z, goal)
+	var c := Vector2(10.5, 6.5) * ChunkRenderer.CHUNK_PX
+	var view := Vector2(1280, 720) / z
+	r.update_view(c.x, c.y, view)
+	var holes := 0
+	if r.far:
+		var all: Array = r._fback.map(func(ft): return r._far_rect(ft))
+		for k in r._ftiles:
+			if r._ftiles[k].last >= 0:
+				all.append(r._far_rect(r._ftiles[k]))
+		for y in 19:
+			for x in 33:
+				var p := c - view * 0.5 + view * Vector2(x + 0.5, y + 0.5) / Vector2(33, 19)
+				holes += int(not all.any(func(q): return q.has_point(p)))
+	return [r.far_renders - n0, holes]
+
+static func _tiles_exact(r, z: float) -> bool:
+	return r._fback.is_empty() and r._fhold.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and r._ftiles.values().all(func(ft):
+		return ft.last >= 0 and not ft.dirty and ft.spr.scale == Vector2.ONE / z and ft.vp.canvas_transform.get_scale().is_equal_approx(Vector2(z, z)) and ft.vp.size.x == r.far_tile_px())
+
+## Lane build-smooth: opening Build glides 2x -> 0.5x in ~18 frames. The far tiles are drawn once, for 0.5x, as they come
+## into view, not all of them again at every step; and closing it again draws none.
+func scene_test_farzoom_glide_draws_each_tile_once(t) -> void:
+	var r = _make(t)
+	r.set_zoom(0.5)
+	_view(r, 0.5)                                  # every chunk of the wide view is built
+	var full: int = r._ftiles.size()
+	r.set_zoom(2.0)
+	r.far_period_fixed = 1000000                   # moving water apart: only new tiles are counted
+	var sum := 0
+	var worst := 0
+	var holes := 0
+	for i in range(1, 19):
+		var e := 1.0 - pow(1.0 - i / 18.0, 2.0)
+		var f: Array = _glide_frame(r, 0.5 if i == 18 else lerpf(2.0, 0.5, e), 0.5)
+		sum += f[0]
+		worst = maxi(worst, f[0])
+		holes += f[1]
+	for i in 12:
+		sum += _glide_frame(r, 0.5, 0.5)[0]
+	print("  farzoom glide 2x -> 0.5x: %d tiles drawn for %d kept, most in a frame %d, holes %d" % [sum, r._ftiles.size(), worst, holes])
+	t.check(sum <= full + 8, "glide out: %d tiles drawn, the view keeps %d" % [sum, full])
+	t.check(worst <= full / 2, "glide out: %d of %d tiles drawn in one frame" % [worst, full])
+	t.check(holes == 0, "glide out: %d screen points without ground" % holes)
+	t.check(_tiles_exact(r, 0.5), "after the glide the tiles are not the ones of 0.5x")
+	sum = 0
+	holes = 0
+	for i in range(1, 25):
+		var f: Array = _glide_frame(r, 2.0 if i == 24 else lerpf(0.5, 2.0, 1.0 - pow(1.0 - i / 24.0, 3.0)), 2.0)
+		sum += f[0]
+		holes += f[1]
+	t.check(sum == 0 and holes == 0, "glide in: %d tiles drawn, %d points without ground" % [sum, holes])
+	t.check(r.offscreen and not r.far and r._ftiles.is_empty() and r._fback.is_empty(), "2x again: far tiles left")
+	r.get_parent().queue_free()
+
+## Between two far zooms (the wheel in Build, an opening from 0.75x) the earlier tiles stand in, and the new ones come a
+## few a frame; a wheel that turns on in the middle, and a glide that is dropped, end at exact tiles too.
+func scene_test_farzoom_glide_between_far_zooms(t) -> void:
+	var r = _make(t)
+	for way: Array in [[0.25, 0.5], [0.5, 0.25], [0.75, 0.5], [0.4, 0.6]]:
+		r.far_period_fixed = 0
+		r.set_zoom(minf(way[0], way[1]))
+		_view(r, minf(way[0], way[1]))
+		r.set_zoom(way[0])
+		_view(r, way[0])
+		r.far_period_fixed = 1000000
+		var pool0: int = r._fpool.size() + r._ftiles.size()
+		var most := 0
+		var seen: Array = []
+		var holes := 0
+		for i in range(1, 24):
+			var f: Array = _glide_frame(r, way[1] if i >= 11 else lerpf(way[0], way[1], i / 11.0), way[1])
+			most = maxi(most, f[0])
+			seen.append(f[0])
+			holes += f[1]
+		var more: int = r._fpool.size() + r._ftiles.size() - pool0
+		print("  farzoom glide %s: tiles drawn %s, tiles made anew %d, holes %d" % [way, seen, more, holes])
+		t.check(holes == 0, "%s: %d screen points without ground" % [way, holes])
+		if way[1] > way[0]:
+			t.check(most <= ChunkRenderer.FAR_GLIDE_TILES, "%s: %d tiles drawn in one frame" % [way, most])
+		else:
+			t.check(most <= r._ftiles.size() / 2, "%s: %d of %d tiles drawn in one frame" % [way, most, r._ftiles.size()])
+		t.check(_tiles_exact(r, way[1]), "%s: not the tiles of %s after the glide (%d earlier ones left)" % [way, way[1], r._fback.size()])
+	# the wheel turns on: a new end every other frame
+	var z := 0.6
+	r.set_zoom(z)
+	_view(r, z)
+	var holes2 := 0
+	for goal: float in [0.5, 0.42, 0.35, 0.3, 0.42, 0.5, 0.6]:
+		for i in 2:
+			z = lerpf(z, goal, 0.3)
+			holes2 += _glide_frame(r, z, goal)[1]
+	var kept: int = r._fback.size()
+	for i in 20:
+		z = 0.6 if i > 3 else lerpf(z, 0.6, 0.5)
+		holes2 += _glide_frame(r, z, 0.6)[1]
+	t.check(holes2 == 0 and kept <= ChunkRenderer.FAR_BACK_MAX, "a turning wheel: %d points without ground, %d earlier tiles" % [holes2, kept])
+	t.check(_tiles_exact(r, 0.6), "a turning wheel ends at other tiles than 0.6x")
+	# dropped halfway: the zoom it stands at counts
+	_glide_frame(r, 0.55, 0.3)
+	_view(r, 0.55)
+	t.check(_tiles_exact(r, 0.55), "a dropped glide keeps the tiles of its end")
+	r.get_parent().queue_free()
