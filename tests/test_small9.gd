@@ -3,6 +3,7 @@ extends RefCounted
 ## tools/qa/small9_red.txt.
 
 const Defs = preload("res://sim/defs.gd")
+const Sim = preload("res://sim/sim.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
 const HUD = preload("res://tests/test_uifix_hud.gd")
 const Panels = preload("res://tests/test_panel1222.gd")
@@ -159,3 +160,35 @@ func scene_test_small9_wall_tool_knows_what_refuses_it(t) -> void:
 	t.check(ov._run_ok[0] == 0 and ov._why != "", "a coastal gun inland: red, '%s'" % ov._why)
 	ov.cancel_place()
 	Maps._free(rig)
+
+# --- 7: a quarry without rock --------------------------------------------------------------------------------------------
+
+## The town has stone enough and the quarry's rock is gone: the card says so, not "paused, town has enough".
+func test_small9_worked_out_quarry_says_so(t) -> void:
+	var s = Sim.new(SEED)
+	var c = s.colony
+	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "quarry", c.home)
+	t.check(p.x != -1, "a spot for a quarry")
+	if p.x == -1:
+		return
+	var id: int = c.place("quarry", p.x, p.y)
+	c.debug_complete(id)
+	var b = c.building(id)
+	b.erase("dry")
+	b.target = 5
+	c.stock[Defs.Res.STONE] = 500
+	t.check(c.gather_tiles("quarry", b.x, b.y) > 0, "it has rock (%d tiles)" % c.gather_tiles("quarry", b.x, b.y))
+	t.check(_why_of(s, b) == "Status: paused till below 5", "rock left: it is paused, as before: '%s'" % _why_of(s, b))
+	b["dry"] = 1
+	t.check(_why_of(s, b).begins_with("Status: worked out"), "its rock is gone: '%s'" % _why_of(s, b))
+	b["dry"] = 2
+	t.check(_why_of(s, b).contains("cannot get to its rock"), "rock nobody reaches: '%s'" % _why_of(s, b))
+	b.erase("dry")
+	preload("res://tests/test_stone_dry.gd")._clear(s, p, 20)
+	t.check(c.gather_tiles("quarry", b.x, b.y) == 0, "no rock round it any more")
+	var said := _why_of(s, b)
+	t.check(said.begins_with("Status: worked out") and not said.contains("paused"), "at once, before the crew looked: '%s'" % said)
+	t.check(said.length() > "Status: worked out".length() + 5, "and what to do: '%s'" % said)
+
+static func _why_of(s, b: Dictionary) -> String:
+	return "\n".join(CH.building_parts(s, b)[0])

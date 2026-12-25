@@ -2193,6 +2193,8 @@ static func s3_parts(sim, b: Dictionary, d: Dictionary) -> Array:
 		lines.append("Wear %d %%%s" % [w, "  (a hauler brings 1 part)" if w >= Defs.WEAR_REPAIR_AT else ""])
 	var st: String = c.building_status(b)
 	var dry := "Status: " + status_words(c, b, st) if st == "deposit used up" else no_ore_line(c, b, d, st)
+	if dry == "":
+		dry = no_rock_line(c, b, st)
 	if dry != "":
 		why.append(dry)
 		if st == "worn":
@@ -2232,6 +2234,22 @@ static func status_words(c, b: Dictionary, st: String) -> String:
 		return st
 	var way: String = c.way_card(good) if c.WAYS.has(good) else ""
 	return st + (" - remove it (refund)" if way == "" else ". " + way)
+
+## small-9: one of the town's quarries without rock ("" = it has some), also while the town has stone enough: "paused"
+## promised that its crew come back. Rock never grows back, so the next step is a new quarry.
+static func no_rock_line(c, b: Dictionary, st: String) -> String:
+	if b.kind != "quarry" or int(b.get("own", 0)) != 0 or not b.get("done", false):
+		return ""
+	var stands := st in ["target reached", "nothing in range"] or st.begins_with("the town ")
+	var dry := int(b.get("dry", 0))
+	if not stands and not (dry != 0 and st == "" and int(b.workers) == 0):
+		return ""
+	if dry == 2 or dry == c.DRY_FAR:
+		return "Status: the crew cannot get to its rock. Build a quarry closer to the rock."
+	if dry == 0 and c.gather_tiles("quarry", b.x, b.y) > 0:
+		return ""
+	var way: String = c.way_card(Defs.Res.STONE)
+	return "Status: worked out" + (" - remove it (refund)" if way == "" else ". " + way)
 
 ## Lane fs-int (d): the panel's words for the sim's "target reached" (sim/automation.gd target_reached): the building
 ## stopped on purpose at its Stop at line (or, Stop at 0 in a citizens world, the public store's own line), and its
