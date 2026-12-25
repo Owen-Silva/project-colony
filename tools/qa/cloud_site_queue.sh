@@ -41,7 +41,7 @@ PRE = "test_sitequeue_"
 def q(*names): return [PRE + n for n in names]
 ERRORS_WANTED = ["plant_think"]   # (the fault itself is a script error)
 CASES = [
-    ("base", M, "if not row.is_empty():", "if false:", Q, q("sawmill_first", "kiln_first_for_bricks", "nearly_done_first", "ties", "others_keep_their_share", "little_cash", "feeds_the_maker", "save_load")),
+    ("base", M, "econ().construction.line_up(g, buyers, qty, cats, given)", "[]", Q, q("sawmill_first", "kiln_first_for_bricks", "nearly_done_first", "ties", "others_keep_their_share", "little_cash", "feeds_the_maker", "save_load")),
     ("no_maker_first", K, "fronts[si] = 0 if _makes_for(si, g) else 1", "fronts[si] = 1", Q, q("sawmill_first", "kiln_first_for_bricks", "feeds_the_maker")),
     ("feeder_always", K, "< LINE_FEED_BP:", "< 0:", Q, q("feeds_the_maker")),
     ("no_least_first", K, "for k in 4:", "for k in [0, 2, 3]:", Q, q("nearly_done_first")),
