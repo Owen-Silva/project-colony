@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lane space-small-3, cloud only: each test must FAIL with the old line back (never commit the result).
-# Judge by "CUT RED PROOFS red=9 of 9".
+# Judge by "CUT RED PROOFS red=11 of 11".
 set -u
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 bash tools/godot_import.sh "$G" . || exit 1
@@ -27,6 +27,8 @@ cut_red tooltip ui/mp_confirm.gd '/GameTheme\.hide_tooltips/s/GameTheme.*/pass/'
 cut_red late_tooltip ui/mp_confirm.gd 's/^\t\ttip\.hide\(\).*/\t\tpass/' $T scene_test_small3_question_drops_the_tooltip
 cut_red badge_row ui/hud.gd 's/^(\t\t\tif t\.has_area\(\)) and t\.intersects\(r\):$/\1 and false:/' $T scene_test_small3_badges_off_the_cards
 cut_red narrower game/main.gd '/^\thud\.place_chips\(badge_moved\)$/d' $T scene_test_small3_badges_off_the_cards
+cut_red line_badges ui/hud.gd '/^\tplace_chips\(_chip_moved\)$/d' $T scene_test_small3_badges_off_the_red_line
+cut_red line_goals ui/goal_cards.gd 's/ or _line_rect\(\) != _line$//' $T scene_test_small3_badges_off_the_red_line
 cut_red paused ui/hud.gd '/^\t\t\tkeep\.append\(status_label\.get_global_rect\(\)\)$/s/keep.*/pass/' $T scene_test_small3_hint_off_paused
 cut_red close ui/diplo_screen.gd 's/^\t\t_slim_close\(\)$/\t\tpass/' $T scene_test_small3_diplomacy_head_is_flat
 cut_red tabs ui/diplo_screen.gd 's/Control\.SIZE_SHRINK_CENTER if least > 0\.0 else Control\.SIZE_FILL/Control.SIZE_FILL/' $T scene_test_small3_diplomacy_head_is_flat

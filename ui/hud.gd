@@ -1576,8 +1576,9 @@ func _hold_notice(now: int) -> void:
 	_notice_from = now
 	_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
 
-## The red line under the top bar came up, moved or went after the card was placed: the card goes round it at once.
+## The red line under the top bar came up, moved or went after the card and the badges were placed: they go round it at once.
 func notice_off_banner() -> void:
+	place_chips(_chip_moved)
 	if notice_box != null and notice_box.visible:
 		_place_notice()
 
@@ -1870,12 +1871,14 @@ func chip_row(right_x: float, below: float) -> Rect2:
 				r.position.y = t.end.y + 2.0 * k
 	return r
 
+var _chip_moved := false                 # what main said last
 var _chip_at := Vector2(-1.0, -1.0)      # the badges' right edge and top as place_chips chose them, -1 = right under the speed line
 
 ## Main, every frame after set_status_right / set_status_below: the badges stand in their own place, or in the nearest free
 ## one when a card lies there (a tall card on a low window). `moved` = main moved the speed line itself, and they go along.
 ## Acts on change only. (It also brings them back when the window gets narrower at the same scale: they stayed outside it.)
 func place_chips(moved: bool) -> void:
+	_chip_moved = moved
 	var at := Vector2(-1.0, -1.0)
 	if players_chip != null and players_chip.visible:
 		at = _chip_spot(moved)
