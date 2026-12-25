@@ -208,7 +208,7 @@ func test_sitecrew_paid_again_save_load(t) -> void:
 	var joined = SQ.L3.new()._reload(e)
 	t.check(joined.state_hash() == e.state_hash(), "setup: the same after the load")
 	var b := [joined, _walked_off(t)[1], a[2], joined.construction._by_pid[int(a[3].pid)]]
-	for i in 7 * DE.HOURS_PER_DAY:
+	for i in 10 * DE.HOURS_PER_DAY:                          # money after 20 hours, the crew back within two days, then the work
 		if i == 20:
 			_give(e, a, 100 * DE.BP)
 			_give(joined, b, 100 * DE.BP)
