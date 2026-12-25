@@ -24,6 +24,7 @@ var out := "shots"
 var city := false
 var fails := 0
 var passes := 0
+var finished := false                  # the last step was reached: a script error on the way must never end in OK
 var t0 := 0                            # msec at the start of the walk
 var last_ms := 0
 var last_tick := 0
@@ -52,6 +53,7 @@ func note(t: String) -> void:
 	print("ROCKET note " + t)
 
 func _end() -> void:
+	check("the walk came to its end", finished)
 	print("ROCKET summary: %d pass, %d fail" % [passes, fails])
 	print("ROCKET GATE %s" % ("OK" if fails == 0 and passes > 0 else "BAD"))
 	quit(0 if fails == 0 else 1)
@@ -404,6 +406,7 @@ func _fly(id: int) -> void:
 	await qa.shot("13-under-way")
 	var to := int(main.uni.target())
 	check("it lands and I am there", await qa.until(func(): return main.uni.where(main.me) == to, 420.0), str(main.uni.where(main.me)))
+	finished = main.uni.where(main.me) == to
 	step("landed")
 	await qa.wait(6.0)
 	await qa.shot("14-landed")
@@ -417,7 +420,7 @@ func _walk() -> void:
 	last_tick = int(main.uni.tick)
 	step("the world is made")
 	await qa.shot("02-town")
-	note("researched: %s; people %d; sandbox %s; target %s" % [_tech(), c.colonists.size(), c.sandbox, main.uni.target()])
+	note("researched: %s; people %d; sandbox %s; target %s" % [_tech(), c.population(), c.sandbox, main.uni.target()])
 	check("all four space researches are there", NODES.all(func(id): return c.tech.has(id)), _tech())
 	var hero := Vector2i(int(main.sim.hero_x) / Defs.SUB, int(main.sim.hero_y) / Defs.SUB)
 	var pad := await _build(hero)
@@ -448,11 +451,11 @@ func _city() -> void:
 		var row = qa.node("Row_" + Pad.KIND)
 		note("Developed city %s: %s; stage %s; launch pad %s; people %d; generators %d" % [when, _tech(), main.sim.colony.tech.sandbox,
 			"no row" if row == null else "LOCKED '%s'" % main.build_mode.dock._lock_of(Pad.KIND) if main.build_mode.dock.is_locked(Pad.KIND) else "open",
-			main.sim.colony.colonists.size(), _count(GEN)])
+			main.sim.colony.population(), _count(GEN)])
 		await qa.shot("21-city-%s" % ("before" if when == "as it starts" else "after"))
 		await qa.tap(KEY_1)
 		await qa.wait(0.6)
-	check("the city was looked at", true)
+	finished = check("the city was looked at", true)
 
 func _run() -> void:
 	await process_frame
