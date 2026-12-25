@@ -295,8 +295,11 @@ static func _restock(sim, want: Array) -> void:
 ## Every good some workshop, generator or launch pad takes in (a player can build each kind here), ascending.
 static func _used_up() -> Array:
 	var rows: Array = []
-	for kind in Defs.BUILDINGS:
-		var d: Dictionary = Defs.BUILDINGS[kind]
+	var kinds: Array = []
+	for cat in [Defs.BUILDINGS, Defs.BUILDINGS_S3, Defs.BUILDINGS_MODERN, Defs.BUILDINGS_JOBS, Defs.BUILDINGS_LEVELS]:
+		kinds.append_array(cat.keys())
+	for kind in kinds:
+		var d: Dictionary = Defs.bdef(String(kind))
 		if d.has("recipe"):
 			rows.append([int(d.recipe["in"]), 1])
 		if d.has("craft"):

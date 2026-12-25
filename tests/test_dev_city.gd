@@ -357,15 +357,15 @@ func test_dev_city_workshops_work(t) -> void:
 			int(c.econ.gov.reserve[r]), c.cit_host.avail_for(w.b, r)])
 		print("dev_city: %s used %d; %s" % [w.b.kind, int(w.used), says])
 		t.check(int(w.used) > 0, "the %s works with a full store (used %d; %s)" % [w.b.kind, int(w.used), says])
-	# the pad's goods and those of the plants a player builds next
-	var pad: Array = c.buildings.filter(func(b): return String(b.kind) == "launch_pad" and b.done)
-	t.check(not pad.is_empty(), "setup: the launch pad stands")
-	if pad.is_empty():
+	# the goods of the plants a player builds next, asked for the smelter (the pad itself may use the state's reserve)
+	var smelters: Array = shops.filter(func(w): return String(w.b.kind) == "smelter")
+	t.check(not smelters.is_empty(), "setup: the smelter stands")
+	if smelters.is_empty():
 		return
 	for r: int in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.FOOD, Defs.Res.PLANKS, Defs.Res.WHEAT, Defs.Res.WOOL, Defs.Res.COAL, Defs.Res.IRON_ORE,
 			Defs.Res.PARTS, Defs.Res.SALTPETER, Defs.Res.STEEL, Defs.Res.OIL, Defs.Res.FUEL, Defs.Res.GUNPOWDER, Defs.Res.ENGINE,
 			Defs.Res.GLASS, Defs.Res.ELECTRONICS, Defs.Res.ALLOY]:
-		var free: int = c.cit_host.avail_for(pad[0], r)
+		var free: int = c.cit_host.avail_for(smelters[0].b, r)
 		print("dev_city: %s: store %d, reserve %d, free for a workshop %d" % [Defs.RES_NAMES[r], int(c.stock[r]), int(c.econ.gov.reserve[r]), free])
 		t.check(int(c.stock[r]) <= 0 or free > 0, "a workshop gets %s (store %d, free %d)" % [Defs.RES_NAMES[r], int(c.stock[r]), free])
 

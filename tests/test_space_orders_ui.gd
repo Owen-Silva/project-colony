@@ -1009,6 +1009,7 @@ func _no_button_cut(t, m, s, pad: int) -> void:
 		(m.get_viewport() as SubViewport).size = vp
 		_look_sized(m)
 		hc._mid_box.scroll_vertical = 0
+		b["pw"] = 1                                # a game step in between counts the (missing) power plants again
 		_look(m)
 		t.check(hc.pad_row.why.text.begins_with("The crew is asleep"), "setup: %s: '%s'" % [vp, hc.pad_row.why.text])
 		var box: Rect2 = hc._mid_box.get_global_rect()
