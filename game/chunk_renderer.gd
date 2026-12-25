@@ -758,14 +758,15 @@ func _far_soft(on: bool) -> void:
 
 ## Smooth and exact tiles are two ways to draw, and a renderer makes each at its first use. The far view's first frames are
 ## drawn behind the loading picture: one tile of them is smooth, so that nothing is left to make in the first glide.
-## (Two times: the loading picture shows the far view once without the land.)
-func _far_first(frame: int) -> void:
+## (Two times: the loading picture shows the far view once without the land.) It is the one in the middle of the view:
+## one beside the screen is not drawn, and makes nothing.
+func _far_first(frame: int, mid: Vector2i) -> void:
 	if _first != null and frame != _first_f:
 		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_PARENT_NODE
 		_first = null
-	if _first_f == -2 and not _ftiles.is_empty():
+	if _first_f == -2 and _ftiles.has(mid):
 		_first_f = frame
-		_first = _ftiles.values()[_ftiles.size() / 2]
+		_first = _ftiles[mid]
 		_first.spr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 ## New tiles for this frame where the earlier ones still stand in: few while the camera glides, then by the clock.
@@ -926,7 +927,7 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 		if _fback.is_empty():
 			_fnew.clear()
 		_far_soft(_tz != zoom or not _fback.is_empty())
-	_far_first(frame)
+	_far_first(frame, Vector2i((vis.get_center() / tw).floor()))
 	if moving.is_empty():
 		return
 	moving.sort_custom(func(a, b): return a.last < b.last)
