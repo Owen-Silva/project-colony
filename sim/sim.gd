@@ -638,6 +638,8 @@ func new_planet(world_seed: int, params: Dictionary, rules: Dictionary, made := 
 ## `stop` (Books.Stop): on = nobody takes the answer any more, it ends early and gives back nothing.
 static func planet_ground(world_seed: int, params: Dictionary, stop = null) -> Dictionary:
 	var w := World.new(world_seed, 2, Climate.roll_start_set_wide(world_seed) if params.is_empty() else PackedByteArray(), params)
+	if stop != null and stop.on:
+		return {}
 	var p0 := Player.land_point(world_seed, 0, w.gen)
 	var out := {"world": w, "p0": p0, "water": null, "spot": Vector2i(-1, -1), "civs": null}
 	if not Landing.is_away(w.gen):

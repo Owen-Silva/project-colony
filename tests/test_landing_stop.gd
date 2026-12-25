@@ -5,6 +5,7 @@ extends RefCounted
 const Sim = preload("res://sim/sim.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Books = preload("res://sim/space/books.gd")
+const LandingSearch = preload("res://game/landing_search.gd")
 const F = preload("res://tests/test_space_flights.gd")
 
 ## A flag that counts how often it is looked at and is on after `most` looks.
@@ -56,3 +57,21 @@ func test_the_flag_is_never_set_while_somebody_can_take_the_answer(t) -> void:
 	t.check(not rd.take().on and not stop.on, "taken: never on")
 	rd = null
 	t.check(not stop.on, "let go after it was taken: nothing to stop")
+
+## The search of a window (game/landing_search.gd): the flag stays off as long as the search is kept, also when nobody looks
+## at it for a while (the window is shut), and when it is let go after its answer has come in.
+func test_a_kept_search_is_never_stopped(t) -> void:
+	var u = F._game()[0]
+	for id in range(1, 400):
+		if u.gal().has_body(id) and u.can_make(id):
+			var held: Array = [LandingSearch.new(u, id, 0)]
+			var stop = held[0]._reader.stop
+			while held[0].waits():
+				t.check(not stop.on, "the worker is busy: off")
+				OS.delay_msec(50)
+				held[0].step()
+			t.check(not stop.on and u._looks.has(id) and u._far[id].size() == u.STARTS, "it came in whole")
+			held.clear()
+			t.check(not stop.on, "let go after that: nothing to stop")
+			return
+	t.check(false, "setup: a planet")

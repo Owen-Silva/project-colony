@@ -24,7 +24,7 @@ if [ -n "$OLD" ]; then
 		bash tools/qa/cloud_space_tests.sh "$2" | tee tests.txt
 		grep -q "TESTS GATE OK" tests.txt || bad=1
 	fi
-	F="sim/sim.gd sim/space/books.gd sim/space/landing.gd sim/space/universe.gd"
+	F="game/landing_search.gd sim/sim.gd sim/space/books.gd sim/space/landing.gd sim/space/universe.gd"
 	git checkout -q "$OLD" -- $F || bad=1
 	mv tests/test_landing_stop.gd test_landing_stop.away       # it names what the old files do not have
 	probe old 0
@@ -33,7 +33,7 @@ if [ -n "$OLD" ]; then
 	if cmp -s a.txt b.txt && [ "$(wc -l < a.txt)" -gt 200 ]; then echo "SAME ANSWERS $(tail -n 1 a.txt)"; else echo "ANSWERS DIFFER"; diff a.txt b.txt | head -10; bad=1; fi
 	COLONY_TEST_ONLY=test_leave_search timeout 900 $G --headless --path . -s tests/run_tests.gd > red.log 2>&1
 	grep -aE "^FAIL|^  |[0-9]+ passed|SCRIPT ERROR|Parse Error" red.log | cut -c1-300 | head -20
-	grep -aq "leaving waits less than half" red.log || { echo "no red"; bad=1; }
+	grep -aq "the worker ends in less than half" red.log || { echo "no red"; bad=1; }
 	grep -aqE "SCRIPT ERROR|Parse Error" red.log && { echo "red for the wrong reason"; bad=1; }
 fi
 echo "LSP GATE $([ $bad = 0 ] && echo OK || echo BAD)"
