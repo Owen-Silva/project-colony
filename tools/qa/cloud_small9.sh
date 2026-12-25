@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane small-9, cloud only: every script parsed (an error ends the run), then the named tests ($1, commas) three at a time,
 # then, with RED=1, one line of each repair taken out in a copy of the tree: its test must fall there.
-# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=9 of 9".
+# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=10 of 10".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -35,7 +35,7 @@ cat "$RUNNER_TEMP"/*.log | grep -a "^SAY small9 time" | cut -c1-200
 # <file>|<sed>|<test file>|<test>: what the line did, taken out
 cat >"$RUNNER_TEMP/red.txt" <<'R'
 ui/colony_hud.gd|s/why.append("Status: " + status_words(c, b, st))/lines.append("Status: " + status_words(c, b, st))/|test_small9|scene_test_small9_reason_always_shows
-ui/hud.gd|/box.visible = _status_off/s/$/ and open_windows().is_empty()/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
+ui/hud.gd|s/box.visible = not CARD_OFF.any(.*has(why))/box.visible = _status_off.is_empty()/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 game/me_view.gd|s/return E_SWIM if /return "" if /|test_small9|scene_test_small9_outline_knows_he_swims
 ui/map_overlays.gd|s/^\t\t\te = tw$/\t\t\tpass/|test_small9|scene_test_small9_wall_tool_knows_what_refuses_it
 game/lock_wait.gd|s/ or WorldLock.asks(dir))$/)/|test_small9|scene_test_small9_refused_world_keeps_drawing
@@ -43,6 +43,7 @@ game/lock_wait.gd|s/WorldLock.stop = quit/WorldLock.stop = false/|test_small9|sc
 ui/colony_hud.gd|s/dry = no_rock_line(c, b, st)/pass/|test_small9|test_small9_worked_out_quarry_says_so
 game/landing_cover.gd|s/^\t_say(false)/\tpass/|test_small9|scene_test_small9_loading_words_go_first
 ui/colony_hud.gd|s/refilled below %d s/max %d s/|test_small9|test_small9_fuel_line_is_true
+ui/colony_hud.gd|s/ and _hint.text == HINT_STORE:/ and false:/|test_uifix_hud|scene_test_uifix_hud_panel_keeps_minimap
 R
 proof() {
 	local n=$1 f s tf x; IFS='|' read -r f s tf x < <(sed -n "${n}p" "$RUNNER_TEMP/red.txt")

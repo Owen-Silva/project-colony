@@ -62,6 +62,8 @@ const MID_CLEAR := 80  # art px: a scrolling middle part at least this tall keep
 const LOW_SCREEN := 360         # art px: a window lower than the HUD is laid out for (a phone on its side)
 const MID_MIN := 24    # art px: the scrolling middle part is never shorter
 const INFO_MIN := 33   # art px: three lines of a building's details always show (they scroll in a panel too tall to fit)
+const HINT_REMOVE := "Hold left click to remove it."           # all of the hint where the details would scroll (_fit_info)
+const HINT_STORE := HINT_REMOVE + " The goods go back into storage."
 const INFO_LINE := 11  # art px: one line of them, when the reason line stands above
 ## small-9: reason lines that are no fault (it rests on purpose, or runs slower): plain ink, not red.
 const CALM := ["Status: paused", "Status: leaves", "Status: worn", "Status: the town saves", "Status: firm at work",
@@ -1470,6 +1472,11 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			# small-screens: on a low window (568x320) a farm's card fits the screen's height, so it lay over the hotbar
 			# and the menu bar. The whole middle part scrolls above them, as it does for a card taller than the screen.
 			return _scroll_mid(top + pinned, x, sz, bottom, on)
+	# small-9: the reason line above takes room, so the hint gives some before the details scroll: its first sentence stays.
+	if _info.visible and full > room and _hint.visible and _hint.text == HINT_STORE:
+		_hint.text = HINT_REMOVE
+		_fit_info(x, sz, tops)
+		return true
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (_info_least(full) if _info.visible else 0.0):
@@ -1688,7 +1695,7 @@ func show_building(sim, id: int) -> void:
 		and not charter.busy() and _hand == "" and not held   # lane ui-words: not under "Sign it"; with a building in hand a click places
 	_upgrade_sim = sim
 	_show_upgrade(c, b)
-	_hint.text = "Hold left click to remove it. The goods go back into storage." if b.done else "Or hold left click on it to cancel."
+	_hint.text = HINT_STORE if b.done else "Or hold left click on it to cancel."
 	if b.done and int(b.get("eo", 0)) > 0:
 		# lane fix-1222: a closed company's. Its own line on this panel already names the company and says "with no refund".
 		_hint.text = "Hold left click to remove it. Only the goods inside come back." if OwnView.owner_kind(b) == OwnView.COMPANY_CLOSED \
