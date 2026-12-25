@@ -14,6 +14,7 @@ extends SceneTree
 ##   [--stuck=40] [--wall=9000] [--trace=60] [--births=5] [--beds=newcomer] [--rock=1: R rows]
 ##   [--outpost=1: he follows the stone warning, O rows]
 ##   [--crewlog=10: every 10th day a C line about the works crew and a HASH line, see _crew_day. Reads only]
+##   [--closed=1: every game hour, who stands on ground shut in with no way to the crate; rows CLOSED, CLOSEDB. Reads only]
 ## --save=FILE: the world as a save file at the end (tools/qa/births_oldsave.gd loads it in a newer build).
 ## --births=N: every N days who lives here and why no child came (rows PEOPLE, HOMES, ASKED, PAY; read only: same HASH).
 ## --beds=newcomer: he builds a house when a newcomer finds fewer than 3 beds. Without it he counts every free bed, also
@@ -41,6 +42,7 @@ const R = Defs.Res
 
 const MIN := 1800                       # ticks in a minute at 1x
 const DAY := 18000
+const HOUR := DAY / 24
 const LOG_MAX := 2000000                # bytes of own lines
 const LATE_WAIT := 30 * MIN             # no part this long after Logistics: the late player takes over anyway
 const RETRY := 5 * MIN                  # a kind with no free place is looked at again this much later
@@ -168,6 +170,11 @@ class TownPlayer extends S3.S3Player:
 	var broke_st := {}           # company -> true while it is being wound up
 	var trace_min := 60
 	var crewlog := 0             # --crewlog: a C line every this many days, 0 = none
+	var closed_on := false       # --closed
+	var cl_now := {}             # colonist -> the row of the time he is shut in now
+	var cl_rows: Array = []      # all of them, in the order they began
+	var clb_now := {}            # the same for finished buildings (looked at every 6 hours)
+	var clb_rows: Array = []
 	var died_of := {}            # cause -> how many
 	var stuck_min := 40
 	var ms := {}                 # milestone -> tick
@@ -257,9 +264,168 @@ class TownPlayer extends S3.S3Player:
 			_hear()
 			if crewlog > 0 and int(s.tick) % (crewlog * DAY) == 0:
 				_crew_day()
+			if closed_on and int(s.tick) % HOUR == 0:
+				_closed_hour()
 			if late_at >= 0 and int(s.tick) >= late_at:
 				_late_order()
 		return "days"
+
+	# --- --closed: who is shut in ---
+
+	## The ground round p, 4 ways: [] = open (Defs.REACH_FLOOD_TILES tiles or more, or it touches the crate), else
+	## [tiles, the buildings round it (id -> true), a wall piece in its edge?, water, rock or trees in its edge?].
+	## `known` = tile -> the answer, for this look.
+	func _closed_ground(p: Vector2i, crate: Dictionary, known: Dictionary) -> Array:
+		var w = s.world
+		var k0 := Defs.tkey(p.x, p.y)
+		if known.has(k0):
+			return known[k0]
+		var seen := {k0: true}
+		var q: Array = [p]
+		var i := 0
+		var got: Array = [seen, {}, false, false]
+		while i < q.size():
+			var at: Vector2i = q[i]
+			i += 1
+			var ak := Defs.tkey(at.x, at.y)
+			if crate.has(ak) or seen.size() >= Defs.REACH_FLOOD_TILES or (known.has(ak) and known[ak].is_empty()):
+				got = []
+				break
+			for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var n := Vector2i(posmod(at.x + d.x, Defs.WORLD_W), at.y + d.y)
+				var k := Defs.tkey(n.x, n.y)
+				if seen.has(k):
+					continue
+				if w.passable(n.x, n.y):
+					seen[k] = true
+					q.append(n)
+				elif int(w.blocked.get(k, 0)) > 0:
+					got[1][int(w.blocked[k])] = true
+				elif w.blocked.has(k):
+					got[2] = true
+				else:
+					got[3] = true
+		if w.passable(p.x, p.y):                # from a blocked tile the flood may have run into two grounds
+			for k in seen:
+				known[k] = got
+		return got
+
+	## How far through the colony's own buildings to open ground joined to the crate, from any tile of the pocket: how
+	## many building tiles in a row at the most, 99 = no such way (water, rock, walls all round).
+	func _closed_thru(tiles: Dictionary, crate: Dictionary, known: Dictionary) -> int:
+		var w = s.world
+		var best := {}
+		var q: Array = []
+		for k in tiles:
+			best[k] = 0
+			q.append(k)
+		for thru in range(1, 13):
+			var next: Array = []
+			for k in q:
+				var at := Defs.key_tile(k)
+				for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+					var n := Vector2i(posmod(at.x + d.x, Defs.WORLD_W), at.y + d.y)
+					var nk := Defs.tkey(n.x, n.y)
+					if best.has(nk):
+						continue
+					if w.passable(n.x, n.y):
+						if _closed_ground(n, crate, known).is_empty() and Pathfind.connected(w, n, crate, true) != 0:
+							return thru - 1
+					elif int(w.blocked.get(nk, 0)) > 0:
+						best[nk] = thru
+						next.append(nk)
+			q = next
+		return 99
+
+	func _closed_what(g: Array, crate: Dictionary, known: Dictionary) -> String:
+		var by := 0
+		for id in g[1]:
+			by = maxi(by, int(id))
+		var b = s.colony.building(by)
+		return "pocket=%d thru=%d walls=%d nature=%d houses=%d by=%s" % [g[0].size(), _closed_thru(g[0], crate, known), int(g[2]),
+			int(g[3]), g[1].size(), "none" if b == null else "%s%d%s own=%d lv=%d" % [b.kind, by, "" if b.done else "(site)",
+			int(b.get("own", 0)), Levels.lv(b)]]
+
+	func _closed_hour() -> void:
+		var c = s.colony
+		if c.buildings.is_empty():
+			return
+		var t := int(s.tick)
+		var crate: Dictionary = c._ring_goals(c.buildings[0])
+		var known := {}
+		var still := {}
+		for a in c.agents:
+			if a.has("sv"):
+				continue                        # at sea, or on the way there and back
+			var p: Vector2i = Colony._agent_tile(a)
+			var g := _closed_ground(p, crate, known)
+			if g.is_empty():
+				continue
+			var id := int(a.id)
+			still[id] = true
+			if not cl_now.has(id):
+				var wb = c.building(int(a.b)) if int(a.b) != 0 else null
+				cl_now[id] = {"id": id, "from": t, "at": "%d/%d" % [p.x, p.y], "ls": int(a.get("ls", 0)), "job": int(a.get("job", 0)),
+					"work": "none" if wb == null else "%s%d" % [wb.kind, int(wb.id)], "what": _closed_what(g, crate, known), "tasks": {}, "pf": 0}
+				cl_rows.append(cl_now[id])
+			var r: Dictionary = cl_now[id]
+			var tk: String = a.task.get("k", "idle") + ("+%d" % int(a.carry) if int(a.carry) >= 0 else "")
+			r.tasks[tk] = int(r.tasks.get(tk, 0)) + 1
+			r.pf = maxi(r.pf, int(a.get("pf", 0)))
+			r["to"] = t
+			r["last"] = "%d/%d" % [p.x, p.y]
+		for id in cl_now.keys():
+			if not still.has(id):
+				cl_now[id]["end"] = "out" if c.agent(int(id)) != null else "gone"
+				cl_now.erase(id)
+		if t % (6 * HOUR) != 0:
+			return
+		var stillb := {}
+		for b in c.buildings:
+			if not b.done or b.kind == "crate":
+				continue
+			var g: Array = []
+			var none := true
+			for k in c._ring_goals(b):
+				none = false
+				g = _closed_ground(Defs.key_tile(k), crate, known)
+				if g.is_empty():
+					break
+			if not none and g.is_empty():
+				continue
+			var id := int(b.id)
+			stillb[id] = true
+			if not clb_now.has(id):
+				clb_now[id] = {"id": id, "kind": String(b.kind), "from": t, "own": int(b.get("own", 0)),
+					"what": "no free tile round it" if none else _closed_what(g, crate, known)}
+				clb_rows.append(clb_now[id])
+			clb_now[id]["to"] = t
+		for id in clb_now.keys():
+			if not stillb.has(id):
+				clb_now.erase(id)
+
+	func _closed_rows() -> void:
+		var n := [0, 0, 0, 0]
+		for r in cl_rows:
+			var h: int = (int(r.to) - int(r.from)) / HOUR + 1
+			n[0] += 1
+			n[1] += int(h > 6)
+			n[2] += int(h > 24)
+			n[3] += int(not r.has("end"))
+			if h > 6 or not r.has("end"):
+				say("CLOSED seed=%d id=%d at=%s last=%s from=%.2f to=%.2f hours=%d end=%s age=%d job=%d work=%s pf=%d tasks=%s %s" % [seed_v, r.id, r.at,
+					r.last, float(r.from) / DAY, float(r.to) / DAY, h, r.get("end", "never"), r.ls, r.job, r.work, r.pf, str(r.tasks), r.what])
+		var nb := 0
+		for r in clb_rows:
+			nb += int(clb_now.has(r.id))
+			say("CLOSEDB seed=%d id=%d %s own=%d from=%.2f to=%.2f end=%s %s" % [seed_v, r.id, r.kind, r.own, float(r.from) / DAY,
+				float(r.to) / DAY, "never" if clb_now.has(r.id) else "open again", r.what])
+		var built := 0
+		for b in s.colony.buildings:
+			built += int(b.done)
+		say("CLOSEDSUM seed=%d day=%.1f times=%d over6h=%d over1d=%d to_end=%d buildings=%d buildings_to_end=%d people=%d built=%d/%d searches=%d failed=%d tiles=%d" % [seed_v,
+			float(s.tick) / DAY, n[0], n[1], n[2], n[3], clb_rows.size(), nb, s.colony.population(), built, s.colony.buildings.size(),
+			Pathfind.calls, Pathfind.fails, Pathfind.expanded_total])
 
 	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
 	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
@@ -1459,12 +1625,15 @@ func _initialize() -> void:
 		p.noted = NotedFamilies.new()
 		p.noted.take(p.s)
 	p.crewlog = maxi(0, int(_arg("crewlog", "0")))
+	p.closed_on = _arg("closed", "0") == "1"
 	var end := p.play_chain(clampf(float(_arg("days", "40")), 0.1, 200.0), clampi(int(_arg("wall", "9000")), 10, 20000))
 	p._row()
 	if p.births_days > 0:
 		p._births_row(p.s.tick)
 	p.rock_next = 0
 	p._rock_rows()
+	if p.closed_on:
+		p._closed_rows()
 	p.say("HASH seed=%d day=%.1f hash=%d" % [sd, float(p.s.tick) / DAY, p.s.state_hash()])
 	if _arg("save", "") != "":
 		var f := FileAccess.open(_arg("save", ""), FileAccess.WRITE)

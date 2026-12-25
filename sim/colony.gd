@@ -53,6 +53,12 @@ const WANDER_WAIT := 75
 const PF_HOME := 3               # v0.2.1 Bug 14: failed path searches in a row before an idle colonist walks home
 const PF_WAIT := 150             # ... and each failed walk past that waits this much longer (to PF_WAIT_MAX)
 const PF_WAIT_MAX := 600
+const OUT_MAX := 6               # lane closed-in: a colonist shut in climbs over at most this many building tiles to get out
+const OUT_AGAIN := 16            # ... and a pocket of more than one tile is looked at again every 16th failed search
+const OUT_POCKET := 8            # ... an idle one asks once a game hour if he stands in a closed pocket of at most this many tiles
+const OUT_ASK := Defs.DAY_TICKS / 24
+const OUT_TRIES := 3             # ... and at most this many pieces of open ground are tried as the way out
+const D4 := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 const WANDER_R := 6              # the reach square round the crate the wander pick reads (picks are home +- 4)
 const SKIP_TICKS := 1800         # an unreachable resource tile is ignored for a minute
 const FARM_FIELDS := 12
@@ -253,6 +259,7 @@ var cit_fires := false           # citizens (lane gov-laws): night work "fires",
 var cit_jobs := false            # citizens v0.2.1 jobs (lane v021-J2): cit.jobs_on, set by the host (derived; arms.gd reads it)
 var _paths_left := 0
 var crew_trips := 0             # v0.2.3 crew boats: crossings started (not saved; tests and QA read it)
+var _out_left := 1               # lane closed-in, derived: looks for a way out left this tick (_climb_out)
 var _idle_left := -1             # derived: idle searches left this tick (-1 = no limit: outside step(), tests/tools)
 var _cap_hold := -1              # derived: capacity() held for one idle search (-1 = none; see _think)
 ## Lane perf-city2, late-fast (derived, never saved): capacity() kept across calls and steps, with the building list's
@@ -2224,6 +2231,7 @@ func step(now: int) -> void:
 	tick = now
 	_dk = world.decks
 	_paths_left = PATHS_PER_TICK
+	_out_left = 1
 	_cap_hold = -1
 	var t0 := 0
 	if prof_on:
@@ -2417,7 +2425,7 @@ func _tick_agent(a: Dictionary) -> void:
 	var t: Dictionary = a.task
 	var k: String = t.get("k", "")
 	if (night_call and not (cit_fires and cit_host.works_late(a))) or a.down:   # citizens (lane gov-laws): fires
-		if k != "shelter":
+		if k != "shelter" and not (k == "wander" and t.get("s") == "out"):   # (climbing out of a gap: first off the roof)
 			_release(a)
 			a.wait = 0
 			t = {"k": "shelter", "s": "go"}
@@ -2433,6 +2441,8 @@ func _tick_agent(a: Dictionary) -> void:
 	var w = a.wait             # (untyped: a loaded save's number keeps its type, as `a.wait -= 1` did)
 	if w > 0:
 		a.wait = w - 1
+		if t.is_empty() or t.k == "shelter":   # lane closed-in: idle, or no roof for the night
+			_ask_out(a)
 		return
 	if not a.path.is_empty():
 		_move(a)
@@ -2441,6 +2451,7 @@ func _tick_agent(a: Dictionary) -> void:
 		_think(a)
 		t = a.task
 		if t.is_empty():
+			_ask_out(a)              # lane closed-in
 			return
 	if t.get("mv", false):
 		t.mv = false
@@ -2448,6 +2459,8 @@ func _tick_agent(a: Dictionary) -> void:
 	elif t.get("w", false):
 		if t.k != "shelter":     # (sitting it out: _work's first line)
 			_work(a)
+		elif not a.inside:       # lane closed-in: he found no way to a bed and sits the night out where he is
+			_ask_out(a)
 	else:
 		_go(a)
 
@@ -2460,7 +2473,8 @@ func _move(a: Dictionary) -> void:
 	# Stage 2 (pop 60 cost): check the next tile once per step, when leaving a tile centre,
 	# not on every tick of the ~11-tick walk between centres.
 	if posmod(ax, Defs.SUB) == Defs.SUB / 2 and posmod(ay, Defs.SUB) == Defs.SUB / 2 \
-			and not world.passable(n.x, n.y):
+			and not world.passable(n.x, n.y) \
+			and not (a.task.get("s") == "out" and path.size() > 1 and _own_roof(nk)):   # lane closed-in: over a building
 		a.path.clear()           # something was built in the way: plan again next tick
 		a.task.mv = false
 		return
@@ -2494,6 +2508,157 @@ func _move(a: Dictionary) -> void:
 
 static func _agent_tile(a: Dictionary) -> Vector2i:
 	return Vector2i(a.x / Defs.SUB, a.y / Defs.SUB)
+
+# --- Shut in between buildings (lane closed-in) ----------------------------------------
+## A building or a site put on the last open side of the tile a colonist stands on shut him in for good (weeks in
+## every town measured). He now walks out over the buildings, as if squeezing between them, to the nearest open ground
+## he can reach the crate from. Integers and fixed orders only; nothing kept but the walk itself (task, path).
+
+## Do buildings close all four sides of the colonist's tile? (A step past a corner needs both sides open: Pathfind.)
+## Four look-ups at most, one for nearly everybody. Walls, water and cliffs alone never answer yes.
+func _shut_in(a: Dictionary) -> bool:
+	var x: int = a.x / Defs.SUB
+	var y: int = a.y / Defs.SUB
+	var own := false
+	for d: Vector2i in D4:
+		if world.passable(x + d.x, y + d.y):
+			return false
+		own = own or _own_roof(Defs.tkey(x + d.x, y + d.y))
+	return own
+
+## Someone with nothing to do asks once a game hour if he stands in a closed pocket, and walks out if there is a way.
+## Whose hour it is follows from the tick and his id, so nothing is kept: up to 750 ids never ask two in one tick, and
+## ids 750 apart have hours of 750, 751, 752, ... ticks: one who looks in vain never holds up the same other for good.
+func _ask_out(a: Dictionary) -> void:
+	if _ask_due(a) and _out_left > 0 and _in_pocket(a):
+		_climb_out(a)
+
+func _ask_due(a: Dictionary) -> bool:
+	var id: int = a.id
+	return tick % (OUT_ASK + id / OUT_ASK) == id % OUT_ASK
+
+## Is all the open ground he can walk to at most `most` tiles, with an own building beside it and not the crate (_way_out
+## finds nothing there)? Stops at the next tile. (The walking code's own tile test: a gate, a bridge or a road is open
+## ground. Corners need both sides open.)
+func _in_pocket(a: Dictionary, most := OUT_POCKET) -> bool:
+	var q := PackedInt32Array([Defs.tkey(a.x / Defs.SUB, a.y / Defs.SUB)])
+	var own := false
+	var i := 0
+	while i < q.size():
+		var x := q[i] % Defs.WORLD_W
+		var y := q[i] / Defs.WORLD_W
+		i += 1
+		for d: Vector2i in D4:
+			var nk := Defs.tkey(x + d.x, y + d.y)
+			if not world.passable(x + d.x, y + d.y):
+				own = own or _own_roof(nk)
+			elif not q.has(nk):
+				if q.size() >= most:
+					return false
+				q.append(nk)
+	if not own or buildings.is_empty():
+		return false
+	var ring := _ring_goals(_crate_of(_agent_tile(a)))
+	for k: int in q:
+		if ring.has(k):
+			return false
+	return true
+
+## Where the way out has to lead: on an island claim to its outpost, else to the crate.
+func _crate_of(p: Vector2i) -> Dictionary:
+	var ob = building(claim_op_at(p)) if op_count() > 0 else null
+	return buildings[0] if ob == null else ob
+
+## A tile of one of this colony's own buildings or sites that stands on land (a dock on water is no way out; walls,
+## another colony's buildings and civ towns neither).
+func _own_roof(k: int) -> bool:
+	return _by_id.has(int(world.blocked.get(k, 0))) and Defs.is_passable(world.tile(k % Defs.WORLD_W, k / Defs.WORLD_W))
+
+## Starts the walk out if there is one. The load stays in his hands, his job and his orders stay his.
+## One look per colony and tick (a wall of houses round a square shuts in many at once): the callers ask _out_left first.
+## A walk that has to wait for its turn is tried again next tick, in the order of `agents`, which is saved (_go).
+func _climb_out(a: Dictionary) -> bool:
+	_out_left -= 1
+	var way := _way_out(_agent_tile(a))
+	if way.is_empty():
+		return false
+	_release(a)
+	a.erase("pf")
+	a.wait = 0
+	a.task = {"k": "wander", "s": "out", "t": int(way[0]), "mv": true}
+	a.path = way
+	return true
+
+## The way out of the pocket round p: tile keys, the open ground first and the first step last (as Pathfind.find), []
+## if p is in no pocket or there is no way. The fewest building tiles first, then the fixed order of the search.
+func _way_out(p: Vector2i) -> Array:
+	if buildings.is_empty():
+		return []
+	var hb := _crate_of(p)
+	var ring := _ring_goals(hb)
+	var start := Defs.tkey(p.x, p.y)
+	var from := {start: -1}            # tile key -> the tile before it
+	var cur := PackedInt32Array([start])
+	var i := 0
+	while i < cur.size():              # the pocket: all the open ground he can walk to
+		var k := cur[i]
+		i += 1
+		if ring.has(k):
+			return []
+		for d: Vector2i in D4:
+			var n := Vector2i(posmod(k % Defs.WORLD_W + d.x, Defs.WORLD_W), k / Defs.WORLD_W + d.y)
+			var nk := Defs.tkey(n.x, n.y)
+			if from.has(nk) or not world.passable(n.x, n.y):
+				continue
+			if cur.size() >= Defs.REACH_FLOOD_TILES:
+				return []              # that is no pocket
+			from[nk] = k
+			cur.append(nk)
+	var bad := {}                      # open ground that does not lead home
+	var tries := 0
+	for step in OUT_MAX + 1:           # building tiles behind him: 0, 1, 2, ...
+		var next := PackedInt32Array()
+		for k: int in cur:
+			for d: Vector2i in D4:
+				var n := Vector2i(posmod(k % Defs.WORLD_W + d.x, Defs.WORLD_W), k / Defs.WORLD_W + d.y)
+				var nk := Defs.tkey(n.x, n.y)
+				if from.has(nk) or bad.has(nk):
+					continue
+				if world.passable(n.x, n.y):
+					_paths_left -= 1   # (may go below 0: the next searches wait for the next tick)
+					if Pathfind.find(world, n, ring, center(hb)) != null:
+						var way: Array = [nk]
+						var b := k
+						while b != start:
+							way.append(b)
+							b = from[b]
+						return way
+					tries += 1
+					if tries >= OUT_TRIES:
+						return []
+					_same_ground(nk, bad)
+				elif step < OUT_MAX and _own_roof(nk):
+					from[nk] = k
+					next.append(nk)
+		if next.is_empty():
+			return []
+		cur = next
+	return []
+
+## Adds the open ground joined to tile k to `into`, at most 64 tiles of it.
+func _same_ground(k: int, into: Dictionary) -> void:
+	var q := PackedInt32Array([k])
+	into[k] = true
+	var i := 0
+	while i < q.size() and q.size() < 64:
+		var x := q[i] % Defs.WORLD_W
+		var y := q[i] / Defs.WORLD_W
+		i += 1
+		for d: Vector2i in D4:
+			var nk := Defs.tkey(x + d.x, y + d.y)
+			if not into.has(nk) and world.passable(x + d.x, y + d.y):
+				into[nk] = true
+				q.append(nk)
 
 # --- Deciding what to do -------------------------------------------------------------
 
@@ -5418,6 +5583,16 @@ func _go(a: Dictionary) -> void:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim, Pathfind.MAX_EXPAND * fw)
 	else:
 		path = Pathfind.find(world, _agent_tile(a), goals, aim) if orders == null else orders.path_for(self, a, goals, aim)   # orders2: a sliced search's path
+	var shut := false        # lane closed-in: shut in by buildings and no way over them
+	if path == null or path.is_empty():   # no way, or his work is next to him: he may stand in a gap that was built shut
+		shut = _shut_in(a)
+		var n := int(a.get("pf", 0)) + 1 - PF_HOME
+		# (Asked before his turn: who is only cut off, by water or a wall, never waits for a look somebody else took.)
+		if shut or (path == null and n >= 0 and n % OUT_AGAIN == 0 and _in_pocket(a, Defs.REACH_FLOOD_TILES)):
+			if _out_left <= 0:
+				return           # (not his turn: the same walk is tried again next tick)
+			if _climb_out(a):
+				return
 	if path == null and t.k == "shelter":
 		drop_bed(a)              # can't get there: huddle where you are until the call ends
 		t.w = true
@@ -5456,6 +5631,8 @@ func _go(a: Dictionary) -> void:
 			strand_stats[0] += 1
 			if pf > PF_HOME:                 # its walk home failed too: cut off; try again later and later
 				a.wait = mini(PF_WAIT_MAX, PF_WAIT * (pf - PF_HOME))
+		if shut:
+			a.wait = PF_WAIT_MAX
 		return
 	if a.has("pf"):
 		a.erase("pf")                    # a way again: the count starts over
@@ -5621,6 +5798,9 @@ func _arrive(a: Dictionary) -> void:
 			t.w = true
 			a.work = Defs.DOUSE_TICKS * 100
 		"wander":
+			if t.s == "out":                       # lane closed-in: out of the gap: back to work at once
+				_end(a)
+				return
 			_end(a)
 			a.wait = WANDER_WAIT + rng.randi_range(0, 60)
 		"shelter":

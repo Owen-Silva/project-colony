@@ -67,6 +67,10 @@ func _init() -> void:
 	print("BT setup pop=%d players=%d bld=%d setup_ms=%d day_time=%d" % [have, np, bld, Time.get_ticks_msec() - t0, s.day_time])
 	for i in warm:
 		s.step()
+	if _env_int("BT_CLOSED", 0) == 1:   # lane closed-in: what one colonist shut in costs, and nothing else
+		load("res://tools/qa/closed_cost.gd").new().run(s)
+		quit()
+		return
 	if prof:
 		Sim.prof_on = true
 		Colony.prof_on = true
