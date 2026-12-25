@@ -973,7 +973,8 @@ func _finish_liq(e, fid: int) -> void:
 	var acct := DE.ACC_FIRM + fid
 	var m = e.market
 	_resell(m, acct)
-	m.hand_over(acct, owner_pool[fid])       # (its own goods left the market with the bankruptcy: these it had bought)
+	m.hand_over(acct, DE.ACC_GOV, gov_bp[fid])   # as its money (_pay_out): the state's stake to the treasury,
+	m.hand_over(acct, owner_pool[fid])       # the rest to the pool (its own goods left the market with the bankruptcy: these it had bought)
 	_settle(e, fid, acct)
 	if e.ledger.close_firm(fid):
 		status[fid] = DE.FS_FREE

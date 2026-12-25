@@ -355,6 +355,20 @@ func test_firmgone_stall_same_after_load(t) -> void:
 	t.check(String(a[2].state) == "cancelled" and int(a[2].end_h) - int(a[2].last_h) == (Con.STALL_D + 1) * DE.HOURS_PER_DAY,
 		"given up a day after the look: %s, %d hours idle" % [a[2].state, int(a[2].end_h) - int(a[2].last_h)])
 
+## The state's part of a company is the state's to the end: its goods are shared as its money is.
+func test_firmgone_state_goods(t) -> void:
+	for x in [[DE.BP, 30], [2500, 7], [0, 0]]:
+		var a := _called_off(t, "shop")
+		var e = a[0]
+		var g: int = a[1]
+		e.firms.set_gov_stake(a[2], x[0], DE.Cause.POLICY)
+		var gov: int = e.market.offered(DE.ACC_GOV, g)
+		var own: int = e.market.offered(OWNERS, g)
+		e.firms._finish_liq(e, a[2])
+		t.check(int(e.market.offered(DE.ACC_GOV, g)) - gov == x[1] and int(e.market.offered(OWNERS, g)) - own == 30 - x[1], "stake %d: %d of the 30 are the treasury's, %d the owners'" % [
+			x[0], int(e.market.offered(DE.ACC_GOV, g)) - gov, int(e.market.offered(OWNERS, g)) - own])
+		t.check(int(e.market.supply(g)) == 200 and int(e.market.offered(a[3], g)) == 0, "all 200 are still on sale: %d" % e.market.supply(g))
+
 # --- One look at the producers per good and pass (D) -----------------------------------------------------------------
 
 func test_firmgone_made_rate_once(t) -> void:

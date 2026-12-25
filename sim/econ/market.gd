@@ -203,10 +203,10 @@ func withdraw(seller_acct: int, g: int, qty: int) -> int:
 	sup_tot[g] -= x
 	return x
 
-## All that `from` still has on offer is `to`'s from now on (a closing account). Nothing comes to the market or leaves it.
-func hand_over(from: int, to: int) -> void:
+## What `from` still has on offer (bp of it) is `to`'s from now on (a closing account). Nothing comes to the market or leaves it.
+func hand_over(from: int, to: int, bp: int = DE.BP) -> void:
 	for g in DE.G:
-		var x := offered(from, g)
+		var x: int = F.mulbp(offered(from, g), bp)
 		if x <= 0 or from == to:
 			continue
 		withdraw(from, g, x)

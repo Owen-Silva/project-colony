@@ -57,6 +57,7 @@ CASES = [
     ("F_offer", "sim/econ/contracts.gd", "it.bids = it.bids.filter(func(b): return int(b.fid) != fid)", "pass", W, w("offer_ends")),
     ("G_look", "sim/econ/contracts.gd", "\t\t\tif int(it.kind) == 1:\n\t\t\t\t_look(e, it)\n", "", W, w("finished_job_is_paid", "work_since_the_last_look")),
     ("G_full", "sim/econ/contracts.gd", "\t\t\tif not full:\n", "\t\t\tif true:\n", W, w("finished_job_is_paid")),
+    ("H_state", F, "\tm.hand_over(acct, DE.ACC_GOV, gov_bp[fid])", "\tpass", W, w("state_goods")),
 ]
 if os.environ.get("RED") == "0":
     CASES = []
