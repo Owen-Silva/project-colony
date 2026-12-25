@@ -497,6 +497,37 @@ func scene_test_one_peace_protected_at_home_only(t) -> void:
 	for p in ps:
 		p.queue_free()
 
+## Protected at home and at war on the planet: the home screen offers the peace as well, and it ends the war there. With no
+## fight anywhere there is nothing to end, and only the alliance is offered.
+func scene_test_one_peace_offered_at_home_too(t) -> void:
+	var g := _two(t)
+	var u = g[0]
+	var s = u.bodies[g[1]]
+	u.home.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = u.home.tick + 5000
+	u.step()
+	var ps: Array = []
+	for me in 2:
+		var p = PlayersPanel.new()
+		t.root.add_child(p)
+		p.open(UI._session(u.home, me))
+		ps.append(p)
+	t.check(_foes(s) and UI._line(ps[0], 1) == "Protected", "at war there %s, at home '%s'" % [_foes(s), UI._line(ps[0], 1)])
+	for me in 2:
+		t.check(UI._btns(ps[me], 1 - me) == ["Offer peace", "Offer alliance"], "at home player %d is offered %s" % [me, UI._btns(ps[me], 1 - me)])
+	var w = Apart._again(t, u, "at war on the planet only")
+	t.check(PlayersPanel.pact_view(w.home, 0, 1) == PlayersPanel.pact_view(u.home, 0, 1), "after a load: %s" % [PlayersPanel.pact_view(w.home, 0, 1)])
+	_press(t, u, ps, 0, "pact_offer_1_1", "Offer peace")
+	_press(t, u, ps, 1, "pact_accept_0", "Accept")
+	t.check(UI._line(ps[0], 1) == "Peace" and not _foes(s), "peace: '%s', at war there %s" % [UI._line(ps[0], 1), _foes(s)])
+	u.home.relations.clear_pacts(1)
+	s.relations.cols[1 * Rel.K_N + Rel.K_PROT_UNTIL] = s.tick + 5000
+	u.step()
+	for p in ps:
+		p.refresh_pacts()
+	t.check(UI._line(ps[0], 1) == "Protected" and UI._btns(ps[0], 1) == ["Offer alliance"], "protected on both: '%s' %s" % [UI._line(ps[0], 1), UI._btns(ps[0], 1)])
+	for p in ps:
+		p.queue_free()
+
 ## A banned ally: the alliance still says so and can be broken, on both screens; nothing new can be offered.
 func scene_test_one_peace_a_banned_ally_can_be_left(t) -> void:
 	for desk in [false, true]:
