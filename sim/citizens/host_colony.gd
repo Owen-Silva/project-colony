@@ -753,7 +753,7 @@ func staff(bid: int, n: int) -> String:
 	_psj_tick = -1   # lane v021-crewwage: pub_staff_jobs() recounts (the crew places follow at the next sunrise)
 	if want < int(b.workers) or (want == 0 and cit.chartered):   # lane crew-fix: his 0 ends the waiting vacancies too
 		posts.erase(bid)
-	col.set_workers(bid, want)
+	col.set_workers(bid, 0 if _pub_worked_out(b) else want)   # small-5: worked out: the count is kept, nobody goes there
 	return ""
 
 ## Lane v021-crewsim: the Labour minister's econ_set_jobs in a crew-synced town (government.set_jobs; the sunrise's
@@ -825,6 +825,11 @@ func _staff_step(tick: int) -> void:
 	var col = c
 	if not pins.is_empty():
 		_prune_pins()
+	# Lane small-5: a mine with nothing left lets its workers go, within one step, so well before the next sunrise pays
+	# them; its count stays. (A quarry's go when Colony._tick_rock marks it dry.)
+	for b in col.buildings:
+		if int(b.workers) > 0 and b.kind != "quarry" and b.done and _state_staffs(b) and _pub_worked_out(b):
+			col.set_workers(int(b.id), 0)
 	if cit.idle_mode & 16:
 		# Lane cit-idle2: a public camp or workshop at its stock line gives back one unpinned hand a step.
 		for b in col.buildings:
