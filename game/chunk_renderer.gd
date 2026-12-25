@@ -92,6 +92,7 @@ const FAR_MARGIN := 96.0
 const FAR_PREFETCH := 2
 const FAR_GLIDE_TILES := 3       # new tiles a frame under a camera glide where the earlier ones still cover the ground
 const FAR_BACK_MAX := 96         # earlier tiles kept at most (a fast wheel changes the glide's end again and again)
+const FAR_LAP := 1.0 / 16.0       # px a tile reaches over its right and lower neighbour while the camera scales it (_far_soft)
 const FAR_REFRESH_FRAMES := 3
 const FAR_MAX_HZ := 15.0
 const GROUND_PAD := 16.0         # world px a road join / deposit may draw past its chunk
@@ -107,6 +108,7 @@ var _ftiles := {}              # unwrapped tile key -> FarTile
 var _fpool: Array = []
 var _tz := 0.5                 # the zoom the far tiles are drawn for: the camera's, or the end of its glide (set_zoom's goal)
 var _fback: Array = []         # FarTiles of the zoom before, shown scaled until the new ones cover them
+var _soft := false             # the tiles are on screen at another zoom than their own (_far_soft)
 var _glide_n := -1             # update_views since the glide's last step (-1: no glide)
 var _fanim := {}               # chunk key -> its motion mask at far zoom (_chunk_motion; lazy; erased on refill/release)
 var _fkind := PackedByteArray()   # id byte -> 0 land, 1 shelf water, 2 deep water (for _fanim)
@@ -659,6 +661,7 @@ func _set_far(on: bool) -> void:
 		_fw = World2D.new()
 		_fhold = Node2D.new()
 		_fhold.name = "FarView"
+		_fhold.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		get_parent().add_child(_fhold)
 		get_parent().move_child(_fhold, get_index() + 1)
 	far = on
@@ -710,10 +713,23 @@ func _far_behind() -> void:
 	while _fback.size() > FAR_BACK_MAX:
 		_far_pool(_fback.pop_front())
 
-## World px square of a tile (unwrapped).
+## World px square of a tile (unwrapped), without its lap.
 func _far_rect(ft: FarTile) -> Rect2:
 	var tw := ft.px / ft.z
 	return Rect2(Vector2(ft.key) * tw, Vector2(tw, tw))
+
+## At their own zoom the tiles' edges stand on whole screen pixels. Scaled by a glide they stand anywhere, and where one
+## tile's rounded edge and the next one's leave a hair between them, a column of pixels showed no ground for a frame.
+## So under a glide the tiles are smooth and lap over their neighbours; at its end each is exact again.
+func _far_soft(on: bool) -> void:
+	if on == _soft:
+		return
+	_soft = on
+	_fhold.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if on else CanvasItem.TEXTURE_FILTER_NEAREST
+	for ft: FarTile in _fback:
+		_far_place(ft)
+	for t in _ftiles:
+		_far_place(_ftiles[t])
 
 ## The earlier tiles show all of world rect r.
 func _far_covered(r: Rect2) -> bool:
@@ -790,7 +806,7 @@ func _far_new(t: Vector2i) -> FarTile:
 func _far_place(ft: FarTile) -> void:
 	var lo := Vector2(ft.key) * (ft.px / ft.z) - Vector2(origin_x, origin_y)
 	ft.spr.position = lo
-	ft.spr.scale = Vector2.ONE / ft.z
+	ft.spr.scale = Vector2.ONE * ((1.0 + FAR_LAP / ft.px) / ft.z) if _soft else Vector2.ONE / ft.z
 	ft.vp.canvas_transform = Transform2D(0.0, Vector2(ft.z, ft.z), 0.0, -lo * ft.z)
 
 func _far_render(ft: FarTile, frame: int) -> void:
@@ -804,6 +820,7 @@ func _far_render(ft: FarTile, frame: int) -> void:
 ## Keep the tiles of the view + FAR_MARGIN; render new / changed on-screen ones now, FAR_PREFETCH margin ones
 ## per frame, and the oldest moving-water ones so each refreshes about every far_period() frames.
 func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
+	_far_soft(_tz != zoom or not _fback.is_empty())
 	var tw := far_tile_px() / _tz
 	var vis := Rect2(Vector2(center_x, center_y) - view * 0.5, view)
 	var keep := vis.grow(FAR_MARGIN / zoom)
@@ -847,7 +864,7 @@ func _far_update(center_x: float, center_y: float, view: Vector2) -> void:
 		for i in mini(late.size(), FAR_GLIDE_TILES):
 			_far_render(_far_new(late[i]), frame)
 		_far_back_done(vis)
-	_fhold.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if _tz == zoom and _fback.is_empty() else CanvasItem.TEXTURE_FILTER_LINEAR
+		_far_soft(_tz != zoom or not _fback.is_empty())
 	if moving.is_empty():
 		return
 	moving.sort_custom(func(a, b): return a.last < b.last)

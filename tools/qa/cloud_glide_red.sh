@@ -20,6 +20,7 @@ one $R 's/^\t\t\t_far_behind()$/\t\t\t_far_drop()/' test_farzoom scene_test_farz
 one $R 's/^\t\t_far_back_done(vis)$/\t\tpass/' test_farzoom scene_test_farzoom_glide_between_far_zooms
 one $R 's/and _far_covered(.*:$/and true:/' test_farzoom scene_test_farzoom_glide_between_far_zooms
 one $R 's/^\t\tif _glide_n > 2: .*$/\t\tif false:/' test_farzoom scene_test_farzoom_glide_between_far_zooms
+one $R 's/^const FAR_LAP := .*$/const FAR_LAP := 0.0/' test_farzoom scene_test_farzoom_glide_between_far_zooms
 one game/command_mode.gd 's/_set_zoom(z1, _z_to)/_set_zoom(z1)/' test_command_view scene_test_opening_tells_the_glides_end
 one game/command_mode.gd 's/_restore_zoom, e), _restore_zoom)/_restore_zoom, e))/' test_command_view scene_test_opening_tells_the_glides_end
 echo "GLIDE RED PROOFS red=$red of $n"

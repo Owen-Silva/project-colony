@@ -132,10 +132,8 @@ static func _glide_frame(r, z: float, goal: float) -> Array:
 	r.update_view(c.x, c.y, view)
 	var holes := 0
 	if r.far:
-		var all: Array = r._fback.map(func(ft): return r._far_rect(ft))
-		for k in r._ftiles:
-			if r._ftiles[k].last >= 0:
-				all.append(r._far_rect(r._ftiles[k]))
+		var all: Array = (r._fback + r._ftiles.values()).filter(func(ft): return ft.last >= 0).map(func(ft):
+			return Rect2(ft.spr.position + Vector2(r.origin_x, r.origin_y), ft.spr.scale * ft.px))   # where it is drawn
 		for y in 19:
 			for x in 33:
 				var p := c - view * 0.5 + view * Vector2(x + 0.5, y + 0.5) / Vector2(33, 19)
