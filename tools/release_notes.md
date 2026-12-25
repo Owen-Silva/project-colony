@@ -6,25 +6,26 @@
 - **Your saves carry over.** Everyone needs v0.3.3 to play together, and so does the person or server hosting the world: v0.3.2 and v0.3.3 can't join each other's worlds.
 
 **Your town**
-- Towns no longer get stuck after the charter. Some kept everything in the store and never made electronics again; now a town keeps back only what one building needs.
+- Towns no longer get stuck after the charter. Some kept back their whole store, so building, research and new homes stood still; now a town keeps back only what one building needs.
 - More homes grow, because families get the wood that used to be kept back for others.
 - When planks or other goods are scarce, they go to one company building site after the other instead of a little to each, so more buildings get finished.
-- Goods a company has paid for are never lost.
-- Your town's reserves have an Auto setting.
-- Power plants, worked-out mines and research cards say clearly what's going on.
+- Goods a company had paid for no longer vanish when it closes.
+- If you set a reserve yourself, an Auto button gives it back to the town.
+- Plants that need bricks, concrete or glass to build now say so, and who makes them. A workshop says when the town is keeping its material.
+- An empty mine lets its workers go.
 
 **Smoother**
 - Opening the Build menu and zooming out no longer makes the picture stand still for a moment.
 - Big towns with many companies run faster.
 
 **With friends**
-- The check that keeps everyone's game the same now covers every part of the world: raids, letters, trucks, guns, traps and wars too.
+- The check that keeps everyone's game the same now covers the whole world: raids, letters, trucks, guns, traps and wars too.
 
 **Fixed**
-- Your worlds are safer: saving twice at once, a save that's cut off half way, and a server's backup.
+- Your worlds are safer when two saves meet, when a save is cut off half way, and when a server makes its backup.
 - The news strip no longer hides buttons.
-- On phones and small windows, the arrows on the army card fit a finger, and Economy news stands next to its own date.
-- An attack warning shows in front of an open screen, not behind it.
+- On phones, the arrows on the army screen fit a finger, and Economy news stands next to its own date.
+- On phones, the alert that an army has landed no longer hides behind the Diplomacy screen.
 
 **Earlier**
 - v0.3.2: people keep marrying after the charter and full homes get bigger, farms that are worth upgrading, a warning before rock, coal or iron ore runs out, trade by ship and by plane, and clicks in lists that no longer get lost.
