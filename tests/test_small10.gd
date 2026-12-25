@@ -7,6 +7,9 @@ const WorldStore = preload("res://game/world_store.gd")
 const UiPrefs = preload("res://ui/ui_prefs.gd")
 const TitleMenu = preload("res://ui/title_menu.gd")
 const Rig = preload("res://tests/clicks_rig.gd")
+const Ambient = preload("res://game/art/ambient.gd")
+const Art = preload("res://game/art/art.gd")
+const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const SIZES := [Vector2i(320, 568), Vector2i(393, 852), Vector2i(844, 390), Vector2i(1280, 720), Vector2i(1920, 1080)]
 const PAGES := ["worlds", "create", "more", "sandbox", "multiplayer", "claim", "rename", "delete", "options", "sound", "credits"]
 
@@ -62,7 +65,14 @@ func _settle(m) -> void:
 		for f in ["_fit_ask", "_fit_multiplayer", "_fit_pages"]:
 			if m.has_method(f):
 				m.call(f)
+		_lists(m)
 		Rig._sort(m)
+
+## A list learns how tall its words are when it is asked its own size: a container asks its children, but nobody asks
+## the outermost list here (the engine does at idle time).
+static func _lists(m) -> void:
+	for sc: ScrollContainer in m.find_children("*", "ScrollContainer", true, false):
+		sc.get_combined_minimum_size()
 
 static func _panel(m) -> Control:
 	return m._pages[m.current_page()].get_child(0)
@@ -160,3 +170,55 @@ func scene_test_small10_wide_as_built(t) -> void:
 						other.append("%s, was %s" % [now[i], first[page][i] if i < first[page].size() else "-"])
 				t.check(other.is_empty() and now.size() == first[page].size(), "%s: wide again, but not as before: %s" % [page, other.slice(0, 3)])
 	r[1].free()
+
+# --- point 5: the decoration and the real weather ---------------------------------------------------------------
+
+func _decor(t, biome: int, live: bool) -> Node2D:
+	var a: Node2D = Ambient.new()
+	t.root.add_child(a)
+	a.set_process(false)
+	a.setup(Art.get_set(), 11)
+	Ambient.view_biome = biome
+	a.set("live_weather", live)
+	for i in 3:
+		a._process(0.1)
+	return a
+
+## Rain, snow, sand and fog of a biome fall all day long. Where the world has real weather they are not drawn (and cost
+## nothing); dust, wind, ash, embers, leaves and petals stay, and a world without live weather keeps them all.
+func scene_test_small10_decoration_leaves_weather_to_the_sky(t) -> void:
+	for b in range(1, Biomes.STORM.size()):
+		var kind: String = Biomes.STORM[b]
+		var a := _decor(t, b, false)
+		t.check(a.weather == kind and a._wp.size() > 0, "no live weather, %s: '%s' with %d bits, as before" % [kind, a.weather, a._wp.size()])
+		a.free()
+		a = _decor(t, b, true)
+		if kind in ["rain", "downpour", "snow", "blizzard", "sandstorm", "fog"]:
+			t.check(a.weather == "" and a._wp.size() == 0 and (a._wx == null or not a._wx.visible), "live weather, %s: '%s' with %d bits falls on a clear day" % [kind, a.weather, a._wp.size()])
+			t.check(a.spawn_flock(), "live weather, %s: birds fly on a clear day" % kind)
+			a.night = true                # colony_view: night, or the real storm where the camera looks
+			a._process(0.1)
+			t.check(a._flocks.is_empty() and not a.spawn_flock(), "live weather, %s: no birds in the real storm" % kind)
+		else:
+			t.check(a.weather == kind and a._wp.size() > 0, "live weather, %s: '%s' with %d bits stays" % [kind, a.weather, a._wp.size()])
+		a.free()
+	var c := _decor(t, Biomes.STORM.find("downpour"), false)   # "/weather on" in a running world
+	c.set("live_weather", true)
+	c._process(0.1)
+	t.check(c.weather == "" and c._wp.size() == 0 and not c._wx.visible, "switched on while it falls: '%s', %d bits, shown %s" % [c.weather, c._wp.size(), c._wx.visible])
+	c.free()
+	Ambient.view_biome = 0
+
+## The world view tells the decoration, every frame.
+func scene_test_small10_view_tells_the_decoration(t) -> void:
+	var m = load("res://tests/test_build_mode.gd").new()._new_main(t)
+	var cv = m.colony_view
+	var was: bool = m.sim.weather_on
+	for on: bool in [false, true, false]:
+		m.sim.weather_on = on
+		cv._amb_t = 9.0
+		cv._update_ambient(0.016)
+		t.check(cv.ambient.get("live_weather") == on, "live weather %s: the decoration knows %s" % [on, cv.ambient.get("live_weather")])
+	m.sim.weather_on = was
+	m.queue_free()
+	Ambient.view_biome = 0
