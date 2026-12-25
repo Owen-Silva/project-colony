@@ -1453,7 +1453,7 @@ static func slice_hash(s, nm: String) -> int:
 		return 0
 	var p = s.players[pid]
 	if nm.begins_with("p"):
-		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined] + (_seat_more(p) if p.colony != null else []))   # (SPACE: a visitor has no town)
+		return hash(s.player_state(pid, false) + [p.name, p.civ, p.color, p.joined] + (_seat_more(p) if p.colony != null else []))   # (SPACE: a visitor has no town; the hash holds all three here already)
 	if p.colony == null:
 		return 0
 	if parts.size() >= 3:

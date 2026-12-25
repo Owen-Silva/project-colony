@@ -504,17 +504,11 @@ func test_net_slices_all_words(t) -> void:
 func test_net_slices_all_found_and_repaired_seat(t) -> void:
 	var L := _loop()
 	_level(L)
+	# SPACE: the full hash holds all three as well (Sim.player_state, HostColony.canonical), the open jobs in their order.
 	for s in [L.host.sim, L.cl.sim]:
-		s.players[1].hero.dig = Defs.tkey(5, 5)      # (SPACE: in the full hash as well, so set before it is read)
-	var full: int = L.host.sim.state_hash()
-	for s in [L.host.sim, L.cl.sim]:
+		s.players[1].hero.dig = Defs.tkey(5, 5)
 		s.players[1].colony.cit_host.posts = {900: 2, 901: 1}     # (no such buildings: nobody takes them)
 		s.players[1].colony.cit_host.skip_commons(Defs.tkey(6, 6), s.tick + 1000000)
-	t.check(L.host.sim.state_hash() == full, "the full hash keeps its words")
-	var other := {901: 1, 900: 2}
-	var was := Lockstep.slice_hash(L.host.sim, "p1")
-	L.host.sim.players[1].colony.cit_host.posts = other
-	t.check(Lockstep.slice_hash(L.host.sim, "p1") == was, "the same jobs left in another order")
 	var words: String = L.host.part_name("p1")
 	_heal(t, L, "a dig", "p1", words, func(s): s.players[1].hero.dig += 1)
 	_heal(t, L, "a job left open", "p1", words, func(s): s.players[1].colony.cit_host.posts[900] = 1)

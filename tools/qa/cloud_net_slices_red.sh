@@ -9,8 +9,8 @@ mkdir -p "$OUT"
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 python3 -u - <<'PY'
 import subprocess, os, re
-L, C, S = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S)}
+L, C, S, H = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/citizens/host_colony.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, H)}
 T = "test_net_slices_all_"
 MOVES = T + "every_part_moves_its_slice"
 W = "walls.n > 0 or walls.nav_version != 0 or walls.broken != 0"
@@ -34,9 +34,9 @@ CASES = [
     ("held_towns_unseen", L, "if s.held_towns != null and s.held_towns.has_state(): wa", "if false: wa", T + "found_and_repaired_war", "town"),
     ("land_rules", L, "if not s.land_rules.is_empty(): ru", "if false: ru", MOVES, "land_rules: w:rules moves"),
     ("ids", L, "if s.ids_kept() > 0:\n\t\t\t\tck", "if false:\n\t\t\t\tck", T + "ids_of_an_empty_planet", "only w:clock moves"),
-    # small-8's words of a seat (its "dig" has no case here: on the space line player_state() holds the dig as well)
-    ("posts", L, "\tif not h.posts.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a job left open: named"),
-    ("skip", L, "\tif not h._commons_skip.is_empty():", "\tif false:", T + "found_and_repaired_seat", "a plant left alone: named"),
+    # what a seat keeps: taken out of the words both hashes read (small-8's _seat_more() says them a second time, so out as well)
+    ("posts", H, "\t\tout.append([\"posts\", _posts_rows()])", "\t\tpass", T + "found_and_repaired_seat", "a job left open: named"),
+    ("skip", H, "\t\tout.append([\"commons_skip\", _commons_skip])", "\t\tpass", T + "found_and_repaired_seat", "a plant left alone: named"),
     ("supply", L, "if am.is_empty() and s.army != null:", "if false:", MOVES, "supplies without soldiers"),
     ("walls_key", C, "\tif " + W + ":   # lane net-slices: as to_dict()\n\t\tk.append(\"walls\")\n", "", T + "every_colony_key", "canonical_keys() misses"),
     ("walls_part", C, "\t\t\"walls\":\n\t\t\tif " + W + ":\n\t\t\t\tv = walls.to_dict()\n", "", T + "every_colony_key", "canonical_part() misses"),
@@ -61,8 +61,12 @@ for name, p, a, b, test, words in CASES:
         assert new.count("\nfunc state_array() -> Array:\n") == 1
         new = new.replace("\nfunc state_array() -> Array:\n", "\nvar forgotten_part := 0\n\nfunc state_array() -> Array:\n")
     open(p, "w", encoding="utf-8", newline="").write(new)
+    if p == H:
+        assert WHOLE[L].count("(_seat_more(p) if p.colony != null else [])") == 1
+        open(L, "w", encoding="utf-8", newline="").write(WHOLE[L].replace("(_seat_more(p) if p.colony != null else [])", "[]"))
     out = run(name)
-    open(p, "w", encoding="utf-8", newline="").write(whole)
+    for q in {p, L}:
+        open(q, "w", encoding="utf-8", newline="").write(WHOLE[q])
     err = len(re.findall("SCRIPT ERROR|Parse Error|Error calling method", out))
     said = [x for x in re.findall(r"\[[^\]]*%s\] (.*)" % test, out) if words in x]
     ok = re.search(r"^ *FAIL .*%s( |$)" % test, out, re.M) is not None and bool(said) and err == 0
