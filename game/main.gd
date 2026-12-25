@@ -1914,6 +1914,9 @@ func my_hero_step(t: Vector2i, dig: bool = false) -> String:
 	return sim.hero_step(t, dig) if me == 0 else sim.hero_step_for(t, me, dig)
 
 func my_placement_error(kind: String, x: int, y: int, lv := -1) -> String:
+	var wet: String = MeView.swim_why(sim, me)          # small-9: the sim refuses this before it looks at the ground
+	if wet != "":
+		return wet
 	return sim.placement_error(kind, x, y, lv) if me == 0 else sim.placement_error_for(kind, x, y, me, lv)
 
 ## first-hour job 6: "too far from the colony" (sim words, others compare them) as the whole rule and the way home.
@@ -1922,6 +1925,8 @@ static func land_rule() -> String:
 	return "You can build within %d tiles of your own landing place." % Defs.COLONY_RADIUS
 
 func refusal_words(err: String, pre := "") -> String:
+	if err == MeView.E_SWIM:
+		return err                       # a whole sentence: not about this spot
 	if err != Outposts.E_TOO_FAR:
 		return pre + err
 	var home: Vector2i = my_colony().home
@@ -2111,6 +2116,12 @@ func show_on_map(tx: float, ty: float) -> void:
 		return
 	if not map_view.visible:
 		press_menu(menus.slot_of("map"))
+	_army_ui_look(tx, ty)
+
+## small-9: the alarm card's Show button, also on an open page or window: those shut, so he sees the place.
+func show_army(tx: float, ty: float) -> void:
+	if landing_laws == null or not landing_laws.is_open():     # shut, that one would choose for him
+		hud.shut_windows()
 	_army_ui_look(tx, ty)
 
 ## civs-c2: the Diplomacy desk at civilization `cid` (-1 = whoever needs me most). Multiplayer: the letters' own desk.
@@ -2775,6 +2786,9 @@ func on_just_placed() -> bool:
 ## sim re-checks every command, this only keeps the ghost, the tip and the queue honest.
 func road_error(t: Vector2i) -> String:
 	var c = my_colony()
+	var wet: String = MeView.swim_why(sim, me)
+	if wet != "":
+		return wet
 	if not c.tech.rule_unlocked("roads"):
 		return Contract.locked_text(sim, Contract.ROAD)
 	if c.is_road(t.x, t.y):
@@ -3456,7 +3470,7 @@ func _server_gone_then(id: String, then: Callable) -> void:
 	var until := Time.get_ticks_msec() + SERVER_GONE_MS
 	var gone := false
 	while is_inside_tree():
-		gone = String(WorldLock.holder(world_store.world_dir(id)).get("kind", "")) != "server"
+		gone = not WorldLock.still_serves(world_store.world_dir(id))
 		if gone or Time.get_ticks_msec() >= until:
 			break
 		await get_tree().create_timer(0.25).timeout
@@ -3701,7 +3715,7 @@ func _army_ui_init() -> void:
 	hud.army_banner.hud = hud
 	hud.army_banner.sim_fn = func(): return sim if playing else null
 	hud.army_banner.me_fn = func(): return me
-	hud.army_banner.show_army.connect(func(tx: int, ty: int): _army_ui_look(tx, ty))
+	hud.army_banner.show_army.connect(show_army)
 	hud.root.add_child(hud.army_banner)
 	army_overlay = preload("res://ui/map_overlays.gd").new()
 	add_child(army_overlay)

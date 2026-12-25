@@ -17,6 +17,7 @@ const AD = preload("res://sim/army/army_defs.gd")
 const Defs = preload("res://sim/defs.gd")
 const Commands = preload("res://sim/commands.gd")
 const Industry = preload("res://sim/industry.gd")
+const Walls = preload("res://sim/army/walls.gd")
 const Formations = preload("res://sim/army/formations.gd")
 const OrdersArmy = preload("res://sim/army/orders_army.gd")
 const MeView = preload("res://game/me_view.gd")
@@ -171,6 +172,8 @@ func _process(_delta: float) -> void:
 	if want or _active:
 		root.queue_redraw()
 	_active = want
+	if _place_kind != "" and tool_why() != _tool_why:   # small-9: he swims now, or the goods came or went
+		_refresh_run()
 
 ## Lane tower2: my painted tower district on the big map, under the map's own cards. Nothing painted = no layer.
 func _sync_district() -> void:
@@ -791,18 +794,42 @@ func _hover_at(sp: Vector2) -> void:
 		_hover = _tile_of(t)
 	_refresh_run()
 
-## Recompute the previewed tiles and their reasons only when the run's ends moved.
+var _tool_why := ""                       # tool_why() of the run previewed now
+
+## small-9: why the tool in hand can lay nothing anywhere ("" = it can): what the sim refuses before or beside the
+## ground itself (Sim._run, _wall_run, _trap_run, Walls.place_paid). Bridges ask Bridges.error, a landmine the armoury.
+func tool_why() -> String:
+	if sim == null or Defs.is_bridge(_place_kind) or _place_kind == MINE:
+		return ""
+	var wet: String = MeView.swim_why(sim, me)
+	if wet != "" or _place_kind == "barracks":
+		return wet
+	var col = MeView.colony(sim, me)
+	if col == null:
+		return ""
+	if _place_kind != "spike_trap":
+		if Walls.kind_id(_place_kind) >= Walls.KINDS.size() and col.tech != null and not col.tech.kind_unlocked(_place_kind):
+			return "not researched"
+	var cost: Array = Defs.BUILDINGS_ARMY[_place_kind]["cost"]
+	for r in cost.size():
+		if int(col.stock[r]) < int(cost[r]):
+			return "not enough %s" % Defs.RES_NAMES[r]
+	return ""
+
+## Recompute the previewed tiles and their reasons only when the run's ends (or the tool's own reason) changed.
 func _refresh_run() -> void:
 	var a := _p0 if _p0.x >= 0 else _hover
 	var key := Vector4i(a.x, a.y, _hover.x, _hover.y)
-	if key == _run_key and not _run.is_empty():
+	var tw := tool_why()
+	if key == _run_key and not _run.is_empty() and tw == _tool_why:
 		return
 	_run_key = key
+	_tool_why = tw
 	_run_ok.clear()
 	_why = ""
 	if _place_kind == "barracks":
 		_run = [_hover]
-		var e: String = sim.placement_error_for("barracks", _hover.x, _hover.y, me)
+		var e: String = tw if tw != "" else sim.placement_error_for("barracks", _hover.x, _hover.y, me)
 		_run_ok.append(1 if e == "" else 0)
 		_why = e
 		return
@@ -815,6 +842,10 @@ func _refresh_run() -> void:
 		_why = "no landmines in the armoury"
 	for p: Vector2i in _run:
 		var e: String = sim._wall_tile_why(col, p.x, p.y) if col != null else "no colony"
+		if e == "" and _place_kind == "coastal_gun" and not sim.shore_tile(p.x, p.y):
+			e = "a coastal gun needs a shore tile (land next to open water)"
+		if tw != "":
+			e = tw
 		if e == "" and _place_kind == MINE and _why != "":
 			e = _why
 		_run_ok.append(1 if e == "" else 0)

@@ -27,6 +27,7 @@ var _box: Hold                       # the box a finger drags, where the finger 
 var _y := 0.0
 var _under: Array[ScrollContainer] = []
 var _wait := 0.0                     # till the next look at how long the parts are
+var _sum := Vector2.ZERO             # the parts' heights and the page's room, as the last look found them
 
 ## The strip of the page `panel`, right under `part` (a child of a BoxContainer). `less`: what gives up the height, for a
 ## part that does not take the height that is left (SIZE_EXPAND). `fit`: the page's own sums, for a page that makes room by
@@ -84,8 +85,30 @@ func take() -> void:
 	_less = less
 	for box in _holds:
 		box.give(less, btn)
+	_sum = _sums()
+	var past := _past() if less > 0.0 else 0.0
+	if past > 0.0:
+		for box in _holds:
+			box.give(less + past, btn)
 	if _fit.is_valid():
 		_fit.call()
+
+## small-9: how far the page is taller than its room on the screen, px (a full stock on a phone that lies down). The strip
+## stood below the screen's edge there, and the news with it.
+func _past() -> float:
+	var room := _room()
+	return ceilf(_panel.get_combined_minimum_size().y - room) if room > 0.0 else 0.0
+
+## The height the page may have: that of what its centring box stands in. (The box itself grows with the page.)
+func _room() -> float:
+	var mid := _panel.get_parent() as CenterContainer
+	return mid.get_parent_area_size().y if mid != null else 0.0
+
+func _sums() -> Vector2:
+	var h := 0.0
+	for box in _holds:
+		h += box.part.get_combined_minimum_size().y
+	return Vector2(h, _room())
 
 func _process(dt: float) -> void:
 	if not visible:
@@ -96,6 +119,8 @@ func _process(dt: float) -> void:
 			box.measure()
 	if _wait <= 0.0:
 		_wait = LOOK_S
+		if _sums() != _sum:              # the page grew or shrank, or its room did
+			take()
 	_place()
 
 ## Each box's bar stands right of the box, in the page's edge, on none of its words and on no list's own bar.

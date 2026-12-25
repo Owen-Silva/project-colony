@@ -12,6 +12,7 @@ extends RefCounted
 ## Hot paths: cache `sim.players[pid].hero` in a local once per frame rather than calling these per field.
 
 const Player = preload("res://sim/player.gd")
+const Defs = preload("res://sim/defs.gd")
 
 static func is_mp(sim) -> bool:
 	return sim.players.size() > 1
@@ -90,6 +91,14 @@ static func pack(sim, pid: int) -> Dictionary:
 ## Tile and the other hero queries: the contract's `_for(pid)` helpers are acting-aware already.
 static func hero_tile(sim, pid: int) -> Vector2i:
 	return sim.hero_tile() if pid == 0 else sim.hero_tile_for(pid)
+
+## small-9: why that player can lay nothing down now ("" = he can): the sim's own first refusal (Sim._run,
+## SWIM_NO_BUILD), so an outline is red before the click, not only after it.
+const E_SWIM := "You can't build while swimming."
+
+static func swim_why(sim, pid: int) -> String:
+	var h := hero_tile(sim, pid)
+	return E_SWIM if sim.world.tile(h.x, h.y) == Defs.Terrain.WATER else ""
 
 ## Toasts (contract section 2 "Events"): entry i is mine when its recipient is everyone (-1) or me.
 static func event_is_mine(sim, i: int, me: int) -> bool:
