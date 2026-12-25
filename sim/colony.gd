@@ -3620,7 +3620,7 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 ## A look will ask in `left` ticks whether one gets to a site of size s at p (_site_way): its ground is made ready, a chunk
 ## a tick, and then the way is worked out in pieces, one a tick over all goods and towns. The question's state so far
 ## (WayAhead.OPEN, YES, NO, LOST). Read-only and kept outside the save and the hash: it only makes the answer cheap.
-func _ahead_way(p: Vector2i, s: Vector2i, left: int) -> int:
+func _ahead_way(p: Vector2i, s: Vector2i, left: int, piece := true) -> int:
 	if buildings.is_empty():
 		return WayAhead.LOST
 	if world.way_ahead == null:
@@ -3632,10 +3632,16 @@ func _ahead_way(p: Vector2i, s: Vector2i, left: int) -> int:
 		if goals.is_empty():
 			break
 		var j = world.way_ahead.want(start, goals, center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), tick + left, tick)
-		if world.way_ahead.ready(world, j, goals, tick) and _ahead_turn():
-			world.way_ahead.work(world, tick)
+		world.way_ahead.ready(world, j, goals, tick)
+		if piece:
+			_ahead_work()
 		return j.state
 	return WayAhead.LOST
+
+## The tick's piece of work, for whichever town's question is asked soonest.
+func _ahead_work() -> void:
+	if world.way_ahead != null and world.way_ahead.busy(world, tick) and _ahead_turn():
+		world.way_ahead.work(world, tick)
 
 func _ahead_turn() -> bool:
 	if port_host != null:
@@ -3649,13 +3655,14 @@ func _ahead_turn() -> bool:
 func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 	var size: Vector2i = def(WAYS[r].kind).size
 	var os: Vector2i = Defs.bdef(Outp.KIND).size
-	var got := _ahead_way(m, size, left)
+	var got := _ahead_way(m, size, left, false)
 	var ops: Dictionary = world.way_ahead.ops if world.way_ahead != null else {}
 	var e: Array = ops.get([pid, r], [])
 	if e.is_empty() or got != WayAhead.YES or e[0] != m.x or e[1] != m.y:
 		e = [m.x, m.y, 0, -1, 0]
 		ops[[pid, r]] = e
-	if got != WayAhead.YES or e[4] >= OUT_PLACES:
+	if got != WayAhead.YES or e[4] >= OUT_PLACES or (e[3] < 0 and e[2] >= 144):
+		_ahead_work()
 		return
 	if e[3] >= 0:
 		var p := _way_op(m, e[3])
@@ -3663,7 +3670,7 @@ func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 			e[3] = -1
 			e[4] += 1
 		return
-	if e[2] >= 144 or not _ahead_turn():
+	if not _ahead_turn():
 		return
 	for step in LOOK_TRIES:
 		if e[2] >= 144:

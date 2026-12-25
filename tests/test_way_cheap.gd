@@ -218,4 +218,5 @@ func test_towns_that_look_at_once(t) -> void:
 		for d in s.world.deposits_in_rect(c.home.x - 80, c.home.y - 80, 161, 161):
 			c.mined[int(d.id)] = int(d.amount)
 		c._way_start(R.COAL, {"say": 1})
+	s.step()
 	_twins(t, s, _way_looks, "four towns")

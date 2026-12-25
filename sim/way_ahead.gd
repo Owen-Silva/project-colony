@@ -43,6 +43,7 @@ var ops := {}                # Colony._ahead_op: [town, good] -> [mine x, y, pla
 var stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [answered, finished in the asking tick, not known, begun, begun again]
 
 var pieces := 0              # pieces of work done (debug/bench)
+var warmed := -1             # the tick a chunk was last made ready in: no piece of work in that one
 var _on: Job = null          # the search under way (one at a time: one set of arrays)
 var _seen := Vector3i(-1, -1, -1)  # _stamp when the copies were last looked over
 var _seen_at := 0
@@ -99,10 +100,22 @@ func ready(world, j: Job, goals: Dictionary, tick: int) -> bool:
 	if j.ready >= 0 and j.stamp == now and tick - j.ready < REWARM:
 		return true
 	if Pathfind.warm_area(world, j.start, goals):
+		warmed = tick
 		return false
 	j.ready = tick
 	j.stamp = now
 	return true
+
+## Is there a piece of work to do in this tick?
+func busy(world, tick: int) -> bool:
+	if warmed == tick:
+		return false
+	if _on != null or _stamp(world) != _seen and absi(tick - _seen_at) >= LOOK_EVERY:
+		return true
+	for k in jobs:
+		if jobs[k].state == OPEN and jobs[k].ready >= 0:
+			return true
+	return false
 
 ## One piece of work: what the ground's changes undid, or a slice of the question asked soonest.
 func work(world, tick: int) -> void:

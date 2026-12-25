@@ -188,25 +188,42 @@ func _six() -> void:
 			var n := 0
 			var top := 0
 			var over := 0
+			var dear := ""
 			var going := true
 			while going and n < 20000:
 				going = false
 				s.look_tick = -1             # a new tick
 				if "ahead_tick" in s:
 					s.ahead_tick = -1
+				var was := towns.map(func(c): return str(c.rock.get("look", "")).left(40))
+				var one := 0
+				var most := 0
+				var a = s.world.get("way_ahead")
+				var before = [a.pieces, a._expanded, a.stats] if a != null else []
+				var g0: int = s.world.gen_count
 				var t0 := Time.get_ticks_usec()
 				for c in towns:
 					if c.rock.has("look"):
+						var t1 := Time.get_ticks_usec()
 						if what == "place" and int(c.rock.look[0]) == c.LOOK_OUT:
 							c.rock.erase("look")
 							continue
 						c._tick_look()
 						going = true
+						t1 = Time.get_ticks_usec() - t1
+						if t1 > one:
+							one = t1
+							most = towns.find(c)
 				var dt := Time.get_ticks_usec() - t0
-				top = maxi(top, dt)
+				if dt > top:
+					top = dt
+					a = s.world.get("way_ahead")
+					dear = "tick %d town %d alone %.2f ms from %s to %s chunks made %d ahead %s -> %s" % [n, most, one / 1000.0, was[most], str(towns[most].rock.get("look", "")).left(40),
+							s.world.gen_count - g0, before, [a.pieces, a._expanded, a.stats] if a != null else []]
 				over += int(dt > 6000)
 				n += 1
 			print("RB six %s %s ticks=%d max_ms=%.2f over_6ms=%d" % [turn, what, n, top / 1000.0, over])
+			print("RB dear %s %s: %s" % [turn, what, dear])
 	var most := 0                              # the dearest step one town can ask for: a block with six full checks
 	var past := 0
 	for bi in 64:

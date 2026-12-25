@@ -207,6 +207,11 @@ func _cards(s, towns: Array, r: int) -> void:
 				n += 1
 		print("CB %s card %s ticks=%d max_ms=%.2f over_3ms=%d '%s'" % [paths, Defs.RES_NAMES[r], n, top / 1000.0, over, towns[0].way_card(r)])
 
+## What the looks stand at, and what was worked out ahead: said of the dearest tick.
+func _what(s, towns: Array) -> String:
+	var a = s.world.get("way_ahead")
+	return "%s ahead=%s" % [towns.map(func(c): return str(c.rock.get("look", c.ways.values().map(func(w): return w.get("look", 0)))).left(40)), [a.pieces, a._expanded, a.stats] if a != null else []]
+
 func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) -> void:
 	for paths in ["cold", "warm"]:
 		if paths == "cold":
@@ -226,12 +231,16 @@ func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) 
 		var top_way := 0
 		var over := 0
 		var sum := 0
+		var dear := ""
 		var calls: int = Pathfind.calls
 		while n < 20000 and towns.any(func(c): return c.rock.has("look") or c.ways.values().any(func(w): return w.has("look"))):
 			s.look_tick = -1                         # a new tick
 			if "ahead_tick" in s:
 				s.ahead_tick = -1
 			var all := 0
+			var one := 0
+			var most := 0
+			var was := _what(s, towns)
 			for c in towns:
 				c.tick += 1
 				var t0 := Time.get_ticks_usec()
@@ -241,12 +250,18 @@ func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) 
 				elif not c.ways.is_empty():
 					c._tick_way()
 				var dt := Time.get_ticks_usec() - t0
+				if dt > one:
+					one = dt
+					most = c.pid
 				all += dt
 				if way:
 					top_way = maxi(top_way, dt)
-			top = maxi(top, all)
+			if all > top:
+				top = all
+				dear = "tick %d of town %s with %s -> %s" % [n, most, was, _what(s, towns)]
 			sum += all
 			over += int(all > 3000)
 			n += 1
 		print("CB %s %s ticks=%d max_ms=%.2f look_alone_ms=%.2f over_3ms=%d searches=%d sum_ms=%.0f ahead=%s" % [paths, name, n, top / 1000.0, top_way / 1000.0, over, Pathfind.calls - calls, sum / 1000.0,
 				s.world.way_ahead.stats if "way_ahead" in s.world and s.world.way_ahead != null else []])
+		print("CB dear %s %s: %.2f ms %s" % [paths, name, top / 1000.0, dear])
