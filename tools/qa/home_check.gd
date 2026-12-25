@@ -31,7 +31,6 @@ const GROWTH := "res://sim/citizens/home_growth.gd"
 const DC := preload("res://sim/citizens/defs_cit.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const BT = preload("res://tools/qa/bricks_town.gd")
-const Turns = preload("res://tools/qa/turns.gd")
 const DAY := Defs.DAY_TICKS
 const PRE := 8 * DAY
 const FED := 1500
@@ -610,12 +609,10 @@ class Watch:
 class Town extends BT.TownPlayer:
 	var w: Watch
 	var after_days := 60
-	var turns := Turns.new()
 	func _births(_t: int) -> void:         # right before each step
 		w.before(s)
 	func _hear() -> void:                  # right after it
 		w.after(s)
-		turns.look(s.colony, int(s.tick))
 		super()
 		if w.signed >= 0 and int(s.tick) - w.signed >= after_days * DAY + 10:
 			out_bytes = LOG_MAX + 1          # play_chain's own way to stop at the next look
@@ -650,7 +647,6 @@ func _initialize() -> void:
 		p.trace_min = 1440
 		p.set("births_days", 1)       # v0.3.1's player has no such count
 		var end: String = p.play_chain(200.0, wall)
-		p.turns.end(int(p.s.tick))
 		w.end(p.s, "done" if end == "log" else end, _errs.count)
 	else:
 		_play(int(_arg("days", "40")), wall)

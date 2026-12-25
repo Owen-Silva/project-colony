@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (A1-A7, B1-B8) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (B1-B11) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -111,20 +111,6 @@ OLD = [
     ("X8", "way ahead: a wrong answer changes the game", C, "\t\t\t\treturn known == 1\n", "\t\t\t\treturn known == 0\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
     ("X9", "way ahead: the land is asked again after a building", C, "\tif e != null and _still(e, 0):\n\t\tif reach_verify and", "\tif e != null:\n\t\tif reach_verify and", "test_way_cheap", "test_the_land_is_asked_again_after_a_wall"),
     ("X10", "way ahead: the wait gets all of it ready", C, "\t\te[2] = at + 1\n", "\t\te[2] = 12\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
-    ("A1", "the first hand of a missing good's digger", P, "\t\t\tfree = _first_hands(free, bits, _staff_floor(keep), few)\n", "\t\t\tpass\n", "test_way_words", "test_a_quarry_gets_its_first_hand_while_a_site_waits_for_stone"),
-    ("A2", "its last hand is not taken back", P, "\t\t\tif int(b.workers) == 1 and _digs_of(b, digs):\n\t\t\t\tcontinue\n", "", "test_way_words", "test_a_the_last_hand_is_not_taken_back_while_stone_is_missing"),
-    ("A3", "a workshop's missing good counts", P, "\t\tif ct.held(0, int(i[0])) < int(i[1]):\n", "\t\tif false:\n", "test_way_words", "test_a_a_workshop_without_its_good_counts_too"),
-    ("A4", "somebody stays free to build", P, "\treturn mini(keep, maxi(int(crew > 1), crew / 4))\n", "\treturn 0\n", "test_way_words", "test_a_someone_stays_free_to_build"),
-    ("A5", "a site nobody can work on keeps nobody free", P, "int(b.get(\"own\", 0)) == 0 and int(b.get(\"fire\", 0)) <= 0 and not c._skip_unreachable(b):\n\t\t\treturn true\n\tfor id in c._upg:", "int(b.get(\"own\", 0)) == 0:\n\t\t\treturn true\n\tfor id in c._upg:", "test_way_words", "test_a_a_site_nobody_can_work_on_keeps_nobody_free"),
-    ("A6", "the player's 0 stays 0", P, "\tif int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation", "\tif not Automation", "test_way_words", "test_a_what_stays_as_it_was"),
-    ("A7", "the panel's reason", P, "\t\tif int(b.workers) == 0 and free > _staff_floor(keep) and", "\t\tif false and", "test_way_words", "test_a_the_panel_does_not_say_wait_for_a_building"),
-    ("A8", "a mine nobody gets to has no claim", P, "\treturn r >= 0 and (bits >> r) & 1 == 1 and _gets_there(b)\n", "\treturn r >= 0 and (bits >> r) & 1 == 1\n", "test_way_words", "test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand"),
-    ("A9", "an outpost's porter comes with its digger", P, "\t\tif op > 0 and free > least:\n", "\t\tif false:\n", "test_way_words", "test_a_the_outposts_porter_comes_with_its_digger_and_stays"),
-    ("A10", "and is not taken back", P, "\t\t\tif int(b.workers) == 1 and posts.has(int(b.id)):\n", "\t\t\tif false:\n", "test_way_words", "test_a_the_outposts_porter_comes_with_its_digger_and_stays"),
-    ("A11", "one hand for two takes turns", P, "\t\t\t\t_take_turns(bits, few)\n", "\t\t\t\tpass\n", "test_way_words", "test_a_one_hand_for_two_takes_turns"),
-    ("A12", "the porter first where some lies", P, "\t\t\tif free > least and posts.has(int(b.id)):\n", "\t\t\tif false:\n", "test_way_words", "test_a_the_outposts_porter_comes_with_its_digger_and_stays"),
-    ("A14", "one look for a way a tick", P, "\t_look_way(tick)\n", "", "test_way_words", "test_a_the_pass_searches_no_way_itself"),
-    ("A15", "the pass searches no way itself", P, "\tif int(b.get(\"cut\", 0)) == 0:\n\t\treturn true\n", "\tif not c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))):\n\t\treturn true\n", "test_way_words", "test_a_the_pass_searches_no_way_itself"),
     ("B1", "an outpost's empty mine is said", C, "\tif not idle.is_empty():\n", "\tif false:\n", "test_way_words", "test_b1_an_outposts_empty_mine_is_said"),
     ("B2", "why it is empty", C, "\t\tif int(cit_host.held.get(int(b.id), 1)) <= 0:\n\t\t\twhy = ", "\t\tif false:\n\t\t\twhy = ", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
     ("B3", "where the unseen land begins is kept", C, "\tif e == 3:\n", "\tif false:\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),

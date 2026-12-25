@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane way-words in the cloud. bash tools/qa/cloud_way_words.sh "<tests, commas>" <parts: tests,base,red,bench,econ>
 # First every script of the game must parse. tests = the named files on this commit; base = tests/test_way_words.gd on
-# commit $BASE (its A and B1 to B3 have to FAIL there); red = the rows $ROWS of tools/stone_findings.py; bench = the staff step with 2,000
+# commit $BASE (its B1 to B3 and B5 have to FAIL there); red = the rows $ROWS of tools/stone_findings.py; bench = the staff step with 2,000
 # people, this commit and $BASE by turns; econ = the econ gate (tools/qa/cloud_way_out.sh econ). Ends "WAY WORDS RUN ENDED".
 set -u
 . tools/qa/cloud_capped.sh
