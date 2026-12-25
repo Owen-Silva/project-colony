@@ -2,6 +2,8 @@ extends SceneTree
 ## Lane closed-off: what ShutIn.look costs in the Developed city (sim/dev_city.gd). "SHUT BENCH <what> n= mean= p99= max= ms",
 ## each building's best of 5: all buildings; the same with the town's mark up (it looks farther then); the dearest yard; and
 ## for a note on the build ghost: all neighbours of one spot with the ghost's tiles taken.
+## Cloud machine, 2026-12-25, two runs, 265 buildings: all mean 0.19 max 0.39 ms; marked mean 0.19 max 0.94; ghost mean 0.40
+## max 1.18; closed yard of 9x9 tiles 0.36; the largest one it walks (23x23, and only once the town has marked it) 1.72 and 1.76.
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const DevCity = preload("res://sim/dev_city.gd")
