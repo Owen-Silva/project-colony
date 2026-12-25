@@ -100,6 +100,8 @@ OLD = [
     ("W14", "coal: all land seen", C, "\t\tn[\"look\"] = [WAY_EDGE, 0, 0, 0, 0, 0]\n\t\treturn false\n", "\t\treturn true\n", "test_way_out", "test_all_land_seen_and_no_coal_left"),
     ("W15", "the look's own search is a small one", C, "center(b), LOOK_NODES, false, false) != null", "center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), false, false) != null", "test_way_out", "test_asking_for_a_way_is_cheap_and_never_wrong"),
     ("W16", "sure of a way only in a small area", C, "\treturn open < nodes\n", "\treturn true\n", "test_way_out", "test_asking_for_a_way_is_cheap_and_never_wrong"),
+    ("W17", "the look takes no walk from the people", C, "\t\treturn Pathfind.find(world, start, ring, center(b), LOOK_NODES,", "\t\t_paths_left = maxi(0, _paths_left - 1)\n\t\treturn Pathfind.find(world, start, ring, center(b), LOOK_NODES,", "test_way_out", "test_a_look_takes_no_walk_from_the_people"),
+    ("W18", "one look's search a tick over all goods", C, "\t\tif port_host.look_tick == tick:\n\t\t\treturn false\n", "", "test_way_out", "test_a_look_takes_no_walk_from_the_people"),
 ]
 
 

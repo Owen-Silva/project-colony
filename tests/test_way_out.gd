@@ -151,6 +151,44 @@ func test_asking_for_a_way_is_cheap_and_never_wrong(t) -> void:
 	t.check(_full(c, q) == null, "the site's rule finds none there either")
 	t.check(Pathfind.last_expanded > 3 * c.LOOK_NODES, "after %d nodes" % Pathfind.last_expanded)
 
+## The look's own search leaves the people's walks of that tick alone, and there is one such search a tick at most, however
+## many goods are looked for (rock, coal and iron ore here, each at the step that asks for the way into the maze).
+func test_a_look_takes_no_walk_from_the_people(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var c = s.colony
+	var p := Vector2i(posmod(c.home.x + 104, Defs.WORLD_W), c.home.y + (1 if c.home.y + 200 < Defs.WORLD_H else -1) * 104)
+	_open(s, p)
+	SD._clear(s, p, 90)
+	_maze(s, p)
+	SD._paint(s, p, 60)
+	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 30)
+	c._reach_memo.clear()
+	var n := 0
+	while n < 9000 and not (c.rock.has("look") and int(c.rock.look[0]) == c.LOOK_OUT and int(c.rock.look[3]) == -1):
+		s.step()
+		n += 1
+	t.check(n < 9000 and c.port_host == s, "the look for rock is about to ask for the way: %s" % [c.rock])
+	for k in ["coal", "iron ore"]:
+		c.ways[k] = {"low": 1, "look": [c.WAY_OUT, 0, 1, -1, p.x, p.y]}
+	s.look_tick = -1                             # a new tick (by hand: nobody else asks for a walk in it)
+	c._paths_left = 4
+	var was: int = Pathfind.calls
+	c._tick_look()
+	t.check(Pathfind.calls == was + 1, "rock: %d searches" % (Pathfind.calls - was))
+	t.check(c._paths_left == 4, "rock: %d of 4 walks left for the people" % c._paths_left)
+	c._tick_look()
+	c._tick_way()
+	t.check(Pathfind.calls == was + 1 and int(c.ways["coal"].look[3]) == -1, "no other good searches in that tick: %d" % (Pathfind.calls - was))
+	for k in ["coal", "iron ore"]:
+		s.look_tick = -1
+		was = Pathfind.calls
+		c._tick_way()
+		c._tick_way()
+		c._tick_look()
+		t.check(Pathfind.calls == was + 1 and int(c.ways[k].look[3]) == 144, "%s: %d searches, %s" % [k, Pathfind.calls - was, c.ways[k]])
+		t.check(c._paths_left == 4, "%s: %d of 4 walks left for the people" % [k, c._paths_left])
+		c.ways.erase(k)
+
 ## The way to a site at p as the rule that judges it looks for it (place_checked).
 static func _full(c, p: Vector2i):
 	var b := {"x": p.x, "y": p.y, "w": 2, "h": 2}

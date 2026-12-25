@@ -3602,6 +3602,8 @@ const EDGE_TRIES := 24       # blocks nobody gets to before that look gives up (
 ## search can cost 24000 nodes, so it isn't run here: a way that is there is found for sure where the search's area has no
 ## more open ground than its budget, and for the rest a search of LOOK_NODES must find it. A place that takes a longer
 ## search than that counts as not reached, and the look goes on to the next one.
+## Not taken from _paths_left: a line of advice must never change how people walk. It is bounded without that: LOOK_NODES
+## nodes, and one such search a tick over all goods and towns (_my_turn).
 func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
 	if _cut_off(p.x, p.y, s):
@@ -3613,7 +3615,6 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 		var ring := _ring_goals(b)
 		if not ring.is_empty() and _way_sure(start, ring, Pathfind.MAX_EXPAND * _far_weight(start, center(b))):
 			return true
-		_paths_left = maxi(0, _paths_left - 1)
 		return Pathfind.find(world, start, ring, center(b), LOOK_NODES, false, false) != null
 	return true
 
