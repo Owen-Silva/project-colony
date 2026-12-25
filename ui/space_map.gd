@@ -889,7 +889,7 @@ func _draw_galaxy() -> void:
 		if it.id == Galaxy.HOME or it.id == selected or it.id == hovered or named:
 			var rank := 0 if it.id == selected else (1 if it.id == hovered else (2 if it.id == Galaxy.HOME else 3))
 			marks.append([rank, it.id, at + Vector2(0, under), _system_label(it.id), spot])
-	_draw_names(marks, dots)
+	_write(_name_places(marks, dots))
 
 func _draw_system() -> void:
 	var z := _zoom()
@@ -904,20 +904,47 @@ func _draw_system() -> void:
 	if star == Galaxy.Star.BINARY:
 		var small := Art.sun(Galaxy.Star.RED, roundi(13 * z))
 		map.draw_texture(small, _at(sun + Vector2(18, 26)) - Vector2(small.get_size() / 2.0).floor())
-	var marks := []
-	if level_system == Galaxy.HOME and not travel.is_empty():
-		for s in travel.get("ships", []):
-			_draw_ship(s, marks)
+	for s in _ships():
+		_draw_ship(s)
 	for it in _items:
 		var at := _at(it.pos)
 		var r := _radius(it)
-		var sure := body_known(known, it.id)
-		var tex := Art.planet(gal.body(it.id), r) if sure else Art.unknown(r)
+		var tex := Art.planet(gal.body(it.id), r) if body_known(known, it.id) else Art.unknown(r)
 		map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
 		if it.id == Galaxy.HOME:
 			map.draw_texture(Art.house(), at - Vector2(4, r + 11))
 		if it.id == selected or it.id == hovered:
 			_corners(at, r + 3, TEXT if it.id == selected else TEXT_DIM)
+	_write(_system_names())
+
+## The names and the times of the open system, each with its place (see _name_places). Every one keeps clear of the ships,
+## and one that finds no room under its world or ship keeps clear of the worlds and the sun as well.
+func _system_names() -> Array:
+	var marks := []
+	var ships: Array[Rect2] = []
+	for s in _ships():
+		var way := _way(s)
+		if way.is_empty():
+			continue
+		var at := _ship_at(s, way)
+		var box := _ship_box(s, at)
+		ships.append(box)
+		if int(s.phase) == 1:
+			marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick)), box])
+	var z := _zoom()
+	var star: int = gal.system(level_system).star if star_known(known, level_system) else -1
+	var sr := (UNKNOWN_SUN_R if star < 0 else int(SUN_R[star])) * z
+	var worlds: Array[Rect2] = [Rect2(_at(sun_pos(_area())) - Vector2(sr, sr), Vector2(sr, sr) * 2.0)]
+	for it in _items:
+		var at := _at(it.pos)
+		var r := _radius(it)
+		var sure := body_known(known, it.id)
+		var rx := r * Art.RING_OUT if sure and int(gal.body(it.id).rings) == 1 else float(r)
+		worlds.append(Rect2(at - Vector2(rx, r), Vector2(rx, r) * 2.0 + Vector2.ONE))
+		var own := Rect2(at - Vector2(r + 3, r + 3), Vector2(2 * r + 7, 2 * r + 7))
+		if it.id == Galaxy.HOME:
+			worlds.append(Rect2(at - Vector2(4, r + 11), Art.house().get_size()))
+			own = own.merge(worlds.back())
 		var picked: bool = it.id == selected or it.id == hovered
 		if it.parent >= 0 and not picked:
 			continue
@@ -930,119 +957,150 @@ func _draw_system() -> void:
 			var under := r + 4.0
 			if it.parent < 0 and int(it.get("moons", 0)) > 0:
 				under = r + 13.0 * z
-			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text])
-	_draw_names(marks, [])
+			marks.append([0 if it.id == selected else (1 if it.id == hovered else 2), it.id, at + Vector2(0, under), text, own])
+	return _name_places(marks, ships, worlds)
 
-## A ship on its way: a dotted line between the two planets, bright where it has been, the ship on it and the time left.
-func _draw_ship(s: Dictionary, marks: Array) -> void:
-	var a := Vector2.INF
-	var b := Vector2.INF
-	for it in _items:
-		if it.id == int(s.from):
-			a = _at(it.pos)
-		if it.id == int(s.to):
-			b = _at(it.pos)
-	if s.has("route_to") and int(s.phase) != 5:      # up in orbit no route goes on: over its planet, like every other
-		_draw_route(s, marks)
-		return
-	if a == Vector2.INF or b == Vector2.INF or int(s.phase) == 0:
-		return
-	var t := progress(s, int(travel.tick))
-	var n := maxi(1, int(a.distance_to(b) / 5.0))
-	for i in range(1, n if int(s.phase) != 5 else 0):
-		var f := i / float(n)
-		map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
-	var at := a.lerp(b, clampf(t, 0.06, 1.0)).floor()
-	if int(s.phase) == 2:
-		at = b + Vector2(0, -20)
-	elif int(s.phase) == 5:              # in orbit: a few side by side
-		at = b + Vector2((int(s.id) % 3 - 1) * 12, -20)
-	var tex := Art.craft(int(s.get("kind", 0)))
-	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
-	if int(s.phase) == 1:
-		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
+## The ships the open system shows: only over my own sun, and only on the travel map.
+func _ships() -> Array:
+	return travel.get("ships", []) if level_system == Galaxy.HOME else []
 
-## A ship with a route: one thin line from home to its other town, bowed a little more for each ship so that no two lie on
-## each other, and the ship on it, also while it stands.
-func _draw_route(s: Dictionary, marks: Array) -> void:
-	var ends := {}
+func _item(id: int) -> Dictionary:
 	for it in _items:
-		ends[int(it.id)] = it
-	var to := int(s.route_to)
-	if not ends.has(Galaxy.HOME) or not ends.has(to):
-		return
-	var a := _at(ends[Galaxy.HOME].pos)
-	var b := _at(ends[to].pos)
-	var nth := 0
-	for o in travel.get("ships", []):
-		if o.has("route_to") and int(o.id) < int(s.id):
-			nth += 1
-	var bow := (b - a).orthogonal().normalized() * (14.0 + 9.0 * (nth / 2)) * (1.0 if nth % 2 == 0 else -1.0)
-	var on := int(s.route.on) == 1
-	var n := maxi(1, int(a.distance_to(b) / 2.0))
-	for i in range(1, n):
-		map.draw_rect(Rect2(_on_route(a, b, bow, i / float(n)).floor(), Vector2.ONE), ROUTE if on else ORBIT)
+		if it.id == id:
+			return it
+	return {}
+
+## A ship goes round on its route here. Up in orbit no route goes on: it is over its planet, like every other.
+static func _on_loop(s: Dictionary) -> bool:
+	return s.has("route_to") and int(s.phase) != 5
+
+## The way of a ship: the two worlds it lies between and the bow of its line, [] = it is not on this map. A route goes
+## from home to its other town, bowed a little more for each ship so that no two lie on each other.
+func _way(s: Dictionary) -> Array:
+	var loop := _on_loop(s)
+	if not loop and int(s.phase) == 0:
+		return []
+	var from := _item(Galaxy.HOME if loop else int(s.from))
+	var to := _item(int(s.route_to) if loop else int(s.to))
+	if from.is_empty() or to.is_empty():
+		return []
+	var bow := Vector2.ZERO
+	if loop:
+		var nth := 0
+		for o in _ships():
+			if o.has("route_to") and int(o.id) < int(s.id):
+				nth += 1
+		bow = (_at(to.pos) - _at(from.pos)).orthogonal().normalized() * (14.0 + 9.0 * (nth / 2)) * (1.0 if nth % 2 == 0 else -1.0)
+	return [from, to, bow]
+
+## Where a ship is on its way: the middle of its picture. On a route also while it stands, beside the planet.
+func _ship_at(s: Dictionary, way: Array) -> Vector2:
+	var a := _at(way[0].pos)
+	var b := _at(way[1].pos)
+	var f := progress(s, int(travel.tick))
+	if not _on_loop(s):
+		if int(s.phase) == 2:
+			return b + Vector2(0, -20)
+		if int(s.phase) == 5:              # in orbit: a few side by side
+			return b + Vector2((int(s.id) % 3 - 1) * 12, -20)
+		return a.lerp(b, clampf(f, 0.06, 1.0)).floor()
 	var span := maxf(1.0, a.distance_to(b))
-	var near := clampf((_radius(ends[Galaxy.HOME]) + 9.0) / span, 0.0, 0.45)
-	var far := 1.0 - clampf((_radius(ends[to]) + 9.0) / span, 0.0, 0.45)
-	var f := progress(s, int(travel.tick)) if int(s.phase) == 1 else 1.0
+	var near := clampf((_radius(way[0]) + 9.0) / span, 0.0, 0.45)
+	var far := 1.0 - clampf((_radius(way[1]) + 9.0) / span, 0.0, 0.45)
 	if int(s.phase) == 0:
 		f = near if int(s["from"]) == Galaxy.HOME else far
 	else:
-		f = clampf(f if int(s.to) == to else 1.0 - f, near, far)
-	var at := _on_route(a, b, bow, f).floor()
-	var tex := Art.craft(int(s.get("kind", 0)))
-	map.draw_texture(tex, at - Vector2(tex.get_size() / 2.0).floor())
-	if int(s.phase) == 1:
-		marks.append([0, -1000 - int(s.id), at + Vector2(0, 9), time_text(int(s.end) - int(travel.tick))])
+		f = f if int(s.phase) == 1 else 1.0
+		f = clampf(f if int(s.to) == int(s.route_to) else 1.0 - f, near, far)
+	return _on_route(a, b, way[2], f).floor()
+
+static func _craft(s: Dictionary) -> Texture2D:
+	return Art.craft(int(s.get("kind", 0)))
+
+static func _ship_box(s: Dictionary, at: Vector2) -> Rect2:
+	var size := _craft(s).get_size()
+	return Rect2(at - (size / 2.0).floor(), size)
+
+## A ship and its line: a route is thin and bowed, any other way dotted, bright where the ship has been.
+func _draw_ship(s: Dictionary) -> void:
+	var way := _way(s)
+	if way.is_empty():
+		return
+	var a := _at(way[0].pos)
+	var b := _at(way[1].pos)
+	if _on_loop(s):
+		var on := int(s.route.on) == 1
+		var n := maxi(1, int(a.distance_to(b) / 2.0))
+		for i in range(1, n):
+			map.draw_rect(Rect2(_on_route(a, b, way[2], i / float(n)).floor(), Vector2.ONE), ROUTE if on else ORBIT)
+	elif int(s.phase) != 5:
+		var t := progress(s, int(travel.tick))
+		var n := maxi(1, int(a.distance_to(b) / 5.0))
+		for i in range(1, n):
+			var f := i / float(n)
+			map.draw_rect(Rect2(a.lerp(b, f).floor(), Vector2(2, 1)), TEXT if f <= t else ORBIT)
+	map.draw_texture(_craft(s), _ship_box(s, _ship_at(s, way)).position)
 
 static func _on_route(a: Vector2, b: Vector2, bow: Vector2, f: float) -> Vector2:
 	return a.lerp(b, f) + bow * 4.0 * f * (1.0 - f)
 
-## Names under their mark, most wanted first. A mark that brings its own box (a star) may have its name above or beside
-## it instead. No name covers a star in `dots` or another name: one with no free place is left out (the brackets, the
-## house and the card still tell which star it is, and zooming in makes room).
-func _draw_names(marks: Array, dots: Array[Rect2]) -> void:
+## A place for every name: [mark, box], most wanted first, under its mark. A mark that brings its own box (a star, a world,
+## a ship) may have its name above or beside it instead. No name covers anything in `dots` or another name, and one that
+## leaves its first place nothing in `worlds`; one with no free place is left out (the brackets, the house and the card
+## still tell which it is, and zooming in makes room).
+func _name_places(marks: Array, dots: Array[Rect2], worlds: Array[Rect2] = []) -> Array:
 	marks.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
-	var k := _k()
 	var a := _area()
-	map.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	var font := PixelFont.get_font_outlined()
+	var out := []
+	var names: Array[Rect2] = []
 	for m in marks:
 		if m[2].x < 0.0 or m[2].x > a.x or m[2].y < 0.0 or m[2].y > a.y:
 			continue
 		var w := float(PixelFont.text_width(m[3]))
-		var places: Array[Vector2] = [m[2] - Vector2(w * 0.5, 0)]
-		var close: Array = dots
-		if m.size() > 4:
-			var own: Rect2 = m[4]
-			var side: float = own.end.y - (own.end.y - own.position.y + PixelFont.SIZE) * 0.5
-			places.append(Vector2(places[0].x, own.position.y - PixelFont.SIZE - 3))
-			places.append(Vector2(own.end.x + 4, side))
-			places.append(Vector2(own.position.x - w - 4, side))
-			if m[0] < 3:                       # picked, hovered, home: slide along the star, then a little further off
-				for dy: int in [0, 1, 2, -2, -4, -6, -8, -10]:
-					for step in range(0, int(w * 0.5) + 1, 2):
-						for y: float in [places[0].y - mini(dy, 2), places[1].y + dy]:
-							places.append(Vector2(places[0].x - step, y))
-							places.append(Vector2(places[0].x + step, y))
-				for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
-					places.append(Vector2(own.end.x + 2, side + dy))
-					places.append(Vector2(own.position.x - w - 2, side + dy))
-			var reach := own.grow_individual(w + 8, 26, w + 8, 26)
-			close = dots.filter(func(d: Rect2) -> bool: return d.intersects(reach))
-		var found := Rect2()
-		for place: Vector2 in places:
-			var p := place.floor().clamp(Vector2(2, 2), (a - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2)))
-			var box := Rect2(p - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
-			if not _touches(box.grow_individual(3, 0, 3, 0), label_boxes) and not _touches(box, close):
-				found = box
-				break
-		if not found.has_area():
-			continue
-		label_boxes.append(found)
-		map.draw_string(font, (found.position + Vector2(1, 1 + PixelFont.ASCENT)) * k, m[3], HORIZONTAL_ALIGNMENT_LEFT, -1,
-			PixelFont.size_for(int(k)), TEXT if m[0] < 3 else TEXT_DIM)
+		var first: Vector2 = m[2] - Vector2(w * 0.5, 0)
+		var found := _free([first], w, names, dots)
+		if not found.has_area() and m.size() > 4:
+			var reach: Rect2 = m[4].grow_individual(w + 8, 26, w + 8, 26)
+			var close := (dots + worlds).filter(func(d: Rect2) -> bool: return d.intersects(reach))
+			found = _free(_other_places(m, first, w), w, names, close)
+		if found.has_area():
+			names.append(found)
+			out.append([m, found])
+	return out
+
+static func _other_places(m: Array, first: Vector2, w: float) -> Array:
+	var own: Rect2 = m[4]
+	var side: float = own.end.y - (own.end.y - own.position.y + PixelFont.SIZE) * 0.5
+	var over := own.position.y - PixelFont.SIZE - 3
+	var places := [Vector2(first.x, over), Vector2(own.end.x + 4, side), Vector2(own.position.x - w - 4, side)]
+	if m[0] < 3:                       # picked, hovered, home: slide along the star, then a little further off
+		for dy: int in [0, 1, 2, -2, -4, -6, -8, -10]:
+			for step in range(0, int(w * 0.5) + 1, 2):
+				for y: float in [first.y - mini(dy, 2), over + dy]:
+					places.append(Vector2(first.x - step, y))
+					places.append(Vector2(first.x + step, y))
+		for dy: int in [0, -2, 2, -4, 4, -6, 6, -8, 8]:
+			places.append(Vector2(own.end.x + 2, side + dy))
+			places.append(Vector2(own.position.x - w - 2, side + dy))
+	return places
+
+## The first of the places where a text of this width lies free, as its box; no area = none.
+func _free(places: Array, w: float, names: Array[Rect2], dots: Array) -> Rect2:
+	var most := (_area() - Vector2(w + 2, PixelFont.SIZE + 2)).max(Vector2(2, 2))
+	for place: Vector2 in places:
+		var box := Rect2(place.floor().clamp(Vector2(2, 2), most) - Vector2.ONE, Vector2(w + 2, PixelFont.SIZE + 1))
+		if not _touches(box.grow_individual(3, 0, 3, 0), names) and not _touches(box, dots):
+			return box
+	return Rect2()
+
+func _write(names: Array) -> void:
+	var k := _k()
+	map.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var font := PixelFont.get_font_outlined()
+	for n in names:
+		label_boxes.append(n[1])
+		map.draw_string(font, (n[1].position + Vector2(1, 1 + PixelFont.ASCENT)) * k, n[0][3], HORIZONTAL_ALIGNMENT_LEFT, -1,
+			PixelFont.size_for(int(k)), TEXT if n[0][0] < 3 else TEXT_DIM)
 
 static func _touches(box: Rect2, others: Array) -> bool:
 	for other: Rect2 in others:

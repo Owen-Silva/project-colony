@@ -120,6 +120,53 @@ func scene_test_space_map_levels(t) -> void:
 	t.check(not m.is_open() and shut[0] == 1, "back again closes it, once")
 	m.free()
 
+## On a phone the planets of my sun stand close together: the name of one, or the time left of a ship, lay on a ship over
+## the next. Every name and time is there, none lies on a ship, and one that had to move lies on no world either.
+func scene_test_space_map_names_off_the_ships(t) -> void:
+	var m := SpaceMap.new()
+	t.root.add_child(m)
+	var on_ship := []
+	var on_world := []
+	var lost := []
+	var moved := 0
+	for seed_n in [777, 1, 5]:
+		var g := Galaxy.new(seed_n, 100)
+		m.open_travel(g, _all(g), "Zen Orsak", {"target": -1, "tick": 0})
+		for area: Vector2 in [Vector2(290, 188), Vector2(363, 300), AREA]:
+			m.map.size = area * SpaceMap.GameTheme.ui_scale
+			t.check(m._area() == area, "the map is %s, wanted %s" % [m._area(), area])
+			for it in m._items.duplicate():
+				if it.parent >= 0 or it.id == Galaxy.HOME:
+					continue
+				for tick in [100, 900, 1500, 2300, 2900]:
+					m.selected = it.id
+					m.travel = {"target": it.id, "tick": tick, "ships": [
+						_row(1, 1, 0, it.id).merged({"route_to": it.id, "route": {"on": 1}}), _row(2, 1, it.id, 0),
+						_row(3, 5, 0, it.id), _row(4, 5, 0, it.id), _row(5, 2, 0, it.id)]}
+					var what := "seed %d, %s, planet %d, tick %d" % [seed_n, area, it.id, tick]
+					var names: Array = m._system_names()
+					for n in names:
+						for s in m._ships():
+							if n[1].intersects(m._ship_box(s, m._ship_at(s, m._way(s)))):
+								on_ship.append("%s: '%s' on ship %d" % [what, n[0][3], s.id])
+						if n[1].position.distance_to(n[0][2] - Vector2(n[1].size.x * 0.5, 1)) < 3.0:
+							continue
+						moved += 1
+						for o in m._items:
+							if n[1].intersects(Rect2(m._at(o.pos), Vector2.ZERO).grow(m._radius(o))):
+								on_world.append("%s: '%s' on world %d" % [what, n[0][3], o.id])
+					var there := names.map(func(n): return int(n[0][1]))
+					for id in [-1001, -1002, it.id, Galaxy.HOME]:
+						if id not in there:
+							lost.append("%s: %d" % [what, id])
+	t.check(on_ship.is_empty(), "%d names lie on a ship: %s" % [on_ship.size(), on_ship.slice(0, 4)])
+	t.check(moved > 0 and on_world.is_empty(), "%d of %d moved names lie on a world: %s" % [on_world.size(), moved, on_world.slice(0, 4)])
+	t.check(lost.is_empty(), "%d names have no place: %s" % [lost.size(), lost.slice(0, 6)])
+	m.free()
+
+func _row(id: int, phase: int, from: int, to: int) -> Dictionary:
+	return {"id": id, "name": "Ship %d" % id, "kind": id % 3, "phase": phase, "from": from, "to": to, "start": 0, "end": 3000}
+
 class Hud extends RefCounted:
 	var root := Control.new()
 
