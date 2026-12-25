@@ -193,6 +193,11 @@ func test_orbit_lost_ship(t) -> void:
 	Away._attack(u, to, 1, 0)
 	_ticks(u, Orbit.ROUND)
 	t.check(u.fleet.ship(int(b.id)).is_empty() and u.orbit.falls.is_empty(), "lost with the soldiers on their way down, in one tick")
+	var last := Away._laden(Away._ship(u, 0, to, TRANSPORT, 0, 1))
+	last["hp"] = 80
+	u.orbit.falls.append({"ship": int(last.id), "body": to, "x": 40, "y": 20, "t": u.tick + Orbit.ROUND})
+	_ticks(u, Orbit.ROUND)
+	t.check(u.fleet.ship(int(last.id)).is_empty() and Away._down(u, to, 0) == 2, "who is down in the very tick his ship is lost is down: %d" % Away._down(u, to, 0))
 	t.check(_said(u, "lost a ship over") >= 1, "everybody hears of it")
 	var c := Away._ship(u, 0, to, FIGHTER)
 	c["hp"] = 1
@@ -1451,6 +1456,44 @@ func test_orbit_who_wins(t) -> void:
 	t.check(_battle(u, to, 4, 2, false, 0)[0] > 0 and _battle(u, to, 2, 4, false, 0)[0] == 0, "more ships win")
 
 ## The dearest round there is: 6 players, 8 ships and a platform each, everybody attacks the next one.
+## 6 players, 8 ships each over one planet, 6 blockades, and 40 ships that wait to come down: what "who stops me" costs a tick.
+func test_orbit_bench_waiting(t) -> void:
+	var g := Away._war(true)
+	var u = g[0]
+	var to: int = g[1]
+	for i in range(2, 6):
+		u.home.add_player("P%d" % i, "", i)
+	for s in u.bodies.values():
+		Away._open(s)
+	_clear(u)
+	_even(u)
+	for i in 8:
+		for pid in 6:
+			Away._ship(u, pid, to, PLATFORM if i == 7 else FIGHTER, BLOCK, (pid + 1) % 6)
+	for pid in 6:
+		u.orbit.rows.append(Frame._row(to, pid, (pid + 1) % 6))
+	var waits := []
+	for i in 40:
+		var r := _waits(u, to)
+		r.pid = i % 6
+		waits.append(r)
+	var n := 0
+	var t0 := Time.get_ticks_usec()
+	for i in 300:
+		for r: Dictionary in waits:
+			n += int(Orbit.blocked(u, r))
+	var asked := (Time.get_ticks_usec() - t0) / 300.0
+	t0 = Time.get_ticks_usec()
+	for i in 300:
+		Orbit.Flights.fly(u)
+	var all := (Time.get_ticks_usec() - t0) / 300.0
+	t0 = Time.get_ticks_usec()
+	for i in 300:
+		Away.Rest.called(u, to)
+	var rest := (Time.get_ticks_usec() - t0) / 300.0
+	print("orbit bench: 40 ships wait at 6 blockades: who stops them %.1f us, the flights %.1f us, is the planet needed %.1f us a tick" % [asked, all, rest])
+	t.check(n == 300 * 40 and waits.all(func(r): return int(r.ph) == Ships.Ph.WAY), "all of them are held up: %d" % n)
+
 func test_orbit_bench(t) -> void:
 	var g := Away._war(true)
 	var u = g[0]
