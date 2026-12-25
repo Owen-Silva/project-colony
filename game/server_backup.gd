@@ -111,9 +111,15 @@ static func make(world_dir: String, now: int) -> Dictionary:
 	var err := DirAccess.make_dir_recursive_absolute(part)
 	if err == OK:
 		for f in [WorldStore.SAVE_FILE, WorldStore.META_FILE, MP_FILE]:
-			if err == OK and _looks_whole(world_dir + f):
-				err = DirAccess.copy_absolute(world_dir + f, part.path_join(f))
-				if err == OK and _size(part.path_join(f)) != _size(world_dir + f):   # (a full disk)
+			var src: String = world_dir + f
+			if f != WorldStore.SAVE_FILE and not _looks_whole(src):   # (a write was cut off)
+				for s in _spares(world_dir, f):
+					if _looks_whole(s):
+						src = s
+						break
+			if err == OK and _looks_whole(src):
+				err = DirAccess.copy_absolute(src, part.path_join(f))
+				if err == OK and _size(part.path_join(f)) != _size(src):   # (a full disk)
 					err = ERR_FILE_CORRUPT
 	if err == OK:
 		err = DirAccess.rename_absolute(part, root(world_dir) + name)
@@ -151,7 +157,9 @@ static func restore(world_dir: String, name: String, now: int) -> Dictionary:
 
 ## The files of backup folder `from` become the world's, all of them or none. "" or why not.
 static func _swap_all(world_dir: String, from: String, j: Dictionary) -> String:
-	var now_mp := _read(world_dir + MP_FILE)   # {} = none, or unreadable: the backup's goes back as it is
+	var now_mp := _read(world_dir + MP_FILE)   # {} = there is none: the backup's goes back as it is
+	for s in _spares(world_dir, MP_FILE):   # (a write was cut off: who is banned now stands in one of these)
+		now_mp = _read(s) if now_mp.is_empty() else now_mp
 	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:   # (the world itself last)
 		var dst: String = world_dir + f
 		var ok := true
@@ -265,6 +273,15 @@ static func _keep_door(d: Dictionary, was: Dictionary) -> Dictionary:
 	d["banned"] = banned
 	return d
 
+## Where a small file still stands when a write of it was cut off, best first.
+static func _spares(world_dir: String, f: String) -> Array:
+	var near: Array = [world_dir + f + ".old"]   # (the one before it: WorldStore._swap_in)
+	if f == MP_FILE:
+		near.append(world_dir + MP_PREV)
+		if FileAccess.get_modified_time(near[1]) >= FileAccess.get_modified_time(near[0]):
+			near.reverse()
+	return [world_dir + f + ".tmp"] + near   # (.tmp: a crash between writing it and the rename)
+
 ## Before a server loads a world: meta.json and mp.json that a crash or a power cut left missing or cut short come back
 ## from their newest good copy (without meta.json there is no world; without mp.json every friend is a stranger who
 ## lands a new colony). A bad file stays next to it as <file>.bad-<unix>. Returns one line per file it put back.
@@ -273,13 +290,7 @@ static func repair(world_dir: String) -> Array:
 	for f in [WorldStore.META_FILE, MP_FILE]:
 		if good(world_dir + f):
 			continue
-		var from: Array = [world_dir + f + ".tmp"]   # (a crash between writing it and the rename)
-		var near: Array = [world_dir + f + ".old"]   # (the one before it: WorldStore._swap_in)
-		if f == MP_FILE:
-			near.append(world_dir + MP_PREV)
-			if FileAccess.get_modified_time(near[1]) >= FileAccess.get_modified_time(near[0]):
-				near.reverse()
-		from.append_array(near)
+		var from := _spares(world_dir, f)
 		for n in names(world_dir):
 			from.append(root(world_dir) + n + "/" + f)
 		for src in from:

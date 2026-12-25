@@ -472,6 +472,24 @@ func test_save_safe_4_an_odd_journal(t) -> void:
 	t.check(u.error == "" and _which(dir) == "now", "an unreadable restore.json: %s" % _which(dir))
 	_done()
 
+## mp.json stands only as .old or .tmp (a write was cut off), or as the copy of the last save: still today's bans and code.
+func test_save_safe_4_the_bans_of_now_win(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var dir: String = w[1]
+	var now_mp := "{\"code\": \"NOW\", \"banned\": [\"new\"], \"players\": {\"b\": 1}}"
+	for file in ["mp.json", "mp.json.old", "mp.json.tmp", Backup.MP_PREV]:
+		var name := _before(dir, w[2], false)
+		_put(dir + file, now_mp)
+		_put(Backup.root(dir) + name + "/mp.json", "{\"code\": \"THEN\", \"banned\": [\"forgiven\"], \"players\": {\"a\": 1}}")
+		var r := Backup.restore(dir, name, AT + 60)
+		var d := WorldStore._json(dir + "mp.json")
+		t.check(r.error == "" and _which(dir) == "then", "%s: restored ('%s', %s)" % [file, r.error, _which(dir)])
+		t.check(d.get("banned") == ["new"], "%s: banned are %s" % [file, d.get("banned")])
+		t.check(d.get("code") == "NOW", "%s: the code is the backup's" % file)
+		t.check(_text(Backup.root(dir) + r.kept + "/mp.json") == now_mp, "%s: the kept copy of now has it too" % file)
+	_done()
+
 ## Leaves a restore cut off before world.json is swapped.
 func _cut_restore(dir: String, x: Dictionary) -> void:
 	var name := _before(dir, x)
