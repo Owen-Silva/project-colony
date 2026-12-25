@@ -3593,12 +3593,15 @@ func _way_near(r: int, n: Dictionary, l: Array) -> bool:
 const OUT_PLACES := 3        # places a look farther out compares
 const OUT_ON := 48           # tiles farther than the first one it goes for a better one
 const OUT_LASTS := 3 * ROCK_LOW   # stone in the land of an outpost that ends the look at once
+const LOOK_NODES := 1500     # nodes the look's own search for a way opens at most (_site_way)
 const EDGE_BLOCKS := 4       # blocks a tick looks over for land nobody has seen
 const EDGE_TRIES := 24       # blocks nobody gets to before that look gives up (and says nothing new)
 
-## Would a site of size s at p be reached? The rule that judges it once it is placed (place_checked): a walk from the
-## supply crate within that search's budget, or across the water a boat from the town's own port. One search, and the walkers
-## get that much less this tick.
+## Would a site of size s at p be reached? true only if the rule that judges it once it is placed (place_checked) says so
+## too: a walk from the supply crate within that search's budget, or across the water a boat from the town's own port. That
+## search can cost 24000 nodes, so it isn't run here: a way that is there is found for sure where the search's area has no
+## more open ground than its budget, and for the rest a search of LOOK_NODES must find it. A place that takes a longer
+## search than that counts as not reached, and the look goes on to the next one.
 func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
 	if _cut_off(p.x, p.y, s):
@@ -3607,10 +3610,29 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 		return true
 	for k in _ring_goals(buildings[0]):
 		var start := Defs.key_tile(k)
-		var fw := _far_weight(start, center(b))
-		_paths_left = maxi(0, _paths_left - fw)
-		return Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
+		var ring := _ring_goals(b)
+		if not ring.is_empty() and _way_sure(start, ring, Pathfind.MAX_EXPAND * _far_weight(start, center(b))):
+			return true
+		_paths_left = maxi(0, _paths_left - 1)
+		return Pathfind.find(world, start, ring, center(b), LOOK_NODES, false, false) != null
 	return true
+
+## Has the area a search from start to ring stays in less open ground than `nodes`? It opens each tile once at most, so it
+## finds any way there is (_cut_off asked the same area whether there is one). false = too much ground, or no such area.
+func _way_sure(start: Vector2i, ring: Dictionary, nodes: int) -> bool:
+	var g := _region_tiles(start, ring.keys())
+	var sx := posmod(start.x, Defs.WORLD_W)
+	var lo := 1 - Pathfind.HALF
+	var hi := Pathfind.WIN - 1 - Pathfind.HALF
+	if g.size.x == 0 or g.position.x - sx < lo or g.end.x - sx > hi or g.position.y - start.y < lo or g.end.y - start.y > hi:
+		return false
+	var open := g.size.x * g.size.y
+	if open >= nodes:
+		var terr := _tile_rect(g.position.x, g.position.y, g.size.x, g.size.y)
+		for i in Defs.PASSABLE.size():
+			if not Defs.PASSABLE[i]:
+				open -= terr.count(i)
+	return open < nodes
 
 ## One more place the look farther out may name, with what there is to dig; true = enough to look no further.
 ## note.best = [x, y, units] of each.

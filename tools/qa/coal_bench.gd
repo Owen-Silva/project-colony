@@ -5,6 +5,7 @@ extends SceneTree
 ## Run: tools/qa/cloud_coal_bench.sh
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const R := Defs.Res
 
 func _initialize() -> void:
@@ -37,8 +38,40 @@ func _initialize() -> void:
 	_go(s, towns, "coal and iron ore far", false, R.COAL, true)
 	for c in towns:
 		print("CB answer %s | %s" % [c.way_out(R.COAL), c.way_out(R.IRON_ORE)])
+	if towns[0].has_method("_site_way"):
+		_site_ways(towns)
 	print("CB DONE")
 	quit()
+
+## The dearest single question "does one get there" of a look farther out, beside the search that judges a site there.
+func _site_ways(towns: Array) -> void:
+	var z := Vector2i(2, 2)
+	for d in range(24, 177, 19):
+		var n := 0
+		var yes := 0
+		var full := 0
+		var top := 0
+		var top_full := 0
+		var nodes := 0
+		for c in towns:
+			for i in 24:
+				var u := Vector2(d, 0).rotated(TAU * i / 24.0)
+				var p := Vector2i(posmod(c.home.x + roundi(u.x), Defs.WORLD_W), c.home.y + roundi(u.y))
+				if p.y < 4 or p.y > Defs.WORLD_H - 6 or not c.world.passable(p.x, p.y) or c._cut_off(p.x, p.y, z):
+					continue
+				n += 1
+				var n0 := Pathfind.expanded_total
+				var t0 := Time.get_ticks_usec()
+				yes += int(c._site_way(p, z))
+				var t1 := Time.get_ticks_usec()
+				nodes = maxi(nodes, Pathfind.expanded_total - n0)
+				var b := {"x": p.x, "y": p.y, "w": 2, "h": 2}
+				var from := Defs.key_tile(c._ring_goals(c.buildings[0]).keys()[0])
+				var t2 := Time.get_ticks_usec()
+				full += int(Pathfind.find(c.world, from, c._ring_goals(b), c.center(b), Pathfind.MAX_EXPAND * c._far_weight(from, c.center(b)), false, false) != null)
+				top_full = maxi(top_full, Time.get_ticks_usec() - t2)
+				top = maxi(top, t1 - t0)
+		print("CB way %d tiles off: asked=%d yes=%d site_rule_yes=%d max_ms=%.2f nodes=%d site_rule_max_ms=%.2f" % [d, n, yes, full, top / 1000.0, nodes, top_full / 1000.0])
 
 ## One open card's question in the town where it is dearest: right after a building went up ("cold") and then again and again.
 func _cards(s, towns: Array, r: int) -> void:

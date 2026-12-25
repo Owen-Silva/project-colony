@@ -98,6 +98,8 @@ OLD = [
     ("W12", "a mine too long a way off", C, "\t\tif _cut_off(m.x, m.y, size) if i == -2 else not _site_way(m, size):\n", "\t\tif _cut_off(m.x, m.y, size):\n", "test_way_out", "test_coal_behind_too_long_a_way_is_not_named"),
     ("W13", "a refused place is forgotten", C, "\tif int(n.get(\"ox\", -1)) == x and int(n.get(\"oy\", -1)) == y:\n", "\tif false:\n", "test_way_out", "test_a_named_place_that_is_refused_is_forgotten"),
     ("W14", "coal: all land seen", C, "\t\tn[\"look\"] = [WAY_EDGE, 0, 0, 0, 0, 0]\n\t\treturn false\n", "\t\treturn true\n", "test_way_out", "test_all_land_seen_and_no_coal_left"),
+    ("W15", "the look's own search is a small one", C, "center(b), LOOK_NODES, false, false) != null", "center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), false, false) != null", "test_way_out", "test_asking_for_a_way_is_cheap_and_never_wrong"),
+    ("W16", "sure of a way only in a small area", C, "\treturn open < nodes\n", "\treturn true\n", "test_way_out", "test_asking_for_a_way_is_cheap_and_never_wrong"),
 ]
 
 

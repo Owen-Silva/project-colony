@@ -5,6 +5,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
 const SD = preload("res://tests/test_stone_dry.gd")
 const CW = preload("res://tests/test_coal_way.gd")
 const TO = preload("res://tests/test_outposts.gd")
@@ -118,6 +119,45 @@ func test_too_long_a_way_is_not_named(t) -> void:
 	TW._set_town(c, R.STONE, 100)
 	t.check(c.place("outpost", p.x, p.y) > 0, "it could be placed: '%s'" % c.placement_error("outpost", p.x, p.y))
 	t.check(SD._count(s, "Colonists can't find a way to that outpost") == 1, "but nobody would get there: %s" % SD._said(s))
+
+## What the look takes for reached is reached by the rule that judges a site, and asking costs LOOK_NODES at most: beside
+## home nothing, in the maze (too long a way) no more either.
+func test_asking_for_a_way_is_cheap_and_never_wrong(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var c = s.colony
+	var yes := 0
+	var asked := 0
+	var top := 0
+	for d in [24, 60, 96, 128, 150, 170]:
+		for u: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(-1, 1), Vector2i(1, -1), Vector2i(-1, -1)]:
+			var p := Vector2i(posmod(c.home.x + u.x * d, Defs.WORLD_W), c.home.y + u.y * d)
+			if p.y < 4 or p.y > Defs.WORLD_H - 6 or not s.world.passable(p.x, p.y) or c._cut_off(p.x, p.y, Z):
+				continue
+			asked += 1
+			var n0: int = Pathfind.expanded_total
+			var got: bool = c._site_way(p, Z)
+			top = maxi(top, Pathfind.expanded_total - n0)
+			if got:
+				yes += 1
+				t.check(_full(c, p) != null, "%d tiles off at %s: the site's rule finds the way too" % [d, p])
+	t.check(asked >= 12 and yes * 4 >= asked * 3, "most of the places one gets to count as reached: %d of %d" % [yes, asked])
+	var q := Vector2i(posmod(c.home.x + 104, Defs.WORLD_W), c.home.y + (1 if c.home.y + 200 < Defs.WORLD_H else -1) * 104)
+	_open(s, q)
+	_maze(s, q)
+	var n1: int = Pathfind.expanded_total
+	t.check(not c._cut_off(q.x, q.y, Z) and not c._site_way(q, Z), "the maze: too long a way")
+	top = maxi(top, Pathfind.expanded_total - n1)
+	t.check(top <= c.LOOK_NODES + 1, "the dearest question opened %d nodes" % top)
+	t.check(_full(c, q) == null, "the site's rule finds none there either")
+	t.check(Pathfind.last_expanded > 3 * c.LOOK_NODES, "after %d nodes" % Pathfind.last_expanded)
+
+## The way to a site at p as the rule that judges it looks for it (place_checked).
+static func _full(c, p: Vector2i):
+	var b := {"x": p.x, "y": p.y, "w": 2, "h": 2}
+	for k in c._ring_goals(c.buildings[0]):
+		var from := Defs.key_tile(k)
+		return Pathfind.find(c.world, from, c._ring_goals(b), c.center(b), Pathfind.MAX_EXPAND * c._far_weight(from, c.center(b)))
+	return null
 
 func test_a_place_that_is_named_is_reached(t) -> void:
 	var s = SD._dry_town(t, 0).s
