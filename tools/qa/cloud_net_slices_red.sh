@@ -10,7 +10,8 @@ bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 python3 -u - <<'PY'
 import subprocess, os, re
 L, C, S, R = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/army/raids.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R)}
+P = "sim/player.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R, P)}
 T = "test_net_slices_all_"
 MOVES = T + "every_part_moves_its_slice"
 W = "walls.n > 0 or walls.nav_version != 0 or walls.broken != 0"
@@ -28,7 +29,7 @@ CASES = [
     ("town_fight", L, "if s.town_fight != null and s.town_fight.has_state(): wa", "if false: wa", MOVES, "town_fight: w:war moves"),
     ("letters", L, "if s.letters != null and s.letters.has_state(): tr", "if false: tr", MOVES, "letters: w:traffic moves"),
     ("transport", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", MOVES, "transport: w:traffic moves"),
-    ("joining", L, "return hash(s._joining_state()) if not s.joining.is_empty() else 0", "return 0", MOVES, "joining: w:rules moves"),
+    ("joining", L, "if s.joining.is_empty(): return 0", "return 0", MOVES, "joining: w:rules moves"),
     ("supply", L, "if am.is_empty() and s.army != null:", "if false:", MOVES, "supplies without soldiers"),
     ("walls_key", C, "\tif " + W + ":   # lane net-slices: as to_dict()\n\t\tk.append(\"walls\")\n", "", T + "every_colony_key", "canonical_keys() misses"),
     ("walls_part", C, "\t\t\"walls\":\n\t\t\tif " + W + ":\n\t\t\t\tv = walls.to_dict()\n", "", T + "every_colony_key", "canonical_part() misses"),
@@ -40,6 +41,8 @@ CASES = [
     ("raids_unseen", L, "if not ra.is_empty(): wa", "if false: wa", T + "found_and_repaired_war", "a raid: named"),
     ("pinned_unseen", R, "\tif not pinned or is_empty():\n\t\treturn []", "\tif true:\n\t\treturn []", T + "found_and_repaired_pinned_camps", "a sleeping camp: named"),
     ("next_event", R, "launched, called_off, _next_world, _next_event,\n", "launched, called_off, _next_world,\n", T + "found_and_repaired_pinned_camps", "the next event: named"),
+    ("search_itself", L, ', s.joining.map(func(j): return Player.spread_contents(j["ls"]))])', "])", T + "the_search_itself", "a remembered answer moves w:rules"),
+    ("search_order", P, "\t(d[\"memo\"] as Array).sort()\n", "", T + "the_search_itself", "found in another order"),
     ("transport_unseen", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a barge: named"),
 ]
 out = run("whole")

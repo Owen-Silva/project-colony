@@ -479,6 +479,42 @@ func test_net_slices_all_found_and_repaired_joining(t) -> void:
 	L.dispose()
 	Player.spread_budget = was
 
+## A landing search with something of everything in it, in the save's words.
+static func _search(pid: int) -> Dictionary:
+	return {"pid": pid, "memo": [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [1, 2, 4, 4, 5, 6, 7, 8, 9, 10]], "wm": [[5, 6, 7, 8], [5, 6, 8, 9]],
+		"wf": 3, "cur": {"k": [1, 2, 3], "at": [1, 2, 3, 4, 5, 6, 7, 8, 9], "bad": [11, 12]}, "seen": [21, 22], "steps": 4,
+		"units": 5, "hv": true, "fw": {"k": [3, 2, 1], "heap": [31, 33, 32], "seen": [41, 42], "pops": 6},
+		"sc": {"at": [1, 2, 3, 4, 5, 6], "bad": [51, 52]}}
+
+## The search's remembered answers and its open list, not only how many there are.
+func test_net_slices_all_the_search_itself(t) -> void:
+	var L := _loop()
+	var s = L.host.sim
+	s.joining.append({"pid": 2, "name": "Third", "civ": "Free Folk", "color": 2, "ls": Player.spread_from_save(_search(2))})
+	var ls: Dictionary = s.joining[0]["ls"]
+	var was := Lockstep.slice_hash(s, "w:rules")
+	var full: int = s.state_hash()
+	var turned := _search(2)
+	for l in [turned.memo, turned.wm, turned.cur.bad, turned.seen, turned.fw.seen, turned.sc.bad]:
+		(l as Array).reverse()
+	s.joining[0]["ls"] = Player.spread_from_save(turned)
+	t.check(Lockstep.slice_hash(s, "w:rules") == was, "the same things found in another order")
+	s.joining[0]["ls"] = ls
+	var cases := {"a remembered answer": func(d): d.memo[0][9] = 11, "a remembered place": func(d): d.memo[0][0] = 9,
+		"a remembered flood": func(d): d.wm[0][3] = 7, "where it stands": func(d): d.cur.at[3] = 9, "a bad tile": func(d): d.cur.bad[0] = 13,
+		"a tile seen": func(d): d.seen[0] = 23, "the open list": func(d): d.fw.heap[2] = 34,
+		"the open list's order": func(d): d.fw.heap = [31, 32, 33], "the flood's tiles": func(d): d.fw.seen[1] = 43,
+		"a bad tile of the last scan": func(d): d.sc.bad[1] = 53}
+	for nm: String in cases:
+		var d := _search(2)
+		cases[nm].call(d)
+		s.joining[0]["ls"] = Player.spread_from_save(d)
+		t.check(Lockstep.slice_hash(s, "w:rules") != was, nm + " moves w:rules")
+		t.check(s.state_hash() == full, nm + ": the full hash keeps its words")
+	s.joining[0]["ls"] = ls
+	t.check(Lockstep.slice_hash(s, "w:rules") == was, "and back")
+	L.dispose()
+
 func test_net_slices_all_words(t) -> void:
 	var L := _loop()
 	var plain := {}

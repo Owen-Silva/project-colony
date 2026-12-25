@@ -1389,6 +1389,22 @@ static func spread_canonical(ls: Dictionary) -> Array:
 			(ls["seen"] as Dictionary).size(), bool(ls.get("hv", false)), at,
 			int(fw["pops"]) if fw is Dictionary else -1, sc]
 
+## What a search has found and still has to look at, for the live check (net/lockstep.gd "w:rules"): the values themselves,
+## where spread_canonical() has only their number. Sorted, so the order they were found in says nothing; the flood's open
+## list is a heap and stays in its own order (that order decides what comes next).
+static func spread_contents(ls: Dictionary) -> Array:
+	var d := spread_to_save(ls)
+	(d["memo"] as Array).sort()
+	(d["wm"] as Array).sort()
+	return [d["pid"], d["memo"], d["wm"], d["wf"], d["cur"].get("k", []), d["cur"].get("at", []), _sorted_ints(d["cur"].get("bad", [])),
+			_sorted_ints(d["seen"]), d["fw"].get("k", []), d["fw"].get("heap", []), _sorted_ints(d["fw"].get("seen", [])),
+			d["sc"].get("at", []), _sorted_ints(d["sc"].get("bad", []))]
+
+static func _sorted_ints(a: Array) -> PackedInt64Array:
+	var out := PackedInt64Array(a)
+	out.sort()
+	return out
+
 ## Search state as JSON-safe ints (the save's optional "joining" entries).
 static func spread_to_save(ls: Dictionary) -> Dictionary:
 	var memo: Array = []

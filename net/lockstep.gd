@@ -46,6 +46,7 @@ signal resync_refused(slot: int, why: String)   # host: this player desyncs agai
 const SaveSystem = preload("res://sim/save_system.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
+const Player = preload("res://sim/player.gd")
 
 const TURN_HZ := 30
 const TURN_DT := 1.0 / TURN_HZ
@@ -1354,7 +1355,8 @@ static func slice_hash(s, nm: String) -> int:
 			if s.transport != null and s.transport.has_state(): tr.append(["transport", s.transport.canonical()])
 			return hash(tr) if not tr.is_empty() else 0
 		"w:rules":                     # who is on his way in, and how far his landing search is
-			return hash(s._joining_state()) if not s.joining.is_empty() else 0
+			if s.joining.is_empty(): return 0
+			return hash([s._joining_state(), s.joining.map(func(j): return Player.spread_contents(j["ls"]))])
 	var parts := nm.substr(1).split(":")
 	var pid := int(parts[0])
 	if pid < 0 or pid >= s.players.size():
