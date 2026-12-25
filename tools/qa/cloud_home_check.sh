@@ -53,7 +53,7 @@ fi
 if [[ " $WHAT " == *" late "* ]]; then
 	# The early three stay, so each town is the one of run 20261225-015836 until its first late building: homes grew there on
 	# days 53-59 (map 1), 38 (map 2) and 49-58 (map 4).
-	git diff --quiet "${CAND:-298f8ff0c006075ed46f100668f33a1ab2079e56}" HEAD -- . ':!tools' && echo "TREE = CANDIDATE outside tools/" || { echo "TREE DIFFERS FROM THE CANDIDATE"; bad=1; }
+	git diff --quiet "${CAND:-298f8ff0c006075ed46f100668f33a1ab2079e56}" HEAD -- . ':!tools' ':!.github' ':!.cloudtest-job' && echo "TREE = CANDIDATE outside tools/ (workflows and the cloud job's own files not counted)" || { echo "TREE DIFFERS FROM THE CANDIDATE"; bad=1; }
 	for x in 1:54,56,58 2:39,41,43 4:50,53,57; do for side in new old; do
 		slot; one "late${x%%:*}_$side" $side --town=play --seed="${x%%:*}" --sites=1 --late="${x#*:}" --days=75 &
 	done; done
