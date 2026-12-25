@@ -645,7 +645,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	# lane ui-words: bread short while its grain lies unsold = say which step is missing (live sim only, never a guess)
 	var bread := FoodChain.line(screen.source.sim, s) if screen != null and screen.source.econ() != null else ""
 	if bread != "":
-		out.append([5, bread])
+		out.append([5, bread, BREAD_MAX])
 	var hist: Dictionary = (s.get("stats", {}) as Dictionary).get("hist", {})
 	var tf := falling_streak(hist.get("treasury", []))   # [days, from, to] or []
 	if bal < 0 and not budget_pending(s):
@@ -681,7 +681,7 @@ func advisor_hints(s: Dictionary) -> Array:
 	out.sort_custom(func(a, b): return int(a[0]) > int(b[0]))
 	var lines: Array = []
 	for o in out.slice(0, 2):
-		lines.append(cap_line(String(o[1])))
+		lines.append(cap_line(String(o[1]), int(o[2]) if o.size() > 2 else ADVICE_MAX))
 	var later := EUI.freight_later(s)     # lane simp-a: a hidden tab says when it opens, always, under the warnings
 	if later != "":
 		lines.append(later)
@@ -691,15 +691,17 @@ func advisor_hints(s: Dictionary) -> Array:
 ## to fit, and tests/test_simp_c.gd checks they do; this only guards a long money figure: longer text is cut at the
 ## last word that fits, with an ellipsis).
 const ADVICE_MAX := 84
-static func cap_line(t: String) -> String:
+## Lane v033-join: the bread line alone may be longer. It names the building, what holds its crew back and what to do.
+const BREAD_MAX := 96
+static func cap_line(t: String, most := ADVICE_MAX) -> String:
 	var parts := t.split(". ", false)
 	if parts.size() > 2:
 		t = parts[0] + ". " + parts[1] + "."
-	if t.length() <= ADVICE_MAX:
+	if t.length() <= most:
 		return t
-	var cut := t.substr(0, ADVICE_MAX - 3)
+	var cut := t.substr(0, most - 3)
 	var sp := cut.rfind(" ")
-	return (cut.substr(0, sp) if sp > ADVICE_MAX / 2 else cut).rstrip(",:;") + "..."
+	return (cut.substr(0, sp) if sp > most / 2 else cut).rstrip(",:;") + "..."
 
 ## Trend advice (lane late-clarity): a run of TREND_DAYS+ day closes in one direction that moved at least
 ## min_bp (relative to the start, in bp; for rates: percentage points in bp) counts as "keeps rising/falling".

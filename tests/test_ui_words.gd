@@ -419,7 +419,7 @@ func scene_test_ui_words_advisor_says_what_holds_the_crew(t) -> void:
 	host.held.erase(id)
 	mill["fire"] = 1
 	got = _bread_line(scr, e, pile, 4000)
-	t.check(got == "Bread is short, no mill workers: on fire.", "on fire: '%s'" % got)
+	t.check(got == "Bread is short and the mill has no workers: on fire.", "on fire: '%s'" % got)
 	mill["fire"] = 0
 	# a public site is open and one of the crew is free: that one builds first
 	var q: Vector2i = Sandbox._spot(s, "mill", c.home)
@@ -430,13 +430,14 @@ func scene_test_ui_words_advisor_says_what_holds_the_crew(t) -> void:
 	var why: String = host.pub_staff_why(id)
 	t.check(ids.size() > 0 and why == "Free crew finish a building first.", "crew %d, the row says '%s'" % [ids.size(), why])
 	got = _bread_line(scr, e, pile, 4000)
-	t.check(got == "Bread is short, no mill workers: free crew finish a building first.", "a site first: '%s'" % got)
+	t.check(got == "Bread is short and the mill has no workers: free crew finish a building first.", "a site first: '%s'" % got)
 	for i in ids.size():
 		c.agent(int(ids[i])).b = int(c.buildings[0].id)
 	why = host.pub_staff_why(id)
 	got = _bread_line(scr, e, pile, 4000)
-	t.check(why.begins_with("All crew are busy") and got.begins_with("Bread is short, no mill workers: all crew are busy")
-		and not got.contains("above"), "all busy: '%s', the row says '%s'" % [got, why])
+	var want := "Bread is short and the mill has no workers: all crew are busy" + \
+		("; more join at sunrise." if why.contains("sunrise") else ". Add crew places in Works crew.")
+	t.check(why.begins_with("All crew are busy") and got == want, "all busy: '%s', the row says '%s'" % [got, why])
 	t.root.remove_child(scr)
 	scr.free()
 
@@ -458,7 +459,10 @@ func test_ui_words_bread_lines_fit(t) -> void:
 			if why.contains(" its rock"):
 				continue                  # a quarry's
 			var l: String = FC.crew_line(st[0], why)
-			t.check(l.length() <= Over.ADVICE_MAX and Over.cap_line(l) == l, "fits (%d): %s" % [l.length(), l])
+			t.check(l.length() <= Over.BREAD_MAX and Over.cap_line(l, Over.BREAD_MAX) == l, "fits (%d): %s" % [l.length(), l])
+			t.check(l.count(":") == 1, "one colon: %s" % l)
+	t.check(FC.crew_line("mill", "All crew are busy: add crew places above.")
+		== "Bread is short and the mill has no workers: all crew are busy. Add crew places in Works crew.", "the busy crew's line")
 
 # --- Fix 1: Companies N = the rows of the list ------------------------------------------------------------------
 

@@ -118,4 +118,7 @@ static func _crew_why(c, kind: String) -> String:
 ## The row says "above" of the crew's places; from here they are on the Works crew page.
 static func crew_line(kind: String, why: String) -> String:
 	var face: String = load("res://ui/gov_screen.gd").pub_why_face(why).replace(" above.", " in Works crew.")
-	return "Bread is short, no %s workers: %s" % [kind, face.left(1).to_lower() + face.substr(1)]
+	var at := face.find(": ")          # one colon is enough: what to do about it is its own sentence
+	if at >= 0:
+		face = face.left(at) + ". " + face.substr(at + 2, 1).to_upper() + face.substr(at + 3)
+	return "Bread is short and the %s has no workers: %s" % [kind, face.left(1).to_lower() + face.substr(1)]
