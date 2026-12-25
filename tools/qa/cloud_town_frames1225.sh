@@ -26,7 +26,7 @@ play() {   # turn version cache home
 	( export XDG_DATA_HOME="$4/data" XDG_CACHE_HOME="$4/cache" XDG_CONFIG_HOME="$4/config"
 	capped "$l" 420 xvfb-run -a -s "-screen 0 1920x1080x24" "$G" --path $d --rendering-driver opengl3 --resolution 1280x720 -s tools/qa/town_frames1225.gd -- --world=/tmp/w.json --out="$O/f$1_$2" )
 	echo "##### turn $1 $2 $3 errors=$(grep -acE 'SCRIPT ERROR|Parse Error|Error calling' "$l")"
-	grep -aE "^F25 (LOAD|READY|SUM|DONE)|SCRIPT ERROR" "$l" | cut -c1-300 | head -12
+	grep -aE "^F25 (LOAD|READY|SUM|DONE|BAD|R 1 )|SCRIPT ERROR" "$l" | cut -c1-300 | head -18
 }
 n=0
 for v in ${ORDER:-old new new old old new}; do

@@ -70,6 +70,15 @@ func _phase(round_no: int, name: String, act: Callable, ms := 2000) -> void:
 		sums[name] = []
 	sums[name].append(int(worst))
 
+## Ctrl + wheel, a notch a frame, as the game zooms (the wheel alone changes what is in the hand). A zoom that does not
+## arrive makes the run void: "F25 BAD".
+func _zoom_to(z: float) -> void:
+	for i in 12:
+		if is_equal_approx(main.zoom, z):
+			return
+		await qa.wheel(Vector2(640, 300), main.zoom < z, 1, true)
+	print("F25 BAD zoom is %.2f, wanted %.2f" % [main.zoom, z])
+
 func _run() -> void:
 	await qa.frames(20)
 	s = Sim.new()
@@ -96,14 +105,14 @@ func _run() -> void:
 			break
 		await _sleep(0.25)
 	print("F25 READY after %d ms playing=%s" % [Time.get_ticks_msec() - t0, main.playing])
-	await qa.wheel(Vector2(640, 300), true, 6)
+	await _zoom_to(2.0)
 	await _sleep(4.0)
 	await qa.shot("start")
 	for r in ROUNDS:
-		await _phase(r + 1, "zoomout", func(): await qa.wheel(Vector2(640, 300), false, 10))
+		await _phase(r + 1, "zoomout", func(): await _zoom_to(main.ZOOM_MIN))
 		if r == 0:
 			await qa.shot("far")
-		await _phase(r + 1, "zoomin", func(): await qa.wheel(Vector2(640, 300), true, 10))
+		await _phase(r + 1, "zoomin", func(): await _zoom_to(2.0))
 		await _phase(r + 1, "build", func(): await qa.tap(KEY_1))
 		if r == 0:
 			await qa.shot("build")
