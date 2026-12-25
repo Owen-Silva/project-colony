@@ -176,11 +176,11 @@ func _give_all(c, n: int) -> void:
 		if int(step[r]) > 0:
 			_give(c, r, n)
 
-## The store fills up after the town signed: the reserve is what little it held that day.
+## The goods come after the town signed, on top of its reserve.
 func test_grow_real_town(t) -> void:
 	_grows(t, 0)
 
-## Lane home-keep: it was full on that day (any town played for a while), so the reserve is all of it. Not one home grew.
+## Lane home-keep: they were in the store on that day, so they are in the reserve. By the whole reserve no home ever grew.
 func test_grow_real_town_signed_full(t) -> void:
 	_grows(t, 400)
 
@@ -196,13 +196,14 @@ func _grows(t, before: int) -> void:
 	var none: Array = c.cit_host.cit_growth_offer()
 	if before == 0:
 		_give_all(c, 400)
-	for r in step.size():
-		if before > 0 and int(step[r]) > 0:
-			t.check(int(e.gov.reserve[r]) >= before and int(c.cit.held(0, r)) <= int(e.gov.reserve[r]), "%s: the reserve is all the store holds (%d of %d)" % [
-				Defs.RES_IDS[r], int(e.gov.reserve[r]), int(c.cit.held(0, r))])
 	s.step()                                      # (what the sites still need is counted once a tick)
 	var offer: Array = c.cit_host.cit_growth_offer()
 	print("GROWREAL before the goods %s, after %s, savings %s" % [none, offer, c.cit_host.cit_savings()])
+	for r in step.size():
+		if before > 0 and int(step[r]) > 0:
+			var rsv: int = e.gov.reserve[r]
+			var past: int = int(offer[1][r]) - maxi(0, rsv - (c.cit_host.build_want(r) - c.cit_host._site_need(0, r)))
+			t.check(rsv >= before and past < int(step[r]), "%s: past the whole reserve of %d there is no step's worth (%d of %d)" % [Defs.RES_IDS[r], rsv, past, int(step[r])])
 	t.check((offer[0] as Dictionary).has(0), "with goods to spare a shelter can become a house: %s" % [offer])
 	if not (offer[0] as Dictionary).has(0):
 		return

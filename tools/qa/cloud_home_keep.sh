@@ -31,9 +31,11 @@ def quick(f):
     print("QUICK", f, got, "errors", errors(out))
     print("\n".join(re.findall(r"^(?: *FAIL .*|  \[.*|GROW.*|.*(?:SCRIPT ERROR|Parse Error).*)", out, re.M)[:30]))
     return not (got.endswith(" 0 failed") and not got.startswith("0 ") and errors(out) == 0)
-FILES = ["test_cit_home_growth", "test_cit_births_fix", "test_brick_first", "test_bricks", "test_fs_econ", "test_fs_fix_econ", "test_econ_l4"]
+FILES = ["test_cit_home_growth", "test_brick_first", "test_bricks", "test_fs_econ", "test_fs_fix_econ", "test_econ_l4"]
 with ThreadPoolExecutor(4) as pool:
     bad = sum(pool.map(quick, FILES))
+bad += quick("test_cit_births_fix")          # it times a step: nothing may run beside it
+FILES.append("test_cit_births_fix")
 print("HOME KEEP quick files=%d bad=%d" % (len(FILES), bad))
 RULE = "mini(_state_keep(r), _build_floor(r))"
 FULL, FLOOR = "test_grow_real_town_signed_full", "test_grow_real_floor"
