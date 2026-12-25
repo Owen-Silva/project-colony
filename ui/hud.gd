@@ -1837,7 +1837,8 @@ func _place_chip() -> void:
 	var sz: Vector2 = players_chip.get_combined_minimum_size()
 	var right_x: float = (_view().x - 4.0 * k) if _status_right < 0.0 else _status_right
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
-	players_chip.position = Vector2(right_x - sz.x, _chip_y(top))
+	var at := Vector2(right_x, _chip_y(top)) if _chip_at.x < 0.0 else _chip_at
+	players_chip.position = Vector2(at.x - sz.x, at.y)
 	players_chip.size = sz
 	if letters_button != null and letters_button.visible:  # lane letters-ui: same row, just left of the chip, same height
 		var lsz: Vector2 = letters_button.get_combined_minimum_size()
@@ -1850,8 +1851,9 @@ func _chip_y(top: float) -> float:
 	return top + float(status_label.get_line_height()) + 2.0 * GameTheme.ui_scale
 
 ## space-small-3: the place of the Letters button and the players badge when the speed line ends at `right_x` and hangs under
-## `below` (as _place_chip lays them out). No area = they are not shown (a game alone). The cards of the right column stand
-## under it (ui/colony_hud.gd chip_rect).
+## `below`, or under the clock card and the resource box when they reach into it (a phone: the row lay over "Peaceful" and
+## "room for 102"). No area = they are not shown (a game alone). The cards of the right column stand under it
+## (ui/colony_hud.gd chip_rect), so it never asks where such a card is.
 func chip_row(right_x: float, below: float) -> Rect2:
 	if players_chip == null or not players_chip.visible:
 		return Rect2()
@@ -1860,7 +1862,68 @@ func chip_row(right_x: float, below: float) -> Rect2:
 	if letters_button != null and letters_button.visible:
 		var lsz: Vector2 = letters_button.get_combined_minimum_size()
 		sz = Vector2(sz.x + 3.0 * k + lsz.x, maxf(sz.y, lsz.y))
-	return Rect2(Vector2(right_x - sz.x, _chip_y(below + 2.0 * k)), sz)
+	var r := Rect2(Vector2(right_x - sz.x, _chip_y(below + 2.0 * k)), sz)
+	var tops: Array = [_clock_card_rect(), _res_rect()]
+	for i in tops.size():                # (twice: under the one it may reach the other)
+		for t: Rect2 in tops:
+			if t.has_area() and t.intersects(r):
+				r.position.y = t.end.y + 2.0 * k
+	return r
+
+var _chip_at := Vector2(-1.0, -1.0)      # the badges' right edge and top as place_chips chose them, -1 = right under the speed line
+
+## Main, every frame after set_status_right / set_status_below: the badges stand in their own place, or in the nearest free
+## one when a card lies there (a tall card on a low window). `moved` = main moved the speed line itself, and they go along.
+## Acts on change only. (It also brings them back when the window gets narrower at the same scale: they stayed outside it.)
+func place_chips(moved: bool) -> void:
+	var at := Vector2(-1.0, -1.0)
+	if players_chip != null and players_chip.visible:
+		at = _chip_spot(moved)
+	if at != _chip_at:
+		_chip_at = at
+		_place_chip()
+		_place_session_line()                    # (the session chip keeps clear of the badges)
+
+func _chip_spot(moved: bool) -> Vector2:
+	var k := GameTheme.ui_scale
+	var right := _status_right if moved and _status_right >= 0.0 else _view().x - 4.0 * k
+	var r := chip_row(right, k if _status_below < 0.0 else _status_below)
+	var hits := _chip_hits()
+	if _chip_free(r, hits):
+		return Vector2(r.end.x, r.position.y)
+	var rights: Array = [right]
+	if _colony_hud != null and _colony_hud.has_method("side_rects"):
+		for s: Rect2 in _colony_hud.side_rects():
+			rights.append(s.position.x - 4.0 * k)      # left of the card or of the minimap
+	var tops: Array = [r.position.y]
+	for h: Rect2 in hits:
+		tops.append(h.end.y + 2.0 * k)
+	var best := Vector2(r.end.x, r.position.y)
+	var far := INF
+	for x: float in rights:
+		for y: float in tops:
+			if absf(y - r.position.y) < far and _chip_free(Rect2(Vector2(x - r.size.x, y), r.size), hits):
+				far = absf(y - r.position.y)
+				best = Vector2(x, y)
+	return best
+
+func _chip_free(r: Rect2, hits: Array) -> bool:
+	return r.position.x >= 0.0 and r.end.y <= _view().y and not hits.any(func(h: Rect2) -> bool: return h.intersects(r))
+
+## All the badges keep off, screen rects: the cards, the bars and the speed line.
+func _chip_hits() -> Array:
+	var all: Array = [_clock_card_rect(), _res_rect(), _goal_cards_rect(), _command_card_rect(), _area_menu_rect()]
+	if status_label.is_visible_in_tree() and status_label.text != "":
+		all.append(status_label.get_global_rect())
+	if _clock_hud != null and _clock_hud.has_method("banner_rect"):
+		all.append_array([_clock_hud.banner_rect(), _clock_hud.help_rect(), _clock_hud.build_dock_rect()])
+	if _colony_hud != null and _colony_hud.has_method("side_rects"):
+		all.append_array(_colony_hud.side_rects() + _colony_hud.bottom_rects() + [_colony_hud.menu_bar_rect()])
+	var par := get_parent()
+	var squads = par.get("squad_chips") if par != null else null
+	if squads != null and is_instance_valid(squads):
+		all.append_array(squads.strip_rects())
+	return all.filter(func(h: Rect2) -> bool: return h.has_area())
 
 ## lane letters-ui: the letters controller hands its button over on joining a world (null on leaving). Shown with the
 ## players chip; the controller wires its click and badge.

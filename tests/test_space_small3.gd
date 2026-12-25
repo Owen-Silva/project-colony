@@ -17,8 +17,13 @@ const SIZES := [Vector2i(1920, 1080), Vector2i(1280, 720), Vector2i(568, 320), V
 
 static func _resize(m, vp: Vector2i) -> void:
 	(m.get_viewport() as SubViewport).size = vp
-	Town._look(m)
-	Town._look(m)
+	_frames(m)
+
+## The badges are placed by main's own frame, the cards by the panels' writes: each sees the other after a round or two.
+static func _frames(m) -> void:
+	for i in 3:
+		Town._look(m)
+		m._process(0.016)
 
 ## A shared world: Letters and the players badge hang under the speed line.
 static func _shared(m) -> void:
@@ -48,7 +53,10 @@ func _badges(t, m, _s, pad: int) -> void:
 		_resize(m, vp)
 		t.check(m.hud_colony.panel.is_visible_in_tree(), "%s: setup: the pad's panel is open" % vp)
 		_clear(t, m, vp, "the pad", m.hud_colony.panel)
-	m.select_building(-1)
+		m.select_building(-1)
+		_resize(m, vp)
+		t.check(not m.hud_colony.panel.is_visible_in_tree(), "%s: setup: the pad's panel is shut" % vp)
+		_clear(t, m, vp, "shut", null)
 	var spot: Vector2i = u.good_spots(to, 0)[0]
 	Fly._do(u, Commands.space_launch(0, pad, to, spot.x, spot.y))
 	Fly._arrive(u, id)
@@ -62,17 +70,44 @@ func _badges(t, m, _s, pad: int) -> void:
 		_clear(t, m, vp, "the ship", card)
 		Clicks.click_at(m.get_viewport(), card.close_btn.get_global_rect().get_center())
 		t.check(not card.is_visible_in_tree(), "%s: a click on the ship's X closes its card" % vp)
+	# The same scale, the same words, a narrower window: nothing else tells the badges to move.
+	for vp: Vector2i in [Vector2i(393, 852), Vector2i(320, 568)]:
+		_resize(m, vp)
+		_clear(t, m, vp, "narrower", null)
 	_alone(m)
 
-## The badges are up, on the screen, and off the card.
+## All that has a place of its own on the screen, by name.
+static func _others(m) -> Dictionary:
+	var out := {"the resource box": m.hud_colony.top_rect(), "the clock card": m.hud_survival.card_rect(), "the menu bar": m.hud_colony.menu_bar_rect(),
+		"the goals": m.hud._goal_cards_rect(), "PAUSED / Zoom": m.hud.status_label.get_global_rect()}
+	if m.minimap is Control and m.minimap.is_visible_in_tree():
+		out["the small map"] = m.minimap.get_global_rect()
+	var i := 0
+	for low: Rect2 in m.hud_colony.bottom_rects():
+		out["the bottom row %d" % i] = low
+		i += 1
+	return out
+
+## The badges are up, on the screen, off the open card (null = none) and off every other card, and they stay there.
 func _clear(t, m, vp: Vector2i, what: String, card: Control) -> void:
-	var r: Rect2 = card.get_global_rect()
+	var others := _others(m)
+	t.check(others["the resource box"].has_area() and others["the clock card"].has_area(), "%s, %s: setup: the cards are up: %s" % [vp, what, others])
+	for b: Control in [m.hud.letters_button, m.hud.players_chip]:
+		var at: Rect2 = b.get_global_rect()
+		for name: String in others:
+			t.check(not at.intersects(others[name]), "%s, %s: %s %s is off %s %s" % [vp, what, b.name, at, name, others[name]])
+		_frames(m)
+		t.check(b.get_global_rect() == at, "%s, %s: %s stays at %s: %s" % [vp, what, b.name, at, b.get_global_rect()])
+	if vp != Vector2i(568, 320):                 # (too low for a column: there they stand where there is room)
+		var right: float = m.hud.players_chip.get_global_rect().end.x
+		t.check(absf(right - (vp.x - 4.0 * GameTheme.ui_scale)) < 1.0, "%s, %s: the badges hang in the right column, a card starts under them: right edge %s" % [vp, what, right])
+	var r: Rect2 = card.get_global_rect() if card != null else Rect2()
 	for b: Control in [m.hud.letters_button, m.hud.players_chip, m.hud.status_label]:
 		var br: Rect2 = b.get_global_rect()
 		print("SAY small3 badges %s %s: %s %s, card %s" % [vp, what, b.name, br, r])
 		t.check(b.is_visible_in_tree() and UL._inside(br, vp), "%s, %s: setup: %s is on the screen: %s" % [vp, what, b.name, br])
 		t.check(not br.intersects(r), "%s, %s: %s %s is off the card %s" % [vp, what, b.name, br, r])
-	t.check(UL._inside(r, vp), "%s, %s: the card %s is on the screen" % [vp, what, r])
+	t.check(card == null or UL._inside(r, vp), "%s, %s: the card %s is on the screen" % [vp, what, r])
 
 # --- 2: the pressed button's own tooltip over the question ------------------------------------------------------------
 
@@ -94,6 +129,16 @@ func scene_test_small3_question_drops_the_tooltip(t) -> void:
 	t.check(c.is_open(), "the question is open")
 	t.check(not tip.visible, "the tooltip of the pressed button is gone")
 	t.check(menu.visible, "another popup is left alone")
+	# A move of the pointer after the press makes the tooltip anew, a second into the question.
+	var late := _tip(btn, &"TooltipPanel")
+	t.check(not late.visible, "a tooltip that comes up while it asks is gone at once")
+	var menu2 := _tip(btn, &"")
+	t.check(menu2.visible, "another popup may come up meanwhile")
+	c.ask("Go up?", "Mia stays on the planet.", "Go up", "Not now", Callable(), Callable())
+	t.check(not _tip(btn, &"TooltipPanel").visible, "the same after a second question on top")
+	c.no_btn.pressed.emit()
+	t.check(not c.is_open(), "setup: Not now closes it")
+	t.check(_tip(btn, &"TooltipPanel").visible, "and tooltips come up again after it")
 	sv.free()
 	GameTheme.ui_scale = keep
 
@@ -110,6 +155,7 @@ func scene_test_small3_hint_off_paused(t) -> void:
 	Town.new()._with_town(t, "small3_hint/", _hint)
 
 func _hint(t, m, _s, _pad: int) -> void:
+	m.hud.notice("Setup", "The first notice makes the card.", Color(0, 0, 0, 0), 1)
 	var box: Control = m.hud.notice_box
 	var line: Label = m.hud.status_label
 	m.sim.paused = true
@@ -145,6 +191,8 @@ func scene_test_small3_diplomacy_head_is_flat(t) -> void:
 		m.hud_survival.close_help()
 		m.open_diplomacy()
 		var desk = m.civ_desk
+		desk.solo = false                       # the tabs are there in a shared world only
+		desk.show_tab("players")
 		_desk_frames(ul, m, desk)
 		var phone: bool = mini(vp.x, vp.y) < 600
 		var tabs: Array = [desk.tab_players, desk.tab_letters, desk.tab_civs].filter(func(b): return b.is_visible_in_tree())

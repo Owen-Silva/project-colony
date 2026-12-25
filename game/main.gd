@@ -886,6 +886,7 @@ func _process(delta: float) -> void:
 	var badge_moved := badge_spot.x < 0.0 and _badge_at.x >= 0.0   # phone-hud: see _small_window_spots
 	hud.set_status_right(_badge_at.x if badge_moved else hud_colony.badge_right())   # words-1222: left of a tall panel, never over its title
 	hud.set_status_below(badge_spot.y if badge_spot.x >= 0.0 else (_badge_at.y if badge_moved else badge_below))
+	hud.place_chips(badge_moved)
 	hud.status_off("away", away_over_badge())
 
 	if playing and not card_up and not bench_on and not lost_alone():   # v030-clicks 12: a lost host still autosaves his friends' world

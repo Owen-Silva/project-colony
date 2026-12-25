@@ -38,24 +38,32 @@ func _run() -> void:
 		_corner("the pad", main.hud_colony.panel)
 		await qa.shot("corner_1_pad")
 		main.deselect()
+		await qa.wait(0.6)
+		_corner("shut", null)
+		await qa.shot("corner_0_shut")
 		if await _there():
 			await _ship()
 	_end()
 
-## The badges that are up; none of them lies on `card`.
+## The badges that are up; none of them lies on `card` (null = none is open), and Letters and the players badge lie on nothing else.
 func _corner(what: String, card: Control) -> void:
-	var r: Rect2 = QA.rect_of(card)
+	var r: Rect2 = QA.rect_of(card) if card != null else Rect2()
+	var others: Array = [main.hud_colony.top_rect(), main.hud_survival.card_rect(), main.hud_colony.menu_bar_rect(), main.hud._goal_cards_rect(),
+		QA.rect_of(main.hud.status_label)] + main.hud_colony.bottom_rects() + ([QA.rect_of(main.minimap)] if main.minimap.is_visible_in_tree() else [])
 	for b: Control in [main.hud.letters_button, main.hud.players_chip, main.hud.status_label]:
 		var up: bool = b != null and b.is_visible_in_tree()
 		if check("%s: a badge is up" % what, up, "" if b == null else b.name):
 			var br: Rect2 = QA.rect_of(b)
 			check("%s: %s is off the card" % [what, b.name], not br.intersects(r), "%s %s" % [br, r])
+			if b != main.hud.status_label:
+				var on: Array = others.filter(func(o): return o.has_area() and o.intersects(br))
+				check("%s: %s is off all other cards" % [what, b.name], on.is_empty(), "%s on %s" % [br, on])
 			check("%s: %s is on the screen" % [what, b.name], Rect2(Vector2.ZERO, Vector2(root.size)).encloses(br), str(br))
 
 func _hint_card(name: String) -> void:
 	main.sim.paused = true
-	var box: Control = main.hud.notice_box
 	main.hud.notice(SpaceUi.HINTS["space_load"][0], SpaceUi.HINTS["space_load"][1], Color(0, 0, 0, 0), 60000)
+	var box: Control = main.hud.notice_box       # (the first notice makes it)
 	await qa.wait(0.8)
 	var line: Label = main.hud.status_label
 	check("%s: the card is up" % name, box.is_visible_in_tree())
@@ -110,9 +118,7 @@ func _ship() -> void:
 		await qa.click(b)
 		await qa.wait(1.8)
 		check("%s: it asks" % way, ask.is_open() and ask.title_label.text == SpaceUi.STAY % uni.body_name(to), ask.title_label.text)
-		var lie: Array = _tips().map(func(p): return Rect2(p.position, p.size)).filter(func(r): return r.intersects(QA.rect_of(ask.title_label)))
-		print("ORBSCR note %s: %d tooltips after the press" % [way, _tips().size()])
-		check("%s: no tooltip on its heading" % way, lie.is_empty(), str(lie))
+		check("%s: no tooltip while it asks" % way, _tips().is_empty(), str(_tips().map(func(p): return Rect2(p.position, p.size))))
 		await qa.shot("tip_1_" + way)
 		await qa.click(ask.no_btn)
 		await qa.wait(0.6)

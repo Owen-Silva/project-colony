@@ -1574,7 +1574,7 @@ func badge_right() -> float:
 	if card == null:
 		return x
 	var pr := card.get_global_rect()
-	return pr.position.x - 4.0 * _view_k() if badge_rects().any(func(r: Rect2) -> bool: return r.has_area() and pr.intersects(r)) else x
+	return pr.position.x - 4.0 * _view_k() if pr.intersects(badge_rect()) else x   # (Letters and the players badge: hud.place_chips)
 
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
