@@ -20,11 +20,19 @@ one() {   # $1 = name, $2 = seconds, then the script's own arguments
 	echo "== $n"
 	timeout "$t" $G --path . --resolution 1280x720 --rendering-driver opengl3 -s tools/qa/first_rocket_qa.gd -- --out="shots/$n" "$@" > "shots/$n/$n.log" 2>&1
 	echo "exit $?"
-	grep -aE "^ROCKET|SCRIPT ERROR|Parse Error|Error calling method" "shots/$n/$n.log"
+	grep -aE "^ROCKET" "shots/$n/$n.log"
+	echo "script errors: $(grep -acE "SCRIPT ERROR|Parse Error|Error calling method" "shots/$n/$n.log")"
+	grep -aE "SCRIPT ERROR|Parse Error|Error calling method" "shots/$n/$n.log" | sort | uniq -c | sort -rn | head -10
+	grep -a -m1 -A8 "SCRIPT ERROR" "shots/$n/$n.log"
 	grep -a "ERROR:" "shots/$n/$n.log" | sort | uniq -c | sort -rn | head -10
 	grep -q "ROCKET GATE OK" "shots/$n/$n.log" || bad=1
 	grep -qaE "SCRIPT ERROR|Error calling method" "shots/$n/$n.log" && bad=1
 }
-one city 400 --city
-one rocket "${ROCKET_S:-1500}"
+for w in ${*:-city rocket coal}; do      # rocket = the power plant as the Build list offers it, coal = level 1
+	case $w in
+		city) one city 400 --city ;;
+		rocket) one rocket "${ROCKET_S:-1500}" ;;
+		coal) one coal "${ROCKET_S:-1500}" --gen=1 ;;
+	esac
+done
 echo "FIRST ROCKET $([ $bad = 0 ] && echo OK || echo BAD)"

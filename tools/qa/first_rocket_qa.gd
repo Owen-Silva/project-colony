@@ -2,6 +2,7 @@ extends SceneTree
 ## The owner's way to his first rocket, walked once with the mouse and the keys (tools/qa/cloud_first_rocket.sh): title,
 ## Create New World, More options, Sandbox + Developed town, Build mode, launch pad, power, crew, rocket, Load, Where to,
 ## Launch, landing. No clock is turned and nothing is given: what is missing on the way is said, with the time of each step.
+## --gen=1: the generators at level 1 (coal, a stoker each) instead of the level the Build list offers by itself.
 ## --city: no walk; what the start "Developed city" can do about space, before and after /sandbox on.
 ## Prints "ROCKET PASS|FAIL|STEP|note ..", "ROCKET GATE OK|BAD". Shots into --out=DIR.
 
@@ -10,6 +11,7 @@ const TitleMore = preload("res://tools/qa/title_more.gd")
 const Defs = preload("res://sim/defs.gd")
 const Pad = preload("res://sim/space/pad.gd")
 const Power = preload("res://sim/power.gd")
+const Levels = preload("res://sim/levels.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const DevBuild = preload("res://game/dev_build.gd")
 const Prewarm = preload("res://game/prewarm.gd")
@@ -24,6 +26,7 @@ var main
 var qa
 var out := "shots"
 var city := false
+var gen_lv := -1                       # -1 = the level the Build list offers
 var fails := 0
 var passes := 0
 var finished := false                  # the last step was reached: a script error on the way must never end in OK
@@ -37,6 +40,8 @@ func _initialize() -> void:
 			out = a.substr(6)
 		elif a == "--city":
 			city = true
+		elif a.begins_with("--gen="):
+			gen_lv = int(a.substr(6))
 	DirAccess.make_dir_recursive_absolute(out)
 	DevBuild.force_space_test = true       # as in the exported build: its words, its starts, its badge
 	main = load("res://main.tscn").instantiate()
@@ -149,6 +154,14 @@ func _place(kind: String, t: Vector2i) -> Dictionary:
 			dock.scroll.scroll_vertical, int(dock.scroll.get_v_scroll_bar().max_value - dock.scroll.get_v_scroll_bar().page), seen])
 		await qa.click(row)
 		await qa.wait(0.3)
+		if kind == GEN and gen_lv >= 0:
+			row = qa.node("Row_" + kind)       # the list is made again when the hand changes
+			var lb = row.find_child("Lv%d" % gen_lv, true, false) if row != null else null
+			if not check("the %s row has the level %d button" % [kind, gen_lv], lb != null):
+				return {}
+			await _in_list(lb)
+			await qa.click(lb)
+			await qa.wait(0.3)
 	if not check("%s is in the hand" % kind, main.build_kind == kind, "'%s'" % main.build_kind):
 		return {}
 	var sz: Vector2i = Defs.bdef(kind).size
@@ -207,6 +220,11 @@ func _open(id: int) -> bool:
 			await qa.wait(0.6)
 	if main.selected_id == id and main.hud_colony.panel.is_visible_in_tree():
 		return true
+	if main.build_kind != "":              # closing Build mode leaves the building in the hand: a right click only puts it away
+		note("still in the hand: %s" % main.build_kind)
+		await qa.click(Vector2(root.size) * 0.5, MOUSE_BUTTON_RIGHT)
+		await qa.wait(0.3)
+		check("a right click empties the hand", main.build_kind == "", "'%s'" % main.build_kind)
 	var b := _building(id)
 	var at: Vector2i = Vector2i(int(b.x), int(b.y)) + Defs.bdef(String(b.kind)).size / 2
 	await _pan_to(at)
@@ -311,10 +329,7 @@ func _build(near: Vector2i) -> Dictionary:
 	await qa.shot("03-pad")
 	step("the launch pad stands")
 	# Power: one pole beside the pad, generators round it, a further pole where the last one does not reach.
-	var need := int(Defs.bdef(Pad.KIND).get("power", 40))
-	var each := int(Defs.bdef(GEN).get("power_gen", 10))
-	var want := ceili(float(need) / maxf(1.0, each))
-	note("the pad needs %d, a %s gives %d: %d of them" % [need, GEN, each, want])
+	var need := int(Defs.bdef(Pad.KIND).power_use)
 	var mid := Vector2i(int(pad.x) + 2, int(pad.y) + 2)
 	var poles: Array = []
 	var pole := await _place("power_pole", Sandbox._spot(s, "power_pole", mid))
@@ -322,10 +337,16 @@ func _build(near: Vector2i) -> Dictionary:
 		return pad
 	poles.append(Vector2i(int(pole.x), int(pole.y)))
 	check("the first pole reaches the pad", _far(poles[0], pad) <= Power.reach_range(s.colony), "%d tiles" % _far(poles[0], pad))
-	for i in want:
+	var gives := 0
+	for i in 8:
+		if gives >= need:
+			break
 		var g := await _place(GEN, Sandbox._spot(s, GEN, poles.back()))
 		if g.is_empty():
 			break
+		var each := int(Levels.row(g).power_gen)
+		gives += each
+		note("the pad needs %d; '%s' of level %d gives %d" % [need, Levels.level_name(GEN, Levels.lv(g)), Levels.lv(g), each])
 		var far := 999
 		for p in poles:
 			far = mini(far, _far(p, g))
@@ -350,7 +371,7 @@ func _rocket(id: int) -> bool:
 	note("after the order, untouched: workers %d, power %d, why '%s'" % [int(_building(id).workers), int(_building(id).get("pw", 0)), Pad.why(main.sim, _building(id))])
 	await _staff(id)
 	for b in main.sim.colony.buildings:
-		if String(b.kind) == GEN:
+		if String(b.kind) == GEN and Levels.row(b).has("craft"):   # solar and fusion burn nothing: nobody needed
 			await _staff(int(b.id))
 	step("the crews are set")
 	await _faster()
