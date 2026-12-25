@@ -1,7 +1,7 @@
 extends SceneTree
 ## Lane births: a chartered town saved by an older build (bricks_town.gd --save=FILE there) loaded in this one and played
 ## for --days=N. Then once more, saved and loaded again half way: both ways must end in the same HASH.
-## godot --headless --path . -s tools/qa/births_oldsave.gd -- --file=/tmp/old.json [--days=4]
+## godot --headless --path . -s tools/qa/births_oldsave.gd -- --file=/tmp/old.json [--days=4] [--least=1]     least = weddings wanted in those days
 
 const Sim = preload("res://sim/sim.gd")
 const Save = preload("res://sim/save_system.gd")
@@ -46,7 +46,7 @@ func _initialize() -> void:
 		b.step()
 	_row("reloaded", b)
 	var wed := int(a.colony.cit._stats.get("weddings", 0)) - wed0
-	var ok: bool = err == "" and chartered and wed > 0 and a.state_hash() == b.state_hash()
-	print("OLDSAVE end %s chartered=%d weddings_since=%d same_hash=%d '%s'" % ["OK" if ok else "BAD", int(chartered), wed,
+	var ok: bool = err == "" and chartered and wed >= int(_arg("least", "1")) and a.state_hash() == b.state_hash()
+	print("OLDSAVE end %s chartered=%d weddings_since=%d least=%s same_hash=%d '%s'" % ["OK" if ok else "BAD", int(chartered), wed, _arg("least", "1"),
 		int(a.state_hash() == b.state_hash()), err])
 	quit()
