@@ -5,6 +5,7 @@ extends RefCounted
 ## names a direction to explore in, and never names a place on land nobody has seen.
 
 const Defs = preload("res://sim/defs.gd")
+const Levels = preload("res://sim/levels.gd")
 const CP = preload("res://tests/test_crew_post.gd")
 const CW = preload("res://tests/test_coal_way.gd")
 const SD = preload("res://tests/test_stone_dry.gd")
@@ -265,5 +266,13 @@ func test_b4_no_stone_with_rock_near_home_is_told(t) -> void:
 	TW._set_town(w.c, R.LOGS, 100)
 	t.check(SH.short_good(w.c) == R.STONE, "stone is the good to speak of: %d" % SH.short_good(w.c))
 	t.check(SH.short_text(w.c, R.STONE) == "No stone. 1 site waits for it. Put workers in the quarry.", "'%s'" % SH.short_text(w.c, R.STONE))
-	w.c.set_workers(w.quarry, 1)
-	t.check(SH.short_text(w.c, R.STONE).contains("Your quarry is too slow"), "'%s'" % SH.short_text(w.c, R.STONE))
+
+func test_b5_no_second_quarry_while_the_first_has_room(t) -> void:
+	var w := _crew_town(t, 3, 1)
+	TW._set_town(w.c, R.STONE, 0)
+	TW._set_town(w.c, R.LOGS, 100)
+	var b = w.c.building(w.quarry)
+	b.workers = 1
+	t.check(SH.short_text(w.c, R.STONE).ends_with("Put more workers in the quarry."), "one at work, posts open: '%s'" % SH.short_text(w.c, R.STONE))
+	b.workers = Levels.crew_max(b)
+	t.check(b.workers > 1 and SH.short_text(w.c, R.STONE).contains("Your quarry is too slow: build another one"), "every post taken: '%s'" % SH.short_text(w.c, R.STONE))

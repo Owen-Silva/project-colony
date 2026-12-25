@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (A1-A7, B1-B7) fail without their repairs? Takes one repair out at a time, runs its test file and expects
+"""Do the tests of lanes stone-dry (1-37) coal-way (C1-C25) and ore-way (O1-O13), way-out (W1-W14), way-words (A1-A7, B1-B8) fail without their repairs? Takes one repair out at a time, runs its test file and expects
 a FAIL of the test named with it, then puts it back. A test that is red to begin with proves nothing and counts as MISSED.
 Run after an import, in a throwaway checkout: python3 tools/stone_findings.py <godot binary>
 CLEAN <file> ok|BAD, then one line each: FINDING <n> caught|MISSED <test>; the last line is FINDINGS OK or FINDINGS BAD."""
@@ -125,6 +125,7 @@ OLD = [
     ("B5", "also in the early warning", C, "\" to find rock for it.%s\" if rock.has(\"ex\")", "\" to find rock for it.%s\" if false", T, "test_early_warning_says_the_true_step"),
     ("B6", "unseen coal is not told", C, "\t\t\t\t\t\t\tif not seen:\n", "\t\t\t\t\t\t\tif false:\n", "test_way_words", "test_b3_coal_nobody_has_seen_is_not_named"),
     ("B7", "nor on the card", C, "\tif at == 2:\n", "\tif false:\n", "test_way_words", "test_b3_the_card_names_only_coal_he_has_seen"),
+    ("B8", "no second quarry while the first has room", S, "\tif works > 0 and posts:\n", "\tif false:\n", "test_way_words", "test_b5_no_second_quarry_while_the_first_has_room"),
 ]
 
 
