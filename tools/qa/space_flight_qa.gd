@@ -316,9 +316,13 @@ func _rec_shot(name: String) -> void:
 func _rec_off(what: String, most := 0.0) -> float:
 	var r: Dictionary = _rec.stop(what)
 	print("FLYQA note " + r.line)
+	if r.has("count"):
+		print("FLYCOUNT " + JSON.stringify({"what": what, "n": r.n, "mid": r.mid, "count": r.count}))
 	if most > 0.0:
 		var top := maxf(most, _idle_ms * 1.5)
 		check("no frame of the %s takes over %d ms" % [what, int(top)], r.top <= top, "%.1f, idle %.1f" % [r.top, _idle_ms])
+	if what == OS.get_environment("FLY_STOP"):    # cloud_space_frames_count.sh: nothing after this part is needed
+		_end()
 	return r.top
 
 ## The whole ship stands between the top bar and the bottom bar.

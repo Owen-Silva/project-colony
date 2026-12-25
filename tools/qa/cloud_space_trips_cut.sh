@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Why did the number of the 200 trips (tests/test_space_routes.gd, DIGEST) change? The trips as they are, and with the
 # rules in CUTS taken out again: with them out it must be the old number. Linux and Windows (Git Bash), cloud only.
-#   cloud_space_trips_cut.sh <old number> [new number] [each]     (each: the player as he was before (c7,8), and the player of now with one rule out, too)
+#   cloud_space_trips_cut.sh <old number> [new number] [each]     (each: with one rule out at a time, too)
 # Judge by "TRIPS CUT OK|BAD".
 set -u
 OLD=$1 NEW=${2:-[0-9]+}
@@ -17,24 +17,25 @@ G=$(cd ../dl && pwd)/$B; chmod +x "$G"
 W=$(cd ../w && pwd)
 cat > ../w/cut.py <<'P'
 import io, sys
-FL, RT = "sim/space/flights.gd", "sim/space/routes.gd"
+FL, RT, RE = "sim/space/flights.gd", "sim/space/routes.gd", "sim/space/rest.gd"
 CUTS = [
-	# lane line2-fix. A planet asleep is called when the books are short.
-	(RT, " + ([true] if s == null else [])", ""),
-	# One pad, one route; a route without a chosen pad passes by those of the others.
-	(RT, "if int(o.route.a) == int(rt.a):", "if false:"),
-	(RT, "if int(rt.b) > 0 and int(o.route.b) == int(rt.b):", "if false:"),
-	(RT, "Manifest.pad_at(s, pid, taken)", "Manifest.pad_at(s, pid)"),
-	# A route switched on again forgets the place picked by hand.
-	(RT, "\t\tr.at = []                        # a place picked", "\t\tpass                             # a place picked"),
-	# An empty ship does not land on a building.
-	(FL, "\t\t\twhy = Manifest.put_error(s, pid, Routes.BARE, at, Manifest.ROOM)", "\t\t\tpass"),
-	# A ship over a town without ground asks again later and later.
-	(RT, "\tvar g: Array = r.get(\"gnd\", [0, 0])\n", "\tif true:\n\t\treturn Manifest.near_town(s, int(r.pid), load_)\n\tvar g: Array = r.get(\"gnd\", [0, 0])\n"),
-	# Not rules: the random player of the test does what a refusal says. He takes a pad no other route of his has chosen,
-	# and he stops the other route when his ship stands on its pad.
-	("tests/test_space_routes.gd", "\t\t\tpad = _free_pad(h, pid, id, pads, pad)\n", ""),
-	("tests/test_space_routes.gd", "\t\t\tfirst = _stop_other(h, pid, id, cmd)\n", ""),
+	# What lane line3-fix changed in the simulation (the rules of line2-fix, cut before these: this file in 810519804..af29ee9fb).
+	# 0, 1: no route to a pad another ship on its route stands on (3d8ef3437).
+	(RT, "if int(rt.b) > 0 and int(o.ph) == Ships.Ph.LOADING and int(o.from) == there and int(o.get(\"pad\", 0)) == int(rt.b):", "if false:"),
+	(RT, "if stands > 0 and int(o.route.b) == stands:", "if false:"),
+	# 2: a town that is gone takes its rows and its old books with it (8bc675a68).
+	(RE, "\t_ended(w, u.bodies[id])\n", ""),
+	# 3: a ship with fuel outlives the town whose pad it stood on (4fdbfa44f).
+	(FL, "\tif b == null and int(r.get(\"fuel\", 0)) > 0:      # also", "\tif c == null:\n\t\tlose(u, int(r.id))\n\t\treturn\n\tif b == null and int(r.get(\"fuel\", 0)) > 0:      # also"),
+	# 4, 5, 6, 7: a ship on a route without a town there keeps no planet awake (92e33743e, a383359e7).
+	(RE, "if left <= -SOON and Routes.on(r) and u.population(pid, id) < 0:", "if false:"),
+	(RT, "if not l.is_empty() and u.population(pid, here) < 0:", "if false:"),
+	(RT, "\t\tif u.population(pid, here) < 0:\n\t\t\treturn _stuck(\"no town there\")\n", ""),
+	(RT, "not (r.load.is_empty() or u.population(pid, here) < 0)", "not r.load.is_empty()"),
+	# 8: an empty ship needs clear ground where there is no town too (c7c76b215).
+	(FL, "\t\telif pad == 0:                   # no town", "\t\telif false:                      # no town"),
+	# 9: a planet whose last town is gone keeps its id counter (c4ac73aea).
+	("sim/sim.gd", "return world.next_id if world.next_id > 1 and rules_colony() == null else 0", "return 0"),
 ]
 for path, a, b in CUTS if sys.argv[2] == "all" else [CUTS[int(i)] for i in sys.argv[2].split(",")]:
 	p = sys.argv[1] + "/" + path
@@ -52,9 +53,9 @@ one() {
 }
 one now & one cut & wait
 if [ "${3:-}" = each ]; then
-	for i in 7,8 1 2 3 5; do
+	for i in 0,1 2 3 4,5,6,7 8 9; do
 		cp -r . "$W/c$i" && $PY ../w/cut.py "$W/c$i" $i && one c$i &
-		[ $i = 2 ] && wait
+		[ $i = 3 ] && wait
 	done
 	wait
 	grep -aE 'SPACEROUTES (trips|seen|stands|pads)' "$W"/*.log | tr -d '\r' | sed 's|^.*/w/||' | cut -c1-1500
