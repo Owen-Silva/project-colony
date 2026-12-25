@@ -1101,7 +1101,8 @@ func _fx_reserve(v: int) -> Array:
 	var tight := auto_res != null and auto_res.visible       # Auto takes the room of "keeps 1,234" (small-5)
 	if v == old:
 		return ["yours" if tight else "keeps %s" % EUI.num(old), "The state keeps %s %s in stock." % [EUI.num(old), nm],
-			"It sells only what is above the reserve, and buys up to a number you set yourself."]
+			"The reserve is not sold, but the town's own power stations may burn it." if DE.res_of(picked) == DE.Defs.Res.COAL
+			else "It sells only what is above the reserve, and buys up to a number you set yourself."]
 	var dv := v - old
 	var short := ("+" if dv > 0 else "-") + EUI.num(absi(dv)) if tight else "%s %s" % ["buys" if dv > 0 else "frees", EUI.num(absi(dv))]
 	return [short, "%s reserve %s -> %s: %s %s %s (about %s)." % [String(DE.GOOD_NAMES[picked]),

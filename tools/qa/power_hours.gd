@@ -92,6 +92,7 @@ func hour() -> void:
 	if c.econ != null and R.COAL < c.econ.gov.reserve.size():
 		rsv = int(c.econ.gov.reserve[R.COAL])
 	var state: int = h._state_keep(R.COAL)
+	var old_keep: bool = not h.has_method("_held_back")        # up to v0.3.3 the reserve bound the town's station too
 	var sites: int = h._site_need(0, R.COAL)
 	var makers := 0
 	var crewed := 0
@@ -111,7 +112,7 @@ func hour() -> void:
 		var mk: int = h._makers_keep(b, R.COAL)
 		makers = maxi(makers, mk)
 		draw = h.avail_for(b, R.COAL)
-		var why := _why(b, have, state, sites, mk, draw) if fuel <= 0 else ""
+		var why := _why(b, have, state if old_keep else 0, sites, mk, draw) if fuel <= 0 else ""
 		var n = by.get(int(c.power.net_of(int(b.id))))
 		if fuel <= 0 and int(b.workers) > 0:
 			pw.cold += 1

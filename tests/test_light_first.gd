@@ -203,9 +203,8 @@ func test_light_first_nobody_without_need(t) -> void:
 	two["fuel"] = 100
 	c.power.refresh(c)
 	t.check(c.power.net_of(int(two.id)) == c.power.net_of(id), "setup: a second station on the grid")
-	if _free(h) <= h.staff_keep():
-		none.call("another station gives enough")
 	h.held.erase(id)
+	t.check(not h._light_first(w[1]), "another station gives enough: this one needs nobody")
 	two["fuel"] = 0
 	_pass(h)
 	t.check(int(w[1].workers) == 1, "and with that one cold somebody comes: %d" % int(w[1].workers))
