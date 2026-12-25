@@ -1,5 +1,5 @@
 extends RefCounted
-## Lane small-10: small screen repairs. Point 1: every page of the title fits a narrow window.
+## Lane small-10: small screen repairs. Point 1: every page of the title fits a narrow window. Points 2, 3: Research.
 ## Only user://test_tmp/<pid>/small10/ is touched.
 
 const Defs = preload("res://sim/defs.gd")
@@ -10,6 +10,10 @@ const Rig = preload("res://tests/clicks_rig.gd")
 const Ambient = preload("res://game/art/ambient.gd")
 const Art = preload("res://game/art/art.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
+const Fit = preload("res://tests/test_tech_screen_fit.gd")
+const TechScreen = preload("res://ui/tech_screen.gd")
+const GameTheme = preload("res://ui/game_theme.gd")
+const GameMenuBar = preload("res://ui/menu_bar.gd")
 const SIZES := [Vector2i(320, 568), Vector2i(393, 852), Vector2i(844, 390), Vector2i(1280, 720), Vector2i(1920, 1080)]
 const PAGES := ["worlds", "create", "more", "sandbox", "multiplayer", "claim", "rename", "delete", "options", "sound", "credits"]
 
@@ -222,3 +226,79 @@ func scene_test_small10_view_tells_the_decoration(t) -> void:
 	m.sim.weather_on = was
 	m.queue_free()
 	Ambient.view_biome = 0
+
+# --- Research (points 2, 3) ------------------------------------------------------------------------------------------
+
+## The Research page in a window of its own: [screen, viewport]
+func _research(t, vp: Vector2i, s) -> Array:
+	var sv := SubViewport.new()
+	sv.size = vp
+	t.root.add_child(sv)
+	var ts = TechScreen.new()
+	sv.add_child(ts)
+	Fit._scale(ts)
+	ts.open(s)
+	_read_page(ts, s)
+	return [ts, sv]
+
+func _read_page(ts, s) -> void:
+	for i in 3:
+		ts.refresh(s)
+		Fit._layout(ts.root)
+
+## The page's own strip says what the card is for, so the card shows no hover text over it.
+func scene_test_small10_research_card_words_once(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	var s = Fit._sim(0)
+	var r := _research(t, Vector2i(1280, 720), s)
+	var ts = r[0]
+	var looked := 0
+	for page: int in [3, 4, 5, 6, 7]:
+		ts.show_stage(page)
+		_read_page(ts, s)
+		for id: String in ts.cards:
+			looked += 1
+			ts.hovered = id
+			ts.refresh(s)
+			var words := String(ts._node(id).desc)
+			t.check(words != "" and ts.detail.text.contains(words), "%s: the strip says '%s', not '%s'" % [id, ts.detail.text, words])
+			t.check(ts.cards[id].tooltip_text == "", "%s: a hover text says it again: '%s'" % [id, ts.cards[id].tooltip_text])
+		ts.hovered = ""
+	t.check(looked >= 30, "%d cards looked at" % looked)
+	ts.close()
+	r[1].free()
+	GameTheme.ui_scale = keep
+
+## Research's first line is read whole in a narrow window and stays one line in a wide one.
+func scene_test_small10_research_line_is_whole(t) -> void:
+	var keep: int = GameTheme.ui_scale
+	for vp: Vector2i in SIZES:
+		for case: String in ["done", "later", "queue"]:
+			var what := "%s %s" % [vp, case]
+			var s = Fit._sim(12 if case == "queue" else 0)
+			var tech = s.colony.tech
+			if case == "done":
+				for n in tech.nodes():
+					if tech.node_stage(String(n.id)) == 3:
+						tech.unlock(String(n.id))
+				tech.chartered = true
+			var r := _research(t, vp, s)
+			var ts = r[0]
+			ts.show_stage(6 if case == "later" else 3)
+			_read_page(ts, s)
+			var l: Label = ts.status
+			if case == "done":
+				t.check(l.text.begins_with("Every card on this page is done"), "%s: '%s'" % [what, l.text])
+			var f := l.get_theme_font(&"font")
+			var wide := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size(&"font_size")).x
+			var one := l.autowrap_mode == TextServer.AUTOWRAP_OFF
+			if vp.x < 640:
+				t.check(wide <= l.size.x + 0.5 if one else not l.clip_text and l.get_minimum_size().y <= l.size.y + 0.5,
+					"%s: '%s' is cut: %.0f px in %s" % [what, l.text, wide, l.size])
+			else:
+				t.check(one and l.get_line_count() == 1, "%s: one line, as before" % what)
+			var win := Rect2(Vector2.ZERO, Vector2(vp.x, float(vp.y) - GameMenuBar.reserve_px(Vector2(vp))))
+			Fit._inside(t, what + " panel", ts.panel.get_global_rect(), win)
+			ts.close()
+			r[1].free()
+			GameTheme.ui_scale = keep

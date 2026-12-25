@@ -37,7 +37,7 @@ func _run() -> void:
 
 func _title() -> void:
 	var m = main.title
-	if m == null or not m.is_visible_in_tree():
+	if m == null or not m.visible:
 		_fault("title", "the title is not shown")
 		return
 	m.store = WorldStore.new("user://s10_%d/" % OS.get_process_id())
