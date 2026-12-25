@@ -4,7 +4,7 @@ extends VBoxContainer
 ##   Stop at   [-] 40 [+]  <output icon> logs      production target (0 = off)       needs Work orders
 ##   Keep      [-] 8  [+]  of each input            auto-restock (0 = recipe default)  needs Logistics
 ##   Priority  [Low] [Normal] [High]                hauling + auto-assign order        needs Work orders
-##   [Auto-assign free workers: Off]                colony-wide toggle                 needs Logistics
+##   [Auto-assign workers: Off]                     colony-wide toggle                 needs Logistics
 ## Locked rows share one research hint BELOW the rules that work (above them it read as if those were locked too). Rows that don't apply (no output to count,
 ## no inputs) stay hidden. Shift-click +/- steps 5x.
 ## Visual only: every change is a Command dict (sim/commands.gd) sent through `command`. Part B wiring:
@@ -91,7 +91,7 @@ func _init() -> void:
 	var ar := _row("auto_assign", "")
 	# polish-b: "free" = colonists with no job (sim/automation.gd tick: c.idle_count(); with citizens set_workers takes
 	# works crew only), the HUD's "idle" (citizens off) / "unassigned" (on), not the people resting for their family.
-	assign_btn = _button(ar, "Auto-assign free workers: Off")
+	assign_btn = _button(ar, "Auto-assign workers: Off")
 	assign_btn.name = "AutoAssign"
 	assign_btn.tooltip_text = ASSIGN_TIP
 	assign_btn.pressed.connect(toggle_auto_assign)
@@ -202,7 +202,7 @@ func refresh(sim) -> void:
 	for i in 3:
 		(prio_btns[i] as Button).set_pressed_no_signal(i == pv)
 	var on := bool(_shown("auto_assign", 1 if c.auto_assign else 0))
-	assign_btn.text = "Auto-assign free workers: %s" % ("On" if on else "Off")
+	assign_btn.text = "Auto-assign workers: %s" % ("On" if on else "Off")
 	assign_btn.set_pressed_no_signal(on)
 
 ## v0.2.3 (OFF-BRIEF, lane v023-j1b): the locked-rules line is as wide as its text (so the desktop building panel
@@ -308,11 +308,11 @@ func _has_rules(b: Dictionary) -> bool:
 func _row(rule: String, text: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.name = "Row_" + rule
-	GameTheme.set_sep(row, 3)
+	GameTheme.set_sep(row, 1)      # v034-join: the widest rows set the card's width; over 181 art px it can't stand beside the bar
 	add_child(row)
 	if text != "":
 		var l := _label(row, text)
-		GameTheme.set_min(l, Vector2(40, 0))
+		GameTheme.set_min(l, Vector2(38, 0))
 	var note := _label(row, "")
 	note.name = "Lock"
 	note.visible = false
@@ -329,7 +329,7 @@ func _value_row(rule: String, text: String) -> void:
 	var v := _label(row, "")
 	v.name = "Value"
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	GameTheme.set_min(v, Vector2(30, 0))
+	GameTheme.set_min(v, Vector2(26, 0))
 	var p := _button(row, "+")
 	p.name = "Plus"
 	GameTheme.set_min(p, Vector2(14, 15))
