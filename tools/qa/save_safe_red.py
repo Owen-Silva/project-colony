@@ -40,7 +40,7 @@ REDS = {
     "p4": (SAFE, "game/server_backup.gd", [("	if not FileAccess.file_exists(world_dir + JOURNAL):", "	if true:")]),
     # lane bid-order: the title page writes into a world without undoing a cut-off restore; or while another one has it
     "b1": (SAFE, WS, [("	var u: Dictionary = load(\"res://game/server_backup.gd\").undo_restore(dir)\n	if u", "	var u := {\"note\": \"\", \"error\": \"\"}\n	if u")]),
-    "b2": (SAFE, WS, [("	if not mine and not lock.take(dir, \"game\").is_empty():\n		return false\n", "")]),
+    "b2": (SAFE, WS, [("	if not mine and not lock.take(dir, \"game\").is_empty():\n		refused = \"held\"\n		return false\n", "")]),
     "b3": (SAFE, TM, [("	store.write_into(id, func() -> bool:", "	var job := (func() -> bool:"), ("		return wm.set_setting(\"pvp\", host_pvp))\n", "		return wm.set_setting(\"pvp\", host_pvp))\n	job.call()\n")]),
     # 6: the land's frames run on the stand-in plains when the landing cover's time is up
     "p6": ("test_prewarm", "game/prewarm.gd", [("		if _baking():\n			_let_go()", "		if false:\n			_let_go()")]),
