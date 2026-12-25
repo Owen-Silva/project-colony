@@ -113,7 +113,7 @@ OLD = [
     ("X10", "way ahead: the wait gets all of it ready", C, "\t\te[2] = at + 1\n", "\t\te[2] = 12\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
     ("A1", "the first hand of a missing good's digger", P, "\t\tfree = _first_hands(free, bits, _staff_floor(keep))\n", "", "test_way_words", "test_a_quarry_gets_its_first_hand_while_a_site_waits_for_stone"),
     ("A2", "its last hand is not taken back", P, "\t\t\tif int(b.workers) == 1 and _digs_of(b, digs):\n\t\t\t\tcontinue\n", "", "test_way_words", "test_a_the_last_hand_is_not_taken_back_while_stone_is_missing"),
-    ("A3", "a workshop's missing good counts", P, "\t\t\tif cit.held(0, int(i[0])) < int(i[1]):\n", "\t\t\tif false:\n", "test_way_words", "test_a_a_workshop_without_its_good_counts_too"),
+    ("A3", "a workshop's missing good counts", P, "\t\tif ct.held(0, int(i[0])) < int(i[1]):\n", "\t\tif false:\n", "test_way_words", "test_a_a_workshop_without_its_good_counts_too"),
     ("A4", "somebody stays free to build", P, "\treturn mini(keep, maxi(int(crew > 1), crew / 4))\n", "\treturn 0\n", "test_way_words", "test_a_someone_stays_free_to_build"),
     ("A5", "a site nobody can work on keeps nobody free", P, "int(b.get(\"own\", 0)) == 0 and int(b.get(\"fire\", 0)) <= 0 and not c._skip_unreachable(b):\n\t\t\treturn true\n\tfor id in c._upg:", "int(b.get(\"own\", 0)) == 0:\n\t\t\treturn true\n\tfor id in c._upg:", "test_way_words", "test_a_a_site_nobody_can_work_on_keeps_nobody_free"),
     ("A6", "the player's 0 stays 0", P, "\tif int(held.get(int(b.id), Levels.crew_max(b))) <= 0 or not Automation", "\tif not Automation", "test_way_words", "test_a_what_stays_as_it_was"),
