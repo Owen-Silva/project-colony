@@ -455,8 +455,18 @@ static func _lead(s, sq: int) -> Array:
 	var u: int = S2.leader[sq] if S2.leader[sq] >= 0 else S2.members[sq][0]
 	return [s.army.x[u] / AD.SUB, s.army.y[u] / AD.SUB]
 
+## Has a shooter of `sq` shot since tick `t0`, and does he aim at a man of `foes`?
+static func _shoots(s, sq: int, foes: Array, t0: int) -> bool:
+	for u in s.army.squads.members[sq]:
+		var f: int = s.army.target[u]
+		if (s.army.flags[u] & AD.F_RANGED) != 0 and s.army.fired[u] > t0 and f >= 0 and foes.has(s.army.squad[f]):
+			return true
+	return false
+
 ## Enemies on the plaza bring the squads from the gates back to it; when they are gone every squad walks back to its
 ## post and holds it. Enemies who come near a gate are met, one who stays far off draws nobody out.
+## Shooters stop where they reach a foe (combat.gd reach_of): 10 tiles on a clear day, 7 in a storm. So a squad of shooters
+## has come when it stands at the plaza or shoots from there at the men on it; all others must stand at the plaza.
 func test_defenders_move(t) -> void:
 	var w := _walled(t)
 	var s = w[0]
@@ -489,6 +499,7 @@ func test_defenders_move(t) -> void:
 	for sq in guests:
 		s.army.squads.stance[sq] = AD.Stance.HOLD_FIRE
 	var came := {}
+	var t0: int = s.tick
 	for i in 1800:
 		s.step()
 		for sq in guests:                             # (they never die here)
@@ -498,7 +509,7 @@ func test_defenders_move(t) -> void:
 			for sq in gate:
 				if s.army.squads.is_live(sq) and s.army.squads.size(sq) > 0:
 					var at := _lead(s, sq)
-					if TownFight._dist(at[0], at[1], c[0], c[1]) <= TownFight.MEET_TILES:
+					if TownFight._dist(at[0], at[1], c[0], c[1]) <= TownFight.MEET_TILES or _shoots(s, sq, guests, t0):
 						came[sq] = i
 	t.check(came.size() == gate.size(), "all come back to the plaza (%s of %d)" % [came, gate.size()])
 	_gone(s, guests)

@@ -1341,7 +1341,15 @@ func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	check(closest <= Defs.LIGHT_RADIUS + 3, "stalkers never came near the lit hero (closest %d tiles)" % closest)
 	check(s.hero_hp == Defs.HERO_HP and s.hero_down == 0, "hero hurt while standing in the light (hp %d)" % s.hero_hp)
 	Skies.clock(s, Defs.DAY_TICKS - 60)
-	_steps(s, 60 + Defs.DAWN_LEAVE_TICKS + 5)
+	# A stalker leaves at ITS dawn: under the real sun day comes later to one that stands west of the home (18000 ticks
+	# round the world). So each is measured by the time of day where it is, and a little later none is left.
+	var late := 0
+	for i in 60 + Defs.DAWN_LEAVE_TICKS + 5 + 120:
+		s.step()
+		for c in s.creatures.list:
+			var lt: int = s.local_time_at(c.x / Defs.SUB)
+			late += int(c.k == STALKER and lt >= Defs.DAWN_LEAVE_TICKS + 5 and lt < Defs.NIGHT_START)
+	check(late == 0, "stalkers still here after their dawn (%d times)" % late)
 	check(s.creatures.count(STALKER) == 0, "%d stalkers still here after dawn" % s.creatures.count(STALKER))
 	# Peaceful: never any.
 	var p = _sim_on(Defs.Difficulty.PEACEFUL)

@@ -21,6 +21,8 @@ func _stay(t, live: bool) -> void:
 	var c := TownFight._plaza_mid(s.civs.layout(sid))
 	s.civs.life.civ[w[1]].ad = 4000000
 	Skies.clock(s, 1800, c[0])
+	Skies.calm(s, 6000)
+	print("PROBE5 live=%s calm: storm %s" % [live, Skies.stormy(s)])
 	var far: Array = TT._troops(s, 12, w[3], w[4])
 	for sq in far:
 		s.army.squads.stance[sq] = AD.Stance.HOLD_FIRE
@@ -60,4 +62,7 @@ func _stay(t, live: bool) -> void:
 			for u in S2.members[sq]:
 				hurt += s.army.hpmax[u] - s.army.hp[u]
 				s.army.hp[u] = s.army.hpmax[u]
+	for sq in [12, 14]:
+		for u in S2.members[sq]:
+			print("PROBE5 live=%s sq %d man %d fired at tick %d of %d, at a guest %s, shoots %s" % [live, sq, u, s.army.fired[u], s.tick, s.army.target[u] >= 0 and guests.has(s.army.squad[s.army.target[u]]), TT._shoots(s, sq, guests, s.tick - 1800)])
 	print("PROBE2 live=%s guests lost %d hp in all" % [live, hurt])
