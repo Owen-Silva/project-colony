@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane small-9, cloud only: every script parsed (an error ends the run), then the named tests ($1, commas) three at a time,
 # then, with RED=1, one line of each repair taken out in a copy of the tree: its test must fall there.
-# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=10 of 10".
+# Judge by "S9 PARSE OK", "S9 TESTS files=N of N bad=0" and "S9 LINE PROOFS red=12 of 12".
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -44,6 +44,8 @@ ui/colony_hud.gd|s/dry = no_rock_line(c, b, st)/pass/|test_small9|test_small9_wo
 game/landing_cover.gd|s/^\t_say(false)/\tpass/|test_small9|scene_test_small9_loading_words_go_first
 ui/colony_hud.gd|s/refilled below %d s/max %d s/|test_small9|test_small9_fuel_line_is_true
 ui/colony_hud.gd|s/ and _hint.text == HINT_STORE:/ and false:/|test_uifix_hud|scene_test_uifix_hud_panel_keeps_minimap
+ui/hud.gd|s/return c.get_child_count() == 0 or c is Container and not c is ScrollContainer/return c.get_child_count() == 0/|test_phone_hud|scene_test_small9_free_place_time
+ui/inventory.gd|s/^\tNewsRoom.add(panel, mid, .side.)/\tpass/|test_phone_hud|scene_test_small6_army_card_and_the_big_windows
 R
 proof() {
 	local n=$1 f s tf x; IFS='|' read -r f s tf x < <(sed -n "${n}p" "$RUNNER_TEMP/red.txt")

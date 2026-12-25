@@ -33,6 +33,7 @@ const P = preload("res://game/art/palette.gd")
 const Px = preload("res://game/art/px.gd")
 const UiApi = preload("res://sim/citizens/ui_api.gd")
 const Charter = preload("res://sim/charter.gd")   # lane th-text: the Town Hall's text in a citizens world
+const NewsRoom = preload("res://ui/news_room.gd")
 const OwnMarks = preload("res://game/art/own_marks.gd")   # lane pub-priv: the Public / Family chips, words, colours
 
 const SLOTS := 9
@@ -235,6 +236,9 @@ func _init() -> void:
 	bar.add_child(row)
 	for i in SLOTS:
 		row.add_child(_make_slot(i))
+	# small-9: news and the army's card lay on the tiles. The catalog is a list and gives the room by itself; the column
+	# beside it shows less of itself while the strip is open.
+	NewsRoom.add(panel, mid, [side])
 
 	tip = PanelContainer.new()
 	tip.theme_type_variation = &"GameTooltip"

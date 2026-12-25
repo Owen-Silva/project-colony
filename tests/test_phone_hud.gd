@@ -370,8 +370,8 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 			var r: Rect2 = box.get_global_rect()
 			var pr: Rect2 = scr.panel.get_global_rect()
 			var over: Array = UL._words(scr.panel).filter(func(w): return r.intersects(w[1]))
-			var press: Array = scr.panel.find_children("*", "BaseButton", true, false).filter(func(b):
-				return b.is_visible_in_tree() and _seen_of(b, scr.panel).intersects(r)).map(func(b): return b.name)
+			var press: Array = scr.panel.find_children("*", "Control", true, false).filter(func(b):
+				return _takes_click(b) and b.is_visible_in_tree() and _seen_of(b, scr.panel).intersects(r)).map(func(b): return b.name)
 			print("SAY small9 windows %s: window %s, card %s %s, %s, words %s, buttons %s" % [who, pr, "up" if box.is_visible_in_tree() else "away", r,
 				"on it" if r.intersects(pr) else "beside it", over.slice(0, 3), press.slice(0, 3)])
 			t.check(scr.is_open(), "%s is open" % who)
@@ -379,6 +379,10 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 			t.check(not r.intersects(pr) or m.hud._layer_of(box) > m.hud._layer_of(scr.panel), "%s: the window lies over the card" % who)
 			t.check(over.is_empty(), "%s: the card %s covers %d words: %s" % [who, r, over.size(), over.slice(0, 4)])
 			t.check(press.is_empty(), "%s: the card %s covers buttons: %s" % [who, r, press])
+			if scr == m.inventory and r.intersects(pr):      # the Build page keeps a strip for it, as the other pages do
+				var strip: Control = scr.panel.find_child("NewsRoom", true, false)
+				t.check(strip != null and strip.is_visible_in_tree() and strip.get_global_rect().grow(1.0).encloses(r),
+					"%s: the card %s stands on the page's own strip %s" % [who, r, strip.get_global_rect() if strip != null else "(none)"])
 			Rig.click_at(m.get_viewport(), (box.find_child("Show", true, false) as Button).get_global_rect().get_center())
 			t.check(not scr.is_open(), "%s: Show shuts the window" % who)
 			scr.close()
@@ -386,6 +390,11 @@ func scene_test_small6_army_card_and_the_big_windows(t) -> void:
 			t.check(box.visible, "%s shut, the card is back" % who)
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep
+
+## A button, a field, or a tile made of parts that takes the click itself (the Build page's).
+static func _takes_click(c: Control) -> bool:
+	return c is BaseButton or c is LineEdit or c is TextEdit or (c is Container and not c is ScrollContainer \
+		and c.mouse_filter == Control.MOUSE_FILTER_STOP and not c.gui_input.get_connections().is_empty())
 
 ## What shows of `c`: the lists round it cut off the rest.
 static func _seen_of(c: Control, top: Control) -> Rect2:
@@ -425,7 +434,7 @@ static func _all_holds(n: Node, on: int, low: int, cut: Rect2, skip: Node, out: 
 		var see := cut
 		if c is Control and lay >= low:
 			see = cut.intersection(c.get_global_rect())
-			if (c is BaseButton or c is LineEdit or c is TextEdit) and see.has_area():
+			if _takes_click(c) and see.has_area():
 				out.append([see, c.name])
 			if not (c.clip_contents or c is ScrollContainer):
 				see = cut
@@ -444,6 +453,7 @@ func scene_test_small9_free_place_time(t) -> void:
 				m.econ_screen.use_fake(EconFake.make("big"))
 				m.econ_screen.open(m.sim)
 				m.econ_screen.show_page(id[0])])
+		pages.append(["Build", m.inventory, func(): m.inventory.open(m.sim)])
 		for pg: Array in pages:
 			(pg[2] as Callable).call()
 			_page_calm(m, pg[1])

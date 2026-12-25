@@ -1798,7 +1798,7 @@ static func _under_bar(n: Node, on: int, low: int, cut: Rect2, skip: Node, hold:
 			if c is Container and not see.has_area():
 				continue
 			if c is BaseButton or c is LineEdit or c is TextEdit or c is Range and c.mouse_filter != Control.MOUSE_FILTER_IGNORE \
-					or c.mouse_filter == Control.MOUSE_FILTER_STOP and c.get_child_count() == 0 and c.gui_input.get_connections().size() > 0:
+					or c.mouse_filter == Control.MOUSE_FILTER_STOP and c.gui_input.get_connections().size() > 0 and _is_press(c):
 				if see.has_area():
 					hold.append(see)
 				continue
@@ -1810,6 +1810,11 @@ static func _under_bar(n: Node, on: int, low: int, cut: Rect2, skip: Node, hold:
 				continue
 		if c.get_child_count() > 0:
 			_under_bar(c, lay, low, see, skip, hold, words)
+
+## A part that takes the click itself: a bare one, or a tile made of parts (the Build page's). A list and a window's root
+## take the mouse too, but have buttons of their own in them: those are looked at one by one.
+static func _is_press(c: Control) -> bool:
+	return c.get_child_count() == 0 or c is Container and not c is ScrollContainer
 
 ## How wide the army's card may be: the window, or the middle strip beside the goal cards when that has room for its
 ## words. "has landed 217 tiles away" on one line lay over the goal cards' close button at 1280x720.

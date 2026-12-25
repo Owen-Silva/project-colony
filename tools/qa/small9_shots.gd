@@ -107,14 +107,16 @@ func _alarm() -> void:
 			pg[1].close()
 		await qa.wait(0.4)
 
-## Where the card is, and which buttons of the open page lie under it.
+## Where the card is, and which buttons and tiles of the open page lie under it.
 func _card(name: String, page) -> void:
 	var box = main.hud.army_banner
 	var r: Rect2 = box.get_global_rect()
 	var under := []
 	if page != null:
-		for b: Node in page.panel.find_children("*", "BaseButton", true, false):
-			if (b as Control).is_visible_in_tree() and _seen(b, page.panel).intersects(r):
+		for b: Control in page.panel.find_children("*", "Control", true, false):
+			var tile: bool = b is Container and not b is ScrollContainer and b.mouse_filter == Control.MOUSE_FILTER_STOP \
+				and not b.gui_input.get_connections().is_empty()
+			if (b is BaseButton or tile) and b.is_visible_in_tree() and _seen(b, page.panel).intersects(r):
 				under.append(String(b.name))
 	if not box.is_visible_in_tree():
 		_bad("alarm on %s: the card is not shown" % name)
