@@ -75,7 +75,8 @@ func test_savefix_crash_before_the_rename(t) -> void:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(p)
 		_put(p + ".tmp", "{\"name\": \"Late\", \"port\": 7")
-	t.check(st.world_meta(id).is_empty() and WorldLock.read(dir).is_empty(), "a .tmp cut short was taken")
+	# (lane save-safe: the write above kept the one before it as meta.json.old, "Gap": that one is read. A lock keeps none.)
+	t.check(String(st.world_meta(id).get("name", "")) == "Gap" and WorldLock.read(dir).is_empty(), "a .tmp cut short was taken")
 	WorldStore._remove_tree(ROOT)
 
 static func _put(path: String, text: String) -> void:
