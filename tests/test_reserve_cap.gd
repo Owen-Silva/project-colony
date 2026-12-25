@@ -244,6 +244,34 @@ static func _find_gov(d: Dictionary) -> Dictionary:
 				return got
 	return {}
 
+## small-5: the news forget, the officials don't. A reserve the player took over from a minister and still holds is his in a
+## save of v0.3.0 to v0.3.2 too, long after its line has left the news.
+func test_rescap_told_by_what_he_holds(t) -> void:
+	var s = BrickT._asking()
+	var c = s.colony
+	c.econ.gov.set_reserve(R.PLANKS, 333)
+	c.econ.gov.set_reserve(R.LOGS, 90)
+	var d: Dictionary = JSON.parse_string(JSON.stringify(s.to_dict()))
+	_find_gov(d).erase("reserve_own")
+	var ring: Array = _find_key(d, "ring")
+	for j in range(0, ring.size(), DE.NEWS_FIELDS):
+		if int(ring[j + 2]) == DE.NewsKind.POLICY_CHANGE and int(ring[j + 3]) == News.POL_RESERVE:
+			ring[j + 3] = News.POL_BENEFIT
+	d.colony.econ.officials["holds"] = [0, "reserve:planks"]
+	var s2 = Sim.new()
+	s2.from_dict(d)
+	var gov = s2.colony.econ.gov
+	t.check(gov._own_by_news().is_empty() and s2.colony.econ.officials.held_by("reserve:planks") == 0, "setup: not in the news, but he holds the planks")
+	t.check(gov._own_list() == [int(R.PLANKS)], "the planks are his, the logs can't be told: %s" % str(gov._own_list()))
+	t.check(int(s2.colony.cit_host._state_keep(R.PLANKS)) == 333, "his 333 count in full (%d)" % s2.colony.cit_host._state_keep(R.PLANKS))
+	var s3 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s2, 1), s3) == "" and s3.state_hash() == s2.state_hash(), "saved again it loads to the same hash")
+	# Auto while he still holds it: the save says so, or the next load would make it his again
+	gov.auto_reserve(R.PLANKS)
+	t.check(not gov.reserve_own.has(int(R.PLANKS)) and gov.to_dict().get("reserve_own") == [], "after Auto the save has an empty list")
+	var s4 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s2, 1), s4) == "" and s4.state_hash() == s2.state_hash() and s4.colony.econ.gov.reserve_own.is_empty(), "and it stays the town's after a load")
+
 ## A town nobody has touched saves what it saved before.
 func test_rescap_no_new_field_untouched(t) -> void:
 	var s = BrickT._asking()
