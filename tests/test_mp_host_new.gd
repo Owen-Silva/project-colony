@@ -8,6 +8,7 @@ const Session = preload("res://net/session.gd")
 const NetPorts = preload("res://tests/net_ports.gd")
 const Contract = preload("res://ui/contract.gd")
 const Sim = preload("res://sim/sim.gd")
+const Defs = preload("res://sim/defs.gd")
 
 const KEY := "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00"
 
@@ -82,6 +83,101 @@ func scene_test_mp_host_new_world_hosts_and_saves(t) -> void:
 	t.check(m.title.host_selected() and m.net != null and String(m.net.role) == "host" and m.sim.seed == 4321,
 		"Host Selected World hosts the same world again")
 	_end(m, was)
+
+func _sky(s) -> String:
+	return "sun %s, weather %s" % ["on" if s.sun_on else ("coming" if s.sun_pending else "off"), "on" if s.weather_on else ("coming" if s.wx_pending else "off")]
+
+## v0.3.3: a world made with "+ New world" on the Multiplayer page starts with the plain sky, also when it is first
+## opened later or by a server; a world made with Create New World has the real sun and live weather.
+func scene_test_mp_host_new_world_plain_sky(t) -> void:
+	var was: int = Session.mp_ui
+	Session.mp_ui = 1
+	var m = _new_main(t, "sky")
+	var sun: bool = Sim.sun_new_worlds
+	var wx: bool = Sim.weather_new_worlds
+	# Hosted at once.
+	var id := _create_to_names(t, m, "Host Sky", "4321")
+	t.check(m.title.names_continue() and m.net != null, "hosting")
+	if m.net == null:
+		_end(m, was)
+		return
+	m.net.log_lines = false
+	t.check(_sky(m.sim) == "sun off, weather off", "a new hosted world has the plain sky (%s)" % _sky(m.sim))
+	t.check(Sim.sun_new_worlds == sun and Sim.weather_new_worlds == wx, "the new-world settings are back as they were")
+	m.quit_to_title()
+	var back = Sim.new()
+	t.check(m.world_store.load_sim(id, back) == "" and _sky(back) == "sun off, weather off", "and so has its save (%s)" % _sky(back))
+	# Made to host, Back on the names page, then played alone first: still the world that was made to host.
+	var id2 := _create_to_names(t, m, "Host Later", "4322")
+	m.title.back()
+	t.check(m.title.current_page() != "names" and not m.world_store.has_save(id2), "left the names page, nothing landed")
+	m._land_new_world(id2)
+	t.check(m.playing and m.world_id == id2 and _sky(m.sim) == "sun off, weather off", "made to host, opened later: the plain sky (%s)" % _sky(m.sim))
+	m.quit_to_title()
+	# "+ New world", Cancel, then the normal Create New World: both on.
+	m.title.show_page("multiplayer")
+	m.title.new_world_to_host()
+	m.title.back()
+	var id3: String = m.title.create_from_form("Alone Sky", "4323", 1)
+	t.check(m.playing and m.net == null and m.world_id == id3 and _sky(m.sim) == "sun on, weather on", "Create New World has both (%s)" % _sky(m.sim))
+	m.quit_to_title()
+	_end(m, was)
+
+## The way tools/host/HOST.md gives to turn both on in a hosted world: open it in the game, /sun on, /weather on, save,
+## host it again (in the game, or on the server). Once with the switch still waiting for the dawn, once with both running.
+func scene_test_mp_host_new_world_sky_turned_on(t) -> void:
+	var was: int = Session.mp_ui
+	Session.mp_ui = 1
+	var m = _new_main(t, "sky_on")
+	var id := _create_to_names(t, m, "Host Sky On", "4321")
+	t.check(m.title.names_continue() and m.net != null, "hosting")
+	if m.net == null:
+		_end(m, was)
+		return
+	m.net.log_lines = false
+	m.quit_to_title()
+	t.check(_serve(t, m, id) == "sun off, weather off", "the server runs it with the plain sky")
+	t.check(m.play_world(id) and m.net == null, "opened in the game")
+	m.sim.paused = false
+	for line in ["/sun on", "/weather on"]:
+		m.console.submit(line)
+	for i in 3:
+		m.sim.step()
+	t.check(_sky(m.sim) == "sun coming, weather coming", "both are asked for (%s)" % _sky(m.sim))
+	m.quit_to_title()
+	t.check(_serve(t, m, id) == "sun coming, weather coming", "the server takes over the waiting switches")
+	t.check(m.play_world(id), "opened again")
+	m.sim.paused = false
+	for i in Defs.DAY_TICKS * 2:
+		if m.sim.sun_on and m.sim.weather_on:
+			break
+		m.sim.step()
+	t.check(_sky(m.sim) == "sun on, weather on", "both came on within two days (%s)" % _sky(m.sim))
+	m.quit_to_title()
+	t.check(_serve(t, m, id) == "sun on, weather on", "the server runs it with both on")
+	m.title.show_page("multiplayer")
+	m.title.select_host(id)
+	t.check(m.title.host_selected() and m.net != null and _sky(m.sim) == "sun on, weather on", "and so does Host in the game (%s)" % _sky(m.sim))
+	_end(m, was)
+
+## World id run by a dedicated server for a moment (m is on its title): the sky it has there.
+func _serve(t, m, id: String) -> String:
+	var srv = load("res://game/main.gd").new()
+	srv.save_dir = m.save_dir
+	srv.worlds_dir = m.worlds_dir
+	srv.mp_key = KEY
+	srv.server_argv = ["--server", id, "--port=%d" % free_port()]
+	srv.server_quit = func(_code: int): pass
+	t.root.add_child(srv)
+	var s = srv.server
+	var out := "no server"
+	if s != null and s.state == "ready" and s.sim != null:
+		out = _sky(s.sim)
+	if s != null and s.net != null:
+		s.net.log_lines = false
+	t.root.remove_child(srv)
+	srv.free()
+	return out
 
 func scene_test_mp_host_new_world_port_busy_says_why(t) -> void:
 	var was: int = Session.mp_ui
