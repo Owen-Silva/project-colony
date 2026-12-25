@@ -87,7 +87,7 @@ func _hud() -> void:
 			for x in box.col.get_children():
 				box.col.remove_child(x)
 				x.queue_free()
-			box._row(s, int(s.civs.civ_ids()[0]), "Kaekhe's army %s: 11 soldiers" % w[1])
+			box._row(s, 0, int(s.civs.civ_ids()[0]), "Kaekhe's army %s: 11 soldiers" % w[1])
 			main.hud.place_banner(box)
 			await _frames(3)
 			main.hud.place_banner(box)

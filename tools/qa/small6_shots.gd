@@ -67,7 +67,7 @@ func _desk() -> void:
 	for x in box.col.get_children():
 		box.col.remove_child(x)
 		x.queue_free()
-	box._row(s, int(s.civs.civ_ids()[0]), "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+	box._row(s, 0, int(s.civs.civ_ids()[0]), "Kaekhe's army has landed 217 tiles away: 11 soldiers")
 	process_frame.connect(func(): main.hud.place_banner(box))
 	await settle()
 	var b: Button = box.find_child("Show", true, false)

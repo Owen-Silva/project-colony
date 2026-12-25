@@ -273,7 +273,7 @@ func _army_up(m) -> Control:
 	for c in box.col.get_children():
 		box.col.remove_child(c)
 		c.queue_free()
-	box._row(m.sim, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
+	box._row(m.sim, 0, 1, "Kaekhe's army has landed 217 tiles away: 11 soldiers")
 	return box
 
 func _army_calm(m, box, more: Array = []) -> void:
