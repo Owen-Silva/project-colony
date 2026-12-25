@@ -536,7 +536,7 @@ func test_ui_left_one_of_a_good(t) -> void:
 	for r in Defs.RES_COUNT:
 		var nm := String(Defs.RES_NAMES[r])
 		t.check(Contract.amount(1, r) == String(one.get(nm, "1 " + nm)), "one of %s: %s" % [nm, Contract.amount(1, r)])
-		t.check(Contract.amount(2, r) == "2 " + nm, "two of %s: %s" % [nm, Contract.amount(2, r)])
+		t.check(Contract.amount(2, r) == "2 " + ("engines" if nm == "engine" else nm), "two of %s: %s" % [nm, Contract.amount(2, r)])
 		t.check(one.has(nm) or not nm.ends_with("s") or nm in ["glass", "electronics"], "%s is a plural with no word for one" % nm)
 	t.check(Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}) == "1 plank, 2 logs, 1 brick", Contract.cost_text({"planks": 1, "logs": 2, "bricks": 1}))
 	# every row of the Build dock and the picker: no "1 planks" in any price
