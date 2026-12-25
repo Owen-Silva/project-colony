@@ -51,7 +51,7 @@ func _walk(t, town: bool) -> void:
 				if r.bad != "":
 					bad.append("%s (%s): %s" % [kind, case, r.bad])
 				if all:
-					print("CARD %dx%d %s %s (%s) %s%s" % [vp.x, vp.y, "town" if town else "new", kind, case, r.box, " OVER" if r.over else ""])
+					print("CARD %dx%d %s %s (%s) %s%s%s" % [vp.x, vp.y, "town" if town else "new", kind, case, r.box, " OVER" if r.over else "", r.parts])
 		print("  card_bar %dx%d %s: %d cards, %d over the bar %s" % [vp.x, vp.y, "town" if town else "new", n, over.size(), m.hud_colony._hotbar_rect()])
 		if vp in SIZES:
 			t.check(n > 200, "%s: only %d cards seen" % [vp, n])
@@ -112,7 +112,9 @@ func _card(hud, m, kind: String, case: String) -> Dictionary:
 		hud._settle(m)
 		if hc.panel.get_global_rect() != box:
 			say = "does not stand still: %s, then %s" % [box, hc.panel.get_global_rect()]
-		out = {"box": box, "over": box.intersects(hc._hotbar_rect()), "bad": say}
+		out = {"box": box, "over": box.intersects(hc._hotbar_rect()), "bad": say, "parts": " mid %d of %d, details %d of %d, hint %d, red %d" % [hc._mid_box.size.y,
+			hc._mid.size.y, hc._info_box.size.y, hc._info.size.y, hc._hint.size.y if hc._hint.visible else 0.0,
+			hc._alert.size.y if hc._alert.visible else 0.0]}
 	m.deselect()
 	for x: Dictionary in put:
 		c.buildings.erase(x)
