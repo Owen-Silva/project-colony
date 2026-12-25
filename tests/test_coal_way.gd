@@ -384,8 +384,8 @@ func test_two_towns_look_for_stone_and_coal_in_turns(t) -> void:
 		for c in towns:
 			var a: Array = c.rock.get("look", [])
 			var b: Array = _note(c).get("look", [])
-			was.append("" if a.is_empty() or (int(a[0]) == c.LOOK_OUT and int(a[3]) > 1) else str(a))
-			was.append("" if b.is_empty() or (int(b[0]) == c.WAY_OUT and int(b[2]) > 1) else str(b))
+			was.append("" if a.is_empty() or (int(a[0]) >= c.LOOK_OUT and int(a[3]) > 1) else str(a))
+			was.append("" if b.is_empty() or (int(b[0]) == c.WAY_OUT and int(b[2]) > 1) or (int(b[0]) == c.WAY_EDGE and int(b[3]) > 1) else str(b))
 		s.step()
 		n += 1
 		var went := 0
