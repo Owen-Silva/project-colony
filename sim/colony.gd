@@ -216,7 +216,8 @@ var works_ask := {}
 var rock := {}
 # coal-way: the same for the goods in deposits, a note for each by its word ("coal"): "low", "told", "say", "left" and "look" as
 # above; "dep", "op", "x", "y" = a place for a mine (its deposit, the outpost whose land it is in or 0, the tile); "ok" 1 = an
-# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ops" = the outposts at that look. Hashed and saved
+# outpost's mine still digs; "out", "ox", "oy" = coal seen farther out; "ex", "ey" = where the land nobody has seen begins;
+# "ops" = the outposts at that look. Hashed and saved
 # (key "ways") only when not empty.
 var ways := {}
 var fx: Array = []
@@ -3321,6 +3322,8 @@ func way_out(r: int) -> String:
 		0:
 			if n.has("all"):
 				return _way_none(r)
+			if n.has("ex"):                      # lane way-words: where the land nobody has seen begins
+				return "explore %s to find %s, then build an outpost and a %s there" % [_way_edge(n), what, k]
 			return "explore to find %s farther out, then build an outpost and a %s there" % [what, k]
 		1:
 			return "build an outpost at %s and a %s there" % [_way_seen(r), k]
@@ -3414,6 +3417,10 @@ func _way_seen(r: int) -> String:
 
 func _from_home(x: int, y: int) -> String:
 	return "%d tiles %s" % [Defs.tile_dist(Vector2i(x, y), home), RaidWords.way([x, y], [home.x, home.y])]
+
+## The direction of the unseen land that the last look found a way to (_edge_tick): "south-east".
+func _way_edge(n: Dictionary) -> String:
+	return RaidWords.way([int(n.ex), int(n.ey)], [home.x, home.y])
 
 func _way_line(r: int) -> String:
 	var w := way_out(r)
@@ -3518,7 +3525,7 @@ func _tick_way() -> void:
 			if int(l[3]) > 1 or _my_turn():
 				var e := _edge_tick(l)
 				if e > 0:
-					_way_all(r, n, e == 2)
+					_way_all(r, n, e, l)
 					_way_answer(r, n)
 		elif int(l[0]) == WAY_OUT and int(l[2]) > 1:
 			l[2] = int(l[2]) - 1
@@ -3819,10 +3826,15 @@ func _out_forget(n: Dictionary, x: int, y: int) -> void:
 		for k in ["out", "ox", "oy"]:
 			n.erase(k)
 
-func _way_all(r: int, n: Dictionary, all: bool) -> void:
-	n.erase("all")
-	n.erase("buy")
-	if all:
+## The look for unseen land l is over with answer e (_edge_tick): the note keeps where it begins, or that all is seen.
+func _way_all(r: int, n: Dictionary, e: int, l: Array) -> void:
+	for k in ["all", "buy", "ex", "ey"]:
+		n.erase(k)
+	if e == 3:
+		var at := _edge_at(int(l[2]))
+		n["ex"] = at.x
+		n["ey"] = at.y
+	if e == 2:
 		n["all"] = 1
 		n["buy"] = _way_seller(r)
 
@@ -3835,7 +3847,7 @@ func _edge_at(at: int) -> Vector2i:
 			home.y / b * b - OUT_R + bi / nb * b + (at & 15) / 4 * 4 + 1)
 
 ## One tick of the look for seen ground the town's people get to with land beside it that nobody has seen, OUT_R tiles from
-## home at most: 0 = it goes on, 1 = there is some (or the look gives up), 2 = all of it is seen.
+## home at most: 0 = it goes on, 3 = there is some, at the look's cell, 1 = the look gives up, 2 = all of it is seen.
 ## look = [LOOK_EDGE or WAY_EDGE, 0, cell, ticks until the way there is asked for, blocks asked for].
 func _edge_tick(l: Array) -> int:
 	var ex = _explore()
@@ -3848,7 +3860,7 @@ func _edge_tick(l: Array) -> int:
 			_warm_way(p, Vector2i.ONE)
 			return 0
 		if not _cut_off(p.x, p.y, Vector2i.ONE) or not CrewSail.home_ports(self).is_empty():
-			return 1
+			return 3
 		l[2] = int(l[2]) + 1
 	var blocks := EDGE_BLOCKS
 	while int(l[2]) >> 4 < _out_blocks().size():
@@ -4170,7 +4182,7 @@ func _tick_look() -> void:
 		var e := _edge_tick(l)
 		if e == 0:
 			return
-		_way_all(R.STONE, rock, e == 2)
+		_way_all(R.STONE, rock, e, l)
 		rock.erase("look")
 		_look_answer(0, not rock.has("none"))
 	else:
@@ -4221,7 +4233,8 @@ func _look_answer(op: int, found: bool) -> void:
 			var none := _way_none(R.STONE)
 			_event(line + none[0].to_upper() + none.substr(1) + ".")
 		elif found and op_count() == 0:
-			var way: String = ["Keep %d stone for an outpost, and explore to find rock farther out for it.%s",
+			var way: String = ["Keep %d stone for an outpost, and explore " + (_way_edge(rock) + " to find rock for it.%s" if rock.has("ex") \
+					else "to find rock farther out for it.%s"),
 				"Keep %d stone for an outpost at " + _way_seen(R.STONE) + ", and build a quarry there.%s",
 				"Keep %d stone for an outpost at rock farther away, and build a quarry there.%s"][int(rock.get("out", 2))]
 			_event(line + way % [int(Defs.bdef(Outp.KIND).cost[R.STONE]), _op_lock()])
