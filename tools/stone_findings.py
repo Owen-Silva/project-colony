@@ -106,7 +106,7 @@ OLD = [
     ("X3", "way ahead: the count of nodes ends it", A, "\t\tif expanded > most:\n", "\t\tif expanded > most + 40:\n", "test_way_cheap", "test_the_same_answer_everywhere"),
     ("X4", "way ahead: no way between two corners", A, "\t\t\t\tif not (open[i & 1] and open[2 + (i - 4 >> 1)]):\n", "\t\t\t\tif not (open[i & 1] or open[2 + (i - 4 >> 1)]):\n", "test_way_cheap", "test_the_same_answer_everywhere"),
     ("X5", "way ahead: the area it stays in", A, "\tif reg.size.x == 0 or x0 < lo", "\tif true or x0 < lo", "test_way_cheap", "test_the_same_answer_everywhere"),
-    ("X6", "way ahead: one piece a tick", C, "\t\tif port_host.ahead_tick == tick:\n\t\t\treturn false\n", "", "test_way_cheap", "test_towns_that_look_at_once"),
+    ("X6", "way ahead: one piece a tick", C, "\tif h.ahead_tick == tick or (h.ahead_kind", "\tif (h.ahead_kind", "test_way_cheap", "test_towns_that_look_at_once"),
     ("X7", "way ahead: the place for the outpost too", C, "\t\t\t\te[3] = e[2] - 1\n", "\t\t\t\tpass\n", "test_way_cheap", "test_the_same_game_without_it_coal"),
     ("X8", "way ahead: a wrong answer changes the game", C, "\t\t\t\treturn known == 1\n", "\t\t\t\treturn known == 0\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
     ("X9", "way ahead: the land is asked again after a building", C, "\tif e != null and e[5] == rect and _still(e, 0):\n\t\tif reach_verify and", "\tif e != null and e[5] == rect:\n\t\tif reach_verify and", "test_way_cheap", "test_the_land_is_asked_again_after_a_wall"),
@@ -116,10 +116,12 @@ OLD = [
     ("X13", "way ahead: the kept sums are of these very tiles", C, "\tif e != null and e[0] == on and e[1] == near:\n", "\tif e != null:\n", "test_way_cheap", "test_the_rock_goes_while_it_waits"),
     ("X14", "way ahead: a place's own tiles are no shore", C, " > s[b + 2 * v + 2] - s[b + 2 * v] - s[b + 2] + s[b]", " > 0", "test_way_cheap", "test_the_shore_from_sums"),
     ("X15", "way ahead: the one asked sooner goes first", A, "_aside.size() < ASIDE_MOST or", "", "test_way_cheap", "test_the_one_asked_sooner_goes_first"),
-    ("X16", "way ahead: a search that waits keeps its own arrays", A, "\t_g = a[1]\n", "", "test_way_cheap", "test_the_one_asked_sooner_goes_first"),
-    ("X17", "way ahead: the way is there before the steps after it", C, "left - (ROCK_READY - 3), false)", "left + 60, false)", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
+    ("X16", "way ahead: a search that waits keeps its own arrays", A, "\t_g = a[1]\n", "\t_g = a[1]\n\t_g.fill(0)\n", "test_way_cheap", "test_the_one_asked_sooner_goes_first"),
+    ("X17", "way ahead: the way is there before the steps after it", C, "left - (ROCK_READY - 3))", "left + 60)", "test_way_cheap", "test_after_a_refused_place_all_is_ready"),
     ("X18", "way ahead: is the mine cut off", C, "if world.way_ahead.warmed != tick and _ahead_turn():", "if false:", "test_way_cheap", "test_a_mines_questions_are_ready"),
-    ("X19", "way ahead: nothing more in a tick that made ground ready", C, "if world.way_ahead.warmed == tick or not _ahead_turn():", "if not _ahead_turn():", "test_way_cheap", "test_a_mines_questions_are_ready"),
+    ("X19", "way ahead: nothing more in a tick that made ground ready", C, "\tif world.way_ahead.warmed == tick:\n\t\treturn\n\tif not _ahead_turn():", "\tif not _ahead_turn():", "test_way_cheap", "test_a_mines_questions_are_ready"),
+    ("X20", "way ahead: searches and questions take turns", C, "h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):", "h.ahead_tick == tick:", "test_way_cheap", "test_towns_that_look_for_two_goods"),
+    ("X21", "way ahead: the outpost's place is asked beside the mine's way", C, "if j.state == WayAhead.NO or j.ready < 0 or", "if j.state != WayAhead.YES or", "test_way_cheap", "test_towns_that_look_for_two_goods"),
 ]
 
 

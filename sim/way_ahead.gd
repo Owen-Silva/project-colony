@@ -12,8 +12,9 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-const NODES := 100           # nodes one slice opens
+const NODES := 60            # nodes one slice opens
 const NODES_MOST := 180      # and at most, when the time left is short (_piece)
+const SPARE := 20            # ticks before it is asked a search should be over (_piece)
 const PER_TILE := 50         # nodes a way takes for each tile it is long, about
 const W := 512               # its window (Pathfind's is 320): a place farther out fits too, where that search uses dictionaries
 const HALF := 256
@@ -37,13 +38,15 @@ class Job extends RefCounted:
 	var due := 0             # the tick it is asked, about (the order of work only)
 	var state := OPEN
 	var opened := 0          # nodes its search has opened
+	var again := 0           # times it began again because the ground changed
 	var ready := -1          # the tick its ground was found ready (Pathfind.warm_area), -1 = not yet
 	var stamp := Vector3i(-1, -1, -1)   # of the ground then
 	var raw := {}            # chunk key -> its terrain as the search read it
 	var blk := {}            # chunk key -> its building tiles as the search read them
 
 var jobs := {}               # question -> Job
-var ops := {}                # Colony._ahead_mine: [town, good] -> [mine x, y, place tried next, the place found (-1 = none yet), refused];
+var ops := {}                # Colony._ahead_mine: [town, good] -> [mine x, y, place tried next, the place found (-1 = none yet), refused,
+                             # the place tried next passed the first half, ticks left, the Job's `again`];
                              # Colony._ahead_rock: [town, stone] -> [place x, y, step, the ground's _stamp then, the tick, ticks left, why refused (-1 = not)]
 var stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [answered, finished in the asking tick, not known, begun, begun again]
 
@@ -216,7 +219,7 @@ func _piece(tick: int) -> int:
 	for k in jobs:
 		var j: Job = jobs[k]
 		if j.state == OPEN:                  # (a search longer than guessed: as much again)
-			open.append((maxi(1, j.due - tick) << 32) + mini(maxi(_guess(j) - j.opened, j.opened), j.nodes))
+			open.append((maxi(1, j.due - tick - SPARE) << 32) + mini(maxi(_guess(j) - j.opened, j.opened), j.nodes))
 	open.sort()
 	var sum := 0
 	var out := NODES
@@ -232,6 +235,7 @@ static func _guess(j: Job) -> int:
 func _again(j: Job) -> void:
 	stats[4] += 1
 	j.state = OPEN
+	j.again += 1
 	j.opened = 0
 	j.raw = {}
 	j.blk = {}

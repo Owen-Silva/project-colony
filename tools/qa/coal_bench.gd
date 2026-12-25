@@ -19,6 +19,8 @@ func _initialize() -> void:
 		_dig(g.towns)
 		_go(g.s, g.towns, "%d towns far" % n, false)
 		_go(g.s, g.towns, "%d towns far and rock" % n, true)
+		if n == 1:
+			_scan(g.s, g.towns[0])
 		_go(g.s, g.towns, "%d towns coal and iron ore far" % n, false, R.COAL, true)
 	_six()
 	print("CB DONE")
@@ -47,6 +49,64 @@ func _dig(towns: Array) -> void:
 		for d in c.world.deposits_in_rect(c.home.x - Defs.COLONY_RADIUS - 16, c.home.y - Defs.COLONY_RADIUS - 16,
 				2 * Defs.COLONY_RADIUS + 33, 2 * Defs.COLONY_RADIUS + 33):
 			c.mined[int(d.id)] = int(d.amount)
+
+## The steps of the rock look over the land itself (no question asked, nothing ahead), cold: the dearest and its place
+## in the order, and what the dearest one is made of.
+func _scan(s, c) -> void:
+	if not c.has_method("_out_next"):
+		return
+	var ex = s.player(c.pid).explore
+	c.rock = {}
+	var k := 0
+	var i := 0
+	var n := 0
+	var top := 0
+	var at := []
+	while n < 3000 and k < c._out_blocks().size():
+		var l := [c.LOOK_OUT, 0, k * 256 + i, 0]
+		_cold(s, c)
+		var t0 := Time.get_ticks_usec()
+		var end: bool = c._out_next(l, k, i, ex)
+		t0 = Time.get_ticks_usec() - t0
+		n += 1
+		if t0 > top:
+			top = t0
+			at = [k, i, int(l[2]) >> 8, int(l[2]) & 255, int(l[3])]
+		if end:
+			break
+		k = int(l[2]) >> 8
+		i = (int(l[2]) & 255) + int(int(l[3]) > 0)
+	print("CB scan steps=%d max_ms=%.2f at %s" % [n, top / 1000.0, at])
+	if at.is_empty():
+		return
+	var order: Array = Array(c._out_blocks())
+	var b: int = c.LOOK_PLACE_B
+	var nb: int = 2 * c.OUT_R / b
+	var bi: int = order[mini(at[2], order.size() - 1)]
+	var o := Vector2i(c.home.x / b * b - c.OUT_R + bi % nb * b, c.home.y / b * b - c.OUT_R + bi / nb * b)
+	var q := int(c.def("quarry").radius)
+	var w: int = b + 2 * q
+	var best := [1 << 30, 1 << 30, 1 << 30, 1 << 30]
+	for turn in 5:
+		_cold(s, c)
+		var t := [Time.get_ticks_usec()]
+		var f: Array = c._rock_part(o.x + 1 - q, o.y + 1 - q, w, w, null, ex)
+		t.append(Time.get_ticks_usec())
+		c._sums(f[0], w)
+		t.append(Time.get_ticks_usec())
+		c._out_error(o + Vector2i(at[3] % b, at[3] / b))
+		t.append(Time.get_ticks_usec())
+		c._out_error(o + Vector2i(at[3] % b, at[3] / b))
+		t.append(Time.get_ticks_usec())
+		for j in 4:
+			best[j] = mini(best[j], t[j + 1] - t[j])
+	print("CB scan parts us: rock_part=%d sums=%d out_error=%d again=%d" % best)
+
+func _cold(s, c) -> void:
+	c._reach_memo.clear()
+	s.world.path_cache = null
+	if c.get("_sum_memo") != null:
+		c._sum_memo.clear()
 
 func _six() -> void:
 	var g := _game(6)
@@ -97,13 +157,14 @@ func _ahead(s, towns: Array) -> void:
 					s.ahead_tick = -1
 					c.tick += 1
 					var t0 := Time.get_ticks_usec()
-					var st: int = c._ahead_way(p, z, 240)
+					var j = c._ahead_way(p, z, 240)
+					c._ahead_work()
 					t0 = Time.get_ticks_usec() - t0
 					if c.world.way_ahead.get("warmed") == c.tick:
 						top_ground = maxi(top_ground, t0)
 					else:
 						top = maxi(top, t0)
-					if st != OPEN:
+					if j == null or j.state != OPEN:
 						break
 				most = maxi(most, k)
 				var was: int = c.world.way_ahead.stats[0]

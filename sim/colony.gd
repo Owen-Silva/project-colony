@@ -3627,11 +3627,11 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	return true
 
 ## A look will ask in `left` ticks whether one gets to a site of size s at p (_site_way): its ground is made ready, a chunk
-## a tick, and then the way is worked out in pieces, one a tick over all goods and towns. The question's state so far
-## (WayAhead.OPEN, YES, NO, LOST). Read-only and kept outside the save and the hash: it only makes the answer cheap.
-func _ahead_way(p: Vector2i, s: Vector2i, left: int, piece := true) -> int:
+## a tick, and then the way is worked out in pieces (_ahead_work). The question as it stands (WayAhead.Job; null = it has none).
+## Read-only and kept outside the save and the hash: it only makes the answer cheap.
+func _ahead_way(p: Vector2i, s: Vector2i, left: int):
 	if buildings.is_empty():
-		return WayAhead.LOST
+		return null
 	if world.way_ahead == null:
 		world.way_ahead = WayAhead.new()
 	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
@@ -3642,21 +3642,25 @@ func _ahead_way(p: Vector2i, s: Vector2i, left: int, piece := true) -> int:
 			break
 		var j = world.way_ahead.want(start, goals, center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), tick + left, tick)
 		world.way_ahead.ready(world, j, goals, tick)
-		if piece:
-			_ahead_work()
-		return j.state
-	return WayAhead.LOST
+		return j
+	return null
 
 ## The tick's piece of work, for whichever town's question is asked soonest.
 func _ahead_work() -> void:
-	if world.way_ahead != null and world.way_ahead.busy(world, tick) and _ahead_turn():
+	if world.way_ahead != null and world.way_ahead.busy(world, tick) and _ahead_turn(1):
 		world.way_ahead.work(world, tick)
 
-func _ahead_turn() -> bool:
-	if port_host != null:
-		if port_host.ahead_tick == tick:
-			return false
-		port_host.ahead_tick = tick
+## May this town do the tick's one thing ahead? kind 0 = a question asked ahead, 1 = a piece of a search. While both kinds
+## wait they take turns: the searches of the first towns must not keep the later towns from asking at all.
+func _ahead_turn(kind := 0) -> bool:
+	var h = port_host
+	if h == null:
+		return true
+	if h.ahead_tick == tick or (h.ahead_kind == kind and h.ahead_want[1 - kind] == tick - 1):
+		h.ahead_want[kind] = tick
+		return false
+	h.ahead_tick = tick
+	h.ahead_kind = kind
 	return true
 
 const ROCK_READY := 13 + LOOK_TRIES   # _ahead_rock's last step
@@ -3696,11 +3700,11 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0:
 		e[2] = 1
 	elif at == 3:                            # the way
 		if not _cut_off(p.x, p.y, s):
-			var got := _ahead_way(p, s, left - (ROCK_READY - 3), false)   # (the steps after it take a tick each)
-			if got == WayAhead.OPEN:
+			var j = _ahead_way(p, s, left - (ROCK_READY - 3))   # (the steps after it take a tick each)
+			if j != null and j.state == WayAhead.OPEN:
 				_ahead_work()
 				return
-			if got == WayAhead.NO:
+			if j != null and j.state == WayAhead.NO:
 				e[2] = 12
 				e[6] = 512
 				return
@@ -3746,8 +3750,8 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0:
 			if to[3] != 0:
 				e[2] = ROCK_READY
 
-## The same for a mine at m, and once one gets there for the place for an outpost the look will come to (_way_far): the
-## first one that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
+## The same for a mine at m, and beside it for the place for an outpost the look will come to (_way_far): the first one
+## that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
 func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 	var size: Vector2i = def(WAYS[r].kind).size
 	var os: Vector2i = Defs.bdef(Outp.KIND).size
@@ -3757,26 +3761,35 @@ func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 			world.way_ahead.forget(center({"x": m.x, "y": m.y, "w": size.x, "h": size.y}))
 		_ahead_work()
 		return
-	var got := _ahead_way(m, size, left / 2, false)   # (the way to the outpost's place comes after it)
+	var j = _ahead_way(m, size, left * 3 / 4)     # (the way to the outpost's place comes after it)
+	if j == null:
+		return
 	if not known:
 		if world.way_ahead.warmed != tick and _ahead_turn():   # its ground is ready
 			_cut_off(m.x, m.y, size)
+		else:
+			_ahead_work()                        # (the searches' turn)
 		return
-	var ops: Dictionary = world.way_ahead.ops if world.way_ahead != null else {}
+	var ops: Dictionary = world.way_ahead.ops
 	var e: Array = ops.get([pid, r], [])
-	if e.is_empty() or got != WayAhead.YES or e[0] != m.x or e[1] != m.y:
-		e = [m.x, m.y, 0, -1, 0, false]
+	if e.is_empty() or e[0] != m.x or e[1] != m.y or left > e[6] or e[7] != j.again:   # another mine, a new wait, other ground
+		e = [m.x, m.y, 0, -1, 0, false, left, j.again]
 		ops[[pid, r]] = e
-	if got != WayAhead.YES or e[4] >= OUT_PLACES or (e[3] < 0 and e[2] >= 144):
+	e[6] = left
+	if j.state == WayAhead.NO or j.ready < 0 or e[4] >= OUT_PLACES or (e[3] < 0 and e[2] >= 144):
 		_ahead_work()
 		return
 	if e[3] >= 0:
-		var p := _way_op(m, e[3])
-		if _ahead_way(p, os, left) == WayAhead.NO:
+		var o = _ahead_way(_way_op(m, e[3]), os, left)
+		if o != null and o.state == WayAhead.NO:
 			e[3] = -1
 			e[4] += 1
+		_ahead_work()
 		return
-	if world.way_ahead.warmed == tick or not _ahead_turn():
+	if world.way_ahead.warmed == tick:
+		return
+	if not _ahead_turn():
+		_ahead_work()                            # (the searches' turn)
 		return
 	for step in LOOK_TRIES:
 		if e[2] >= 144:
@@ -4533,8 +4546,11 @@ func _rock_note(p: Vector2i) -> void:
 func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 	var terr := _tile_rect(x0, y0, w, h)
 	var on := PackedByteArray()
+	var seen := PackedByteArray()        # explored? asked once for each of its cells: 1 = yes, 2 = no
+	var cw := w / 4 + 2
 	if ex != null:
 		on.resize(w * h)
+		seen.resize(cw * (h / 4 + 2))
 	var reach := PackedByteArray()
 	var tiles := 0
 	var stone := 0
@@ -4543,7 +4559,10 @@ func _rock_part(x0: int, y0: int, w: int, h: int, from, ex = null) -> Array:
 		var i := terr.find(k)
 		while i >= 0:
 			if ex != null:
-				if ex.is_explored(x0 + i % w, y0 + i / w):
+				var ci := ((y0 & 3) + i / w >> 2) * cw + ((x0 & 3) + i % w >> 2)
+				if seen[ci] == 0:
+					seen[ci] = 1 if ex.is_explored(x0 + i % w, y0 + i / w) else 2
+				if seen[ci] == 1:
 					on[i] = each
 					tiles += 1
 					stone += each

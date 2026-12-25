@@ -243,12 +243,12 @@ func test_the_land_is_asked_again_after_a_wall(t) -> void:
 	c._remove_building(b)
 	t.check(WO._stone(c, p) == all, "the wall is gone again: %d of %d" % [WO._stone(c, p), all])
 
-## Towns that look on the same ticks share the one piece a tick, and each has its ways in time.
-func test_towns_that_look_at_once(t) -> void:
+## Towns with nothing left near home, all of them looking for these goods on the same ticks.
+static func _towns(n: int, goods: Array):
 	var s = Sim.new()
 	s.new_game(1)
 	var h: Vector2i = s.colony.home
-	for i in range(1, 4):
+	for i in range(1, n):
 		s.add_player("Town %d" % i, "", i, s.find_landing(posmod(h.x + 400 * i, Defs.WORLD_W), h.y))
 	SD._steps(s, 60)
 	for p in s.players:
@@ -257,9 +257,27 @@ func test_towns_that_look_at_once(t) -> void:
 		c.tech.done["mining"] = true
 		for d in s.world.deposits_in_rect(c.home.x - 80, c.home.y - 80, 161, 161):
 			c.mined[int(d.id)] = int(d.amount)
-		c._way_start(R.COAL, {"say": 1})
+		for r: int in goods:
+			c._way_start(r, {"say": 1})
 	s.step()
-	_twins(t, s, _way_looks, "four towns")
+	return s
+
+## Towns that look on the same ticks share the one piece a tick, and each has its ways in time.
+func test_towns_that_look_at_once(t) -> void:
+	_twins(t, _towns(4, [R.COAL]), _way_looks, "four towns")
+
+## Six towns, two goods each: the searches of the first towns leave the later ones time for their questions, so nobody
+## has to work a way out in the tick that asks.
+func test_towns_that_look_for_two_goods(t) -> void:
+	var s = _towns(6, [R.COAL, R.IRON_ORE])
+	var n := 0
+	while n < 9000 and _way_looks(s):
+		s.step()
+		n += 1
+	var st: PackedInt64Array = s.world.way_ahead.stats if s.world.way_ahead != null else PackedInt64Array([0, 0, 0, 0, 0])
+	print("way_cheap two goods: ticks=%d stats=%s" % [n, st])
+	t.check(n > 240 and n < 9000 and st[0] >= 6, "they looked, %d ticks: %s" % [n, st])
+	t.check(st[1] == 0 and st[2] == 0, "every way was worked out before it was asked: %s" % st)
 
 ## The look farther out alone, a tick at a time, from its start to its end: floods and searches in the ticks that ask.
 static func _look_alone(s) -> Vector2i:
@@ -295,6 +313,7 @@ func test_a_mines_questions_are_ready(t) -> void:
 	var asks := 0
 	var worked := 0
 	var both := 0
+	var held := 0                            # ticks of the wait in which another town made ground ready
 	for n in 6000:
 		var l: Array = CW._note(c).get("look", [])
 		if l.is_empty():
@@ -305,6 +324,9 @@ func test_a_mines_questions_are_ready(t) -> void:
 		c.tick += 1
 		s.look_tick = -1
 		s.ahead_tick = -1
+		if far and not ask and n % 3 != 0 and held < 60 and s.world.way_ahead != null and s.world.way_ahead.jobs.values().any(func(j): return j.ready >= 0):
+			held += 1
+			s.world.way_ahead.warmed = c.tick
 		c._tick_way()
 		var did: int = c.reach_stats[1] + c.reach_stats[2] - st[1] - st[2]
 		if ask:
@@ -314,6 +336,7 @@ func test_a_mines_questions_are_ready(t) -> void:
 			both += 1
 	t.check(int(CW._note(c).get("out", -1)) == 1 and asks >= 3, "a place, after %d ticks that ask: %s" % [asks, c.ways])
 	t.check(worked == 0, "%d answers worked out in the ticks that ask" % worked)
+	t.check(held == 60, "%d ticks with other ground made ready" % held)
 	t.check(both == 0, "%d worked out in a tick that made ground ready" % both)
 
 ## A second look comes to the place of the first one: it works everything out again, the old answers are gone.
@@ -339,14 +362,18 @@ static func _strip(t, s) -> Vector2i:
 	SD._fill(s, b.x - 2, b.y - 2, b.x + 62, b.y + 4, T.GRAVEL)
 	for dx in [1, 4, 7, 10, 13]:
 		SD._fill(s, b.x + dx, b.y + 8, b.x + dx, b.y + 15, T.BOULDER)
+	_seen(s, Rect2i(b, Vector2i(16, 16)))
+	c._reach_memo.clear()
+	return b
+
+## The tiles of r (in fours) are explored land.
+static func _seen(s, r: Rect2i) -> void:
 	var ex = s.player(0).explore
-	for y in range(b.y, b.y + 16, 4):
-		for x in range(b.x, b.x + 16, 4):
+	for y in range(r.position.y, r.end.y, 4):
+		for x in range(r.position.x, r.end.x, 4):
 			var cx: int = posmod(x, Defs.WORLD_W) / 4
 			var ck: int = ex.chunk_of_cell(cx, y / 4)
 			ex.masks[ck] = ex.chunk_bits(ck)[0] | ex.cell_bit(cx, y / 4)
-	c._reach_memo.clear()
-	return b
 
 func test_after_a_refused_place_all_is_ready(t) -> void:
 	var s = SD._dry_town(t, 0).s
@@ -375,6 +402,7 @@ func test_the_rock_goes_while_it_waits(t) -> void:
 	var n := 0
 	while n < 9000 and _rock_looks(s):
 		s2.world.way_ahead = null
+		s2.colony._sum_memo.clear()
 		s.step()
 		s2.step()
 		n += 1
@@ -383,6 +411,9 @@ func test_the_rock_goes_while_it_waits(t) -> void:
 			t.check(int(s.colony.rock.look[3]) > 1, "in the first wait: %s" % [s.colony.rock])
 			for g in [s, s2]:
 				SD._fill(g, b.x, b.y + 8, b.x + 15, b.y + 15, T.GRAVEL)
+				for dx in [1, 4, 7, 10, 13]:     # there is as much of it farther down
+					SD._fill(g, b.x + dx, b.y + 19, b.x + dx, b.y + 26, T.BOULDER)
+				_seen(g, Rect2i(b.x, b.y + 16, 16, 12))
 		if n % 5 == 0 and s.state_hash() != s2.state_hash():
 			t.check(false, "another game after %d ticks: %s, without it %s" % [n, s.colony.rock, s2.colony.rock])
 			return
