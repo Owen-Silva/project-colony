@@ -9,8 +9,8 @@ mkdir -p "$OUT"
 bash tools/godot_import.sh "$G" . "$OUT/import.log" || exit 1
 python3 -u - <<'PY'
 import subprocess, os, re
-L, C, S = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd"
-WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S)}
+L, C, S, R = "net/lockstep.gd", "sim/colony.gd", "sim/sim.gd", "sim/army/raids.gd"
+WHOLE = {p: open(p, encoding="utf-8", newline="").read() for p in (L, C, S, R)}
 T = "test_net_slices_all_"
 MOVES = T + "every_part_moves_its_slice"
 W = "walls.n > 0 or walls.nav_version != 0 or walls.broken != 0"
@@ -38,6 +38,8 @@ CASES = [
     # Not only "it moves": without its line a difference is never found.
     ("letters_unseen", L, "if s.letters != null and s.letters.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a letter: named"),
     ("raids_unseen", L, "if not ra.is_empty(): wa", "if false: wa", T + "found_and_repaired_war", "a raid: named"),
+    ("pinned_unseen", R, "\tif not pinned or is_empty():\n\t\treturn []", "\tif true:\n\t\treturn []", T + "found_and_repaired_pinned_camps", "a sleeping camp: named"),
+    ("next_event", R, "launched, called_off, _next_world, _next_event,\n", "launched, called_off, _next_world,\n", T + "found_and_repaired_pinned_camps", "the next event: named"),
     ("transport_unseen", L, "if s.transport != null and s.transport.has_state(): tr", "if false: tr", T + "found_and_repaired_traffic", "a barge: named"),
 ]
 out = run("whole")

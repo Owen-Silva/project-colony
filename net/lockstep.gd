@@ -1343,7 +1343,7 @@ static func slice_hash(s, nm: String) -> int:
 		# Lane net-slices: the parts that had no slice, grouped by meaning, one line each.
 		"w:war":                       # raids, a civilization's war with a colony, fights inside its towns
 			var wa: Array = []
-			var ra: PackedInt32Array = s.raids.canonical() if s.raids != null else PackedInt32Array()
+			var ra: Array = s.raids.live_words() if s.raids != null else []
 			if not ra.is_empty(): wa.append(["raids", ra])
 			if s.civ_war != null and s.civ_war.has_state(): wa.append(["civ_war", s.civ_war.canonical()])
 			if s.town_fight != null and s.town_fight.has_state(): wa.append(["town_fight", s.town_fight.canonical()])

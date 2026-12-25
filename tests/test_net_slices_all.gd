@@ -387,6 +387,24 @@ func test_net_slices_all_found_and_repaired_war(t) -> void:
 	_heal(t, L, "a fallen town", "w:war", WORDS["w:war"], func(s): s.town_fight.fallen[s.town_fight.fallen.keys()[0]] += 1)
 	L.dispose()
 
+## Sleeping camps whose state no load can work out again (a town was protected anew): in the save, so in the slice too.
+func test_net_slices_all_found_and_repaired_pinned_camps(t) -> void:
+	var L := _loop()
+	_level(L)
+	var hs = L.host.sim
+	t.check(hs.raids.camp_count() > 0 and not hs.raids.awake and not hs.raids.pinned, "camps, asleep (%d)" % hs.raids.camp_count())
+	t.check(Lockstep.slice_hash(hs, "w:war") == 0, "asleep and not pinned: nothing to compare")
+	var now: int = hs.tick
+	var full: int = hs.state_hash()
+	for s in [hs, L.cl.sim]:
+		s.raids.reprotect(1, now)
+	t.check(hs.raids.pinned and hs.state_hash() == full, "pinned, and not in the full hash")
+	var b = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(hs, 1), b) == "" and Lockstep.slice_hash(b, "w:war") == Lockstep.slice_hash(hs, "w:war"), "the same after a load")
+	_heal(t, L, "a sleeping camp", "w:war", WORDS["w:war"], func(s): s.raids.camps[3] += 1)
+	_heal(t, L, "the next event", "w:war", WORDS["w:war"], func(s): s.raids._next_event -= 1)
+	L.dispose()
+
 func test_net_slices_all_found_and_repaired_traffic(t) -> void:
 	var L := _loop()
 	_level(L)
