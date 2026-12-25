@@ -234,12 +234,15 @@ func _look_on() -> void:
 		_search.step()
 	if _search.world != null and not ready:
 		return
-	_done = _search.done
 	if _world == null and _search.world != null:
+		if _look == null:
+			_look = BiomeBake.plan_for(_search.world)
+		if not MapView.palette_ahead(_look):   # one landscape a frame
+			return
 		_world = _search.world
-		_look = BiomeBake.plan_for(_world)
 		_pal = MapView.palette_of(_look)
 		found_world.emit(_world)
+	_done = _search.done
 	var had := spots.size()
 	for at: Vector2i in _search.spots.slice(had):
 		spots.append(at)

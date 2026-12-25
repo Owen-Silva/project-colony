@@ -12,13 +12,22 @@ bash tools/qa/cloud_landing_open.sh | tee new.txt
 grep -q "LANDO GATE OK" new.txt || bad=1
 bash tools/qa/cloud_space_tests.sh "$1" | tee tests.txt
 grep -q "TESTS GATE OK" tests.txt || bad=1
+FLY_RES="568x320 320x568" bash tools/qa/cloud_landing_open.sh | tee small.txt      # the pictures of the small screens
+grep -q "LANDO GATE OK" small.txt || bad=1
+red() {     # $1 = the words of the check that must fail
+	COLONY_TEST_ONLY=landing_colours timeout 900 $G --headless --path . -s tests/run_tests.gd > red.log 2>&1
+	grep -aE "^FAIL|[0-9]+ passed|SCRIPT ERROR|in one frame" red.log | cut -c1-300 | head
+	grep -aq "$1" red.log && grep -aqE "[1-9][0-9]* failed" red.log || { echo "no red: $1"; bad=1; }
+}
+echo "== red: all colours at once"
+sed -i 's/if not MapView.palette_ahead(_look):/if false:/' ui/landing_picker.gd
+grep -c "if false:" ui/landing_picker.gd
+red "colours in one frame"
 echo "== the old way back"
 sed -i 's/^\tvar ready := .*/\tvar ready := true/' ui/landing_picker.gd
 grep -c "var ready := true" ui/landing_picker.gd
 bash tools/qa/cloud_landing_open.sh | tee old.txt
-COLONY_TEST_ONLY=landing_colours timeout 900 $G --headless --path . -s tests/run_tests.gd > red.log 2>&1
-grep -aE "^FAIL|[0-9]+ passed|SCRIPT ERROR|scripts in one frame" red.log | cut -c1-300 | head
-grep -aq "scripts in one frame" red.log && grep -aqE "[1-9][0-9]* failed" red.log || { echo "no red"; bad=1; }
+red "scripts in one frame"
 for k in "known" "HASH"; do
 	a=$(grep -a "LANDO nobody there: $k" new.txt); b=$(grep -a "LANDO nobody there: $k" old.txt)
 	echo "new $a"; echo "old $b"

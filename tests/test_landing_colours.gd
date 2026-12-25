@@ -152,6 +152,8 @@ func scene_test_landing_window_waits_for_the_recipes(t) -> void:
 		pk.set_process(false)
 		var had := 0 if cold else all
 		var most := 0
+		var tints := Bake._tints.size()
+		var most_tints := 0
 		var early := false
 		var n := 0
 		pk.open(what, f, All.new(), ask, [])
@@ -159,7 +161,9 @@ func scene_test_landing_window_waits_for_the_recipes(t) -> void:
 			var now: int = Bake._got.size() if Bake._recipes == null else all
 			most = maxi(most, now - had)
 			had = now
-			if Bake._recipes == null:
+			most_tints = maxi(most_tints, Bake._tints.size() - tints)
+			tints = Bake._tints.size()
+			if Bake._recipes == null or pk._world == null:
 				early = early or not pk.looking() or not pk.ok_btn.disabled or not pk.spots.is_empty() or not pk._tex.is_empty()
 			if closed and now > 0 and now < all:
 				closed = false
@@ -174,6 +178,7 @@ func scene_test_landing_window_waits_for_the_recipes(t) -> void:
 			n += 1
 		if cold:
 			t.check(most > 0 and most <= Bake.GATHER, "%d of %d scripts in one frame, %d frames" % [most, all, n])
+			t.check(most_tints == 1, "%d landscapes' colours in one frame" % most_tints)
 			t.check(not early, "nothing is offered before they are there")
 			t.check(not closed, "it was closed in the middle where it was to be")
 		t.check(not pk.looking() and pk.spots == f.spots and pk.spot == f.spots[0], "then the places, the first one picked: %s" % [pk.spots])

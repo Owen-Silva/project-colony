@@ -102,6 +102,8 @@ func _look_at(what: String, to: int) -> void:
 		part.check += Time.get_ticks_usec() - t
 		return why
 	_say("%s: open %.1f ms" % [what, opened])
+	if pk.looking():
+		await qa.shot("probe-%s-looking" % what.replace(" ", "-"))
 	_rec_on()
 	var n := 0
 	var sum := 0.0

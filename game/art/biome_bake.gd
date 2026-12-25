@@ -531,7 +531,7 @@ static func recipes_ready() -> bool:
 	preload_recipes()
 	return _recipes != null or recipes_preloaded()
 
-const GATHER := 4                      # recipe scripts recipes_step() picks up in one frame (all at once: 80 ms in the cloud)
+const GATHER := 4                      # recipe scripts recipes_step() picks up in one frame (under 12 ms in the cloud)
 
 ## For a window that must not stop the game: starts the loading, then picks up a few scripts a call. True = recipes() costs
 ## nothing any more.
