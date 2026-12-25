@@ -1290,9 +1290,12 @@ class ChainPlayer extends S3.S3Player:
 		var rows: Array = []                       # [key, x, y, how much]
 		if r != R.STONE:
 			for d in s.world.deposits_in_rect(home.x - rad, home.y - rad, 2 * rad + 1, 2 * rad + 1):
-				if int(d.kind) == int(c.WAYS[r].dep) and c.deposit_left(int(d.id)) > 0 \
-						and d.tiles.any(func(p): return s.explore.is_explored(int(p.x), int(p.y))):
-					rows.append([int(d.id), int(d.cx), int(d.cy), 1])
+				if int(d.kind) != int(c.WAYS[r].dep) or c.deposit_left(int(d.id)) <= 0:
+					continue
+				var seen: Array = d.tiles.filter(func(p): return s.explore.is_explored(int(p.x), int(p.y)))
+				if not seen.is_empty():               # its middle when he sees that, else a part of it he does see
+					var mid := s.explore.is_explored(int(d.cx), int(d.cy)) as bool
+					rows.append([int(d.id), int(d.cx) if mid else posmod(int(seen[0].x), Defs.WORLD_W), int(d.cy) if mid else int(seen[0].y), 1])
 		else:
 			var cells := {}                        # 8 x 8 tiles -> [seen rock tiles looked at, their x, their y (from home)]
 			for oy in range(-rad, rad + 1, 2):
