@@ -219,6 +219,7 @@ var civs                                  # lane civs: sim/civs/civs.gd, other c
 var fx: Array = []                        # stage 3: view-only effects (fires, lightning, repairs); never saved or hashed
 var events: Array = []                    # view-only messages for toasts (not saved, not hashed)
 var event_to: Array = []                  # MP-CORE: recipient pid per `events` entry, -1 = everyone (view-only)
+var answers: Array = []                   # which of them refuse an order: their words, see answer() (view-only too)
 var view_rev := 0                         # mapfog: +1 per applied command; view caches (minimap) skip work while tick and this stand (not saved, not hashed)
 
 # Stage 2: the hero's pack (DESIGN "Hero carrying"). Resource id (Defs.RES_IDS) -> count, only
@@ -1283,7 +1284,7 @@ func _own_squads(cmd: Dictionary, ty: String, by: int) -> Dictionary:
 func _run(ty: String, cmd: Dictionary) -> void:
 	var bad := CmdCheck.refusal(cmd)   # rel-fix-net 2: a field missing, of the wrong type or out of range: nothing runs
 	if bad != "":
-		event(bad, _acting)
+		answer(bad, _acting)
 		return
 	if ty.begins_with("cit_"):      # citizens (lane cit1, CITIZENS_CONTRACT 2): the families' government commands
 		var why_c: String = colony.cit.apply_command(cmd) if colony.cit != null else "Citizens are off in this world."
@@ -1432,7 +1433,7 @@ func _run(ty: String, cmd: Dictionary) -> void:
 		"space_rocket":   # SPACE pad (sim/space/pad.gd): order a ship on a launch pad, or stop the one being built
 			var pe: String = Pad.command(colony, cmd.get("pad", 0), cmd.get("on", true), cmd.get("kind", 0))
 			if pe != "":
-				event(pe, _acting)
+				answer(pe, _acting)
 		"road_remove":
 			Industry.road_remove(colony, int(cmd.get("x", 0)), int(cmd.get("y", 0)), int(cmd.get("x2", cmd.get("x", 0))), int(cmd.get("y2", cmd.get("y", 0))))
 		# stage 5: army commands, validated in Army; navy-n5 appended the ship ones (PROTO 7)
@@ -2438,6 +2439,14 @@ func event(msg: String, to := -1) -> void:
 	if events.size() > 20:
 		events.pop_front()
 		event_to.pop_front()
+
+## An order of player `to` was refused, `msg` says why: the HUD shows it at once, where news waits for its turn or for a
+## screen to close (game/main.gd _say_events). Told by its words: colony.gd puts lines of its own into `events`.
+func answer(msg: String, to: int) -> void:
+	event(msg, to)
+	answers.append(events.back())
+	if answers.size() > 20:
+		answers.pop_front()
 
 # --- Hero health, combat, respawn ------------------------------------------------------
 

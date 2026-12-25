@@ -89,7 +89,7 @@ const KNOWN := [
 		"officials.gd": "overrules",
 		"orders.gd": "pick_spent probe_spent",
 		"planner.gd": "cheap_last cheap_max full_calls full_min_gap warm_calls",
-		"sim.gd": "event_to events fx view_rev wx_gen",
+		"sim.gd": "answers event_to events fx view_rev wx_gen",
 		"trade.gd": "ap_log work",
 		"transport.gd": "_view_ev last_reason",
 		"world.gd": "dirty_chunks gen_count last_gen_usec map_dirty",
