@@ -1270,6 +1270,7 @@ class Alarm extends PanelContainer:
 	var _said: Array = []               # [[body, who, text]] as drawn
 	var _tight := false                 # it has no free place in one line: it stands between the goal cards and the map
 	var _key: Array = []                # what that was found out for
+	var _room := INF                    # and the width it has there
 
 	func _init() -> void:
 		name = "OrbitAlarm"
@@ -1349,14 +1350,15 @@ class Alarm extends PanelContainer:
 			_key = key
 			_tight = false
 		var strip := _strip(goals, win, k)
-		_break(strip.y - strip.x if _tight else win.x - 20.0 * k)
-		hud.place_banner(self)
+		_room = strip.y - strip.x if _tight else INF
+		hud.place_banner(self)                # it asks fit() for the width
 		if not visible:
 			return
 		size = get_combined_minimum_size()
 		if not _tight and goals.has_area() and goals.intersects(get_global_rect()) and strip.y - strip.x > 160.0 * k:
 			_tight = true
-			_break(strip.y - strip.x)
+			_room = strip.y - strip.x
+			_break(_room)
 			size = get_combined_minimum_size()
 		if _tight:
 			position = Vector2(roundf((strip.x + strip.y - size.x) / 2.0), maxf(hud._bars().x, 0.0) + 4.0 * k)
@@ -1379,6 +1381,10 @@ class Alarm extends PanelContainer:
 			if r.has_area() and r.position.x > goals.end.x:
 				right = minf(right, r.position.x)
 		return Vector2(goals.end.x + 4.0 * k, right - 4.0 * k)
+
+	## The HUD's word (place_banner): the widest the card may be, `w` px.
+	func fit(w: float) -> void:
+		_break(minf(w - 20.0 * Theme_.ui_scale, _room))
 
 	func _break(room: float) -> void:
 		for r in col.get_children():
