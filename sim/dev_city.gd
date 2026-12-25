@@ -278,11 +278,27 @@ static func _refill(hh, full: int) -> void:
 ## market and the rest went to public services, so the city would land with no logs, stone or planks and under a
 ## day of food. Put the finite stock back (the same SUPPLY_DAYS / BUILD_GOODS as step 6) and raise the reserve to
 ## it, so the state keeps it instead of selling it on (a player can lower it on the Stockpile tab).
+## Lane space-test: not for what the generators burn. No workshop draws a good down past the state's reserve
+## (HostColony.avail_for), so with all the coal reserved nobody carried any to them and the launch pad had no power.
+## Coal keeps the charter's own reserve, as in a player's town.
 static func _restock(sim, want: Array) -> void:
 	_stock_to(sim, want, false)
 	var g = sim.colony.econ.gov
+	var burned := _burned(sim)
 	for r in Defs.RES_COUNT:
-		g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
+		if not burned.has(r):
+			g.reserve[r] = maxi(int(g.reserve[r]), int(want[r]))
+
+## The goods the city's generators burn.
+static func _burned(sim) -> Array:
+	var out: Array = []
+	for b in sim.colony.buildings:
+		var d: Dictionary = Defs.bdef(b.kind)
+		if d.has("craft") and str(d.craft.out) == "fuel":
+			for row in d.craft.ins:
+				if not out.has(int(row[0])):
+					out.append(int(row[0]))
+	return out
 
 ## Every kind the plan builds: homes for `families` (stone houses for one in STONE_HOUSE_EVERY), shelters, PLAN.
 static func _plan(families: int) -> Array:

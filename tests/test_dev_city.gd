@@ -285,14 +285,44 @@ func test_dev_city_space(t) -> void:
 	var pad: Dictionary = pads[0]
 	t.check(int(pad.workers) > 0, "it has workers (%d)" % int(pad.workers))
 	t.check(Pad.order(c, int(pad.id), true) == "", "a rocket can be ordered")
+	var pw := _pad_power(s, pad, 6000)
+	t.check(int(pw.on) >= 0 and int(pw.on) < 1500, "the pad has power within 50 seconds (%d): %s" % [int(pw.on), Pad.why(s, pad)])
+	t.check(int(pw.off) == 0, "and keeps it: %d ticks without in the first 6000" % int(pw.off))
+	t.check(int(c.econ.gov.reserve[Defs.Res.STONE]) >= DevCity.BUILD_GOODS, "the state still keeps its building goods")
+
+## Runs n ticks. -> {"on": the first tick the pad had power, -1 = never, "off": ticks without after that}
+static func _pad_power(s, pad: Dictionary, n: int) -> Dictionary:
+	var c = s.colony
 	var gens: Array = c.buildings.filter(func(b): return String(b.kind) == "coal_generator" and Power.dist_to_foot(c.center(pad), b) <= 14)
 	var on := -1
-	for i in 6000:
+	var off := 0
+	for i in n:
 		s.step()
-		if i % 750 == 0:
+		if i % 750 == 0 or i == n - 1:
 			print("dev_city: tick %d pad pw %d; generators %s; coal %d" % [i, int(pad.get("pw", 0)), gens.map(func(g): return [g.x - pad.x, g.y - pad.y,
 				int(g.workers), int(g.get("fuel", 0)), int(g.inp[Defs.Res.COAL])]), int(c.stock[Defs.Res.COAL])])
-		if on < 0 and int(pad.get("pw", 0)) > 0:
+		if int(pad.get("pw", 0)) <= 0:
+			off += 1 if on >= 0 else 0
+		elif on < 0:
 			on = i
-	print("dev_city: the pad has power after %d ticks" % on)
-	t.check(on >= 0 and on < 1500, "the pad has power within 50 seconds (%d): %s" % [on, Pad.why(s, pad)])
+	print("dev_city: the pad has power after %d ticks, then %d ticks without" % [on, off])
+	return {"on": on, "off": off}
+
+## The control: the same town and pad with the reserves the charter itself sets (no econ years, so no _restock), as a
+## player's town has them. 300 coal in store is enough there, so the missing power was the start's fault, not the game's.
+func test_dev_city_pad_power_with_charter_reserves(t) -> void:
+	Sim.citizens_new_worlds = true
+	var s = Sim.new(); s.new_game(SEED + 2)
+	Sim.citizens_new_worlds = false
+	s.enqueue(Commands.set_difficulty(0, Defs.Difficulty.CHILL))
+	var r: Dictionary = DevCity.setup_new(s, DevCity.FAMILIES, false)
+	var c = s.colony
+	t.check(String(r.charter) == "" and c.econ.chartered(), "the charter is signed: '%s'" % String(r.charter))
+	t.check(int(c.econ.gov.reserve[Defs.Res.COAL]) == 0, "it reserves no coal (%d)" % int(c.econ.gov.reserve[Defs.Res.COAL]))
+	var pads: Array = c.buildings.filter(func(b): return String(b.kind) == "launch_pad" and b.done)
+	t.check(pads.size() == 1, "one launch pad stands (%d)" % pads.size())
+	if pads.is_empty():
+		return
+	print("dev_city: control, coal %d" % int(c.stock[Defs.Res.COAL]))
+	var on := int(_pad_power(s, pads[0], 1500).on)
+	t.check(on >= 0, "the pad has power within 50 seconds (%d)" % on)
