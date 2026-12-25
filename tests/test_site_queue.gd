@@ -331,5 +331,7 @@ func test_sitequeue_old_save_load(t) -> void:
 	print("SITEQUEUE old site: after 10 hours %s, after 30 hours %s" % [str(runs[0][1]), str(runs[0][2])])
 	t.check(int(runs[0][4]) == 90, "setup: the old site still wants its 90 (%d)" % int(runs[0][4]))
 	t.check(int(runs[0][1][0]) == 0 and int(runs[0][1][1]) > 0, "before its day the small ones get them: %s" % str(runs[0][1]))
-	t.check(int(runs[0][2][0]) > 30, "from its day on the old one: %s" % str(runs[0][2]))
+	# (Planks change hands only in some of the hours, 4 at a time; two hours of the last twenty are still before its day.)
+	t.check(int(runs[0][2][0]) >= 12, "from its day on the old one gets them: %s" % str(runs[0][2]))
+	t.check(int(runs[0][2][1]) + int(runs[0][2][2]) <= int(runs[0][1][1]) + int(runs[0][1][2]) + 8, "and the small ones no more: %s, then %s" % [str(runs[0][1]), str(runs[0][2])])
 	t.check(runs[0] == runs[1], "saved and loaded in the middle of the wait: the same run (%s and %s)" % [str(runs[0][2]), str(runs[1][2])])
