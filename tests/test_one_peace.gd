@@ -206,24 +206,27 @@ func test_one_peace_made_while_it_slept(t) -> void:
 	t.check(not _foes(s) and s.army.is_live(x[2]) and TP._hpq(s.army, x[2]) >= hp, "and no shot falls: %d of %d" % [TP._hpq(s.army, x[2]), hp])
 	t.check(Rest.at_war(s) == [], "no war holds it awake: %s" % [Rest.at_war(s)])
 
+## It falls asleep in peace and sleeps on while the peace stands. Only the end of the peace may wake it: a ship that landed
+## a moment ago would wake it as well, and then this test says nothing (_nap).
 func test_one_peace_over_while_it_slept(t) -> void:
 	var g := _two(t, false)
 	var u = g[0]
 	var to: int = g[1]
 	_make(u, "peace")
 	u.step()
-	if u.bodies.has(to):
-		Rest.put_to_sleep(u, to)
+	_nap(u, to)
 	t.check(u.naps[to].war == [], "setup: it fell asleep in peace: %s" % [u.naps[to].war])
+	Z._steps(u, 2 * Rest.LOOK + Rest.CALL)
+	t.check(u.naps.has(to), "setup: nothing wakes it while the peace stands")
 	_pact(u, 1, 0, "break", "peace")
 	_soon(u, Rel.S_END, 0, 1, 2)
 	var v = Apart._again(t, u, "asleep, the notice running")
 	for w in [u, v]:
-		for i in 2 * Rest.LOOK:
+		var woke := false
+		for i in 2 * Rest.LOOK + Rest.CALL + 5:
 			w.step()
-			if w.bodies.has(to):
-				break
-		t.check(w.bodies.has(to) or w.naps[to].war == [0, 1], "the war there goes on, as it would have beside him")
+			woke = woke or w.bodies.has(to)
+		t.check(woke, "the war there goes on, as it would have beside him")
 	t.check(F._hash(v) == F._hash(u), "the same after a load")
 
 # --- 6 and 7: allies, a ban, a planet asked directly ------------------------------------------------------------------
