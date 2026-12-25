@@ -1862,12 +1862,13 @@ static func alert_line(sim, b: Dictionary, st := "?") -> String:
 ## Lane fs-final (simp-c finding): the home-side red line's next step. True to the sim: Pathfind walks only passable
 ## terrain past other buildings (World.passable), so moving what blocks the way or bridging water (bridges.gd clears
 ## the flag) gives a way there; a road only speeds walking (Defs.ROAD_SPEED_PCT) and makes no new way.
+const UNREACH_STEP := "Clear a path or build a bridge to it."
+
 ## Lane closed-off: the red line's status word, asked when the panel opens and then once a second, not at every refresh.
 const WAY_MS := 900              # refresh() comes every 250 ms: the fourth one asks
 var _way_at := 0
 var _way_word := ""
 const SHUT_LINE := "Nobody can get in: buildings stand all round it.\nTake one of them away to open a way."
-const UNREACH_STEP := "Clear a path or build a bridge to it."
 
 ## v0.2.3 polish2 (item 5) + crew boats (lane v023-crewsail): why and what to do, when no walk joins the crate to a
 ## claim building (the sim's own test: Colony._cut_off, the one outpost placement and the home rule use). Outposts
