@@ -164,6 +164,8 @@ func run() -> int:
 				tk_sum += u
 				tk_n += 1
 				tk_max = maxi(tk_max, u)
+				if ph != null:
+					ph.tick()
 			_hour()
 		Pathfind.fail_log.clear()
 		if (d + 1) % every == 0 or d + 1 == days:

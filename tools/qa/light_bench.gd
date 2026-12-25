@@ -1,6 +1,8 @@
 extends SceneTree
 ## Lane power-coal: what the crew's step (CitHost._staff_step) and the question "how much may this workshop draw"
 ## (avail_for) cost in a town with 12 coal stations on one grid of about 100 buildings. Lines: "LB <case> n= avg_us= max_us=".
+## "LB first": the first question after a building is finished, and the crossing of the next whole second right after it
+## (Power.tick_second), at this size and in a town of about 600 buildings, 200 of them on the grid.
 ## The last is "LB DONE". Run old and new on one runner: tools/qa/cloud_light_bench.sh
 const Defs = preload("res://sim/defs.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
@@ -52,5 +54,33 @@ func _initialize() -> void:
 		for k in 20000:
 			h.avail_for(b, R.COAL)
 		print("LB avail_for %s n=20000 avg_ns=%d" % [b.kind, (Time.get_ticks_usec() - t0) / 20])
+	_first(c, gens[0])
+	for i in 480:
+		var kind := "power_pole" if i % 4 == 0 else ("machine_shop" if i % 4 == 1 else "house")
+		var b := BrickT._add(s, kind, at + Vector2i((i % 40) * 3 - 60, 40 + (i / 40) * 3))
+		if kind == "machine_shop":
+			b.workers = 1                  # wants power (counted only: nobody is moved there)
+	_first(c, gens[0])
 	print("LB DONE")
 	quit()
+
+
+## Finishing a building is what makes both grids stale (Colony._bld_epoch).
+func _first(c, gen: Dictionary) -> void:
+	var p = c.power
+	var rows := {"question": [], "again": [], "second": [], "second_again": []}
+	var clock := func(k: String, f: Callable) -> void:
+		var t0 := Time.get_ticks_usec()
+		f.call()
+		rows[k].append(Time.get_ticks_usec() - t0)
+	for i in 40:
+		c._bld_epoch += 1
+		clock.call("question", func(): p.short_without(c, gen))
+		clock.call("again", func(): p.short_without(c, gen))
+		clock.call("second", func(): p.tick_second(c, {}))
+		clock.call("second_again", func(): p.tick_second(c, {}))
+	var line := "LB first buildings=%d on_grid=%d nodes=%d" % [c.buildings.size(), p._net.size(), p._g_nodes.size()]
+	for k: String in rows:
+		rows[k].sort()
+		line += " %s_mid_us=%d %s_max_us=%d" % [k, rows[k][20], k, rows[k][39]]
+	print(line)

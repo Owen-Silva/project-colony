@@ -6,6 +6,10 @@ extends RefCounted
 ##   COLD  a station with people in it and no fuel (dark or not), and what each of them does
 ##   LEAK  every midnight: a building that counts more or fewer goods on the way (inp_inc) than people carry to it
 ##   POWER the totals
+##   COAL  where the coal went (only when the caller asks tick() after every step): eaten = what left the coal inside the
+##         buildings when a batch began, by "town:" / "firm:" / "family:" and kind. market = dug + what was in sight at the
+##         start - eaten - lost - what is in sight now: the net the state office sold (below 0: bought in); in sight =
+##         store, buildings, carried, on the ground.
 
 const Defs = preload("res://sim/defs.gd")
 const Levels = preload("res://sim/levels.gd")
@@ -26,6 +30,13 @@ var cold_why := {}                      # the same causes for every cold station
 var after := {}                         # the least and most coal of the dark hours with coal in the store
 var first := -1
 var cold_rows := 0
+var ticks := 0
+var eaten := {}                         # "town:coal_generator" -> coal
+var lost := 0                           # burnt with a building on fire
+var fires: Array = []                   # the buildings that can take coal, listed every hour
+var was := {}                           # building id -> coal inside after the last tick
+var sight0 := 0
+var dug0 := 0
 
 
 func setup(sim, t: String, out: Callable) -> void:
@@ -74,6 +85,52 @@ func _booked() -> Dictionary:
 	return out
 
 
+## After every step. A load brought in and a batch begun in the very same tick show as their difference (seldom; it then
+## stands under market).
+func tick() -> void:
+	if ticks == 0:
+		sight0 = _in_sight()
+		dug0 = int(s.colony.produced[R.COAL])
+	if ticks % (DAY / 24) == 0:
+		_list_fires()
+	ticks += 1
+	for b in fires:
+		var id := int(b.id)
+		var now := int(b.inp[R.COAL])
+		var gone := int(was.get(id, now)) - now
+		if gone > 0:
+			if int(b.get("fire", 0)) > 0:
+				lost += gone
+			else:
+				var k := ("town:" if _own(b) else ("firm:" if b.has("eo") else "family:")) + String(b.kind)
+				eaten[k] = int(eaten.get(k, 0)) + gone
+		was[id] = now
+
+
+func _list_fires() -> void:
+	fires.clear()
+	for b in s.colony.buildings:
+		if not b.done:
+			continue
+		var d: Dictionary = Levels.row(b)
+		var rows: Array = d.get("crafts", []) + ([d.craft] if d.has("craft") else [])
+		for rc in rows:
+			if (rc.ins + rc.get("opt", [])).any(func(e): return int(e[0]) == R.COAL):
+				fires.append(b)
+				break
+
+
+func _in_sight() -> int:
+	var c = s.colony
+	var n := int(c.stock[R.COAL]) + int(c.ground.count_res(R.COAL))
+	for b in c.buildings:
+		n += int(b.inp[R.COAL]) + int(b.out[R.COAL])
+	for a in c.agents:
+		if int(a.carry) == R.COAL:
+			n += int(a.amt)
+	return n
+
+
 func hour() -> void:
 	var c = s.colony
 	var h = c.cit_host
@@ -110,8 +167,8 @@ func hour() -> void:
 		var fuel := int(b.get("fuel", 0))
 		crewed += int(int(b.workers) > 0)
 		burning += int(fuel > 0)
-		var mk: int = h._makers_keep(b, R.COAL)
-		makers = maxi(makers, mk)
+		makers = maxi(makers, h._makers_keep(b, R.COAL))
+		var mk: int = h._makers_part(b, R.COAL) if h.has_method("_makers_part") else h._makers_keep(b, R.COAL)
 		draw = h.avail_for(b, R.COAL)
 		var why := _why(b, have, state if old_keep else 0, sites, mk, draw) if fuel <= 0 else ""
 		var n = by.get(int(c.power.net_of(int(b.id))))
@@ -239,3 +296,11 @@ func total(more := "") -> void:
 		tag, float(s.tick) / DAY, float(first) / DAY, more, str(pw).replace(" ", ""), str(town).replace(" ", ""),
 		str(by_gen).replace(" ", ""), str(cold_why).replace(" ", ""), str(after).replace(" ", ""), int(c.produced[R.BRICKS]),
 		int(c.produced[R.CONCRETE]), int(c.produced[R.GLASS]), public, all, c.population()])
+	if ticks > 0:
+		var sum := lost
+		for k: String in eaten:
+			sum += int(eaten[k])
+		var dug := int(c.produced[R.COAL]) - dug0
+		var sight := _in_sight()
+		say.call("COAL %s days=%.1f dug=%d eaten=%s lost=%d in_sight=%d..%d market=%d" % [tag, float(ticks) / DAY, dug,
+			str(eaten).replace(" ", ""), lost, sight0, sight, sight0 + dug - sum - sight])
