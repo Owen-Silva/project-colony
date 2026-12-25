@@ -3376,6 +3376,8 @@ func _way_empty(b: Dictionary) -> String:
 				said = said.get_slice(at, 0)
 			if said.begins_with("Free crew"):
 				why = "free crew are kept for building"
+			elif said.begins_with(def(b.kind).name + " needs "):   # small-10: the name stands before it, "School" is enough
+				why = "it" + said.trim_prefix(def(b.kind).name).trim_suffix(" credentials")
 			elif said != "":
 				why = said[0].to_lower() + said.substr(1)
 	return line if line.length() + why.length() > 73 else line + ": " + why
