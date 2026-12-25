@@ -37,7 +37,10 @@ static func _sort(n: Node) -> void:
 	for c in n.get_children():
 		_sort(c)
 
+## v034-join: a screen built late (m._process) guesses the scale from the headless root window, 64 px small: the margins
+## then counted at 1x under a 2x or 3x panel. The game's own scale goes back first.
 func _settle(m) -> void:
+	GameTheme.ui_scale = GameTheme.scale_for(m.get_viewport().get_visible_rect().size)
 	for i in 3:
 		for r in [m.hud_colony.root, m.hud_survival.root, m.hud.root, m.console.box, m.menu_bar.more, m.menu_bar.hint_box]:
 			_sort(r)

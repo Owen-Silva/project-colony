@@ -101,6 +101,7 @@ func _card(hud, m, kind: String, case: String) -> Dictionary:
 		hud._settle(m)
 	var out := {}
 	if hc.panel.is_visible_in_tree():
+		var k: int = GameTheme.scale_for(m.get_viewport().get_visible_rect().size)
 		var box: Rect2 = hc.panel.get_global_rect()
 		var say := ""
 		if not Rect2(Vector2.ZERO, m.get_viewport().get_visible_rect().size).grow(1).encloses(box):
@@ -112,6 +113,10 @@ func _card(hud, m, kind: String, case: String) -> Dictionary:
 		hud._settle(m)
 		if hc.panel.get_global_rect() != box:
 			say = "does not stand still: %s, then %s" % [box, hc.panel.get_global_rect()]
+		if GameTheme.ui_scale != k:
+			say = "judged at scale %d, not %d" % [GameTheme.ui_scale, k]
+		elif hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED and hc._mid_box.size.y < 24 * k - 0.5:
+			say = "only %d px of its middle part show" % hc._mid_box.size.y        # two lines and a half
 		out = {"box": box, "over": box.intersects(hc._hotbar_rect()), "bad": say, "parts": " mid %d of %d, details %d of %d, hint %d, red %d" % [hc._mid_box.size.y,
 			hc._mid.size.y, hc._info_box.size.y, hc._info.size.y, hc._hint.size.y if hc._hint.visible else 0.0,
 			hc._alert.size.y if hc._alert.visible else 0.0]}
