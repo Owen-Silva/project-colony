@@ -10,6 +10,8 @@ const BrickT = preload("res://tests/test_bricks.gd")
 const FirstT = preload("res://tests/test_brick_first.gd")
 const CrewT = preload("res://tests/test_crew_post.gd")
 const CitT = preload("res://tests/test_citizens_charter.gd")
+const Contract = preload("res://ui/contract.gd")
+const ColonyHud = preload("res://ui/colony_hud.gd")
 const R = Defs.Res
 
 ## A chartered town with a coal station and a kiln, nothing waited for, and the player's coal reserve.
@@ -361,8 +363,13 @@ func test_light_first_makers_words_when_it_is_gone(t) -> void:
 	c.set_workers(int(w[4].id), 1)
 	w[4].inp[R.COAL] = 0
 	FirstT._hold(c, R.COAL, 0)
-	var say: String = Industry.status(c, w[4])
-	t.check(int(w[4].workers) == 1 and say.contains("coal"), "the kiln: '%s'" % say)
+	var lines := "\n".join(ColonyHud.building_lines(w[3], w[4]))
+	t.check(int(w[4].workers) == 1 and lines.contains("No coal in the store.") and not lines.contains("town has enough"), "its panel: %s" % lines)
+	var say: String = Contract.maker_line(c, "kiln")
+	t.check(say == "Your kiln stands still: no coal in the store.", "the site that waits for bricks: '%s'" % say)
+	w[4].inp[R.COAL] = 50
+	say = Contract.maker_line(c, "kiln")
+	t.check(say == "Your kiln makes bricks.", "with coal inside: '%s'" % say)
 
 ## The two grids hand each other the graph after a building is finished: the same as one built afresh, and nothing shared.
 func test_light_first_grid_handed_over(t) -> void:
