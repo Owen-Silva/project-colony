@@ -75,6 +75,13 @@ if [[ " $WHAT " == *" range "* ]]; then
 				[ "$(grep -c "HC SOLD" "$d/sim/econ/market.gd")" = 1 ] || { echo "TREE BAD $x!sales"; bad=$((bad + 1)); }
 				x+="_sales"; continue
 			fi
+			if [ "$f" = gone ]; then      # base!gone = the economy's hash every hour before its sites are worked, and every site given up (lane firm-goods)
+				cn="$d/sim/econ/construction.gd"
+				sed -i -e 's/^func work_hour(h: int) -> void:$/&\n\tprint("HC HOUR h=%d econ=%d" % [h, econ().state_hash()])/' \
+					-e '/^func cancel(pid: int, cause: int) -> void:$/,/^\tp.end_h = e.h$/s/^\tp.end_h = e.h$/&\n\tprint("HC GONE h=%d pid=%d kind=%s owner=%d cause=%d idle=%d" % [e.h, pid, p.kind, p.owner, cause, int(e.h) - int(p.last_h)])/' "$cn"
+				[ "$(grep -c "HC HOUR" "$cn")" = 1 ] && [ "$(grep -c "HC GONE" "$cn")" = 1 ] || { echo "TREE BAD $x!gone"; bad=$((bad + 1)); }
+				x+="_gone"; continue
+			fi
 			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
 			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
 			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
