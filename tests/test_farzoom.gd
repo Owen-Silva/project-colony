@@ -305,3 +305,70 @@ func scene_test_farzoom_first_frame_has_both_kinds(t) -> void:
 		r.set_zoom(2.0)
 		r.update_view(c.x, c.y, Vector2(1280, 720) / 2.0)
 	r.get_parent().queue_free()
+
+## The wheel 0.5x -> 0.25x, its frames drawn up to number n (from the 3rd on the camera stands at 0.25x).
+static func _wheel_out(r, from: int, to: int) -> int:
+	var holes := 0
+	for i in range(from, to + 1):
+		holes += _glide_frame(r, lerpf(0.5, 0.25, i / 3.0) if i < 3 else 0.25, 0.25)[1]
+	return holes
+
+static func _wheel_ready(r) -> void:
+	r.far_period_fixed = 0
+	r.set_zoom(0.25)
+	_view(r, 0.25)
+	r.set_zoom(0.5)
+	_view(r, 0.5)
+	r.far_period_fixed = 1000000
+	r.far_fps_fixed = 60.0
+
+## Lane small-8: after the wheel the earlier tiles stand in for many frames. Ground that changes meanwhile is drawn next,
+## then the ground beside it, then the rest; still 3 a frame. (Its turn came by the distance from the middle.)
+func scene_test_farzoom_changed_ground_is_drawn_next(t) -> void:
+	for at: int in [1, 4]:                         # before the wheel's first frame (no new tile yet), and after its end
+		var r = _make(t)
+		_wheel_ready(r)
+		var holes: int = _wheel_out(r, 1, at - 1)
+		var hit := Vector2i(23, 12)                 # chunk (11, 6), at the edge of what 0.5x showed
+		t.check(not r._ftiles.has(hit), "at %d: the tile is drawn already, this proves nothing" % at)
+		var w = r.world
+		var x: int = 12 * Defs.CHUNK_SIZE - 3
+		var y: int = 6 * Defs.CHUNK_SIZE + 3
+		w.set_tile(x, y, 1 if w.tile(x, y) != 1 else 2)
+		var came := {}
+		var most := 0
+		for i in range(at, at + 30):
+			var had: Array = r._ftiles.keys()
+			holes += _wheel_out(r, i, i)
+			var new: Array = r._ftiles.keys().filter(func(k): return not had.has(k))
+			for k in new:
+				came[k] = i
+			if i > 3:
+				most = maxi(most, new.size())
+		var own: Array = [Vector2i(22, 12), Vector2i(22, 13), hit, Vector2i(23, 13)].map(func(k): return came.get(k, 0) - at + 1)
+		print("  farzoom edit before frame %d: its four tiles came in frame %s after it, at most %d new ones in a frame" % [at, own, most])
+		t.check(came.has(hit) and own.max() <= 2, "at %d: the changed ground came in frame %s" % [at, own])
+		if at == 4:
+			var beside: int = maxi(came.get(Vector2i(23, 11), 999), came.get(Vector2i(23, 14), 999))
+			var other: int = mini(came.get(Vector2i(18, 12), 0), came.get(Vector2i(18, 13), 0))
+			t.check(beside <= other, "the ground beside it came in frame %d, the far side in %d" % [beside, other])
+		t.check(most <= ChunkRenderer.FAR_GLIDE_TILES and holes == 0, "at %d: %d new tiles in a frame, %d points without ground" % [at, most, holes])
+		t.check(_tiles_exact(r, 0.25) and r._fnew.is_empty(), "at %d: not the tiles of 0.25x in the end" % at)
+		r.get_parent().queue_free()
+
+## Lane small-8: a world left while the earlier zoom's tiles still stood in, and another one opened: the first frame
+## showed the ground of the world before.
+func scene_test_farzoom_a_new_world_shows_no_old_ground(t) -> void:
+	var r = _make(t)
+	_wheel_ready(r)
+	_wheel_out(r, 1, 4)
+	t.check(not r._fback.is_empty() and not r._ftiles.is_empty(), "no earlier tiles: this proves nothing")
+	var old: Array = r._fback.duplicate()
+	r.setup(World.new(6))
+	r.clear()                                      # main._attach, then _reset_view
+	var n0: int = r.far_renders
+	r.update_view(10.5 * ChunkRenderer.CHUNK_PX, 6.5 * ChunkRenderer.CHUNK_PX, Vector2(1280, 720) / 0.25)
+	var shown: int = r._fhold.get_children().filter(func(s): return s.visible).size()
+	t.check(r._fback.is_empty() and shown == r._ftiles.size(), "%d of %d earlier tiles are still shown" % [r._fback.size(), old.size()])
+	t.check(r.far_renders - n0 == r._ftiles.size(), "%d tiles drawn, %d shown" % [r.far_renders - n0, r._ftiles.size()])
+	r.get_parent().queue_free()

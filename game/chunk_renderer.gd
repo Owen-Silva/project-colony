@@ -371,6 +371,7 @@ func _switch(p) -> bool:
 func clear() -> void:
 	for k in _live.keys():
 		_release(k)
+	_far_drop()                                    # the earlier zoom's tiles would show the world before this one
 
 func loaded_count() -> int:
 	return _live.size()
