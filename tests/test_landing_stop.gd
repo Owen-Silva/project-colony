@@ -43,6 +43,22 @@ func test_the_flag_is_looked_at_by_the_row(t) -> void:
 			Landing.find(world, x, y, s)
 			t.check(s.n <= most + 3, "start %d: on after %d looks, it ends there (%d looks)" % [i, most, s.n])
 
+## The first look for a landing point takes up to 64 draws, more than a second on some planets: one look per draw.
+func test_the_flag_ends_the_draws(t) -> void:
+	var b := _made(t)
+	var most_looks := 0
+	for land_seed: int in range(b.seed, b.seed + 12):
+		var plain: Vector2i = Sim.Player.land_point(land_seed, 0, null)
+		var c := Counted.new()
+		t.check(Sim.Player.land_point(land_seed, 0, null, c) == plain, "seed %d: a flag nobody sets changes nothing" % land_seed)
+		t.check(c.n > 0, "seed %d: the flag is looked at" % land_seed)
+		most_looks = maxi(most_looks, c.n)
+		var s := Counted.new()
+		s.most = 0
+		Sim.Player.land_point(land_seed, 0, null, s)
+		t.check(s.n == 1, "seed %d: on: it ends before the first draw (%d looks)" % [land_seed, s.n])
+	print("  most draws %d" % most_looks)
+
 func test_a_stopped_planet_hands_back_nothing(t) -> void:
 	var b := _made(t)
 	Sim.warm_ground()

@@ -152,7 +152,8 @@ static func land_draw(rng: RandomNumberGenerator) -> Vector2i:
 ## (WorldGen.coast_starts with Sim._ocean_landing's arguments) has a node of the largest sea within
 ## LAND_WATER_FIRST_RINGS node rings (Sim._ocean_landing then lands by that start); none: the first draw (today's
 ## point). Reads the node grid of `gen` (Sim.new_game passes its new world's) or of a throwaway WorldGen of the seed.
-static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
+## `stop` (Books.Stop, on a worker): looked at once per draw; on = nobody reads the answer, it just ends.
+static func land_point(world_seed: int, p: int, gen = null, stop = null) -> Vector2i:
 	var rng := land_rng(world_seed, p)
 	var first := land_draw(rng)
 	if p != 0 or not land_water_on or not LAND_WATER_REQUIRE:
@@ -173,6 +174,8 @@ static func land_point(world_seed: int, p: int, gen = null) -> Vector2i:
 		return first
 	var q := first
 	for k in LAND_WATER_FIRST_DRAWS:
+		if stop != null and stop.on:
+			return first
 		if k > 0:
 			q = land_draw(rng)
 		if prof_on:

@@ -24,7 +24,7 @@ if [ -n "$OLD" ]; then
 		bash tools/qa/cloud_space_tests.sh "$2" | tee tests.txt
 		grep -q "TESTS GATE OK" tests.txt || bad=1
 	fi
-	F="game/landing_search.gd sim/sim.gd sim/space/books.gd sim/space/landing.gd sim/space/universe.gd"
+	F="game/landing_search.gd sim/sim.gd sim/player.gd sim/space/books.gd sim/space/landing.gd sim/space/universe.gd"
 	git checkout -q "$OLD" -- $F || bad=1
 	mv tests/test_landing_stop.gd test_landing_stop.away       # it names what the old files do not have
 	probe old 0
