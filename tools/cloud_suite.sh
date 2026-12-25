@@ -2,7 +2,7 @@
 # Full headless test suite on cloud (cloudtest, Linux): imports, runs tests/run_tests.gd, prints every FAIL/SKIP
 # line, the runner's "N passed, M failed" summary and "script errors: N" (lines containing "SCRIPT ERROR").
 # Exits non-zero when the summary is missing, M > 0, or any SCRIPT ERROR was logged. Full log: suite_out/suite.log.
-# Parts: the test files are split over COLONY_SUITE_SHARDS (default 3; 1 = one process, the old way) processes at the
+# Parts: the test files are split over COLONY_SUITE_SHARDS (default 4; 1 = one process, the old way) processes at the
 # same time, each with its own user:// folder and log (suite_out/suite_<part>.log); then the files with a time budget
 # run by themselves ("alone", see tests/shard_times.txt). One "part <p>: N passed, M failed" line each, then ONE summary with
 # the counts added up. A part without a summary, or parts that together did not run every tests/test_*.gd file and the
@@ -19,7 +19,7 @@ G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/suite.log
 WD=${COLONY_SUITE_WATCHDOG_MIN:-30}
-N=${COLONY_SUITE_SHARDS:-3}
+N=${COLONY_SUITE_SHARDS:-4}
 [ -z "${COLONY_TEST_ONLY:-}" ] || N=1
 rm -f suite_out/suite*.log
 bash tools/godot_import.sh "$G" . suite_out/import.log || exit 1
