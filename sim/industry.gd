@@ -547,6 +547,9 @@ static func status(c, b: Dictionary) -> String:
 			var fw: String = c.cit_host.firm_why(b)
 			if fw != "":
 				return fw
+			var rs: String = c.cit_host.rest_status(b)    # small-5: it waits for an input the town keeps, at 0 of its good
+			if rs != "":
+				return rs
 		return "target reached"
 	if int(d.get("power_use", 0)) > 0 and b.workers > 0 and int(b.get("pw", 0)) < 100:
 		return "low power"

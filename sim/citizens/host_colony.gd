@@ -1093,6 +1093,9 @@ func pub_staff_why(bid: int) -> String:
 	if d.get("deposit", false) and c.deposit_left(int(b.get("dep", -1))) <= 0:
 		return "Its deposit is worked out."
 	if Automation.target_reached(c, b) or pub_stocked(b, 3):
+		var kept := rests_for(b, 3)
+		if kept >= 0:
+			return kept_say(b, kept, 3)
 		return "Stocked to its line. The crew works elsewhere until it runs down."
 	var kind := String(b.kind)
 	var free := 0
@@ -1917,6 +1920,44 @@ func input_kept(b: Dictionary, part: int = 4) -> int:
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1
+
+## Lane small-5: the input public workshop b stands still for although the town could use its good (pub_stocked through
+## _input_reserved), -1 = it does not rest, or it rests because enough of its good is there. For the words only.
+func rests_for(b: Dictionary, part: int = 4) -> int:
+	if (cit.idle_mode & 16) == 0 or int(b.get("own", 0)) != 0 or held.has(int(b.id)) or firm_rests(b):
+		return -1
+	var good: int = Automation.output_res(c, b)
+	if good < 0 or int(Defs.MEAL_VALUE[good]) > 0:
+		return -1
+	var stop := int(b.get("target", 0))
+	if stop > 0 and int(c.stock[good]) >= stop:
+		return -1
+	if cit.held(0, good) * 4 >= (PUB_KEEP + _site_need(0, good)) * 3:
+		return -1              # near its own line too: more of the input would not start it (one answer for both parts)
+	return input_kept(b, part)
+
+## Why b's workers stay away while the town keeps input r from it, and what the player can do. The first sentence is
+## what the Works row shows (212 art px).
+func kept_say(b: Dictionary, r: int, part: int = 4) -> String:
+	var nm := String(Defs.RES_NAMES[r]).to_lower()
+	var have: int = cit.held(0, r)
+	if have <= 0:
+		return "Waits for %s: the town has none. Get more %s." % [nm, nm]
+	var kind := kept_for(b, r)
+	if kind != "":
+		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
+		return "Leaves the %s for the %s. Public buildings are waiting for %s; get more %s." % [nm, String(row.name).to_lower(),
+			String(Defs.RES_NAMES[int(row.craft.out)]).to_lower(), nm]
+	if _state_keep(r) > 0 and have * part > _site_need(0, r) * 4:
+		return "Waits for %s: kept by the town. Lower the %s reserve (Economy, Taxes & levers) or get more %s." % [nm, nm, nm]
+	return "Waits for %s: kept for building sites. Get more %s." % [nm, nm]
+
+## The same as a building status (Industry.status); "" = it does not rest for an input.
+func rest_status(b: Dictionary) -> String:
+	var r := rests_for(b)
+	if r < 0:
+		return ""
+	return ("the town saves its %s" if cit.held(0, r) > 0 else "the town has no %s") % String(Defs.RES_NAMES[r]).to_lower()
 
 ## Who owns what a b-0 gatherer just picked up: the task's "co" (commons: the family; crew: public), else public.
 static func yield_owner(a: Dictionary) -> int:

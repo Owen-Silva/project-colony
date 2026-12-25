@@ -9,6 +9,8 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const QaLib = preload("res://tools/qa/qa_lib.gd")
 const Town = preload("res://tests/test_crew_wage.gd")
 const UL = preload("res://tests/test_ui_left.gd")
+const First = preload("res://tests/test_brick_first.gd")
+const Kept = preload("res://tests/test_kept_input.gd")
 
 var main
 var s
@@ -47,6 +49,7 @@ func _run() -> void:
 	await _reserve()
 	await _news()
 	await _cards()
+	await _kept()
 	print("S5 DONE %s shots=%d" % [tag, qa.shots.size()])
 	quit(0)
 
@@ -116,6 +119,24 @@ func _news() -> void:
 		main.hud.drop_toast(UL.LONG)
 		scr.close()
 		await qa.wait(0.3)
+
+## A glassworks that stands still because the town keeps its stone: its card, scrolled to the sentence.
+func _kept() -> void:
+	main.close_build()
+	await qa.wait(0.4)
+	var c = s.colony
+	var b: Dictionary = First._shop(s, "glassworks")
+	Kept._empty(c, b)
+	Kept._plenty(c, First.R.GLASS)
+	c.econ.gov.set_reserve(First.R.STONE, 200)
+	First._hold(c, First.R.STONE, 150)
+	main.select_building(int(b.id))
+	await qa.wait(1.0)
+	var why: Label = main.hud_colony.crew.add_why
+	main.hud_colony._mid_box.ensure_control_visible(why)
+	await qa.wait(0.5)
+	say("kept: shown %s in the window %s, lines %d of %d: '%s'" % [why.is_visible_in_tree(), _in_window(why), why.get_visible_line_count(), why.get_line_count(), why.text])
+	await qa.shot("%s_5_kept" % tag)
 
 func _cards() -> void:
 	main.tech_screen.open(s)

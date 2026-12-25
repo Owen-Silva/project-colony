@@ -18,7 +18,7 @@ for R in 1280x720 393x852 320x568; do
 	grep -q "auto shown true in the window true" "$L" || { echo "S5 BAD $R: no Auto button in the window"; bad=1; }
 	grep -q "after Auto: own \[\] auto shown false" "$L" || { echo "S5 BAD $R: Auto did not give it back"; bad=1; }
 	H=720; [ $R = 1280x720 ] && H=460
-	montage "$S"/s5/${R}_[13]_*.png -geometry "x$H+6+6" -tile 4x -background '#444' "$S/sheets/cards_$R.png"
+	montage "$S"/s5/${R}_[135]_*.png -geometry "x$H+6+6" -tile 4x -background '#444' "$S/sheets/cards_$R.png"
 	montage "$S"/s5/${R}_2_*.png -geometry "x$H+6+6" -tile 5x -background '#444' "$S/sheets/news_$R.png"
 done
 ONLY=a18_home,a18_goals,a18_shore,a18_shore_after SIZES="1280x720 393x852 320x568" bash tools/qa/cloud_left_ui.sh 2>&1 | tail -40 | cut -c1-300 | tee "$S/zone_tail.txt"
