@@ -125,6 +125,16 @@ var _mk_kind2 := [{}, {}]
 var _mk_kind: Dictionary:
 	get: return _mk_kind2[Look.on]
 	set(v): _mk_kind2[Look.on] = v
+## derived (lane power-coal): the sim tick _grid_ids was summed for; -1 whenever _need is counted anew (never saved)
+var _grid_tick2 := PackedInt64Array([-1, -1])
+var _grid_tick: int:
+	get: return _grid_tick2[Look.on]
+	set(v): Look.put(_grid_tick2, v)
+## derived: id -> true for the generators their network is short of power without
+var _grid_ids2 := [{}, {}]
+var _grid_ids: Dictionary:
+	get: return _grid_ids2[Look.on]
+	set(v): _grid_ids2[Look.on] = v
 ## derived (lane cit-idle2): the sim tick _short was judged for (never saved)
 var _short_tick2 := PackedInt64Array([-1, -1])
 var _short_tick: int:
@@ -1694,11 +1704,31 @@ func avail_for(b: Dictionary, r: int) -> int:
 ## What the town holds back of input r from its workshop b, past what the open public sites still need. avail_for (what is
 ## carried) and input_kept (who stays, and the words) both ask here, so they never differ. Nothing from a kiln, cement
 ## works or glassworks whose good is waited for (v0.3.1). Lane power-coal: light for the whole town comes before the
-## reserve, so the town's own coal station burns the reserve's coal too.
+## reserve, so the town's own coal station burns the reserve's coal too, and what the makers wait for as well while its
+## grid is short without it.
 func _held_back(b: Dictionary, r: int) -> int:
 	if good_waited_for(b):
 		return 0
-	return maxi(0 if town_station(b) else _state_keep(r), _makers_keep(b, r))
+	return maxi(_reserve_for(b, r), _makers_part(b, r))
+
+## The state's reserve of input r as far as it binds workshop b.
+func _reserve_for(b: Dictionary, r: int) -> int:
+	return 0 if town_station(b) else _state_keep(r)
+
+## What workshop b leaves of input r for the town's makers. Lane power-coal: nothing while b is a town station whose grid
+## is short without it (their machines stand in the dark too).
+func _makers_part(b: Dictionary, r: int) -> int:
+	var n := _makers_keep(b, r)
+	return 0 if n > 0 and town_station(b) and _grid_needs(b) else n
+
+## Is generator b's network short of power without it? Summed for all generators at once, at most once a tick, and only
+## while makers hold coal back. The crew's own question (_light_first) is asked afresh there: it moves people in between.
+func _grid_needs(b: Dictionary) -> bool:
+	var t := int(sim.tick)
+	if _grid_tick != t:
+		_grid_tick = t
+		_grid_ids = c.power.needed(c)
+	return _grid_ids.has(int(b.id))
 
 ## The town's own coal power station (no family's, no company's).
 static func town_station(b: Dictionary) -> bool:
@@ -1765,6 +1795,7 @@ func _site_need(own: int, r: int) -> int:
 	if _need_tick != t:
 		_need_tick = t
 		_mk_tick = -1
+		_grid_tick = -1
 		_need.clear()
 		_need_up.clear()
 		_need_far.clear()
@@ -1953,8 +1984,8 @@ func _may_make(b: Dictionary) -> bool:
 
 ## The workshop b leaves input r for, "" = the town keeps it for its building anyway (the words on b's card).
 func kept_for(b: Dictionary, r: int) -> String:
-	var kept: int = _state_keep(r) + _site_need(0, r)
-	if _makers_keep(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
+	var kept: int = _reserve_for(b, r) + _site_need(0, r)
+	if _makers_part(b, r) <= 0 or (kept > 0 and cit.held(0, r) <= kept):
 		return ""
 	return String(_mk_kind.get(r, ""))
 
@@ -1996,7 +2027,7 @@ func kept_say(b: Dictionary, r: int, part: int = 4) -> String:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
 		return "Leaves the %s for the %s. Public buildings are waiting for %s; get more %s." % [nm, String(row.name).to_lower(),
 			String(Defs.RES_NAMES[int(row.craft.out)]).to_lower(), nm]
-	if _state_keep(r) > 0 and have * part > _site_need(0, r) * 4:
+	if _reserve_for(b, r) > 0 and have * part > _site_need(0, r) * 4:
 		return "Waits for %s: kept by the town. Lower the %s reserve (Economy, Taxes & levers) or get more %s." % [nm, nm, nm]
 	return "Waits for %s: kept for building sites. Get more %s." % [nm, nm]
 

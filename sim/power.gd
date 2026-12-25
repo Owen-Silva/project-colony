@@ -254,17 +254,42 @@ static func wants_power(c, b: Dictionary) -> bool:
 	return b.workers > 0 and int(b.get("fire", 0)) <= 0 and not Automation.target_reached(c, b)
 
 ## The networks and their sums from the buildings as they are now (writes no building).
-func _resum(c) -> void:
+## `other`: the live grid for the second one and the other way round; the graph one of them built is copied, not built
+## again (it is the dear part, and both need it after every finished building).
+func _resum(c, other = null) -> void:
 	_cands(c)
 	var ids := _done_ids()
 	if not _g_ok or ids != _g_ids or link_range(c) != _g_lr or reach_range(c) != _g_rr:
-		_graph(c, ids)
+		if not _take(c, other, ids):
+			_graph(c, ids)
 	else:
 		for n in networks:
 			n.supply = 0
 			n.demand = 0
 			n.ratio = 0
 	_sum(c)
+
+## Takes over the other grid's graph when it is the one _graph would build here (same buildings, same finished ones, same
+## wires). Nothing is shared that either of them changes later. False = there is none to take.
+func _take(c, other, ids: PackedInt32Array) -> bool:
+	if other == null or not other._g_ok or not is_same(other._cb, _cb) or other._c_ep != _c_ep or other._c_n != _c_n \
+			or other._g_ids != ids or other._g_lr != link_range(c) or other._g_rr != reach_range(c):
+		return false
+	_g_ok = true
+	_g_ids = ids
+	_g_lr = other._g_lr
+	_g_rr = other._g_rr
+	_g_nodes = other._g_nodes.duplicate()
+	_g_fl = other._g_fl.duplicate()
+	links = other.links.duplicate()
+	_net = other._net.duplicate()
+	networks.clear()
+	_g_by.clear()
+	for n in other.networks:
+		var m := {"id": n.id, "members": n.members, "poles": n.poles, "supply": 0, "demand": 0, "ratio": 0}
+		networks.append(m)
+		_g_by[m.id] = m
+	return true
 
 ## The power left over for building b right now: {"grid": a pole reaches it, "spare": supply - demand of its networks,
 ## less what the growth steps already under way there will add} (below 0 = short). Summed afresh from the saved
@@ -273,10 +298,10 @@ func _resum(c) -> void:
 func spare_for(c, b: Dictionary) -> Dictionary:
 	if _look == null:
 		_look = get_script().new()
-	return _look._spare(c, b)
+	return _look._spare(c, b, self)
 
-func _spare(c, b: Dictionary) -> Dictionary:
-	_resum(c)
+func _spare(c, b: Dictionary, live) -> Dictionary:
+	_resum(c, live)
 	var nets := _nets_at(b)
 	if nets.is_empty():
 		return {"grid": false, "spare": 0}
@@ -304,12 +329,31 @@ func _spare(c, b: Dictionary) -> Dictionary:
 func short_without(c, b: Dictionary) -> bool:
 	if _look == null:
 		_look = get_script().new()
-	return _look._short_without(c, b)
+	return _look._short_without(c, b, self)
 
-func _short_without(c, b: Dictionary) -> bool:
-	_resum(c)
+func _short_without(c, b: Dictionary, live) -> bool:
+	_resum(c, live)
+	return _missed(c, b, wind_pct(c))
+
+## Is generator b's network short of power once b's own is taken away (from the last sums)?
+func _missed(c, b: Dictionary, wind: int) -> bool:
 	var n: Dictionary = _g_by.get(net_of(int(b.id)), {})
-	return not n.is_empty() and int(n.demand) > int(n.supply) - gen_output(c, b, wind_pct(c))
+	return not n.is_empty() and int(n.demand) > int(n.supply) - gen_output(c, b, wind)
+
+## short_without for every generator at once, for one sum: id -> true for those their network is short without.
+func needed(c) -> Dictionary:
+	if _look == null:
+		_look = get_script().new()
+	return _look._needed(c, self)
+
+func _needed(c, live) -> Dictionary:
+	_resum(c, live)
+	var wind := wind_pct(c)
+	var out := {}
+	for i in _g_nodes.size():
+		if (_g_fl[i] & 2) != 0 and _missed(c, _g_nodes[i], wind):
+			out[int(_g_nodes[i].id)] = true
+	return out
 
 ## Ids of the networks building b is on, or would join once it draws power (its new wires would tie them together).
 func _nets_at(b: Dictionary) -> PackedInt32Array:
@@ -333,7 +377,7 @@ func _nets_at(b: Dictionary) -> PackedInt32Array:
 ## fs-perf-3: the graph is rebuilt only when the finished power buildings or the wire ranges changed (else the same
 ## networks are summed again from zero); the walk is over the finished power buildings in building order.
 func tick_second(c, running: Dictionary) -> Dictionary:
-	_resum(c)
+	_resum(c, _look)
 	var ran_net := {}
 	for id in running:
 		var nid := net_of(id)

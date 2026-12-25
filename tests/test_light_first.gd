@@ -267,3 +267,124 @@ func test_light_first_food_takes_another_first(t) -> void:
 		_pass(h)
 		t.check(int(w[2].workers) == 1 and int(w[3].workers) == 0 and int(w[1].workers) == 1,
 			"pass %d: the mason's goes (farm %d, mason %d, station %d)" % [i, int(w[2].workers), int(w[3].workers), int(w[1].workers)])
+
+# --- Before the makers too, while the grid is short without it --------------------------------------------------------
+
+## _dark with a kiln of the town's own that public sites wait for, and exactly the coal it still needs in the store.
+## [colony, station, shop, sim, kiln, that coal]
+static func _makers(t) -> Array:
+	var w := _dark(t)
+	var c = w[0]
+	var h = c.cit_host
+	var kiln = null
+	for b in c.buildings:
+		if b.kind == "kiln":
+			kiln = b
+	h.held.erase(int(kiln.id))
+	FirstT._hold(c, R.BRICKS, 0)
+	var need: int = h.makers_need(R.COAL)
+	FirstT._hold(c, R.COAL, need)
+	t.check(need > 0 and h.makers_need(R.COAL) == need and FirstT._need(c, R.COAL) == 0 and h._state_keep(R.COAL) == 200,
+		"setup: the kiln waits for %d coal, all there is; no site wants any" % need)
+	return [c, w[1], w[2], w[3], kiln, need]
+
+func test_light_first_before_the_makers(t) -> void:
+	var w := _makers(t)
+	var c = w[0]
+	var h = c.cit_host
+	var gen: Dictionary = w[1]
+	t.check(h.avail_for(gen, R.COAL) == int(w[5]), "a dark grid's station may draw it: %d of %d" % [h.avail_for(gen, R.COAL), int(w[5])])
+	t.check(h.input_kept(gen) == -1 and h.kept_for(gen, R.COAL) == "", "and is told to leave it for nobody: %d '%s'" % [h.input_kept(gen), h.kept_for(gen, R.COAL)])
+	t.check(h.avail_for(w[4], R.COAL) == int(w[5]), "the kiln may draw it too: %d" % h.avail_for(w[4], R.COAL))
+	t.check(h.pub_staff_why(int(gen.id)) == "", "somebody comes: '%s'" % h.pub_staff_why(int(gen.id)))
+	_pass(h)
+	t.check(int(gen.workers) == 1, "one goes there: %d" % int(gen.workers))
+	h._need_tick = -1
+	t.check(_fetch(c, gen) > 0, "and fetches coal")
+
+## Burning, it is still the one the grid needs: it does not go out again for the makers' sake.
+func test_light_first_before_the_makers_while_it_burns(t) -> void:
+	var w := _makers(t)
+	var h = w[0].cit_host
+	w[1]["fuel"] = 100
+	h._need_tick = -1
+	t.check(h.avail_for(w[1], R.COAL) == int(w[5]), "burning: %d of %d" % [h.avail_for(w[1], R.COAL), int(w[5])])
+
+## A station the grid can do without leaves the makers' coal, and says for whom.
+func test_light_first_makers_when_not_needed(t) -> void:
+	var w := _makers(t)
+	var c = w[0]
+	var h = c.cit_host
+	var gen: Dictionary = w[1]
+	var left := func(why: String) -> void:
+		h._need_tick = -1
+		t.check(h.avail_for(gen, R.COAL) <= 0 and h.input_kept(gen) == R.COAL, "%s: it leaves the coal (%d)" % [why, h.avail_for(gen, R.COAL)])
+		var say: String = h.kept_say(gen, R.COAL)
+		t.check(h.kept_for(gen, R.COAL) == "kiln" and say.begins_with("Leaves the coal for the "), "%s: '%s'" % [why, say])
+	w[2]["fire"] = 1
+	left.call("nothing wants power")
+	w[2].erase("fire")
+	h._need_tick = -1
+	t.check(h.avail_for(gen, R.COAL) == int(w[5]), "the shop works again: %d" % h.avail_for(gen, R.COAL))
+	var two := BrickT._add(w[3], "coal_generator", Vector2i(int(gen.x), int(gen.y) + 3))
+	c.set_workers(int(two.id), 0)
+	h.held[int(two.id)] = 0
+	two["fuel"] = 100
+	c.power.refresh(c)
+	t.check(c.power.net_of(int(two.id)) == c.power.net_of(int(gen.id)) and c.power.net_of(int(gen.id)) != 0, "setup: a second station on the grid")
+	left.call("another station gives enough")
+	h._need_tick = -1
+	t.check(h.avail_for(two, R.COAL) == int(w[5]), "that one is needed: %d" % h.avail_for(two, R.COAL))
+	two["fuel"] = 0
+	h._need_tick = -1
+	t.check(h.avail_for(gen, R.COAL) == int(w[5]), "and with that one cold both are: %d" % h.avail_for(gen, R.COAL))
+
+## Only the town's own, and never what an open site itself waits for.
+func test_light_first_makers_who_is_bound(t) -> void:
+	var w := _makers(t)
+	var h = w[0].cit_host
+	w[1]["eo"] = 1
+	h._need_tick = -1
+	t.check(h.avail_for(w[1], R.COAL) <= 0 and h.input_kept(w[1]) == R.COAL, "a company's station leaves it: %d" % h.avail_for(w[1], R.COAL))
+	w[1].erase("eo")
+	h._need_tick = -1
+	h._site_need(0, R.COAL)
+	h._need[R.COAL] = int(w[5])
+	t.check(h.avail_for(w[1], R.COAL) <= 0 and h.input_kept(w[1]) == R.COAL and h.kept_for(w[1], R.COAL) == "", "a site's own coal stays: %d" % h.avail_for(w[1], R.COAL))
+	var say: String = h.kept_say(w[1], R.COAL)
+	t.check(say.begins_with("Waits for coal: kept for building sites."), "and it says so: '%s'" % say)
+
+## The station burnt the last of it: the kiln says what it waits for.
+func test_light_first_makers_words_when_it_is_gone(t) -> void:
+	var w := _makers(t)
+	var c = w[0]
+	c.set_workers(int(w[4].id), 1)
+	w[4].inp[R.COAL] = 0
+	FirstT._hold(c, R.COAL, 0)
+	var say: String = Industry.status(c, w[4])
+	t.check(int(w[4].workers) == 1 and say.contains("coal"), "the kiln: '%s'" % say)
+
+## The two grids hand each other the graph after a building is finished: the same as one built afresh, and nothing shared.
+func test_light_first_grid_handed_over(t) -> void:
+	var w := _dark(t)
+	var c = w[0]
+	var p = c.power
+	var same := func(why: String) -> void:
+		var fresh = p.get_script().new()
+		fresh.refresh(c)
+		for g in [p, p._look]:
+			g._resum(c)
+			t.check(g.networks == fresh.networks and g.links == fresh.links and g._net == fresh._net and g._g_fl == fresh._g_fl and g._g_nodes == fresh._g_nodes,
+				"%s: %s as built afresh" % [why, "the live grid" if g == p else "the second"])
+		t.check(not p.networks.is_empty() and not is_same(p.networks[0], p._look.networks[0]) and is_same(p._g_by[p.networks[0].id], p.networks[0]), "%s: own rows" % why)
+	p.needed(c)
+	BrickT._add(w[3], "power_pole", Vector2i(int(w[1].x) + 3, int(w[1].y) + 4))
+	p.needed(c)                   # the second grid first, the live one takes it
+	p.tick_second(c, {})
+	same.call("asked first")
+	BrickT._add(w[3], "power_pole", Vector2i(int(w[1].x) + 3, int(w[1].y) + 6))
+	p.tick_second(c, {})          # the live one first
+	t.check(p.needed(c).has(int(w[1].id)) and p.short_without(c, w[1]), "the dark station is needed, asked either way")
+	same.call("summed first")
+	w[2]["fire"] = 1
+	t.check(p.needed(c).is_empty() and not p.short_without(c, w[1]), "nothing wants power: nobody is")
