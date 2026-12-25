@@ -854,12 +854,33 @@ func _batch_lacks(ct, b) -> int:
 	return l
 
 ## Lane way-words: the crew gets to building b, on foot or by boat to the island its outpost stands on. A mine nobody gets
-## to (its bridge is gone) gets no first hand and keeps no last one.
+## to (its bridge is gone) gets no first hand and keeps no last one. Read from the marks of _look_way, no search here:
+## every building that goes up anywhere makes the ways to all outposts be searched anew (12 ms in one pass before).
 func _gets_there(b) -> bool:
 	if c._skip_unreachable(b):
 		return false
-	return not c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))) \
-			or (c.CrewSail.isle_of_b(c, b) != 0 and not c.CrewSail.home_ports(c).is_empty())
+	if int(b.get("cut", 0)) == 0:
+		return true
+	if String(b.kind) != "outpost":
+		var op: int = c.claim_op(b)
+		if op <= 0 or int(c.building(op).get("cut", 0)) == 0:
+			return false
+	return not c.CrewSail.home_ports(c).is_empty()
+
+## Lane way-words: one building a tick, all of them in turn: a digger or an outpost nobody walks to from the crate is
+## marked "cut" (kept on the building, so saved and hashed with it), one with a way again loses the mark. At most one
+## search a tick, and none while nothing was built on the way.
+func _look_way(tick: int) -> void:
+	var all: Array = c.buildings
+	if all.is_empty():
+		return
+	var b: Dictionary = all[tick % all.size()]
+	if not b.done or not _state_staffs(b) or not (String(b.kind) == "outpost" or _digger_kind(String(b.kind))):
+		return
+	if c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))):
+		b["cut"] = 1
+	elif b.has("cut"):
+		b.erase("cut")
 
 ## Lane way-words: true for a mine, a quarry or a camp (never a food job, those have their own rule) that digs a good in
 ## bits and that the crew gets to.
@@ -978,6 +999,7 @@ func _on_the_way(bid: int) -> bool:
 	return false
 
 func _staff_step(tick: int) -> void:
+	_look_way(tick)
 	if tick % STAFF_TICKS != STAFF_TICKS - 1:
 		return
 	if not cit.gov.crew_set and cit.idle_mode & 4:

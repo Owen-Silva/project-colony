@@ -46,6 +46,11 @@ func _staff(w: Dictionary) -> void:
 	w.h._need_tick = -1
 	w.h._staff_step(w.h.STAFF_TICKS - 1)
 
+## The looks for a way of one round: every building once (_look_way: one a tick).
+func _looks(c) -> void:
+	for i in c.buildings.size():
+		c.cit_host._look_way(i)
+
 func _at(w: Dictionary, what: String) -> int:
 	return int(w.c.building(int(w[what])).workers)
 
@@ -157,6 +162,7 @@ func _ring(t, c, bid: int) -> void:
 				c.world.set_tile(at.x, at.y, Defs.Terrain.ROCK)
 	c._reach_memo.clear()
 	t.check(c._cut_off(int(b.x), int(b.y), size), "and now nobody does")
+	_looks(c)
 	t.check(c.gather_tiles("quarry", int(b.x), int(b.y)) > 0, "with rock left to dig")
 
 func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
@@ -177,6 +183,50 @@ func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
 				t.check(_at(w, what) == 1 and _free(w) == 0, "%s: one digs there, nobody is free" % how)
 				_staff(w)
 				t.check(_at(w, what) == 0 and _at(w, "mill") == 1, "%s: it does not keep the last one: quarry %d, woodcutter %d" % [how, _at(w, what), _at(w, "mill")])
+
+## The pass itself searches no way (12 ms with six outposts, after every building that went up): one building a tick is
+## looked at, and what was found is a mark on it, the same on every computer whether it searched before or loaded just now.
+func test_a_the_pass_searches_no_way_itself(t) -> void:
+	var w := _far_town(t, 4, 2)
+	var c = w.c
+	_looks(c)
+	t.check(not c.building(w.far).has("cut") and not c.building(w.op).has("cut"), "they walk there: no mark")
+	c._reach_memo.clear()
+	w.h._need_tick = -1
+	w.h._staff_step(w.h.STAFF_TICKS * c.buildings.size() - 1)
+	t.check(_at(w, "far") == 1, "the outpost's quarry gets its first hand: %d" % _at(w, "far"))
+	var asked := 0
+	for what in ["far", "op", "quarry"]:
+		var b: Dictionary = c.building(w[what])
+		if c.buildings.back() != b:                  # (the one building this tick looks at)
+			asked += int(c._reach_memo.has(-(Defs.tkey(int(b.x), int(b.y)) * 16 + int(b.w) * 4 + int(b.h)) - 1))
+	t.check(asked == 0, "and no way was searched for it: %d" % asked)
+	var was := {}
+	var f: Dictionary = c.building(w.far)
+	for y in range(-3, int(f.h) + 3):
+		for x in range(-3, int(f.w) + 3):
+			var at := Vector2i(posmod(int(f.x) + x, Defs.WORLD_W), int(f.y) + y)
+			was[at] = c.world.tile(at.x, at.y)
+	_ring(t, c, w.far)
+	t.check(int(f.get("cut", 0)) == 1 and not c.building(w.op).has("cut"), "water round the quarry: it has the mark, its outpost none")
+	f.erase("cut")
+	SD._steps(w.s, c.buildings.size() + 1)
+	t.check(int(f.get("cut", 0)) == 1, "the game's own steps find it within one round")
+	var s2 = CW._loaded(w.s)
+	t.check(int(s2.colony.building(w.far).get("cut", 0)) == 1, "a loaded game knows it at once")
+	t.check(s2.state_hash() == w.s.state_hash(), "and is the same game")
+	SD._steps(w.s, 2 * w.h.STAFF_TICKS)
+	SD._steps(s2, 2 * w.h.STAFF_TICKS)
+	t.check(s2.state_hash() == w.s.state_hash(), "two passes later too")
+	var kept: String = str(w.s.state_hash())
+	f.erase("cut")
+	t.check(str(w.s.state_hash()) != kept, "the mark is in the hash")
+	f["cut"] = 1
+	for at in was:
+		c.world.set_tile(at.x, at.y, was[at])
+	c._reach_memo.clear()
+	_looks(c)
+	t.check(not f.has("cut"), "the way is open again: the mark is gone")
 
 func test_a_the_outposts_porter_comes_with_its_digger_and_stays(t) -> void:
 	for mill_n in [0, 2]:

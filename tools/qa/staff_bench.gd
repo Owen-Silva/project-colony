@@ -44,6 +44,21 @@ func _row(s, town: String, state: String) -> void:
 	for i in 40:
 		c._reach_memo.clear()
 		cold += _pass(h)
+	var look := 0                              # the dearest look for a way of a round, nothing known (this commit only)
+	var known := 0                             # and one look on average when the ways are known
+	if h.has_method("_look_way"):
+		for i in c.buildings.size():
+			c._reach_memo.clear()
+			var t := Time.get_ticks_usec()
+			h._look_way(i)
+			look = maxi(look, Time.get_ticks_usec() - t)
+		for i in c.buildings.size():
+			h._look_way(i)
+		var t0 := Time.get_ticks_usec()
+		for i in c.buildings.size():
+			h._look_way(i)
+		known = (Time.get_ticks_usec() - t0) * 10 / c.buildings.size()
+	print("STAFFLOOK town=%s state=%s dearest_us=%d known_us10=%d" % [town, state, look, known])
 	var turns := 0
 	if h.has_method("_take_turns"):
 		var bits: int = h._goods_missing()
@@ -93,6 +108,9 @@ func _posts(s) -> void:
 			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
 				s.world.set_tile(posmod(int(last.x) + x, Defs.WORLD_W), int(last.y) + y, Defs.Terrain.WATER)
 	c._reach_memo.clear()                      # painted water is no building change: the kept ways go by hand
+	if c.cit_host.has_method("_look_way"):
+		for i in c.buildings.size():
+			c.cit_host._look_way(i)
 	print("STAFF outposts=%d cut_off=%s" % [n, c._cut_off(int(last.x), int(last.y), size)])
 	c.cit.pub[Defs.Res.STONE] = 0
 	c.cit.pub[Defs.Res.COAL] = 0

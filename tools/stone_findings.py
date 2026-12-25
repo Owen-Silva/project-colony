@@ -124,6 +124,8 @@ OLD = [
     ("A11", "one hand for two takes turns", P, "\t\t\t_take_turns(bits)\n", "\t\t\tpass\n", "test_way_words", "test_a_one_hand_for_two_takes_turns"),
     ("A12", "the porter first where some lies", P, "\t\t\tif free > least and posts.has(int(b.id)):\n", "\t\t\tif false:\n", "test_way_words", "test_a_the_outposts_porter_comes_with_its_digger_and_stays"),
     ("A13", "with nothing to build too", P, "\tvar bits := _goods_missing()      #", "\tvar bits := _goods_missing() if keep > 0 else 0      #", "test_way_words", "test_a_with_nothing_to_build_the_missing_good_comes_first_too"),
+    ("A14", "one look for a way a tick", P, "\t_look_way(tick)\n", "", "test_way_words", "test_a_the_pass_searches_no_way_itself"),
+    ("A15", "the pass searches no way itself", P, "\tif int(b.get(\"cut\", 0)) == 0:\n\t\treturn true\n", "\tif not c._cut_off(int(b.x), int(b.y), Vector2i(int(b.w), int(b.h))):\n\t\treturn true\n", "test_way_words", "test_a_the_pass_searches_no_way_itself"),
     ("B1", "an outpost's empty mine is said", C, "\tif not idle.is_empty():\n", "\tif false:\n", "test_way_words", "test_b1_an_outposts_empty_mine_is_said"),
     ("B2", "why it is empty", C, "\t\tif int(cit_host.held.get(int(b.id), 1)) <= 0:\n\t\t\twhy = ", "\t\tif false:\n\t\t\twhy = ", "test_way_words", "test_b1_why_the_outposts_quarry_is_empty"),
     ("B3", "where the unseen land begins is kept", C, "\tif e == 3:\n", "\tif false:\n", "test_way_words", "test_b2_explore_names_a_direction_for_coal"),
