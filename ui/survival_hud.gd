@@ -141,6 +141,8 @@ const STARTER_TEXT := "WASD move  Ctrl sprint
 " 	+ "L Diplomacy
 " 	+ "F4 ask the helper"
 const HELP_SECONDS := 45.0
+const HP_LEFT := 131                   # art px: the health bar's left end is this far left of the screen's middle
+const HP_TOP := 4 + 24 + 10 + 20 + 18  # art px: its top edge above the screen's bottom
 ## v0.1.5: the clock card's text column is at most this wide (art px) or its widest fixed line (clock, planet,
 ## coordinates), whichever is wider; longer warning lines wrap. The night line "Sheltered 3/5 (shelter places 4): build shelters or a campfire"
 ## stretched the card to ~320 art px, over the left half of the resource bar (which starts ~200 art px in).
@@ -370,7 +372,14 @@ func _place_help() -> void:
 	if bar.has_area() and 6 * k + sz.x > bar.position.x and y < bar.end.y and y + sz.y > bar.position.y \
 			and bar.end.y + 3 * k + sz.y <= view_h - 3 * k:
 		y = bar.end.y + 3 * k
-	help.position = Vector2(6 * k, maxf(minf(y, view_h - 3 * k - sz.y), 0.0))
+	y = maxf(minf(y, view_h - 3 * k - sz.y), 0.0)
+	# v034-join: the full list reaches down past the health bar, and its right edge lay 3 art px over the bar's left end at
+	# 1280x720 and 1920x1080: it moves left just enough. On a phone it can't clear the bar and stays where it was.
+	var x := 6.0 * k
+	var clear := floorf(root.size.x * 0.5) - (HP_LEFT + 1) * k - sz.x
+	if clear >= 0.0 and y + sz.y > view_h - HP_TOP * k:
+		x = minf(x, clear)
+	help.position = Vector2(x, y)
 	help.size = sz
 
 ## The colony HUD's resource bar (empty: no colony HUD, or the bar is hidden). One rect read.
@@ -397,10 +406,10 @@ func _layout() -> void:
 	_place_help()
 	# Health: just left of the hotbar's top edge (the hotbar is ~234 art px wide, centred).
 	hp_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hp_bar.offset_left = -131 * k
+	hp_bar.offset_left = -HP_LEFT * k
 	hp_bar.offset_right = -6 * k
-	hp_bar.offset_bottom = -(4 + 24 + 10 + 20) * k
-	hp_bar.offset_top = hp_bar.offset_bottom - 18 * k
+	hp_bar.offset_bottom = -(HP_TOP - 18) * k
+	hp_bar.offset_top = -HP_TOP * k
 	hp_label.offset_left = HEART_ART * k        # the words start right of the heart on the bar
 	hp_label.offset_right = -4 * k
 	ko_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
