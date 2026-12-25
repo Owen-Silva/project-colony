@@ -9,6 +9,7 @@ const HUD = preload("res://tests/test_uifix_hud.gd")
 const Panels = preload("res://tests/test_panel1222.gd")
 const CH = preload("res://ui/colony_hud.gd")
 
+const SEED := 43
 const SIZES := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(844, 390), Vector2i(393, 852), Vector2i(320, 568)]
 const REASONS := ["Status:", "No power", "Not connected", "ON FIRE", "No ore or coal", "Needs "]
 
@@ -213,3 +214,91 @@ func test_small9_fuel_line_is_true(t) -> void:
 			said = line
 	t.check(said.begins_with("Fuel 198 s"), "the fuel line: '%s'" % said)
 	t.check(not said.contains("max") and said.contains("refilled below %d s" % Defs.GEN_FUEL_MAX), "it calls 180 s what it is: '%s'" % said)
+
+# --- 10: whose lock is it: Windows takes its time to say -------------------------------------------------------------------
+
+const WorldLock = preload("res://game/world_lock.gd")
+
+## A world another program holds, on a machine that takes 1.2 s to say whether that program runs: the press, the frames and
+## the Host list go on, the answer is asked for once, and a game that quits meanwhile does not wait for it.
+func scene_test_small9_refused_world_keeps_drawing(t) -> void:
+	var rig = preload("res://tests/test_small7.gd").new()
+	var asked := [0]
+	var slow := func(_pid: int, _exe: String) -> bool:
+		asked[0] += 1
+		var until := Time.get_ticks_msec() + 1200
+		while Time.get_ticks_msec() < until and not WorldLock.stop:
+			OS.delay_msec(5)
+		return true
+	for what in ["play", "quit", "hosts"]:
+		var r: Array = rig._menu(t, Vector2i(1280, 720))
+		var m = r[0]
+		var id: String = r[1]
+		var dir: String = m.store.world_dir(id)
+		var got := []
+		m.play_world.connect(func(w): got.append([w, WorldLock.take(dir, "game")]))
+		rig._put(WorldLock.path(dir), JSON.stringify({"pid": rig.OTHER, "port": 0, "kind": "server" if what == "hosts" else "game",
+			"started": int(Time.get_unix_time_from_system()), "exe": "Other.exe"}))
+		WorldLock._told.clear()
+		WorldLock.ask = slow
+		asked[0] = 0
+		var t0 := Time.get_ticks_msec()
+		if what == "hosts":
+			m.show_page("multiplayer")
+		else:
+			m.play_selected()
+		var ms := Time.get_ticks_msec() - t0
+		t.check(ms < 600, "%s: the press took %d ms" % [what, ms])
+		if what == "quit":
+			OS.delay_msec(100)
+			t0 = Time.get_ticks_msec()
+			r[2].free()
+			ms = Time.get_ticks_msec() - t0
+			t.check(ms < 500, "the game quits meanwhile: %d ms" % ms)
+			t.check(got.is_empty() and not WorldLock.stop, "and opens nothing")
+			t.check(int(WorldLock.read(dir).get("pid", 0)) == rig.OTHER, "the other one's lock stays")
+		else:
+			var worst := 0
+			while (m._lock_wait != null or m._hosts_ask != null) and Time.get_ticks_msec() - t0 < 10000:
+				var f0 := Time.get_ticks_msec()
+				m._process(0.016)
+				worst = maxi(worst, Time.get_ticks_msec() - f0)
+				OS.delay_msec(10)
+			t.check(worst < 600, "%s: the longest frame %d ms" % [what, worst])
+			t.check(asked[0] == 1, "%s: asked once (%d)" % [what, asked[0]])
+			if what == "play":
+				t.check(got.size() == 1 and got[0][0] == id and int(got[0][1].get("pid", 0)) == rig.OTHER, "then it is refused: %s" % [got])
+			else:
+				t.check(m._running.has(id), "the Host list knows then that it runs")
+			r[2].free()
+		WorldLock.ask = Callable()
+		WorldLock._told.clear()
+		rig._reset()
+
+## What Windows' list says, by its bytes.
+func test_small9_process_list(t) -> void:
+	var row := "\r\n\"Project Colony.exe\",\"4711\",\"Console\",\"1\",\"250.000 K\"\r\n"
+	t.check(WorldLock._in_list(row.to_ascii_buffer(), 4711, "project colony.exe"), "it runs")
+	t.check(WorldLock._in_list(row.to_ascii_buffer(), 4711, ""), "it runs, whatever its name")
+	t.check(not WorldLock._in_list(row.to_ascii_buffer(), 4711, "other.exe"), "its number has gone to another program")
+	t.check(not WorldLock._in_list(row.to_ascii_buffer(), 471, "Project Colony.exe"), "another number")
+	t.check(not WorldLock._in_list("INFO: No tasks are running which match the specified criteria.\r\n".to_ascii_buffer(), 4711, ""), "no such process")
+	var b := row.to_ascii_buffer()
+	b[4] = 0xE9
+	t.check(WorldLock._in_list(b, 4711, "Pr\u00f6ject.exe"), "a name it can't compare: the number counts")
+
+## The real question, on Windows only (tools/qa/cloud_small9_win.sh).
+func test_small9_windows_answers(t) -> void:
+	if OS.get_name() != "Windows":
+		return
+	var exe := OS.get_executable_path().get_file()
+	var mine := OS.get_process_id()
+	t.check(WorldLock._ask_windows(mine, exe), "this program runs")
+	t.check(not WorldLock._ask_windows(mine, "somebody.exe"), "but not under that name")
+	t.check(not WorldLock._ask_windows(999999996, ""), "no such process")
+	WorldLock.stop = true
+	var t0 := Time.get_ticks_msec()
+	var said := WorldLock._ask_windows(999999996, "")
+	WorldLock.stop = false
+	print("SMALL9 windows asked, stopped after %d ms" % (Time.get_ticks_msec() - t0))
+	t.check(said and Time.get_ticks_msec() - t0 < 1000, "a quitting game does not wait")

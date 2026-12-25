@@ -133,6 +133,8 @@ var _delete_note: Label
 const LockWait = preload("res://game/lock_wait.gd")
 var _lock_wait: RefCounted
 var _lock_then: Callable
+var _hosts_ask: RefCounted      # small-9: whose the worlds of the Host list are, asked in a thread
+var _hosts_held := {}           # ... and its answer, for the next refresh of the list
 var _lock_card: CanvasLayer
 
 func _ready() -> void:
@@ -799,17 +801,23 @@ func _when_free(id: String, then: Callable) -> bool:
 	return false
 
 func _process(_delta: float) -> void:
+	if _hosts_ask != null and _hosts_ask.done():
+		_hosts_ask.finish()
+		_hosts_held = _hosts_ask.held
+		_hosts_ask = null
+		refresh_hosts()
 	if _lock_wait == null:
-		set_process(false)
+		if _hosts_ask == null:
+			set_process(false)
 	elif _lock_wait.done():
 		var then := _lock_then
 		_lock_wait_over()
 		then.call()
 
-func _lock_wait_over() -> void:
+func _lock_wait_over(quit: bool = false) -> void:
 	if _lock_wait == null:
 		return
-	_lock_wait.finish()
+	_lock_wait.finish(quit)
 	_lock_wait = null
 	_lock_then = Callable()
 	_lock_card.queue_free()
@@ -817,7 +825,10 @@ func _lock_wait_over() -> void:
 	get_viewport().gui_disable_input = false
 
 func _exit_tree() -> void:
-	_lock_wait_over()
+	_lock_wait_over(true)
+	if _hosts_ask != null:
+		_hosts_ask.finish(true)
+		_hosts_ask = null
 
 ## Lane sm2-lock: main would not open world <id>: another process has it (line says which). A world running as a
 ## server (port > 0) offers Join the Server instead, the way Run as server joins it.
@@ -1760,10 +1771,22 @@ func _refresh_host_list() -> void:
 	_host_rows.clear()
 	_running.clear()
 	var worlds: Array = store.list_worlds() if store != null else []
+	var ask: Array = []
 	for m in worlds:   # a world a live server holds (ours or another process's): Running, offered as Join
-		var l: Dictionary = WorldLock.holder(store.world_dir(String(m.id)))
+		var dir: String = store.world_dir(String(m.id))
+		var l := {}
+		if _hosts_held.has(dir):
+			l = _hosts_held[dir]
+		elif is_inside_tree() and WorldLock.asks(dir):
+			ask.append(dir)        # (Windows takes its time: the list stands meanwhile, and is made again with the answer)
+		else:
+			l = WorldLock.holder(dir)
 		if String(l.get("kind", "")) == "server":
 			_running[String(m.id)] = l
+	_hosts_held = {}
+	if not ask.is_empty() and _hosts_ask == null:
+		_hosts_ask = LockWait.asking(ask)
+		set_process(true)
 	_host_empty.visible = worlds.is_empty()
 	var group := ButtonGroup.new()
 	for m in worlds:
@@ -1899,7 +1922,7 @@ func stop_selected() -> bool:
 	mp_banner("")
 	if not is_running(_host_sel):
 		return false
-	stop_server.emit(_host_sel)
+	_when_free(_host_sel, stop_server.emit.bind(_host_sel))
 	return true
 
 func new_world_to_host() -> void:

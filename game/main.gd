@@ -3468,7 +3468,7 @@ func _server_gone_then(id: String, then: Callable) -> void:
 	var until := Time.get_ticks_msec() + SERVER_GONE_MS
 	var gone := false
 	while is_inside_tree():
-		gone = String(WorldLock.holder(world_store.world_dir(id)).get("kind", "")) != "server"
+		gone = not WorldLock.still_serves(world_store.world_dir(id))
 		if gone or Time.get_ticks_msec() >= until:
 			break
 		await get_tree().create_timer(0.25).timeout
