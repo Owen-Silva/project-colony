@@ -446,6 +446,7 @@
 665 test_simfollow_family_keeps.gd
 374 test_simp_c.gd
 2842 test_site_crew.gd
+3000 test_site_finish.gd
 20000 test_site_queue.gd
 12000 test_small7.gd
 15000 test_small7_age.gd
