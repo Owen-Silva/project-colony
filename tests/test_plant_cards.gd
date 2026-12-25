@@ -30,7 +30,7 @@ func test_plant_cards_name_what_they_need(t) -> void:
 	for kind: String in Defs.BUILDINGS_LEVELS:
 		var row: Dictionary = Defs.BUILDINGS_LEVELS[kind]
 		var card := ""
-		for node in Tech.NODES:
+		for node in Tech.LEVELS_NODES:
 			if (node.kinds as Array).has(kind):
 				card = String(node.desc)
 		t.check(card != "", "%s has a research card" % kind)
