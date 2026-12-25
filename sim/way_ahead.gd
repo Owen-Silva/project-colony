@@ -13,7 +13,7 @@ const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
 const NODES := 100           # nodes one slice opens
-const NODES_MOST := 200      # and at most, when the time left is short (_piece)
+const NODES_MOST := 180      # and at most, when the time left is short (_piece)
 const PER_TILE := 50         # nodes a way takes for each tile it is long, about
 const W := 512               # its window (Pathfind's is 320): a place farther out fits too, where that search uses dictionaries
 const HALF := 256
@@ -160,8 +160,7 @@ func _piece(tick: int) -> int:
 		if j.state == OPEN and not is_same(j, _on):
 			open.append((maxi(1, j.due - tick) << 32) + _guess(j))
 	open.sort()
-	var all := _guess(_on)
-	var sum := maxi(all / 4, all - _expanded)
+	var sum := mini(maxi(_guess(_on) - _expanded, _expanded), _on.nodes)   # (longer than guessed: as much again)
 	var out := maxi(NODES, sum / maxi(1, _on.due - tick))
 	for e in open:
 		sum += e & 0xffffffff

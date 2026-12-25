@@ -210,7 +210,11 @@ func _cards(s, towns: Array, r: int) -> void:
 ## What the looks stand at, and what was worked out ahead: said of the dearest tick.
 func _what(s, towns: Array) -> String:
 	var a = s.world.get("way_ahead")
-	return "%s ahead=%s" % [towns.map(func(c): return str(c.rock.get("look", c.ways.values().map(func(w): return w.get("look", 0)))).left(40)), [a.pieces, a._expanded, a.stats] if a != null else []]
+	return "%s ahead=%s" % [towns.map(func(c): return str(c.rock.get("look", c.ways.values().map(func(w): return w.get("look", 0)))).left(40)), [a.pieces, a._expanded, a.stats, _open(a, towns[0].tick)] if a != null else []]
+
+## The questions under way: [ticks left, state, ground ready, tiles off, is it the search under way].
+func _open(a, tick: int) -> Array:
+	return a.jobs.values().map(func(j): return [j.due - tick, j.state, int(j.ready >= 0), maxi(absi(Defs.wrap_dx(j.aim.x, j.start.x)), absi(j.aim.y - j.start.y)), int(is_same(j, a._on))])
 
 func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) -> void:
 	for paths in ["cold", "warm"]:
