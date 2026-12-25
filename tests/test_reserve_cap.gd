@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Sim = preload("res://sim/sim.gd")
+const News = preload("res://sim/econ/news.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const CmdCheck = preload("res://sim/cmd_check.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
@@ -176,14 +177,61 @@ func test_rescap_save(t) -> void:
 		s.step()
 		s2.step()
 	t.check(s2.state_hash() == s.state_hash(), "and stays the same for 3000 ticks")
-	# a save from before the repair names nobody: its reserves are the charter's
+	# a save from v0.3.0 to v0.3.2 does not say whose a number is; its news say who changed it last (small-5)
 	var d: Dictionary = s.to_dict()
 	var gov := _find_gov(d)
 	t.check(not gov.is_empty() and gov.erase("reserve_own"), "setup: the new field is in the save")
+	var old := JSON.stringify(d)
 	var s3 = Sim.new()
-	s3.from_dict(JSON.parse_string(JSON.stringify(d)))
-	var one: int = s3.colony.cit_host._build_floor(R.PLANKS)
-	t.check(int(s3.colony.econ.gov.reserve[R.PLANKS]) == 333 and int(s3.colony.cit_host._state_keep(R.PLANKS)) == mini(333, one), "an old save: 333 planks count as %d, one building's worth is %d" % [s3.colony.cit_host._state_keep(R.PLANKS), one])
+	s3.from_dict(JSON.parse_string(old))
+	var g3 = s3.colony.econ.gov
+	t.check(int(g3.reserve[R.PLANKS]) == 333 and int(s3.colony.cit_host._state_keep(R.PLANKS)) == 333, "an old save: the player's 333 planks count in full (%d)" % s3.colony.cit_host._state_keep(R.PLANKS))
+	t.check(g3._own_list() == [int(R.PLANKS)], "and nothing else is his: %s" % str(g3._own_list()))
+	var s4 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s3, 1), s4) == "" and s4.state_hash() == s3.state_hash(), "saved again it loads to the same hash")
+	for i in 3000:
+		s3.step()
+		s4.step()
+	t.check(s4.state_hash() == s3.state_hash(), "and stays the same for 3000 ticks")
+	# the change has left the news: it can't be told, so the number stays the town's
+	d = JSON.parse_string(old)
+	var ring: Array = _find_key(d, "ring")
+	var cut := 0
+	for j in range(0, ring.size(), DE.NEWS_FIELDS):
+		if int(ring[j + 2]) == DE.NewsKind.POLICY_CHANGE and int(ring[j + 3]) == News.POL_RESERVE:
+			ring[j + 3] = News.POL_BENEFIT
+			cut += 1
+	t.check(cut > 0, "setup: the change was in the news")
+	var s5 = Sim.new()
+	s5.from_dict(d)
+	var one: int = s5.colony.cit_host._build_floor(R.PLANKS)
+	t.check(int(s5.colony.cit_host._state_keep(R.PLANKS)) == mini(333, one), "nothing in the news: 333 planks count as %d, one building's worth is %d" % [s5.colony.cit_host._state_keep(R.PLANKS), one])
+
+## Whose number it is by the news alone: the last one to change it.
+func test_rescap_told_by_the_news(t) -> void:
+	var s = BrickT._asking()
+	var gov = s.colony.econ.gov
+	t.check(gov._own_by_news().is_empty(), "signing the charter is no change by the player")
+	gov.set_reserve(R.PLANKS, 333)
+	gov.set_reserve(R.LOGS, 90)
+	t.check(gov._own_by_news() == [int(R.LOGS), int(R.PLANKS)] or gov._own_by_news() == [int(R.PLANKS), int(R.LOGS)], "both are his: %s" % str(gov._own_by_news()))
+	gov.set_reserve(R.LOGS, 80, DE.Cause.OFFICIAL)
+	t.check(gov._own_by_news() == [int(R.PLANKS)], "an official changed the logs after him: %s" % str(gov._own_by_news()))
+	for i in DE.NEWS_RING - 1:                # the ring is full and starts again: the planks' line is the one before the last to go
+		s.colony.econ.news.log(DE.NewsKind.POLICY_CHANGE, News.POL_BENEFIT, DE.Cause.PLAYER, 0, i)
+	t.check(gov._own_by_news().is_empty(), "his change has left the news")
+	gov.set_reserve(R.PLANKS, 40)
+	t.check(gov._own_by_news() == [int(R.PLANKS)], "a full ring is read in its order")
+
+static func _find_key(d: Dictionary, key: String):
+	if d.has(key):
+		return d[key]
+	for k in d:
+		if d[k] is Dictionary:
+			var got = _find_key(d[k], key)
+			if got != null:
+				return got
+	return null
 
 ## The part of the save that holds the reserves.
 static func _find_gov(d: Dictionary) -> Dictionary:
@@ -222,7 +270,8 @@ func test_rescap_auto_again(t) -> void:
 	for i in 700:
 		s.step()
 	var one: int = c.cit_host._build_floor(r)
-	t.check(not c.econ.gov.reserve_own.has(r) and not c.econ.gov.to_dict().has("reserve_own"), "after Auto it is the town's again, in the save too")
+	# the list is there and empty: with no list at all the load would ask the news, and the last change there is his
+	t.check(not c.econ.gov.reserve_own.has(r) and c.econ.gov.to_dict().get("reserve_own") == [], "after Auto it is the town's again, in the save too")
 	t.check(str(c.econ.gov.to_dict()) != str(g), "and the state of the town says so")
 	t.check(one > 0 and int(c.econ.gov.reserve[r]) >= one and int(c.cit_host._state_keep(r)) == one, "%d of %d count: one building's worth is %d" % [c.cit_host._state_keep(r), c.econ.gov.reserve[r], one])
 	var s2 = Sim.new()

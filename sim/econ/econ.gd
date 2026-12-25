@@ -798,6 +798,8 @@ func from_dict(d0: Dictionary) -> void:
 	for i in MOD_KEYS.size():
 		var md = d.get(MOD_KEYS[i], {})
 		_mods[i].from_dict(md if typeof(md) == TYPE_DICTIONARY else {})
+	var gd = d.get("gov", {})
+	gov.loaded(gd if typeof(gd) == TYPE_DICTIONARY else {})
 	grace_sync()
 	_snap_dirty = true
 
