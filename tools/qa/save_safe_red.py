@@ -18,6 +18,8 @@ REDS = {
     "r5": (SAFE, SB, [("		now_mp = _read(s) if now_mp.is_empty() else now_mp", "		pass")]),
     # 4, second reader's point 3: a file that can not be put back is only noted
     "r3": (SAFE, SB, [("			if from != k or not _copied(k, p + BEFORE):", "			if not _copied(k, p + BEFORE):\n				note += \"; not put back\"\n				continue\n			if false:")]),
+    # 4, second reader's point 2: with restore.json unreadable nobody asks what was written since
+    "r2": (SAFE, SB, [("		leave = leave or (good(p) and not _from_restore(world_dir, f, md5))\n", "")]),
     # 5: a failed move puts the .old in the file's place; and a write goes over the .tmp that waits
     "p5": (SAFE, WS, [("	return _move(tmp, path) == OK\n\nstatic func _move",
                        "	if _move(tmp, path) == OK:\n		return true\n	if not FileAccess.file_exists(path) and FileAccess.file_exists(old):\n"

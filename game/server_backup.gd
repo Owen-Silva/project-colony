@@ -26,6 +26,8 @@ const PART := ".part"
 const JOURNAL := "restore.json"     # {backup, kept, had: {file: md5 before}, put: {file: md5 of the backup's}}
 const NEW := ".restore"
 const BEFORE := ".before"
+const LEAVE := "restore.leave"      # _leave has begun: it is only finished, never decided again
+const ALL := [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]
 
 ## Seconds since 1970 on this PC's wall clock (its time zone added): the clock the names are made from.
 static func local_now() -> int:
@@ -160,7 +162,7 @@ static func _swap_all(world_dir: String, from: String, j: Dictionary) -> String:
 	var now_mp := _read(world_dir + MP_FILE)   # {} = there is none: the backup's goes back as it is
 	for s in _spares(world_dir, MP_FILE):   # (a write was cut off: who is banned now stands in one of these)
 		now_mp = _read(s) if now_mp.is_empty() else now_mp
-	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:   # (the world itself last)
+	for f in ALL:   # (the world itself last)
 		var dst: String = world_dir + f
 		var ok := true
 		if f == MP_FILE and not now_mp.is_empty():
@@ -202,6 +204,8 @@ static func _undone(world_dir: String, f: String) -> String:
 ## Before a world is read: a restore that was cut off half way is undone, so its files are again those from before it. The
 ## caller holds the world's lock. {note, error}: note = what to tell when there was one; error = the world must not be opened
 ## now (its files are still a mix; the next call goes on from there). With no restore.json only leftovers are deleted.
+## A file that is neither from before the restore nor from a backup was written since (an older build of the game does not
+## know restore.json and played on): then no file is touched, see _leave.
 static func undo_restore(world_dir: String) -> Dictionary:
 	if not FileAccess.file_exists(world_dir + JOURNAL):
 		_clear(world_dir)
@@ -209,16 +213,23 @@ static func undo_restore(world_dir: String) -> Dictionary:
 	var j := _read(world_dir + JOURNAL)
 	var had: Dictionary = j.had if j.get("had") is Dictionary else {}
 	var put: Dictionary = j.put if j.get("put") is Dictionary else {}
-	if had.is_empty() and put.is_empty():   # (a power cut left it unreadable: the copies themselves tell)
-		for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:
-			if good(world_dir + f + BEFORE):
-				had[f] = FileAccess.get_md5(world_dir + f + BEFORE)
-	else:
-		for f in put:   # an older build of the game does not know restore.json: when it played on, its files stay
-			if FileAccess.file_exists(world_dir + f) and not FileAccess.get_md5(world_dir + f) in [put[f], had.get(f, "")] and good(world_dir + f):
-				had = {}
-				put = {}
-				break
+	var told := not (had.is_empty() and put.is_empty())   # (false: a power cut left it unreadable, the copies themselves tell)
+	var leave := FileAccess.file_exists(world_dir + LEAVE)
+	for f in ALL:
+		var p: String = world_dir + f
+		var md5 := FileAccess.get_md5(p) if FileAccess.file_exists(p) else "none"
+		if md5 == "":
+			return {"note": "", "error": "a restore was cut off half way and %s can not be read yet: try again" % f}
+		if told:
+			leave = leave or (put.has(f) and good(p) and not md5 in [put[f], had.get(f, "")])
+			continue
+		if good(p + BEFORE):
+			had[f] = FileAccess.get_md5(p + BEFORE)
+		elif FileAccess.file_exists(p + BEFORE):
+			leave = true
+		leave = leave or (good(p) and not _from_restore(world_dir, f, md5))
+	if leave:
+		return _leave(world_dir)
 	var note := "" if had.is_empty() and put.is_empty() else "A restore was cut off half way: the world is as it was before it"
 	for f in had:
 		var p: String = world_dir + f
@@ -242,14 +253,48 @@ static func undo_restore(world_dir: String) -> Dictionary:
 	_clear(world_dir)
 	return {"note": note, "error": ""}
 
+## Without restore.json to tell: is this file (its md5) one that stood there before the restore, or one a backup put there?
+static func _from_restore(world_dir: String, f: String, md5: String) -> bool:
+	var p := world_dir + f
+	var from: Array = [p + BEFORE, p + NEW]
+	for n in names(world_dir):
+		from.append(root(world_dir) + n + "/" + f)
+	for k in from:
+		if FileAccess.file_exists(k) and FileAccess.get_md5(k) == md5:
+			return true
+	if f != MP_FILE:
+		return false
+	var was := _read(p + BEFORE)   # (mp.json goes in with the code and the bans of then: _swap_all)
+	for s in _spares(world_dir, f):
+		was = _read(s) if was.is_empty() else was
+	return from.any(func(k: String) -> bool: return not was.is_empty() and JSON.stringify(_keep_door(_read(k), was), "\t").md5_text() == md5)
+
+## Somebody may have played on since the restore was cut off: the world stays as it is, and the files from before the restore
+## are kept next to it as <file>.before-<unix>.
+static func _leave(world_dir: String) -> Dictionary:
+	var why := "a restore was cut off half way and %s can not be moved yet: try again"
+	if not FileAccess.file_exists(world_dir + LEAVE) and not _write(world_dir + LEAVE, "{}"):
+		return {"note": "", "error": why % LEAVE}
+	var n := int(Time.get_unix_time_from_system())
+	while FileAccess.file_exists(world_dir + "restore.bad-%d.json" % n) or ALL.any(func(f: String) -> bool: return FileAccess.file_exists(world_dir + "%s%s-%d" % [f, BEFORE, n])):
+		n += 1
+	for f in ALL:
+		if FileAccess.file_exists(world_dir + f + BEFORE) and WorldStore._move(world_dir + f + BEFORE, world_dir + "%s%s-%d" % [f, BEFORE, n]) != OK:
+			return {"note": "", "error": why % (f + BEFORE)}
+	if WorldStore._move(world_dir + JOURNAL, world_dir + "restore.bad-%d.json" % n) != OK:   # (last: without it _clear deletes)
+		return {"note": "", "error": why % JOURNAL}
+	_clear(world_dir)
+	return {"note": "A restore was cut off half way and the world was played since: it stays as it is, the files from before the restore are kept (*%s-%d)" % [BEFORE, n], "error": ""}
+
 ## The files a restore puts beside the world's. (Only when no restore.json stands there.)
 static func _clear(world_dir: String) -> void:
-	for f in [MP_FILE, WorldStore.META_FILE, WorldStore.SAVE_FILE]:
+	for f in ALL:
 		for e in [NEW, BEFORE]:
 			if FileAccess.file_exists(world_dir + f + e):
 				WorldStore._remove(world_dir + f + e)
-	if FileAccess.file_exists(world_dir + JOURNAL + ".tmp"):
-		WorldStore._remove(world_dir + JOURNAL + ".tmp")
+	for f in [JOURNAL + ".tmp", LEAVE]:
+		if FileAccess.file_exists(world_dir + f):
+			WorldStore._remove(world_dir + f)
 
 static func _copied(src: String, dst: String) -> bool:
 	return WorldStore._copy(src, dst) == OK and FileAccess.get_md5(dst) == FileAccess.get_md5(src)

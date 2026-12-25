@@ -512,6 +512,46 @@ func test_save_safe_4_a_file_that_can_not_come_back_yet(t) -> void:
 	t.check(v.error == "" and v.note.contains("meta.json could not be put back") and _tick(dir + "world.json") == 40, "no copy left: %s" % [v])
 	_done()
 
+## An older build played on after the restore was cut off, with a restore.json that can be read or not: no file of the world is
+## touched, those from before the restore are kept, and that is told once. Also when this is cut off after each of its steps.
+func test_save_safe_4_played_on_since(t) -> void:
+	var st = _fresh()
+	var w := _world(st)
+	var dir: String = w[1]
+	var x: Dictionary = w[2]
+	for journal in ["whole", "cut"]:
+		for file in ["world.json", "mp.json"]:
+			var text: String = x[25] if file == "world.json" else "{\"code\": \"LATER\", \"banned\": [\"later\"], \"players\": {}}"
+			var steps := [0]
+			var whole := false
+			var n := 0
+			while not whole and n < 20:
+				_cut_restore(dir, x)
+				if journal == "cut":
+					_put(dir + Backup.JOURNAL, "{cut")
+				_put(dir + file, text)
+				var was := [_text(dir + "world.json"), _text(dir + "meta.json"), _text(dir + "mp.json")]
+				_stop_after(n, steps)
+				var u := Backup.undo_restore(dir)
+				whole = steps[0] <= n
+				WorldStore.gate = Callable()
+				if not whole:
+					u = Backup.undo_restore(dir)
+				var tag := "journal %s, %s written since, stop after step %d" % [journal, file, n]
+				t.check(u.error == "" and was == [_text(dir + "world.json"), _text(dir + "meta.json"), _text(dir + "mp.json")], "%s: the world stays as it is (%s, '%s')" % [tag, _which(dir), u.error])
+				var kept := []
+				for f in DirAccess.get_files_at(dir):
+					if f.contains(Backup.BEFORE + "-"):
+						kept.append(_text(dir + f))
+				t.check(kept.size() == 3 and x[40] in kept and B_META in kept and B_MP in kept, "%s: the files from before are kept (%d of 3)" % [tag, kept.size()])
+				if whole:
+					t.check(u.note.contains("it stays as it is") and not u.note.contains("\n"), "%s: told in one line: '%s'" % [tag, u.note])
+				var v := Backup.undo_restore(dir)
+				t.check(v.note == "" and v.error == "" and not FileAccess.file_exists(dir + Backup.LEAVE), "%s: the next start is quiet (%s)" % [tag, v])
+				n += 1
+			t.check(whole and n >= 5, "the walk reached all of it (%d steps)" % n)
+	_done()
+
 ## Leaves a restore cut off before world.json is swapped.
 func _cut_restore(dir: String, x: Dictionary) -> void:
 	var name := _before(dir, x)
