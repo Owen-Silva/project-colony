@@ -76,8 +76,11 @@ func scene_test_news_view_research_is_all_there_with_news_open(t) -> void:
 			stood += int(m.hud.toast_over)            # else it found room beside the page
 			t.check(scr.panel.get_global_rect() == panel_was, "%s: the page keeps its place: %s, was %s" % [who, scr.panel.get_global_rect(), panel_was])
 			var bar := ts.get_h_scroll_bar()
-			t.check(bar.is_visible_in_tree() and _whole(bar), "%s: the sideways bar is in view: %s of %s" % [who, _seen(bar), bar.get_global_rect()])
-			t.check(not m.hud.toast_box.get_global_rect().intersects(bar.get_global_rect()), "%s: the news is not on it" % who)
+			# Without real frames a list never lays out its bars: the bar stands on the foot of the list, so that is looked at.
+			var high := bar.get_combined_minimum_size().y
+			var foot := Rect2(ts.global_position + Vector2(0.0, ts.size.y - high), Vector2(ts.size.x, high))
+			t.check(high > 0.0 and bar.visible and _seen(ts).encloses(foot), "%s: the sideways bar is in view: %s, the list is seen %s" % [who, foot, _seen(ts)])
+			t.check(not m.hud.toast_box.get_global_rect().intersects(foot), "%s: the news is not on it" % who)
 			var missed := []
 			var cut := []
 			for id: String in scr.cards:
@@ -93,7 +96,7 @@ func scene_test_news_view_research_is_all_there_with_news_open(t) -> void:
 				var on: Control = m.get_viewport().gui_get_hovered_control()
 				if on == null or not (on == card or card.is_ancestor_of(on)):
 					missed.append(id)
-			print("SAY news-view %s: on the page %s, list %d high (%d without news), bar %s, missed %s, cut %s" % [who, m.hud.toast_over, ts.size.y, h_was, bar.get_global_rect(), missed.size(), cut.size()])
+			print("SAY news-view %s: on the page %s, list %d high (%d without news), bar at %s, missed %s, cut %s" % [who, m.hud.toast_over, ts.size.y, h_was, foot, missed.size(), cut.size()])
 			t.check(missed.is_empty(), "%s: %d cards can not be clicked: %s" % [who, missed.size(), missed.slice(0, 5)])
 			t.check(cut.is_empty(), "%s: %d cards never show whole: %s" % [who, cut.size(), cut.slice(0, 5)])
 			ts.scroll_horizontal = 0
