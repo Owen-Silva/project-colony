@@ -24,7 +24,7 @@ const KNOWN := ["saltpeter_works", "airport", "coal_generator", "dock", "harbour
 	"stone_house", "storage", "warehouse"]
 const KNOWN_320 := ["town_hall"]
 # of 230 cards, how many may scroll their middle part (cards where only the details scroll are printed, not judged)
-const SCROLL_MAX := 85          # minimap up: so many did at 1280x720 in v0.3.3
+const SCROLL_MAX := {"new": 125, "town": 183}         # minimap up. v0.3.3 had 85 in the town, but laid 147 cards over the bar
 const SCROLL_HIDDEN := {"new": 0, "town": 3}          # minimap hidden
 const SMALL := [Vector2i(844, 390), Vector2i(393, 852), Vector2i(320, 568), Vector2i(568, 320)]
 const CASES := ["nobody", "at work", "at its target", "no power, worn, fire", "no way in, worn, fire"]
@@ -98,7 +98,7 @@ func _walk(t, town: bool) -> void:
 			for kind: String in wide:
 				print("WIDE %s %s %.1f %s" % [name, kind, wide[kind][0], wide[kind][1]])
 		if vp in SIZES:
-			var most: int = SCROLL_MAX if map else SCROLL_HIDDEN["town" if town else "new"]
+			var most: int = (SCROLL_MAX if map else SCROLL_HIDDEN)["town" if town else "new"]
 			t.check(n > 200, "%s: only %d cards seen" % [name, n])
 			t.check(over.is_empty() and (map or lay == 0), "%s: %d of %d cards over the hotbar / pack box %s: %s" % [name, over.size() if map else lay, n, m.hud_colony._hotbar_rect(), over.slice(0, 8)])
 			t.check(scroll <= most, "%s: %d of %d cards must be scrolled, at most %d" % [name, scroll, n, most])

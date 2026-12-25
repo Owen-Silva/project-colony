@@ -79,7 +79,6 @@ func _init() -> void:
 	rows.restock.tooltip_text = "Haulers keep this many of each input here (auto = the building's default)"
 
 	var pr := _row("prio", "Priority")
-	GameTheme.set_sep(pr, 0)       # v034-join: the buttons' own frames part them; the widest row of 17 cards
 	var group := ButtonGroup.new()
 	for i in 3:
 		var b := _button(pr, PRIO_NAMES[i])
