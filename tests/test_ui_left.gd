@@ -1097,14 +1097,14 @@ func scene_test_ui_left_long_news_stays_wide(t) -> void:
 ## first words hung out of the bubble on the left ("You met Telen").
 func scene_test_ui_left_short_news_words_in_their_box(t) -> void:
 	var keep: int = GameTheme.ui_scale
-	for vp: Vector2i in [Vector2i(568, 320), Vector2i(320, 568), Vector2i(1280, 720)]:
+	for vp: Vector2i in [Vector2i(568, 320), Vector2i(320, 568), Vector2i(393, 852), Vector2i(1280, 720)]:
 		var m = _main_at(t, vp)
 		m.hud_survival.close_help()
 		var hud = m.hud
 		var l: Label = hud._toast_label
 		m.open_diplomacy()
 		_scaled(m)
-		for msg in ["You met Telen: test.", "You met Veivre: your explorers reached their land."]:
+		for msg in ["You met Telen: test.", "You met Veivre: your explorers reached their land.", "Marguerite (the Free Folk) has landed."]:
 			hud.toast(msg)
 			hud._toast_until = Time.get_ticks_msec() + 600000     # a slow test machine must not time it out
 			_settle(m, [m.civ_desk.root, hud.toast_box], true)
