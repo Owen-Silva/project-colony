@@ -1366,6 +1366,7 @@ func _build_panel() -> void:
 	charter.changed.connect(_charter_changed)
 	ports_row = LinesPanel.hook(self, _mid)
 	pad_row = PadPanel.hook(self, _mid)
+	_mid.move_child(pad_row, 0)     # a launch pad: its rocket comes first, above the crew and automation (space-test)
 	rent_store = _button(v, "Rent out spare space")
 	rent_store.name = "RentStore"
 	rent_store.visible = false

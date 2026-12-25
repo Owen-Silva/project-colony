@@ -971,3 +971,51 @@ func _rename(t, m, _s, pad: int) -> void:
 	w.open_new(m.sim, 5, 5)
 	t.check(w.swatches[0].is_visible_in_tree() and w.info.is_visible_in_tree() and w.edit.max_length == w.Explore.WP_NAME_MAX, "a waypoint still has its colours")
 	w.close()
+
+## Lane space-test (B3): a rocket stands ready: Load, Where to and Launch show without scrolling, in a small window too.
+func scene_test_space_pad_buttons_without_scrolling(t) -> void:
+	_with_town(t, "space_pad_buttons/", _pad_buttons)
+
+func _pad_buttons(t, m, _s, pad: int) -> void:
+	m.select_building(pad)
+	m._process(0.016)
+	var hc = m.hud_colony
+	for vp: Vector2i in [Vector2i(1280, 720), Vector2i(320, 568)]:
+		(m.get_viewport() as SubViewport).size = vp
+		_look_sized(m)
+		hc._mid_box.scroll_vertical = 0
+		_look(m)
+		var seen: Rect2 = hc._mid_box.get_global_rect().intersection(Rect2(Vector2.ZERO, Vector2(vp)))
+		for b: Button in [hc.pad_row.load_btn, hc.pad_row.where_btn, hc.pad_row.launch_btn]:
+			t.check(b.is_visible_in_tree() and seen.grow(0.5).encloses(b.get_global_rect()), "%s: '%s' %s shows in %s without scrolling" % [vp, b.text, b.get_global_rect(), seen])
+
+## At night the whole crew sleeps: the panel says why the rocket stands still, and by day it says nothing.
+func scene_test_space_pad_crew_asleep(t) -> void:
+	var s = PadTest._town(4)
+	var b: Dictionary = PadTest._pad(s)
+	for e in PadTest.WHOLE:
+		s.colony.stock[int(e[0])] = 100
+	t.check(Pad.order(s.colony, int(b.id), true) == "", "setup: a rocket is ordered")
+	var hud = load("res://ui/colony_hud.gd").new()
+	t.root.add_child(hud)
+	Rig.light(s, false)
+	for i in 60:
+		s.step()
+	hud.show_building(s, int(b.id))
+	t.check(Pad.why(s, b) == "" and hud.pad_row.why.text == "", "by day nothing is wrong: '%s'" % hud.pad_row.why.text)
+	Rig.light(s, true)
+	var said := ""
+	for i in 3000:
+		s.step()
+		if i % 30 == 0:
+			hud.show_building(s, int(b.id))
+			said = hud.pad_row.why.text
+			if said != "":
+				break
+	t.check(Pad.busy(b) and Pad.why(s, b) == "" and said == "The crew is asleep. Work goes on in the morning.", "at night: '%s'" % said)
+	Rig.light(s, false)
+	for i in 60:
+		s.step()
+	hud.show_building(s, int(b.id))
+	t.check(hud.pad_row.why.text == "", "in the morning it is gone: '%s'" % hud.pad_row.why.text)
+	hud.queue_free()
