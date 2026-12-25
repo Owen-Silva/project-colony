@@ -935,6 +935,13 @@ func waits_for_goods(pid: int) -> bool:
 		return false
 	return int(p.done_mh) >= int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP and econ().h - int(p.last_h) >= CREW_WAIT_H
 
+## Lane site-order. The in-house crew project pid has work for right now (its size), 0 = none: goods missing, all done, no crew.
+func crew_wanted(pid: int) -> int:
+	var p = _find(pid)
+	if p == null or not _live(p) or not bool(p.approved):
+		return 0
+	return int(p.crew) if int(p.done_mh) < int(p.work_h) * 1000 * maxi(_mat_frac(p), MAT_HEADSTART_BP) / DE.BP else 0
+
 ## Expected total cost at today's prices and builder rates, mills (entry's investment test, contract budgets).
 func cost_estimate(kind: String, lvl: int) -> int:
 	return _cost_ab(kind, 0, lvl)

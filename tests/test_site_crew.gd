@@ -136,6 +136,89 @@ func test_sitecrew_nothing_short(t) -> void:
 			came = came or n > 0
 	t.check(came and String(p.state) == "done", "with its goods there the crew stays until it is done: %s" % p.state)
 
+## Takes all the cash of company fid away, and lets the bank lend nobody anything until `credit_cond` is back.
+func _broke(e, fid: int) -> void:
+	var acct := DE.ACC_FIRM + fid
+	e.ledger.transfer(acct, DE.ACC_GOV, int(e.ledger.bal(acct)), DE.Tag.EQUITY_IN, DE.Cause.POLICY)
+	e.bank.credit_cond = 0
+
+## A site with all its goods whose company has just lost its crew for want of money: [e, the host, company, site].
+func _walked_off(t) -> Array:
+	var a := _site(t, 0)
+	var e = a[0]
+	for i in 10 * DE.HOURS_PER_DAY:
+		if _hands(e, a[2]) > 0:
+			break
+		_hour(e, a[1])
+	t.check(_hands(e, a[2]) > 0, "setup: the crew came")
+	for i in 5 * DE.HOURS_PER_DAY:
+		_broke(e, a[2])
+		_hour(e, a[1])
+	_broke(e, a[2])
+	t.check(int(e.firms.crew_n[a[2]]) == 0 and _hands(e, a[2]) == 0, "setup: unpaid, it walked off")
+	t.check(e.construction._live(a[3]) and int(a[3].done_mh) < WORK_H * 1000, "setup: the site is not done")
+	return a
+
+## Cash for `bp` ten-thousandths of a day of the whole crew's wages.
+func _give(e, a: Array, bp: int) -> void:
+	var day: int = e.firms._crew_wages(e, int(a[3].crew))
+	e.ledger.transfer(DE.ACC_GOV, DE.ACC_FIRM + a[2], (day * bp + DE.BP - 1) / DE.BP, DE.Tag.EQUITY_IN, DE.Cause.POLICY)
+
+## A crew that walked off unpaid comes back when the money is there, and the site gets done.
+func test_sitecrew_paid_again(t) -> void:
+	var a := _walked_off(t)
+	var e = a[0]
+	_give(e, a, 100 * DE.BP)
+	var from: int = e.h
+	var back := -1
+	while e.h < from + 7 * DE.HOURS_PER_DAY and e.construction._live(a[3]):
+		_hour(e, a[1])
+		if back < 0 and _hands(e, a[2]) > 0:
+			back = e.h - from
+	t.check(back > 0 and back <= 2 * DE.HOURS_PER_DAY, "the money is there: the crew is back within two days (%d hours)" % back)
+	t.check(String(a[3].state) == "done", "and the site gets done: %s, %d of %d" % [a[3].state, int(a[3].done_mh) / 1000, int(a[3].work_h)])
+	t.check(e.ledger.check().is_empty(), "the books balance")
+
+## The company has its daily hour with `bp` of a day's wages in cash: the crew it asks for then.
+func _asked(a: Array, bp: int) -> int:
+	var e = a[0]
+	_broke(e, a[2])
+	_give(e, a, bp)
+	e.firms._crew_day(e, a[2])
+	return int(e.firms.crew_n[a[2]])
+
+## Not for less than two days of wages, and not when it would have nothing to do.
+func test_sitecrew_not_before(t) -> void:
+	var a := _walked_off(t)
+	var p: Dictionary = a[3]
+	t.check(_asked(a, 19000) == 0, "money for less than two days: nobody is asked back")
+	var done := int(p.done_mh)
+	a[0].construction._set_done(p, WORK_H * 1000)
+	t.check(_asked(a, 100 * DE.BP) == 0, "nothing left to build: nobody is asked back")
+	a[0].construction._set_done(p, done)
+	p.approved = false
+	t.check(_asked(a, 100 * DE.BP) == 0, "no permit: nobody is asked back")
+	p.approved = true
+	t.check(_asked(a, 21000) == int(p.crew), "money for two days and work to do: the whole crew is asked back")
+
+## A friend who joins after the crew walked off sees the same when the money comes.
+func test_sitecrew_paid_again_save_load(t) -> void:
+	var a := _walked_off(t)
+	var e = a[0]
+	var joined = SQ.L3.new()._reload(e)
+	t.check(joined.state_hash() == e.state_hash(), "setup: the same after the load")
+	var b := [joined, _walked_off(t)[1], a[2], joined.construction._by_pid[int(a[3].pid)]]
+	for i in 7 * DE.HOURS_PER_DAY:
+		if i == 20:
+			_give(e, a, 100 * DE.BP)
+			_give(joined, b, 100 * DE.BP)
+		_hour(e, a[1])
+		_hour(joined, b[1])
+		if joined.state_hash() != e.state_hash():
+			t.check(false, "%d hours after the load the two are not the same" % (i + 1))
+			return
+	t.check(String(a[3].state) == "done", "and it is built: %s" % a[3].state)
+
 ## A friend who joins while the crew is at home sees the same: until the goods come, and until it is built.
 func test_sitecrew_save_load(t) -> void:
 	var a := _site(t, FAR)
