@@ -3650,6 +3650,65 @@ func _ahead_turn() -> bool:
 		port_host.ahead_tick = tick
 	return true
 
+## The wait of the look for rock farther out: whatever its next ticks will ask about a place at p is asked ahead, one thing
+## a tick over all towns, so that the answers (_reach_memo, world.way_ahead) are there: may it stand there with stone to
+## work, does one get there, has a quarry a place beside it, which of its land do its people get to. Read-only, and those
+## ticks ask it all again: what changed since is worked out then, as in a computer that has nothing here.
+func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex) -> void:
+	if buildings.is_empty():
+		return
+	if world.way_ahead == null:
+		world.way_ahead = WayAhead.new()
+	var wa = world.way_ahead
+	var e: Array = wa.ops.get([pid, R.STONE], [])
+	if e.is_empty() or e[0] != p.x or e[1] != p.y:
+		e = [p.x, p.y, 0, WayAhead._stamp(world), tick]
+		wa.ops[[pid, R.STONE]] = e
+	var goals := _ring_goals({"x": p.x, "y": p.y, "w": s.x, "h": s.y})
+	if goals.is_empty():
+		return
+	var at: int = e[2]
+	if at == 12:                             # all is ready: again if somebody built
+		if tick - e[4] >= WayAhead.REWARM and e[3] != WayAhead._stamp(world):
+			e[2] = 0
+			e[3] = WayAhead._stamp(world)
+			e[4] = tick
+		_ahead_work()
+	elif at == 0:                            # the ground on the way there
+		for k in _ring_goals(buildings[0]):
+			if wa.warm(world, Defs.key_tile(k), goals, tick):
+				return
+			break
+		e[2] = 1
+	elif at == 3:                            # the way
+		if not _cut_off(p.x, p.y, s):
+			var got := _ahead_way(p, s, left, false)
+			if got == WayAhead.OPEN:
+				_ahead_work()
+				return
+			if got == WayAhead.NO:
+				e[2] = 12
+				return
+		e[2] = 4
+	elif at == 4:                            # the ground of its land
+		var r := Defs.OUTPOST_R
+		if not wa.warm(world, Defs.key_tile(goals.keys()[0]), {Defs.tkey(p.x - r, p.y - r): true,
+				Defs.tkey(p.x + r + 1, p.y + r + 1): true}, tick):
+			e[2] = 5
+	elif _ahead_turn():
+		e[2] = at + 1
+		if at == 1:
+			if _out_error(p) != "" or (_cut_off(p.x, p.y, s) and CrewSail.home_ports(self).is_empty()):
+				e[2] = 12                    # refused without a search
+		elif at == 2:
+			if _out_stone(p, ex) < OUT_STONE:
+				e[2] = 12
+		elif at < 8:
+			if not _quarry_beside(p, ex, at - 5):
+				e[2] = 8
+		else:
+			_land_reach(p, at - 8)
+
 ## The same for a mine at m, and once one gets there for the place for an outpost the look will come to (_way_far): the
 ## first one that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
 func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
@@ -4207,7 +4266,7 @@ func _out_tick(l: Array) -> bool:
 		var at := int(l[3])
 		l[3] = at - 1
 		if at > 1:
-			_ahead_way(p, s, at)
+			_ahead_rock(p, s, at, ex)
 			return false
 		if at == 1:
 			if _out_error(p) == "":
@@ -4270,12 +4329,13 @@ func _out_beside(q: Vector2i) -> bool:
 	return false
 
 ## May a quarry stand beside an outpost at p, joined to it on foot and with rock in range (placement_error asks for
-## GATHER_MIN_TILES once the outpost stands)? The nearest few places are asked.
-func _quarry_beside(p: Vector2i, ex) -> bool:
+## GATHER_MIN_TILES once the outpost stands)? The nearest few places are asked. With `ahead` only that one's ground is made
+## ready, the first is 0 (_ahead_rock); false = there is none.
+func _quarry_beside(p: Vector2i, ex, ahead := -1) -> bool:
 	var q := int(def("quarry").radius)
 	var s: Vector2i = def("quarry").size
 	var reach := _gather_reach("quarry", p.x, p.y)       # the outpost and a quarry are the same size
-	var tries := OUT_PLACES
+	var tries := OUT_PLACES if ahead < 0 else ahead + 1
 	for off: Vector2i in _rings(6):
 		if absi(off.x) < s.x and absi(off.y) < s.y:
 			continue
@@ -4293,9 +4353,14 @@ func _quarry_beside(p: Vector2i, ex) -> bool:
 			joined = joined or reach[(t.y - p.y - 1 + q) * (2 * q + 1) + Defs.wrap_dx(t.x, p.x) - 1 + q] == 1
 		if not joined:
 			continue
+		tries -= 1
+		if ahead >= 0:
+			if tries == 0:
+				_gather_reach("quarry", w.x, w.y)
+				return true
+			continue
 		if _out_stone(w, ex) >= 3 * Defs.GATHER_MIN_TILES:      # 3 = the most a tile gives
 			return true
-		tries -= 1
 		if tries == 0:
 			return false
 	return false
@@ -4305,22 +4370,49 @@ func _claim_stone(p: Vector2i, part: int, ex) -> int:
 	var r := Defs.OUTPOST_R
 	var x0 := p.x + 1 - r + part % 2 * r
 	var y0 := p.y + 1 - r + part / 2 * r
-	var f := _rock_part(x0, y0, r, r, null, ex)
-	if int(f[1]) == 0:
-		return 0
-	var on: PackedByteArray = f[0]
+	var terr := _tile_rect(x0, y0, r, r)
+	var reach := PackedByteArray()
+	var n := 0
+	for k: int in def("quarry").gather:
+		var each := int(Defs.GATHER[k][1])
+		var i := terr.find(k)
+		while i >= 0:
+			var x := x0 + i % r
+			var y := y0 + i / r
+			var dx := x - p.x - 1
+			var dy := y - p.y - 1
+			if dx * dx + dy * dy <= r * r and ex.is_explored(x, y):
+				if reach.is_empty():
+					reach = _land_reach(p, part)
+				if reach[i] == 1:
+					n += each
+			i = terr.find(k, i + 1)
+	return n
+
+## Which tiles of quarter `part` of the land of an outpost at p its people get to on foot (1 each), in rows. Kept in
+## _reach_memo as _gather_reach's answers are, by the same rule (_still).
+func _land_reach(p: Vector2i, part: int) -> PackedByteArray:
+	var r := Defs.OUTPOST_R
+	var rect := Rect2i(p.x + 1 - r + part % 2 * r, p.y + 1 - r + part / 2 * r, r, r)
+	var key := Vector4i(p.x, p.y, -1 - part, world.pass_ver)
 	var starts: Array = []
 	for g in _ring_goals({"x": p.x, "y": p.y, "w": 2, "h": 2}):
 		starts.append(Defs.key_tile(g))
-	var reach := Pathfind.reach_area(world, starts, Rect2i(x0, y0, r, r))
-	var n := 0
-	for i in on.size():
-		if on[i] > 0 and reach[i] == 1:
-			var dx := x0 + i % r - p.x - 1
-			var dy := y0 + i / r - p.y - 1
-			if dx * dx + dy * dy <= r * r:
-				n += on[i]
-	return n
+	var e = _reach_memo.get(key)
+	if e != null and _still(e, 0):
+		if reach_verify and Pathfind.reach_area(world, starts, rect) != e[0]:
+			_verify_fail("_land_reach", p)
+		return e[0]
+	var out := Pathfind.reach_area(world, starts, rect)
+	if starts.is_empty():
+		return out
+	if _reach_memo.size() > 4096:
+		_reach_memo.clear()
+	var a := rect.position
+	var z := rect.end
+	_reach_memo[key] = [out, _chg_base + _chg.size(), world.pass_ver, _region_tiles(starts[0], [a - Vector2i.ONE, z,
+		Vector2i(a.x - 1, z.y), Vector2i(z.x, a.y - 1)] + starts), Rect2i(p.x - 1, p.y - 1, 4, 4), rect, a.y < 1]
+	return out
 
 ## A chunk of the ground between the supply crate and a site of size s at p is made ready.
 func _warm_way(p: Vector2i, s: Vector2i) -> void:

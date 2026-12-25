@@ -7,6 +7,7 @@ const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 const WayAhead = preload("res://sim/way_ahead.gd")
 const Sim = preload("res://sim/sim.gd")
+const Colony = preload("res://sim/colony.gd")
 const SD = preload("res://tests/test_stone_dry.gd")
 const CW = preload("res://tests/test_coal_way.gd")
 const WO = preload("res://tests/test_way_out.gd")
@@ -154,6 +155,8 @@ func test_the_map_changes_while_it_waits(t) -> void:
 ## Runs s and a twin that has never anything worked out, to the end of the look; the pieces a tick are counted.
 static func _twins(t, s, looks: Callable, what: String, least := 0) -> void:
 	var s2 = WO._loaded(s)
+	s.events.clear()                             # lines for the screen: not in a save
+	s.event_to.clear()
 	var n := 0
 	var most := 0
 	while n < 9000:
@@ -170,6 +173,8 @@ static func _twins(t, s, looks: Callable, what: String, least := 0) -> void:
 			return
 		if n == 150:                             # a third one joins in the middle of the wait
 			var s3 = WO._loaded(s)
+			s.events.clear()
+			s.event_to.clear()
 			t.check(s3.world.way_ahead == null and s3.state_hash() == s.state_hash(), what + ": nothing of it is in the save")
 			s2 = s3
 		if n >= least and not looks.call(s):
@@ -193,7 +198,12 @@ static func _way_looks(s) -> bool:
 func test_the_same_game_without_it_rock(t) -> void:
 	var s = SD._dry_town(t, 0).s
 	SD._far(t, s, true)
+	var stale: int = s.colony.reach_stats[3]
+	Colony.reach_verify = true                   # every answer kept from the wait is worked out afresh beside it
 	_twins(t, s, _rock_looks, "rock")
+	Colony.reach_verify = false
+	t.check(s.colony.reach_stats[3] == stale, "%d kept answers were stale" % (s.colony.reach_stats[3] - stale))
+	t.check(int(s.world.way_ahead.ops.get([0, R.STONE], [0, 0, 0])[2]) == 12, "the wait got all of it ready: %s" % [s.world.way_ahead.ops])
 	t.check(int(s.colony.rock.get("out", -1)) == 1, "a place: %s" % [s.colony.rock])
 
 func test_the_same_game_without_it_coal(t) -> void:
@@ -202,6 +212,35 @@ func test_the_same_game_without_it_coal(t) -> void:
 	w.s.tick = (w.s.tick / Defs.DAY_TICKS + 1) * Defs.DAY_TICKS - 1
 	_twins(t, w.s, _way_looks, "coal", 370)
 	t.check(int(CW._note(w.c).get("out", -1)) == 1, "a place: %s" % [w.c.ways])
+
+## The stone in the land of a place, kept from the wait: a wall that goes up or comes down since counts at once.
+func test_the_land_is_asked_again_after_a_wall(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	var c = s.colony
+	var p := Vector2i(posmod(c.home.x + 112, Defs.WORLD_W), c.home.y)
+	WO._open(s, p)
+	SD._clear(s, p, 60)
+	SD._fill(s, p.x - 44, p.y - 80, p.x + 44, p.y + 80, T.GRAVEL)
+	SD._fill(s, p.x + 14, p.y - 80, p.x + 14, p.y + 80, T.MOUNTAIN)
+	SD._fill(s, p.x + 14, p.y - 80, p.x + 44, p.y - 80, T.MOUNTAIN)
+	SD._fill(s, p.x + 14, p.y + 80, p.x + 44, p.y + 80, T.MOUNTAIN)
+	SD._fill(s, p.x + 44, p.y - 80, p.x + 44, p.y + 80, T.MOUNTAIN)
+	var gap := Vector2i(posmod(p.x + 14, Defs.WORLD_W), p.y - 9)
+	s.world.set_tile(gap.x, gap.y, T.GRAVEL)
+	SD._fill(s, p.x + 18, p.y - 12, p.x + 21, p.y - 6, T.ROCK)
+	SD._fill(s, p.x + 18, p.y + 6, p.x + 21, p.y + 12, T.ROCK)
+	s.player(0).explore.reveal_disc(s.world, p.x, p.y, 60)
+	var all: int = WO._stone(c, p)
+	t.check(all == WO._stone(WO._loaded(s).colony, p) and all > 0, "through the gap: %d" % all)
+	var calls: int = Pathfind.reach_calls
+	t.check(WO._stone(c, p) == all and Pathfind.reach_calls == calls, "and kept")
+	var b: Dictionary = c._new_building("palisade", gap.x, gap.y)
+	c._add_building(b)
+	c.debug_complete(int(b.id))
+	t.check(WO._stone(WO._loaded(s).colony, p) == 0, "a wall in the gap: nobody gets there")
+	t.check(WO._stone(c, p) == 0, "and the kept answer knows: %d" % WO._stone(c, p))
+	c._remove_building(b)
+	t.check(WO._stone(c, p) == all, "the wall is gone again: %d of %d" % [WO._stone(c, p), all])
 
 ## Towns that look on the same ticks share the one piece a tick, and each has its ways in time.
 func test_towns_that_look_at_once(t) -> void:

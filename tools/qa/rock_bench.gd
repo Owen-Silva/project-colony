@@ -78,7 +78,8 @@ func _row(s, state: String) -> void:
 		c._tick_rock()
 		var dt := Time.get_ticks_usec() - t0
 		while c.rock.has("look"):
-			c.port_host.look_tick = -1             # (by hand: the clock stands still)
+			c.tick += 1
+			c.port_host.look_tick = -1             # (by hand: the game's clock stands still)
 			if "ahead_tick" in c.port_host:
 				c.port_host.ahead_tick = -1
 			var t2 := Time.get_ticks_usec()
@@ -101,6 +102,7 @@ func _row(s, state: String) -> void:
 ## The look farther out, whole: its dearest tick, with nothing of the world's ways kept yet and again.
 func _out(s, state: String) -> void:
 	var c = s.colony
+	var base: int = c.tick
 	for turn in ["first", "again"]:
 		if turn == "first":
 			s.world.path_cache = null
@@ -114,6 +116,7 @@ func _out(s, state: String) -> void:
 		var top := 0
 		var top_at := 0
 		while c.rock.has("look"):
+			c.tick += 1
 			s.look_tick = -1
 			if "ahead_tick" in s:
 				s.ahead_tick = -1
@@ -126,6 +129,7 @@ func _out(s, state: String) -> void:
 			n += 1
 			all += dt
 		print("RB out state=%s %s ticks=%d all_ms=%.2f max_ms=%.2f at_tick=%d out=%s" % [state, turn, n, all / 1000.0, top / 1000.0, top_at, c.rock.get("out")])
+	c.tick = base
 
 ## Every place the look farther out would try (the first good spot of a block), and whether one gets there.
 func _places(s, seed_n: int) -> void:
@@ -189,6 +193,7 @@ func _six() -> void:
 			var top := 0
 			var over := 0
 			var dear := ""
+			var steps := {}                     # the dearest call by what the look farther out did in it
 			var going := true
 			while going and n < 20000:
 				going = false
@@ -203,7 +208,10 @@ func _six() -> void:
 				var g0: int = s.world.gen_count
 				var t0 := Time.get_ticks_usec()
 				for c in towns:
+					c.tick += 1
 					if c.rock.has("look"):
+						var at := int(c.rock.look[3])
+						var step: String = "place" if what == "place" else "wait" if at > 1 else ["land", "beside", "way", "scan", "ask"][maxi(at, -3) + 3]
 						var t1 := Time.get_ticks_usec()
 						if what == "place" and int(c.rock.look[0]) == c.LOOK_OUT:
 							c.rock.erase("look")
@@ -211,6 +219,7 @@ func _six() -> void:
 						c._tick_look()
 						going = true
 						t1 = Time.get_ticks_usec() - t1
+						steps[step] = maxi(int(steps.get(step, 0)), t1)
 						if t1 > one:
 							one = t1
 							most = towns.find(c)
@@ -224,6 +233,7 @@ func _six() -> void:
 				n += 1
 			print("RB six %s %s ticks=%d max_ms=%.2f over_6ms=%d" % [turn, what, n, top / 1000.0, over])
 			print("RB dear %s %s: %s" % [turn, what, dear])
+			print("RB steps %s %s: dearest call in us %s" % [turn, what, steps])
 	var most := 0                              # the dearest step one town can ask for: a block with six full checks
 	var past := 0
 	for bi in 64:

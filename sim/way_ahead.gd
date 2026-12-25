@@ -12,7 +12,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
 
-const NODES := 200           # nodes one slice opens at most
+const NODES := 160           # nodes one slice opens at most
 const W := 512               # its window (Pathfind's is 320): a place farther out fits too, where that search uses dictionaries
 const HALF := 256
 const KEEP := 1500           # ticks after its due tick a question nobody asked is dropped
@@ -39,7 +39,8 @@ class Job extends RefCounted:
 	var blk := {}            # chunk key -> its building tiles as the search read them
 
 var jobs := {}               # question -> Job
-var ops := {}                # Colony._ahead_op: [town, good] -> [mine x, y, place tried next, the place found (-1 = none yet), refused]
+var ops := {}                # Colony._ahead_mine: [town, good] -> [mine x, y, place tried next, the place found (-1 = none yet), refused];
+                             # Colony._ahead_rock: [town, stone] -> [place x, y, step, the ground's _stamp then, the tick]
 var stats := PackedInt64Array([0, 0, 0, 0, 0])   # debug/bench: [answered, finished in the asking tick, not known, begun, begun again]
 
 var pieces := 0              # pieces of work done (debug/bench)
@@ -99,11 +100,17 @@ func ready(world, j: Job, goals: Dictionary, tick: int) -> bool:
 	var now := _stamp(world)
 	if j.ready >= 0 and j.stamp == now and tick - j.ready < REWARM:
 		return true
-	if Pathfind.warm_area(world, j.start, goals):
-		warmed = tick
+	if warm(world, j.start, goals, tick):
 		return false
 	j.ready = tick
 	j.stamp = now
+	return true
+
+## Makes one chunk ready of the ground between start and goals; false = all of it is.
+func warm(world, start: Vector2i, goals: Dictionary, tick: int) -> bool:
+	if not Pathfind.warm_area(world, start, goals):
+		return false
+	warmed = tick
 	return true
 
 ## Is there a piece of work to do in this tick?
