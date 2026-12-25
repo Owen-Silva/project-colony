@@ -1,0 +1,93 @@
+extends RefCounted
+## Lane closed-in: what one colonist shut in costs a town of BT_POP people. Up to 30 times: four poles round a tile near
+## the crate with a colonist on it. tools/bigtown_bench.gd runs this after its warm-up:
+##   BT_CLOSED=1 BT_POP=200 BT_PLAYERS=1 godot --headless --path . -s tools/bigtown_bench.gd
+## Lines (judge by these and "CLOSED COST done"):
+##   CLOSED COST gap=<n> look_us= way_us= out=<ticks until he is on open ground> dearest_us=<of those ticks>
+##   CLOSED COST sum gaps= out= way_mid_us= way_max_us= look_max_us= plain_mid_us= plain_max_us=  (plain: ticks with nobody shut in)
+##   CLOSED COST none look_us= way_us=      (a gap in the middle of a 15 x 15 block: no way out, asked every 600 ticks)
+
+const Defs = preload("res://sim/defs.gd")
+const Colony = preload("res://sim/colony.gd")
+
+func run(s) -> void:
+	var c = s.players[0].colony
+	var plain := PackedInt64Array()
+	var ways := PackedInt64Array()
+	var look_max := 0
+	var gaps := 0
+	var outs := 0
+	var last := 0
+	for i in 600:
+		var u := Time.get_ticks_usec()
+		s.step()
+		plain.append(Time.get_ticks_usec() - u)
+	for dy in range(-20, 21):
+		for dx in range(-20, 21):
+			if gaps >= 30:
+				break
+			var g := Vector2i(posmod(c.home.x + dx, Defs.WORLD_W), c.home.y + dy)
+			if (dx + dy * 3) % 5 != 0 or not _free(c, g):
+				continue
+			var a = null
+			for x in c.agents:
+				if not x.down and int(x.id) > last:
+					a = x
+					break
+			if a == null:
+				last = 0
+				continue
+			last = int(a.id)
+			for d: Vector2i in Colony.D4:
+				c.debug_complete(c.place_checked("power_pole", posmod(g.x + d.x, Defs.WORLD_W), g.y + d.y))
+			c._release(a)
+			a.x = g.x * Defs.SUB + Defs.SUB / 2
+			a.y = g.y * Defs.SUB + Defs.SUB / 2
+			a.px = a.x
+			a.py = a.y
+			a.path = []
+			a.task = {}
+			a.wait = 0
+			gaps += 1
+			var look := _time(func(): c._shut_in(a))
+			var way := _time(func(): c._way_out(g))
+			look_max = maxi(look_max, look)
+			ways.append(way)
+			var n := -1
+			var top := 0
+			for i in 750:
+				var u := Time.get_ticks_usec()
+				s.step()
+				top = maxi(top, Time.get_ticks_usec() - u)
+				var p: Vector2i = c._agent_tile(a)
+				if p != g and c.world.passable(p.x, p.y):
+					n = i + 1
+					break
+			outs += 1 if n > 0 else 0
+			print("CLOSED COST gap=%d look_us=%d way_us=%d out=%d dearest_us=%d" % [gaps, look, way, n, top])
+	ways.sort()
+	plain.sort()
+	print("CLOSED COST sum gaps=%d out=%d way_mid_us=%d way_max_us=%d look_max_us=%d plain_mid_us=%d plain_max_us=%d" % [gaps, outs,
+		ways[ways.size() / 2] if gaps > 0 else -1, ways[-1] if gaps > 0 else -1, look_max, plain[plain.size() / 2], plain[-1]])
+	var at := Vector2i(posmod(c.home.x + 60, Defs.WORLD_W), c.home.y)
+	for y in range(-7, 8):
+		for x in range(-7, 8):
+			if x != 0 or y != 0:
+				s.world.blocked[Defs.tkey(posmod(at.x + x, Defs.WORLD_W), at.y + y)] = int(c.buildings[0].id)
+	s.world.tile(at.x, at.y)
+	print("CLOSED COST none look_us=%d way_us=%d" % [_time(func(): c._shut_in({"x": at.x * Defs.SUB, "y": at.y * Defs.SUB})), _time(func(): c._way_out(at))])
+	print("CLOSED COST done")
+
+func _free(c, g: Vector2i) -> bool:
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			var k := Defs.tkey(posmod(g.x + x, Defs.WORLD_W), g.y + y)
+			if not c.world.passable(posmod(g.x + x, Defs.WORLD_W), g.y + y) or c.roads.has(k):
+				return false
+	return c.crate_reach(g, 20)
+
+## The first call's time (what the game pays), not the best of many.
+func _time(f: Callable) -> int:
+	var u := Time.get_ticks_usec()
+	f.call()
+	return Time.get_ticks_usec() - u

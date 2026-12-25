@@ -423,8 +423,9 @@ class TownPlayer extends S3.S3Player:
 		var built := 0
 		for b in s.colony.buildings:
 			built += int(b.done)
-		say("CLOSEDSUM seed=%d day=%.1f times=%d over6h=%d over1d=%d to_end=%d buildings=%d buildings_to_end=%d people=%d built=%d/%d" % [seed_v,
-			float(s.tick) / DAY, n[0], n[1], n[2], n[3], clb_rows.size(), nb, s.colony.population(), built, s.colony.buildings.size()])
+		say("CLOSEDSUM seed=%d day=%.1f times=%d over6h=%d over1d=%d to_end=%d buildings=%d buildings_to_end=%d people=%d built=%d/%d searches=%d failed=%d tiles=%d" % [seed_v,
+			float(s.tick) / DAY, n[0], n[1], n[2], n[3], clb_rows.size(), nb, s.colony.population(), built, s.colony.buildings.size(),
+			Pathfind.calls, Pathfind.fails, Pathfind.expanded_total])
 
 	## --crewlog. nowork = nobody's hand, fams = gathers for the family by hand, sent = sent to gather because out of work
 	## (hungry_hands), other = builds the family's site, fills a bounty or studies. meals = the public food, in units.
