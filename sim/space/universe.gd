@@ -897,7 +897,8 @@ func _look(id: int):
 	return _looks[id]
 
 ## "" = a good place to land on planet `to`, else one plain sentence. With `ship`: for its owner and what is aboard.
-func landing(to: int, x: int, y: int, ship := 0) -> String:
+## Without one: for player `pid`, whose own land is no reason against it; -1 = for a stranger.
+func landing(to: int, x: int, y: int, ship := 0, pid := -1) -> String:
 	if x < 0 or x >= Sim.Defs.WORLD_W or y < 0 or y >= Sim.Defs.WORLD_H:
 		return Flights.E_OFF_MAP
 	var s = _look(to)
@@ -906,7 +907,9 @@ func landing(to: int, x: int, y: int, ship := 0) -> String:
 	var r: Dictionary = fleet.ship(ship)
 	if not r.is_empty() and (bodies.has(to) or naps.has(to)):
 		return Flights.place_on(s, int(r.pid), r.load, x, y)
-	var rep: Dictionary = Landing.report(s, x, y, null)
+	if pid >= 0 and population(pid, to) >= 0:
+		return Flights.place_on(s, pid, {}, x, y)
+	var rep: Dictionary = Landing.report(s, x, y, s.player(pid) if pid >= 0 else null)
 	return "" if rep.ok else String(rep.why)
 
 ## Places to land on planet `to`, best first, at most 5: near his own town when he has one there. Each is one landing()

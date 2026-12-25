@@ -530,6 +530,29 @@ func _sleeper(t, m, _s, pad: int) -> void:
 		m._process(0.016)
 	t.check(u.bodies.has(to) and m.sim == u.bodies.get(to), "pressed, the screen shows it")
 
+## I pick a place for the next ship beside my own town there. The window says yes where the ship may land: my own land is
+## no reason against it, before anything is aboard and after.
+func scene_test_space_a_place_by_my_own_town(t) -> void:
+	_with_town(t, "space_own_land/", _own_land)
+
+func _own_land(t, m, _s, pad: int) -> void:
+	var u = m.uni
+	var to := _settle(u, pad)
+	Fly._rocket(u)
+	var near: Array = u.good_spots(to, 0)
+	t.check(not near.is_empty() and u.landing(to, near[0].x, near[0].y) != "", "setup: a place by my town, no stranger may land there")
+	if near.is_empty():
+		return
+	for more in [{}, {"goods": [[Defs.Res.BREAD, 5]]}]:
+		if not more.is_empty():
+			Fly._do(u, Commands.space_load(0, pad, more))
+			t.check(not u.ships(0).is_empty(), "setup: bread aboard")
+		m.space_ui.map_pad = pad
+		m.space_ui.pick_place(to, 0)
+		var why := String(m.space_ui.picker._check.call(near[0].x, near[0].y))
+		t.check(why == "" and Flights.place_on(u.bodies[to], 0, more, near[0].x, near[0].y) == "", "aboard %s: '%s'" % [more, why])
+		m.space_ui.close()
+
 ## Two settlers fly to the other planet and found my town there. My hero stays at home. -> the planet
 func _settle(u, pad: int) -> int:
 	var to: int = u.target()

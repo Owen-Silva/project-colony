@@ -664,8 +664,9 @@ func pick_place(to: int, ship: int) -> void:
 	var at: Vector2i = pick.spot if int(pick.get("to", -1)) == to else Vector2i(-1, -1)
 	if ship > 0:
 		at = uni.ship(ship).get("at", at)
+	var of := ship if ship > 0 else (int(_ship(map_pad).get("id", 0)) if map_pad != 0 else 0)   # the one on my pad: what is aboard counts
 	picker.open({"to": to, "planet": uni.body_name(to), "ship": ship, "at": at}, _finds[to], ex,
-		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, ship), towns)
+		func(x: int, y: int) -> String: return main.uni.landing(to, x, y, of, main.me), towns)
 
 ## The ground of planet `id` to look at: the real one while it is awake, else the one the landing window
 ## had made, else a fresh copy from the galaxy's word.
