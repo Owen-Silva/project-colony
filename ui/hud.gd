@@ -1667,6 +1667,10 @@ func place_banner(box: Control) -> void:
 		orbit_card = box
 	box.visible = _status_off.is_empty() and open_screen_rects().is_empty() and not (tab_list != null and tab_list.shown) \
 		and not menu_open()
+	if not box.has_method("fit"):        # SPACE: the alarm from orbit breaks its own lines, and the desk's strip has room for one card, the army's
+		if box.visible:
+			_place_notice(box)
+		return
 	if not box.visible:
 		stand_card(box, null, 0.0)
 		return

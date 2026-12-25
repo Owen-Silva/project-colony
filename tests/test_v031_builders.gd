@@ -110,7 +110,7 @@ static func _rows() -> Dictionary:
 			"privatize_firm": [[7, 5]], "nationalize": [[7, 5]], "set_state_firm": [[7, 5, "jobs", 4], [7, 5, "pay", 10000]],
 			"buy_shares": [[7, 5, 200]], "sell_shares": [[7, 5, 100]],
 			"set_directive": [[7, 5, {"kind": "payout", "arg": 4500}], [7, 5, {"kind": "expand", "arg": 0}]],
-			"set_reserve": [[7, "planks", 30]], "set_subsidy": [[7, "bread", 250]], "hire_official": [[7, "works", 3]],
+			"set_reserve": [[7, "planks", 30]], "set_reserve_auto": [[7, "planks"]], "set_subsidy": [[7, "bread", 250]], "hire_official": [[7, "works", 3]],
 			"fire_official": [[7, "finance"]], "investigate": [[7, "governor"]], "set_school": [[7, "study_grant", 1]],
 			"hand_back": [[7, "finance", "tax:income:0"]], "gov_borrow": [[7, 10000 * DE.MILLS]], "gov_repay": [[7, 25000 * DE.MILLS]],
 			"set_freight_cap": [[7, 2000]], "freight_cover": [[7, true]], "freight_nationalize": [[7, 0]], "freight_privatize": [[7, 3]],
