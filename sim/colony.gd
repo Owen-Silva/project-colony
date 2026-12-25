@@ -443,6 +443,7 @@ func _new_agent(p: Vector2i) -> Dictionary:
 		"path": [], "task": {}, "work": 0, "wait": 0}
 	a.merge(_agent_v3(), true)
 	a.merge(Families.arrival_fields(tick, a.id), true)   # lane families: "born" tick + life stage "ls" (arrives an adult)
+	if families != null: a.born += families.rest_left    # (as everybody else's while the player is away)
 	next_id += 1
 	return a
 

@@ -12,8 +12,9 @@ extends RefCounted
 ## integer hash of (seed, cause salt, person id, tick): deterministic, and it never draws from the sim's
 ## shared RNG, so the rest of the sim replays exactly as before whenever nobody is born or dies.
 ## Nobody grows older while the town's player is away (Sim.away: offline and past the grace): step(c, true) moves "born"
-## and the due births along with the clock instead. The clock and "born" stay the only truth; nothing more is saved.
-## A person is moved a whole day at his daily visit, so an absence is off by less than a day for each.
+## and the due births along with the clock instead. Everybody of the town is moved a whole day at once, in advance, and what
+## is left of that day (rest_left, saved while there is any) is taken back when the player is here again: an absence counts
+## to the second for each of them, wherever he is, and nobody ever looks older than he is.
 ##
 ## Births are cause-driven: a couple (two adults sharing a home: colonist "sh" = a housing building)
 ## conceives only with a free bed in the colony (expected babies count), no hunger and stored meals >=
@@ -100,6 +101,7 @@ var deaths_prev := 0
 var births_total := 0
 var deaths_old_total := 0
 var migrants_total := 0
+var rest_left := 0                # ticks that every "born" of this town is ahead (0 while its player is here)
 var _bad: Array = []              # ticks of recent deaths that were not old age (pull score)
 var _raids: Array = []            # ticks of recent raids (note_raid; the army lane calls it)
 var _acc := 0                     # daily life pass: accumulator (people x ticks)
@@ -220,19 +222,22 @@ func note_raid(tick: int) -> void:
 # --- Sim hooks ---------------------------------------------------------------------------------
 
 ## Once a second (Sim.step, after the colony): day/year bookkeeping, due births, the daily life pass.
-## `rest` = the town's player is away: nobody grows older, nobody is born.
-func step(c, rest := false) -> void:
+## `rest` = the town's player is away: nobody grows older, nobody is born. `out` = its people on the road (couriers).
+func step(c, rest := false, out := []) -> void:
 	var t: int = c.tick
 	if t / Defs.DAY_TICKS != _pull_day:
 		_refresh_day(c, t)
 	if rest:
 		for e in pregnant:
 			e[0] = int(e[0]) + 30
-		if t % Defs.DAY_TICKS < 30 and c.mil != null:
-			for a in c.mil.people():     # soldiers and crews are not in c.agents: no daily visit
-				rest_day(a, t)
-	elif not pregnant.is_empty():
-		_births_due(c)
+		if rest_left <= 0:
+			_shift(c, out, Defs.DAY_TICKS)
+			rest_left = Defs.DAY_TICKS
+		rest_left -= 30
+	else:
+		wake(c, out)
+		if not pregnant.is_empty():
+			_births_due(c)
 	_acc += c.agents.size() * 30
 	var guard := 0
 	while _acc >= Defs.DAY_TICKS and guard < 16 and not c.agents.is_empty():
@@ -241,7 +246,6 @@ func step(c, rest := false) -> void:
 		_cur = _cur % c.agents.size()
 		if rest:
 			clinic_heal(c, c.agents[_cur])
-			rest_day(c.agents[_cur], t)
 			_cur += 1
 		elif not _daily(c, c.agents[_cur]):
 			_cur += 1
@@ -401,10 +405,10 @@ func migrant_age(a: Dictionary, stage: int, t: int) -> void:
 		return                                # arrival_fields already made an adult
 	var h := _roll_raw(SALT_AGE, int(a.id), t)
 	if stage == CHILD:
-		a.born = t - (h % ADULT_AGE_DAYS) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
+		a.born = t + rest_left - (h % ADULT_AGE_DAYS) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
 		a.ls = CHILD
 	else:
-		a.born = t - (ELDER_AGE_DAYS + h % (MIGRANT_ELDER_SPAN_DAYS + 1)) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
+		a.born = t + rest_left - (ELDER_AGE_DAYS + h % (MIGRANT_ELDER_SPAN_DAYS + 1)) * Defs.DAY_TICKS - (h / 32) % Defs.DAY_TICKS
 		a.ls = ELDER
 
 ## "3 people from Eldoria are coming by ship, fleeing war." (the landing itself says "3 people arrived by ship.").
@@ -419,9 +423,17 @@ func _ship_msg(group: Dictionary, n: int, from: int, c) -> String:
 		msg += ", " + String(REASON_WORDS.get(reason, reason if reason.begins_with("fleeing") else "fleeing " + reason))
 	return msg + "."
 
-## A day that does not count for this person's age (never born after now).
-static func rest_day(a: Dictionary, t: int) -> void:
-	a.born = mini(t, int(a.get("born", t)) + Defs.DAY_TICKS)
+## The player is here again: what was counted in advance and is not over yet counts after all.
+func wake(c, out := []) -> void:
+	if rest_left > 0:
+		_shift(c, out, -rest_left)
+		rest_left = 0
+
+## Everybody of the town: at home, soldiers and crews (not in c.agents), couriers.
+static func _shift(c, out: Array, n: int) -> void:
+	for who: Array in [c.agents, c.mil.people() if c.mil != null else [], out]:
+		for a in who:
+			a.born = int(a.get("born", c.tick)) + n
 
 ## The daily check for one person: life stage, old age, conception. True if they died (removed).
 func _daily(c, a: Dictionary) -> bool:
@@ -703,12 +715,15 @@ static func _hash3(a: int, b: int, c: int) -> int:
 # --- Save ------------------------------------------------------------------------------------
 
 func to_save() -> Dictionary:
-	return {"policy": policy, "pregnant": pregnant.duplicate(true), "year": year,
+	var d := {"policy": policy, "pregnant": pregnant.duplicate(true), "year": year,
 		"births_year": births_year, "deaths_year": deaths_year, "migrants_year": migrants_year,
 		"births_prev": births_prev, "deaths_prev": deaths_prev, "births_total": births_total,
 		"deaths_old_total": deaths_old_total, "migrants_total": migrants_total,
 		"bad": _bad.duplicate(), "raids": _raids.duplicate(), "acc": _acc, "cur": _cur,
 		"pull": _pull, "pull_day": _pull_day, "mig_day": _mig_day, "mig_today": _mig_today}
+	if rest_left > 0:
+		d["rest_left"] = rest_left
+	return d
 
 func _from_save(d: Dictionary) -> void:
 	policy = String(d.get("policy", "open"))
@@ -739,6 +754,7 @@ func _from_save(d: Dictionary) -> void:
 	_pull_day = int(d.get("pull_day", -1))
 	_mig_day = int(d.get("mig_day", -1))
 	_mig_today = int(d.get("mig_today", 0))
+	rest_left = clampi(int(d.get("rest_left", 0)), 0, Defs.DAY_TICKS)
 
 ## True once anything has happened (a day ticked, a birth due, a count, a policy change). Sim.state_array adds
 ## canonical() only then, so a colony-less run (and its hash) is unchanged from before families. The caches
@@ -747,7 +763,7 @@ func has_state() -> bool:
 	return policy != "open" or not pregnant.is_empty() or year != 0 or births_year != 0 or deaths_year != 0 \
 		or migrants_year != 0 or births_prev != 0 or deaths_prev != 0 or births_total != 0 or deaths_old_total != 0 \
 		or migrants_total != 0 or not _bad.is_empty() or not _raids.is_empty() or _acc != 0 or _cur != 0 \
-		or _mig_day != -1 or _mig_today != 0
+		or _mig_day != -1 or _mig_today != 0 or rest_left > 0
 
 ## Canonical text (sorted keys) for determinism checks.
 func canonical() -> String:
