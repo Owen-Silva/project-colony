@@ -600,7 +600,8 @@ func _reset_view() -> void:
 	_sent_move = Vector2i.ZERO
 	_sent_gait = "walk"
 
-func _set_zoom(z: float) -> void:
+## goal: the zoom a camera glide ends at (z is one step of it); left out: z is a jump.
+func _set_zoom(z: float, goal := -1.0) -> void:
 	var was := zoom
 	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
 	if zoom <= ZOOM_MIN + 0.001 and (was > ZOOM_MIN + 0.001 or _zoom_floor_at < 0.0):
@@ -610,7 +611,7 @@ func _set_zoom(z: float) -> void:
 	camera.zoom = Vector2(zoom, zoom)
 	# >= 1x: nearest (crisp art pixels); < 1x: mipmapped strategy view (no shimmer).
 	world_root.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST if zoom >= 1.0 else CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	chunks.set_zoom(zoom)
+	chunks.set_zoom(zoom, clampf(goal, ZOOM_MIN, ZOOM_MAX) if goal > 0.0 else -1.0)
 	colony_view.set_zoom(zoom)
 
 ## Lane qol (Owen 12-06: "when you zoom out to the max you can see more then loads in on the map"): one more
