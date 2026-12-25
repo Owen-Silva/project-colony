@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lane lockstep-xplat: same command stream -> same state hashes on every OS / CPU. Downloads Godot 4.7.2 for the
 # runner (Linux x86_64, Windows win64 console exe under Git Bash, macOS universal), imports, then:
-#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default the five committed fixtures:
+#   MODE=replay (default): tools/lockstep_replay.gd on each of FIXTURES (default the six committed fixtures:
 #     tools/fixtures/lockstep_xplat.json = seed 11 balance player, tools/fixtures/lockstep_xplat_town.json = the
 #     sandbox town driven by two lockstep bots, tools/fixtures/lockstep_xplat_army.json = the N=1 army fixture: walls,
 #     a gate, a tower, squads with patrol / guard / focus / engage, a bandit band, tools/fixtures/lockstep_xplat_cit_town.json = a citizens town (8 families) that signs the charter at tick 54000 (lane charter-handover), tools/fixtures/lockstep_xplat_transport.json = ports, a ship line, a plane line, a plane letter and a refused ship letter (lane v023-k, tools/transport_xplat_fixture.gd); FIXTURE=one overrides), RUNS times each, all in parallel (default 2:
@@ -205,7 +205,7 @@ MODE=${MODE:-replay}
 RUNS=${RUNS:-2}
 EVERY=${EVERY:-1800}
 DENSE=${DENSE:-}
-FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json res://tools/fixtures/lockstep_xplat_army.json res://tools/fixtures/lockstep_xplat_cit_town.json res://tools/fixtures/lockstep_xplat_transport.json}
+FIXTURES=${FIXTURE:-res://tools/fixtures/lockstep_xplat.json res://tools/fixtures/lockstep_xplat_town.json res://tools/fixtures/lockstep_xplat_army.json res://tools/fixtures/lockstep_xplat_cit_town.json res://tools/fixtures/lockstep_xplat_transport.json res://tools/fixtures/lockstep_xplat_sky.json}
 START=${START:-survival}
 PFX=""
 [ "$START" = "town" ] && PFX="town_"
@@ -273,11 +273,12 @@ fi
 
 if [ "$MODE" = "army_record" ]; then
 	ABS=$(pwd)
-	gd_run "$OUT/army_record.log" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army \
-		--out="$ABS/$OUT/lockstep_xplat_army.json"
+	SC=${SCENARIO:-army}      # army | sky (the same battle under the real sun and the weather, a night and a storm in it)
+	gd_run "$OUT/army_record.log" --headless --path . -s tools/army_xplat_fixture.gd -- --scenario="$SC" \
+		--out="$ABS/$OUT/lockstep_xplat_$SC.json"
 	grep -h "^GEN" "$OUT/army_record.log"
 	gd_run "$OUT/army_replay.log" --headless --path . -s tools/lockstep_replay.gd -- \
-		--fixture="$ABS/$OUT/lockstep_xplat_army.json" --every=300 --parts=0
+		--fixture="$ABS/$OUT/lockstep_xplat_$SC.json" --every=300 --parts=0
 	grep -h "^XPLAT end\|^XPLAT recorder_match\|XPLAT rec tick=[0-9]* DIFF" "$OUT/army_replay.log" | head -5
 	ERRS=$(cat "$OUT/army_record.log" "$OUT/army_replay.log" | grep -c "SCRIPT ERROR")
 	echo "script errors: $ERRS"

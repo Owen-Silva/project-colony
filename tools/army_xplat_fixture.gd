@@ -11,6 +11,10 @@ extends SceneTree
 ##       attacking the gate, engage, part of the stone wall taken down, retreat / stop. gate_lock and barracks recruit
 ##       are added only when this tree has them (see hooks(); else skipped and listed in "skipped").
 ##       -> tools/fixtures/lockstep_xplat_army.json
+##   --scenario=sky   (v0.3.3) the army scenario in a world with the real sun and the weather ("sky": 1 in the file, the
+##       replay starts the same world): Hard, from late afternoon through a whole night (tick 1500 to 6900) to the next
+##       morning, a storm over the town from tick 2400 for two minutes.
+##       -> tools/fixtures/lockstep_xplat_sky.json
 ##   --scenario=pvp   (job f) 6 players, seed 11: host + joins (pid p at p * 300; E = pid 5 joins late at 30000 and
 ##       stays protected), walls for B and E, then (after the others' protection ends) A raids B, B counterattacks A,
 ##       C joins the fight near B and goes offline mid-fight (host-stamped player_offline at 40200, back at 52000).
@@ -20,7 +24,7 @@ extends SceneTree
 ## Both runs carry the Probe facts of tools/army_pvp_replay.gd ("probe"), the hooks seen ("hooks") and the skipped
 ## steps ("skipped"). Regenerate after the army wiring lands (cloud): tools/cloud_lockstep_xplat.sh MODE=army_record
 ## and tools/cloud_army_pvp_xplat.sh MODE=record (both write to xplat_out/; copy into tools/fixtures/ to commit).
-## godot --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army|pvp [--seed=11 --ticks=N --every=E
+## godot --headless --path . -s tools/army_xplat_fixture.gd -- --scenario=army|sky|pvp [--seed=11 --ticks=N --every=E
 ##     --out=path(.json|.json.gz) --out_off=path]
 
 const Sim = preload("res://sim/sim.gd")
@@ -33,6 +37,7 @@ const Defs = preload("res://sim/defs.gd")
 const R = preload("res://tools/lockstep_replay.gd")
 const PR = preload("res://tools/army_pvp_replay.gd")
 const Defences = preload("res://sim/army/defences.gd")
+const Weather = preload("res://sim/weather.gd")
 
 const E_PID := 5
 const C_PID := 3
@@ -48,6 +53,9 @@ var sq := {}                 # name -> squad id
 var pending: Array = []      # [[name, faction], ...] spawned this tick, named after step()
 var pre_live := {}           # squad id -> true: live before this tick's step (a freed id is reused by squads.create)
 var notes := {}
+var sky := false             # --scenario=sky
+var seen := {"night": 0, "storm": 0, "night_storm": 0, "fallen": 0}   # sky: ticks at the home, soldiers lost
+var men := 0
 
 func _initialize() -> void:
 	# A recording starts in a world with the shared clock and the old storms, whatever a new world of the game starts with.
@@ -65,6 +73,12 @@ func _initialize() -> void:
 	if sc == "army":
 		ok = _gen_army(sd, int(args.get("ticks", "9000")), int(args.get("every", "300")),
 			String(args.get("out", "res://tools/fixtures/lockstep_xplat_army.json")))
+	elif sc == "sky":
+		sky = true
+		Sim.sun_new_worlds = true
+		Sim.weather_new_worlds = true
+		ok = _gen_army(sd, int(args.get("ticks", "9000")), int(args.get("every", "300")),
+			String(args.get("out", "res://tools/fixtures/lockstep_xplat_sky.json")))
 	elif sc == "pvp":
 		ok = _gen_pvp(sd, int(args.get("ticks", "57000")), int(args.get("every", "900")),
 			String(args.get("out", "res://tools/fixtures/lockstep_xplat_army_pvp.json")),
@@ -275,13 +289,43 @@ func _gen_army(sd: int, ticks: int, every: int, out: String) -> bool:
 		"fx_head": s.army.fx_head if s.army != null else 0, "squad_ids": sq}
 	print("GEN army end tick=%d hash=%d walls=%d squads=%d fx_head=%d skipped=%s" % [s.tick, s.state_hash(), w.n,
 		notes["squads"], notes["fx_head"], str(skipped)])
-	return _write(out, _doc(sd, "town", ticks, every, run, {"scenario": "army", "notes": notes, "reached": reached}))
+	var extra := {"scenario": "army", "notes": notes, "reached": reached}
+	if sky:
+		extra["scenario"] = "sky"
+		extra["sky"] = 1
+		notes["seen"] = seen
+		print("GEN sky sun=%s weather=%s difficulty=%d seen=%s" % [s.sun_on, s.weather_on, s.difficulty, str(seen)])
+	return _write(out, _doc(sd, "town", ticks, every, run, extra))
+
+func _act_sky(t: int) -> void:
+	match t:
+		0:
+			_send(Commands.cheat(0, "difficulty", ["hard"]))      # Hard: the weather also changes sight and hits
+			_send(Commands.cheat(0, "time_set", [Defs.NIGHT_START - 1500]))
+		2400:
+			_send(Commands.cheat(0, "weather", ["storm", 120]))
+
+func _obs_sky() -> void:
+	var h: Vector2i = s.colony.home
+	var night: bool = s.is_night_at(h.x)
+	var storm: bool = Weather.stormy(Weather.cell_at(s, h.x, h.y))
+	seen.night += int(night)
+	seen.storm += int(storm)
+	seen.night_storm += int(night and storm)
+	var n := 0
+	if s.army != null:
+		for u in s.army.n:
+			n += int(s.army.state[u] != AD.St.FREE)
+	seen.fallen += maxi(0, men - n)
+	men = n
 
 func _act_army(t: int) -> void:
 	var r1: Vector2i = _a["r1"]
 	var r2: Vector2i = _a["r2"]
 	var h: Vector2i = _a["h"]
 	var gate := r1 + Vector2i(5, 6)
+	if sky:
+		_act_sky(t)
 	_act_army_x(t)
 	match t:
 		30:
@@ -670,6 +714,8 @@ func _corridor_ok(x: int, y: int, home: Vector2i, hero: Vector2i) -> bool:
 	return true
 
 func _obs_army() -> void:
+	if sky:
+		_obs_sky()
 	var t: int = s.tick
 	var d = s.defences
 	if t >= 352 and t <= 362:   # diagnostics: what the corridor's commands said

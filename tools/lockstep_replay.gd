@@ -51,6 +51,9 @@ func _initialize() -> void:
 		print("XPLAT error: cannot read fixture ", path)
 		quit(2)
 		return
+	if int(fx.get("sky", 0)) == 1:      # recorded in a world with the real sun and the weather
+		Sim.sun_new_worlds = true
+		Sim.weather_new_worlds = true
 	var ticks := int(fx["ticks"])
 	if args.has("ticks"):
 		ticks = mini(ticks, int(args["ticks"]))
