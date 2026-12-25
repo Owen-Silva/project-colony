@@ -928,7 +928,8 @@ func _cost_ab(kind: String, a: int, b: int) -> int:
 	return c
 
 ## What project pid still needs at today's prices (builder-hours left + materials not yet on site), mills; 0 when
-## it is not live. The owner of a firm project without a crew draws its construction loan against it (firms._crew_day).
+## it is not live. The owner of a firm project without a crew, or with one at home for want of goods, draws its
+## construction loan against it (firms._crew_day).
 func remaining_cost(pid: int) -> int:
 	var p = _find(pid)
 	if p == null or not _live(p):

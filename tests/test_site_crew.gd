@@ -78,6 +78,37 @@ func test_sitecrew_goes_home(t) -> void:
 	t.check(e.construction._live(p) and int(p.crew) > 0 and int(e.firms.crew_n[a[2]]) == int(p.crew), "the site waits on, its crew is still its crew")
 	t.check(e.ledger.check().is_empty(), "the books balance")
 
+## What company fid borrows in its daily hour with `cash` in hand: [borrowed, the most the bank would have lent].
+func _borrows(e, fid: int, cash: int) -> Array:
+	var acct := DE.ACC_FIRM + fid
+	e.ledger.transfer(acct, DE.ACC_GOV, int(e.ledger.bal(acct)), DE.Tag.EQUITY_IN, DE.Cause.POLICY)
+	e.ledger.transfer(DE.ACC_GOV, acct, cash, DE.Tag.EQUITY_IN, DE.Cause.POLICY)
+	var most: int = e.bank.credit_limit(acct)
+	var owed: int = e.ledger.loan(acct)
+	e.firms._crew_day(e, fid)
+	return [int(e.ledger.loan(acct)) - owed, most]
+
+## While its crew is at home a company borrows for the goods its site misses, exactly as one without a crew.
+func test_sitecrew_waiting_borrows(t) -> void:
+	var a := _site(t, FAR)
+	var a_host = q._host                  # (keeps the first town's host alive)
+	var b := _site(t, FAR)
+	t.check(_until_home(a, 12) >= 0 and _until_home(b, 12) >= 0 and a_host != null, "setup: both gone home")
+	var e = a[0]
+	var fid: int = a[2]
+	t.check(int(e.firms.crew_n[fid]) > 0, "setup: the crew at home is still its crew")
+	b[0].firms.crew_n[fid] = 0
+	var left: int = e.construction.remaining_cost(int(a[3].pid))
+	var got := _borrows(e, fid, 0)
+	var twin := _borrows(b[0], fid, 0)
+	t.check(int(got[1]) > 0 and left > 0, "setup: it has credit (%d) and misses goods for %d" % [got[1], left])
+	t.check(int(got[0]) == mini(left, int(got[1])), "no cash: it borrows what is missing, within its limit: %d of %d, limit %d" % [got[0], left, got[1]])
+	t.check(got == twin, "as a site without a crew does: %s, %s" % [got, twin])
+	t.check(_hands(e, fid) == 0, "and nobody is called back for it")
+	got = _borrows(e, fid, left)
+	t.check(int(got[0]) == 0, "with the cash for all of it, it borrows nothing: %d" % got[0])
+	t.check(e.ledger.check().is_empty(), "the books balance")
+
 func test_sitecrew_comes_back(t) -> void:
 	var a := _site(t, FAR)
 	var e = a[0]

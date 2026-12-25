@@ -179,6 +179,8 @@ var _fs_need := PackedInt64Array()
 var _fs_want := PackedInt64Array()
 var _fs_lv: Array = []           # ... and its level (-1 = a building saved before levels)
 var _fs_kind: Array = []
+var _shed_i := -1                 # site-order-3: within one _firm_sync the place in c.agents down to which _firm_shed has looked; -1 = not begun
+var _shed_at := {}                # and whom it passed: workplace -> their places in c.agents, the last one first
 var _fs_from := 0                 # small-7: within one _firm_sync nobody before this place in c.agents is idle; 0 outside it
 var _fs_set := {}                  # lane fs-econ-4 #4: the handover firms' building ids (derived from _fs_bid, never saved)
 ## lane fs-econ-4 #4: the sim tick firm_rests last checked the cache for (never saved)
@@ -574,6 +576,8 @@ func _firm_sync() -> void:
 		elif have < want:
 			_firm_take(int(b.id), int(b.get("own", 0)), want - have)   # the owner of today: an heir's family, not the one at the charter
 	_fs_from = 0
+	_shed_i = -1
+	_shed_at.clear()
 
 ## Rebuilds the firm sync cache from the economy (the rows handover_firms() gives, each firm's people in visible heads).
 func _firm_rows(e) -> void:
@@ -597,15 +601,33 @@ func _firm_rows(e) -> void:
 		_fs_kind.append("")
 		_fs_lv.append(-2)
 
+## Lets the last n people of the list who work at bid go. The companies of one sync share one walk through the list, from
+## its end: whom it passes is kept under his workplace for the company whose turn comes later. (Each company has one turn a
+## sync, and nobody starts at a company outside its own turn, so what was kept is still so.)
 func _firm_shed(bid: int, n: int) -> void:
-	var i: int = c.agents.size() - 1
-	while i >= 0 and n > 0:
-		var a = c.agents[i]
-		i -= 1
-		if int(a.b) == bid:
-			cit_set_job(int(a.id), DC.Job.NONE, 0)
-			_fs_from = mini(_fs_from, i + 1)      # they are free for the companies after this one
+	var ags: Array = c.agents
+	for i in _shed_at.get(bid, []):
+		if n <= 0:
+			return
+		_let_go(i)
+		n -= 1
+	if _shed_i < 0:
+		_shed_i = ags.size()
+	while _shed_i > 0 and n > 0:
+		_shed_i -= 1
+		var at := int(ags[_shed_i].b)
+		if at == bid:
+			_let_go(_shed_i)
 			n -= 1
+		elif at != 0:
+			if _shed_at.has(at):
+				_shed_at[at].append(_shed_i)
+			else:
+				_shed_at[at] = [_shed_i]
+
+func _let_go(i: int) -> void:
+	cit_set_job(int(c.agents[i].id), DC.Job.NONE, 0)
+	_fs_from = mini(_fs_from, i)              # he is free for the companies after this one
 
 func _firm_take(bid: int, owner: int, n: int) -> void:
 	if owner > 0 and cit.hh.is_alive(owner):
@@ -2598,7 +2620,9 @@ func cit_agent(aid: int) -> Dictionary:
 	return {"id": aid, "hh": int(a.get("hh", 0)), "gov": int(a.get("gov", 0)), "ls": int(a.get("ls", 0)),
 		"b": int(a.b), "sh": int(a.sh), "job": int(a.get("job", 0)), "jt": int(a.get("jt", 0)),
 		"x": int(a.x) / Defs.SUB, "y": int(a.y) / Defs.SUB, "hunger": int(a.get("hun", 0)),
-		"born": int(a.get("born", 0))}   # lane v021-hooks (J3a hook 3): school age (schools._enrol_child)
+		# lane v021-hooks (J3a hook 3): school age (schools._enrol_child). The true tick: "born" itself is ahead by rest_left
+		# while the town's player is away (families.step).
+		"born": int(a.get("born", 0)) - (int(c.families.rest_left) if c.families != null else 0)}
 
 func cit_building_ids() -> PackedInt32Array:
 	var out := PackedInt32Array()

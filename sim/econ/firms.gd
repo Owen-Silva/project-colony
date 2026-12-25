@@ -586,6 +586,7 @@ func _pay(e, acct: int, pr: PackedInt64Array, cause: int) -> int:
 ## Lane site-order: a crew that has had nothing to do for want of goods goes home, unpaid (it used to be paid every day of
 ## the wait: that, not its place in the line, is what most given-up founding sites spent their money on). It is asked back
 ## once goods are there. Nothing is kept for it: crew_n and the project's crew stay, the site says it (waits_for_goods).
+## While it is at home its company borrows for the goods as one without a crew does.
 ## A crew that walked off unpaid is asked back once its site has work for it and the cash covers CREW_BACK_D days of its
 ## wages: nobody else ever works on a site with a crew of its own, so without this such a site stood until it was given up.
 func _crew_day(e, fid: int) -> void:
@@ -595,7 +596,7 @@ func _crew_day(e, fid: int) -> void:
 	var lg = e.ledger
 	if pr[0] > 0 and lg.bal(acct) < pr[0] * 2:
 		e.bank.lend_to(acct, pr[0] * RESERVE_DAYS - lg.bal(acct), DE.Cause.WAGE_COST)
-	elif crew_n[fid] <= 0:
+	elif crew_n[fid] <= 0 or e.construction.waits_for_goods(proj[fid]):
 		var left: int = e.construction.remaining_cost(proj[fid])
 		if left > lg.bal(acct):
 			e.bank.lend_to(acct, left - lg.bal(acct), proj_cause[fid])
