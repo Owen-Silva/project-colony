@@ -164,7 +164,7 @@ func test_brick_first_words(t) -> void:
 	t.check(Contract.left_for(c, w[1]) == "", "the kiln itself: '%s'" % Contract.left_for(c, w[1]))
 	var lines := "\n".join(ColonyHud.building_lines(w[0], w[2]))
 	t.check(lines.contains("Status: leaves the stone") and not lines.contains("saves its"), "its panel: %s" % lines)
-	c.econ.gov.reserve[R.STONE] = int(w[3])
+	c.econ.gov.set_reserve(R.STONE, int(w[3]))    # by the player: counts in full
 	c.cit_host._need_tick = -1
 	lines = "\n".join(ColonyHud.building_lines(w[0], w[2]))
 	t.check(Contract.left_for(c, w[2]) == "" and lines.contains("the town saves its stone"), "the town keeps that stone anyway: the old words: %s" % lines)

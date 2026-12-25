@@ -278,6 +278,31 @@ class Probe extends RefCounted:
 		day0 = now
 		_young(c, day)
 		_companies(c, day)
+		_reserve_cap(c, day)
+
+	## Lane reserve-cap: the state's money and debts, the store, all research points so far, the longest open public site.
+	func _reserve_cap(c, day: int) -> void:
+		var pts := 0
+		for n in c.tech.nodes():
+			pts += int(c.tech.cost(n.id)) if c.tech.done.has(n.id) else int(c.tech.progress(n.id))
+		var hungry := 0
+		for a in c.agents:
+			hungry += int(int(a.get("hun", 0)) >= 10)
+		var wait := 0
+		var what := "none"
+		for key: String in open_at:
+			var d: int = day * DAY - int(open_at[key][0])
+			if d > wait:
+				wait = d
+				what = key
+		var on: bool = c.econ != null and c.econ.chartered()
+		var goods := ""
+		for r in [Defs.Res.LOGS, Defs.Res.PLANKS, Defs.Res.STONE]:
+			goods += "%s%d/%d" % ["" if goods == "" else ",", int(c.cit.held(0, r)), int(c.econ.gov.reserve[r]) if on else 0]
+		print("RC seed=%d day=%d people=%d births=%d deaths=%d hungry=%d treasury=%d arrears=%d logs,planks,stone=%s research=%d tech=%s wait=%.1f:%s" % [sd, day,
+			c.population(), int(c.cit._stats.get("births", 0)), int(c.cit._stats.get("deaths", 0)), hungry,
+			int(c.econ.ledger.bal(DE.ACC_GOV)) if on else 0, int(on and c.econ.gov.in_arrears()), goods, pts,
+			c.tech.current if c.tech.current != "" else "none", float(wait) / DAY, what])
 
 	func _pub_food(c) -> int:
 		var n := 0

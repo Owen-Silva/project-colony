@@ -262,7 +262,8 @@ func test_grow_real_goods_kept(t) -> void:
 	print("GROWREAL to spare %s, with a public house waiting %s (it needs %s)" % [free, less, need])
 	t.check(int(less.get(r0, 0)) <= int(free[r0]) - int(need[r0]) + 20, "a waiting public house keeps its %d" % int(need[r0]))
 
-## Lane home-keep: one building's worth of each good stays in the store, or the reserve where that is less.
+## Lane home-keep: one building's worth of each good stays in the store, or the reserve where that is less. Lane
+## reserve-cap: a reserve the player set himself stays whole.
 func test_grow_real_floor(t) -> void:
 	var p := _real(400)
 	var s = p[0]
@@ -277,26 +278,31 @@ func test_grow_real_floor(t) -> void:
 	for r in step.size():
 		if int(step[r]) > 0:
 			goods.append(r)
-	# [the reserve (-1 = one unit under one building's worth), what the store holds past what must stay, does the home grow]
+	# [the reserve (-1 = one unit under one building's worth), what the store holds past what must stay, does the home grow,
+	#  the player set it]
 	for row in [[5000, "none", false], [5000, "one short", false], [-1, "one short", false], [0, "one short", false],
-			[-1, "enough", true], [0, "enough", true], [5000, "enough", true]]:
+			[-1, "enough", true], [0, "enough", true], [5000, "enough", true], [700, "one short", false, true], [700, "enough", true, true]]:
 		var note: Array = []
 		for r in goods:
 			var one: int = h.build_want(r) - h._site_need(0, r)      # the most any building it can build now costs
 			t.check(one > 0, "%s: a building costs up to %d" % [Defs.RES_IDS[r], one])
 			var rsv: int = one - 1 if int(row[0]) < 0 else int(row[0])
-			e.gov.reserve[r] = rsv
+			var own: bool = row.size() > 3
+			if own:
+				e.gov.set_reserve(r, rsv)
+			else:
+				e.gov.reserve[r] = rsv
 			var waits := {r: 0}                                        # company sites and the town's own workshops
 			h._less_company_sites(e, waits)
 			h._less_own_use(waits)
-			var stays: int = mini(rsv, one) + h._site_need(0, r) - int(waits[r])
+			var stays: int = (rsv if own else mini(rsv, one)) + h._site_need(0, r) - int(waits[r])
 			var past: int = {"none": 0, "one short": int(step[r]) - 1, "enough": int(step[r])}[row[1]]
 			_give(c, r, stays + past - int(c.cit.held(0, r)))
 			note.append("%s %d of %d" % [Defs.RES_IDS[r], stays, int(c.cit.held(0, r))])
 		var offer: Array = h.cit_growth_offer()
 		HomeGrowth.day(c.cit, [c.agents.size(), PackedInt32Array([p[1]])])
 		var up: bool = c.building(p[2]).has("up")
-		print("GROWFLOOR reserve %s, %s: stays %s, to spare %s, grows %s" % [row[0], row[1], note, offer[1], up])
+		print("GROWFLOOR reserve %s%s, %s: stays %s, to spare %s, grows %s" % [row[0], " set by the player" if row.size() > 3 else "", row[1], note, offer[1], up])
 		t.check(up == bool(row[2]) and (offer[0] as Dictionary).has(0) == bool(row[2]), "reserve %s, %s past it (%s): the home %s" % [
 			row[0], row[1], note, "grows" if up else "stays"])
 		if up:

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Lanes home-check and home-keep, cloud only: tools/qa/home_check.gd on this tree ("new") and on the base of lane
 # home-keep ("old"). WHAT = play (the play town on SEEDS maps, three public buildings placed after signing), towns
-# (bricks_town.gd's towns SEEDS) or both. Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same),
-# then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
+# (bricks_town.gd's towns SEEDS), late (the play town on maps 1, 2 and 4 with three more public buildings after homes have
+# grown, base against this tree, 75 days; judge by its table and the LATE line), range (the play town, DAYS days, on every
+# commit in TREES, once with each set of ARGS "a;b;c"; a TREES entry base-commit or base+commit takes one out or adds it)
+# or several. OLDKEEP=floor when the old tree has the rule of lane reserve-cap already. EXTRA = arguments for every town.
+# Parse check first (stops there), then a pair with the probe off and on (the HASH must be the same), then every town, four at a time. The logs are in home_out/; the SUM lines and the GATE line end this one.
 # cloudtest --committed --fetch-depth 0 --timeout 170 --artifacts "home_out/*.log" --setup "$SH" -- "bash tools/qa/cloud_home_check.sh"
 set -u
 . tools/qa/cloud_capped.sh
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
 OLD=${OLD:-bd015683bab7c3ec5d2c61e90768fa4a5e6cea68}
 WALL=${WALL:-5400}
-SEEDS=${SEEDS:-1 2 3 4}
+SEEDS=${SEEDS-1 2 3 4}
 WHAT=${WHAT:-play towns}
 OUT=$PWD/home_out
 mkdir -p "$OUT"
@@ -27,14 +30,15 @@ bash tools/godot_import.sh "$G" /tmp/homeold "$OUT/import_old.log" || { echo "HO
 parse /tmp/homeold || { echo "HOME GATE BAD parse old"; exit 1; }
 one() {   # log tree args...
 	local log=$1 d=. keep=floor
-	[ "$2" = old ] && d=/tmp/homeold keep=state
+	[ "$2" = old ] && d=/tmp/homeold keep=${OLDKEEP:-state}
+	[[ "$2" == /* ]] && d=$2
 	shift 2
-	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep "$@"
+	capped "$OUT/$log.log" $((WALL + 200)) "$G" --headless --path "$d" -s tools/qa/home_check.gd -- --tag="$log" --wall="$WALL" --keep=$keep ${EXTRA:-} "$@"
 	echo "--- $log"
-	grep -aE "^HC (SIGNED|SUM|SITE|SITES|PLACED|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
+	grep -aE "^HC (SIGNED|SUM|COMPANY|SITE|SITES|FIRMSUM|PLACED|BEFORE|LATE|HASH)|SCRIPT ERROR|Parse Error|Error calling" "$OUT/$log.log" | cut -c1-900 | head -40
 }
 slot() { while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n; done; }
-for p in 0 1; do one "pair_$p" new --town=play --days=6 --probe=$p & done
+for p in 0 1; do one "pair_$p" new --town=play --days=6 --sites=1 --late=3,4,5 --probe=$p & done
 wait
 h() { grep -a "^HC HASH" "$OUT/$1.log" | sed 's/.*tick=/tick=/'; }
 bad=0
@@ -46,18 +50,79 @@ if [[ " $WHAT " == *" play "* ]]; then
 		for sd in $SEEDS; do slot; one "sites${sd}_$side" $side --town=play --seed="$sd" --sites=1 --days=60 & done
 	done
 fi
+if [[ " $WHAT " == *" range "* ]]; then
+	i=0
+	IFS=';' read -ra sets <<<"${ARGS:-};"
+	for x in $TREES; do
+		i=$((i + 1)); d=/tmp/tree$i; off=${x#*!}; [ "$off" = "$x" ] && off=""; x=${x%%!*}; y=${x#*[-+]}; [ "$y" = "$x" ] && y=""
+		git worktree add -q "$d" "${x%%[-+]*}" || { bad=$((bad + 1)); continue; }
+		for f in ${off//!/ }; do      # base!rule = that commit with this rule of citizens.gd switched off
+			case $f in _crew_refill) r='return' ;; _store_sale) r='return ""' ;; *) echo "TREE BAD rule $f"; bad=$((bad + 1)); continue ;; esac
+			sed -i "s/^func $f(.*:\$/&\n\t$r/" "$d/sim/citizens/citizens.gd"
+			echo "TREE $x!$f: $(git -C "$d" diff --shortstat -- sim) | $(grep -A1 "^func $f(" "$d/sim/citizens/citizens.gd" | tail -1)"
+			x+="_no$f"
+		done
+		if [ -n "$y" ]; then          # base-commit = without that commit, base+commit = with it
+			if [[ "$x" == *-* ]]; then git -C "$d" revert --no-commit "$y"; else git -C "$d" cherry-pick --no-commit "$y"; fi \
+				|| { echo "TREE BAD $x"; bad=$((bad + 1)); continue; }
+			echo "TREE $x: $(git -C "$d" diff --cached --shortstat -- sim)"
+		fi
+		cp tools/qa/bricks_town.gd tools/qa/home_check.gd "$d/tools/qa/" \
+			&& bash tools/godot_import.sh "$G" "$d" "$OUT/import_$i.log" || { bad=$((bad + 1)); continue; }
+		if ! parse "$d"; then            # an old tree may not know what today's town player reads: its own one then
+			git -C "$d" checkout -q HEAD -- tools/qa/bricks_town.gd && echo "TREE $x: its own bricks_town.gd" && parse "$d" || { bad=$((bad + 1)); continue; }
+		fi
+		k=0
+		for st in "${sets[@]}"; do
+			slot; one "range${i}_${x}_$k" "$d" --town=play --days="${DAYS:-40}" $st &
+			k=$((k + 1))
+		done
+	done
+fi
 if [[ " $WHAT " == *" towns "* ]]; then
 	for sd in $SEEDS; do for side in new old; do slot; one "town${sd}_$side" $side --town=bricks --seed="$sd" --days=60 & done; done
+fi
+if [[ " $WHAT " == *" late "* ]]; then
+	# The early three stay, so each town is the one of run 20261225-015836 until its first late building: homes grew there on
+	# days 53-59 (map 1), 38 (map 2) and 49-58 (map 4).
+	git diff --quiet "${CAND:-298f8ff0c006075ed46f100668f33a1ab2079e56}" HEAD -- . ':!tools' ':!.github' ':!.cloudtest-job' && echo "TREE = CANDIDATE outside tools/" || { echo "TREE DIFFERS FROM THE CANDIDATE"; bad=1; }
+	for x in ${LATE:-1:54,56,58 2:39,41,43 4:50,53,57}; do for side in new old; do
+		slot; one "late${x%%:*}_$side" $side --town=play --seed="${x%%:*}" --sites=1 --late="${x#*:}" --days="${DAYS:-75}" &
+	done; done
 fi
 wait
 n=0
 echo "=== SUMS"
-for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log; do
+for f in "$OUT"/play*.log "$OUT"/sites*.log "$OUT"/town*.log "$OUT"/late*.log "$OUT"/range*.log; do
 	[ -e "$f" ] || continue
 	n=$((n + 1))
 	grep -aq "^HC SUM" "$f" || { echo "NO SUM $f"; bad=$((bad + 1)); }
 	e=$(grep -aEc "SCRIPT ERROR|Parse Error|Error calling" "$f"); [ "$e" = 0 ] || { echo "ERRORS $e $f"; bad=$((bad + 1)); }
-	grep -aE "^HC (SUM|SITES)" "$f" | cut -c1-900
+	grep -aE "^HC (SUM|SITES|COMPANY|FIRMSUM)" "$f" | cut -c1-1400
 done
+if [[ " $WHAT " == *" late "* ]]; then
+	python3 - "$OUT" <<'PY' || bad=$((bad + 1))
+import re, sys
+def rows(m, side):
+    t = open("%s/late%d_%s.log" % (sys.argv[1], m, side), encoding="utf-8", errors="replace").read()
+    return [dict(re.findall(r"(\w+)=(\S+)", l), what=l.split()[4]) for l in re.findall(r"^HC LATE .*", t, re.M)]
+n = harm = idle = 0
+for m in (1, 2, 4):
+    new, old = rows(m, "new"), rows(m, "old")
+    if len(new) != 3 or len(old) != 3:
+        print("LATE map", m, "rows missing", len(new), len(old)); harm += 1; continue
+    for a, b in zip(old, new):
+        n += 1
+        slow = float(b["days"]) - float(a["days"])
+        bad = b["state"] != "done" or slow > 0.5
+        harm += bad
+        idle += b["exercised"] != "true"
+        print("LATE map %d %s day %s | base %s %s days, goods in %s, waited %s | mine %s %s days, goods in %s, waited %s | slower by %.3f | homes grown before %s, goods to homes 5 days before %s, meanwhile %s | exercised %s%s" % (
+            m, b["what"], b["placed"], a["state"], a["days"], a["goods_in"], a["waited"], b["state"], b["days"], b["goods_in"], b["waited"], slow,
+            b["grown_before"], b["reached_5d"], b["reached_meanwhile"], b["exercised"], " HARM?" if bad else ""))
+print("LATE buildings=%d harm=%d not_exercised=%d" % (n, harm, idle))
+sys.exit(1 if harm or n != 9 else 0)
+PY
+fi
 echo "HOME GATE $([ $bad = 0 ] && echo OK || echo BAD) towns=$n bad=$bad"
 [ $bad = 0 ]

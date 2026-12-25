@@ -11,6 +11,11 @@ extends SceneTree
 ## --keep=floor = the rule since lane home-keep: held back is the reserve or one building's worth, the smaller (GOODS lines).
 ## --seed=N with --town=play = the same town on another map. --sites=1 = the player places a barracks, a warehouse and a
 ## weaver on days 2, 10 and 20 after signing. SITE = one public building (or level up): days from placing to done.
+## --late=54,56,58 = the same three buildings once more on those days, meant for after homes have grown. BEFORE = what the
+## town looked like when one was placed; LATE = days to finish, what it waited for, what reached growing homes meanwhile.
+## --mode=firms = only what companies do, no question about homes; runs on v0.3.1 too. FIRMS = one row a day, FIRMSUM at the
+## end: hours from start to finish of every site, companies open a day, people who go hungry and arrears (looked at hourly),
+## worth of the public buildings (base value of their materials).
 ## --probe=0 = nothing is read: the HASH must be the same as with 1, or the probe changes the town.
 
 const Defs = preload("res://sim/defs.gd")
@@ -22,7 +27,8 @@ const CE = preload("res://sim/econ/commands_econ.gd")
 const DE = preload("res://sim/econ/defs_econ.gd")
 const Levels = preload("res://sim/levels.gd")
 const HostColony = preload("res://sim/citizens/host_colony.gd")
-const Growth = preload("res://sim/citizens/home_growth.gd")
+const GROWTH := "res://sim/citizens/home_growth.gd"
+const DC := preload("res://sim/citizens/defs_cit.gd")
 const T = preload("res://tests/test_citizens_charter.gd")
 const BT = preload("res://tools/qa/bricks_town.gd")
 const DAY := Defs.DAY_TICKS
@@ -30,6 +36,7 @@ const PRE := 8 * DAY
 const FED := 1500
 const KEEP := 60
 const KEEP_HOME := 400
+const LOOK := 25                  # ticks between two looks at the growing homes and the --late buildings
 const STOPS := ["cap", "per", "poor", "tech", "goods", "up", "price", "lot", "go"]
 
 class Errs extends Logger:
@@ -41,6 +48,7 @@ class Errs extends Logger:
 			print("HC error: %s:%d: %s" % [file, line, why if why != "" else code])
 
 class Watch:
+	var Growth = load(GROWTH) if ResourceLoader.exists(GROWTH) else null      # v0.3.1 has no such rule
 	var tag := ""
 	var on := true
 	var signed := -1              # tick the charter was first seen
@@ -63,6 +71,20 @@ class Watch:
 	var stock_low := {}           # building material -> the least the public store held at any full hour
 	var open := {}                # public building id * 16 + the level it grows to (0 = being built) -> tick first seen
 	var built: Array[int] = []    # hours each finished one took
+	var late: Array[Dictionary] = []   # the --late buildings, in the order they were placed
+	var rising := {}              # id of a growing family home -> [kind, level it grows to, goods that reached it so far]
+	var drawn: Array = []         # [tick, good, units] that reached growing homes
+	var jobs := {}                # company building site (pid) -> [kind, state, planks that reached it]
+	var moved := {}               # what the market counted since signing: "made", "sold", "homes" (planks), "logs", "logs_sold"
+	var seen := {}                # the market's own counters of today at the last look
+	var sites_got := 0            # planks that reached company sites
+	var yday := {}                # moved and the site counts at the last daily row
+	var firms_only := false
+	var span := {"done": [], "cancelled": []}   # hours from start to end of each company site that ended
+	var live_h := []              # hours the open ones have waited so far (last look)
+	var worth0 := 0
+	var hrs := {"n": 0, "hungry": 0, "hungry_any": 0, "arrears": 0, "firms": 0, "people": 0}
+	var full_store := false       # signed with a reserve of a home's good above one building's worth (the rule's case)
 
 	func before(s) -> void:
 		var c = s.colony
@@ -76,21 +98,35 @@ class Watch:
 			pop0 = c.population()
 			var goods := []
 			for r in home_goods():
+				if on and not firms_only and int(c.econ.gov.reserve[r]) > int(c.cit_host._build_floor(r)):
+					full_store = true
 				goods.append("%s=%d/%d" % [Defs.RES_IDS[r], int(c.econ.gov.reserve[r]), int(c.cit.pub[r])])
+			worth0 = worth(c)
 			print("HC SIGNED %s day=%.2f people=%d reserve/store %s" % [tag, float(s.tick) / DAY, pop0, " ".join(goods)])
 		if int(s.day_time) + 1 < DAY:
 			return
 		due = true
 		grown0 = int(c.cit._stats.get("homes_grown", 0))
-		if on:
+		if on and firms_only:
+			days += 1
+			_planks(c.econ, c)
+			_firms(s, c)
+		elif on:
 			_read(s, c)
 			c.cit_host._need_tick = -1      # counted here on the step's own tick: the step counts for itself
-			c.cit_host._mk_tick = -1
+			if "_mk_tick" in c.cit_host:       # older trees have no such count
+				c.cit_host._mk_tick = -1
 			c.forget_tick()
 
 	func after(s) -> void:
 		if on and signed >= 0 and int(s.tick) % 750 == 0:
 			_town(s, s.colony)
+			_hour(s.colony)
+		if on and signed >= 0 and int(s.tick) % LOOK == 0:
+			if not firms_only:
+				_homes(s, s.colony)
+			_late(s, s.colony)
+			_market(s.colony.econ)
 		if not due:
 			return
 		due = false
@@ -101,6 +137,212 @@ class Watch:
 			int(c.families.births_total) - born0, c.population(), c.idle_count(), c.families.pending_births()])
 		if on:
 			c.forget_tick()
+
+	## Company building sites and the plank market, look by look. Reads only.
+	func _market(e) -> void:
+		var m = e.market
+		var g: int = DE.good_of_res(Defs.Res.PLANKS)
+		var lg: int = DE.good_of_res(Defs.Res.LOGS)
+		var now := {"made": int(m.added_d[g]), "sold": int(m.sold_d[g]), "homes": int(m.hh_d[g]), "logs": int(m.added_d[lg]), "logs_sold": int(m.sold_d[lg])}
+		for k in now:
+			var was: int = int(seen.get(k, now[k]))
+			moved[k] = int(moved.get(k, 0)) + (int(now[k]) - was if int(now[k]) >= was else int(now[k]))   # (it starts at 0 each day)
+		seen = now
+		for p in e.construction.projects:
+			if int(p.owner) < DE.ACC_FIRM:
+				continue
+			var got := 0
+			for x in p.mats:
+				if int(x[0]) == g:
+					got += int(x[2])
+			var was: Array = jobs.get(int(p.pid), [String(p.kind), "", 0])
+			var st := String(p.state)
+			if span.has(st) and was[1] != st:
+				span[st].append(int(p.end_h) - int(p.h0) if int(p.end_h) >= 0 else int(e.h) - int(p.h0))
+			sites_got += maxi(0, got - int(was[2]))
+			jobs[int(p.pid)] = [String(p.kind), String(p.state), maxi(got, int(was[2]))]
+
+	static func worth(c) -> int:
+		var v := 0
+		for b in c.buildings:
+			if not b.done or int(b.get("own", 0)) != 0 or int(b.get("eo", 0)) > 0:
+				continue
+			var cost: Array = Levels.cost_of(b)
+			for r in mini(cost.size(), DC.BASE_VP.size()):
+				v += int(cost[r]) * int(DC.BASE_VP[r])
+		return v
+
+	func _hour(c) -> void:
+		var h := 0
+		for a in c.agents:
+			h += int(int(a.get("hun", 0)) >= 10)
+		hrs.n += 1
+		hrs.hungry += h
+		hrs.hungry_any += int(h > 0)
+		hrs.arrears += int(c.econ.gov.in_arrears())
+		hrs.firms += int(c.econ.firms.count())
+		hrs.people += int(c.population())
+
+	func _firms(s, c) -> void:
+		var by := {}
+		for b in c.buildings:
+			if b.done and int(b.get("own", 0)) == 0 and int(b.get("eo", 0)) == 0 and int(b.get("workers", 0)) > 0:
+				by[String(b.kind)] = int(by.get(String(b.kind), 0)) + int(b.workers)
+		print("HC FIRMS %s d=%d firms=%d sites=%s people=%d births=%d idle=%d crew=%d places=%d worth=%d treasury=%d hours=%s public_posts=%s" % [tag, days,
+			c.econ.firms.count(), str(company()).replace(" ", ""), c.population(), int(c.families.births_total) - born0, c.idle_count(),
+			c.cit._crew.size(), c.cit.crew_places(), worth(c), int(c.econ.ledger.bal(DE.ACC_GOV)), str(hrs).replace(" ", ""), str(by).replace(" ", "")])
+
+	func firms_end(s, c) -> void:
+		live_h = []
+		for p in c.econ.construction.projects:
+			if int(p.owner) >= DE.ACC_FIRM and String(p.state) in ["queued", "active"]:
+				live_h.append(int(c.econ.h) - int(p.h0))
+		print("HC FIRMSUM %s n=%s firms_end=%d worth=%d->%d hours=%s births=%d people=%d->%d done_h=%s cancelled_h=%s open_h=%s" % [tag,
+			str(company()).replace(" ", ""), c.econ.firms.count(), worth0, worth(c), str(hrs).replace(" ", ""),
+			int(c.families.births_total) - born0, pop0, c.population(), str(span.done).replace(" ", ""),
+			str(span.cancelled).replace(" ", ""), str(live_h).replace(" ", "")])
+
+	func company() -> Dictionary:
+		var n := {"started": jobs.size(), "finished": 0, "cancelled": 0, "open": 0}
+		for k in jobs:
+			var st: String = jobs[k][1]
+			n["finished" if st == "done" else ("cancelled" if st == "cancelled" else "open")] += 1
+		return n
+
+	## One row a day: PLANKS = made, sold, to families, to company sites; the makers; the price. CSITES = who waits.
+	func _planks(e, c) -> void:
+		var g: int = DE.good_of_res(Defs.Res.PLANKS)
+		var lg: int = DE.good_of_res(Defs.Res.LOGS)
+		var m = e.market
+		var fm = e.firms
+		var tot := moved.duplicate()
+		tot["to_sites"] = sites_got
+		tot.merge(company())
+		var day := {}
+		for k in tot:
+			if k != "open":
+				day[k] = int(tot[k]) - int(yday.get(k, 0))
+		yday = tot
+		var firms := {}
+		for si in fm.s_g.size():
+			if int(fm.s_g[si]) == g or int(fm.s_g[si]) == lg:
+				firms["planks" if int(fm.s_g[si]) == g else "logs"] = "%d make %d a day" % [int(fm.producers(si)), int(fm.sector_rate_h(si)) * DE.HOURS_PER_DAY]
+		var own := 0
+		for b in c.buildings:
+			own += int(b.workers) if b.done and String(b.kind) == "sawmill" and int(b.get("own", 0)) == 0 and not b.has("eo") else 0
+		print("HC PLANKS %s d=%d today %s | open=%d | on offer planks=%d (state %d) logs=%d | price planks=%d logs=%d | companies %s | town sawmill crew=%d store=%d" % [
+			tag, days, str(day).replace(" ", ""), tot.open, int(m.supply(g)), int(m.offered(DE.ACC_GOV, g)), int(m.supply(lg)), int(m.prices[g]), int(m.prices[lg]),
+			firms, own, int(c.cit.pub[Defs.Res.PLANKS])])
+		var n := {"live": 0, "wait": 0, "permit": 0, "none_yet": 0, "idle8": 0, "need": 0, "got": 0, "need8": 0, "oldest_d": 0}
+		var kinds := {}
+		for p in e.construction.projects:
+			if String(p.state) != "queued" and String(p.state) != "active":
+				continue
+			n.live += 1
+			for x in p.mats:
+				var miss: int = int(x[1]) - int(x[2])
+				if int(x[0]) != g or miss <= 0:
+					continue
+				var idle: int = (int(e.h) - int(p.last_h)) / DE.HOURS_PER_DAY
+				n.wait += 1
+				n.permit += int(not bool(p.approved))
+				n.none_yet += int(int(x[2]) == 0)
+				n.need += miss
+				n.got += int(x[2])
+				n.idle8 += int(idle >= 8)
+				n.need8 += miss if idle >= 8 else 0
+				n.oldest_d = maxi(int(n.oldest_d), idle)
+				kinds[String(p.kind)] = int(kinds.get(String(p.kind), 0)) + miss
+		print("HC CSITES %s d=%d planks %s by_kind=%s" % [tag, days, str(n).replace(" ", ""), str(kinds).replace(" ", "")])
+
+	## Goods that reached growing family homes since the last look. Reads only.
+	func _homes(s, c) -> void:
+		for id in c._upg:
+			var b = c.building(int(id))
+			if b != null and b.has("up") and int(b.get("own", 0)) > 0 and int(b.get("up_by", 0)) > 0 and not rising.has(int(id)):
+				rising[int(id)] = [String(b.kind), int(b.up), Defs.zeros()]
+		for id in rising.keys():
+			var b = c.building(id)
+			var h: Array = rising[id]
+			var now: Array = h[2]
+			var over: bool = b == null or not b.has("up")
+			if not over:
+				now = b.up_dl
+			elif b != null and Levels.lv(b) >= int(h[1]):
+				now = Levels.step_cost(h[0], h[1])          # finished between two looks: all of it came
+			for r in mini(now.size(), Defs.RES_COUNT):
+				if int(now[r]) > int(h[2][r]):
+					drawn.append([int(s.tick), r, int(now[r]) - int(h[2][r])])
+			if over:
+				rising.erase(id)
+			else:
+				h[2] = now.duplicate()
+
+	func reached(from: int, to: int) -> Dictionary:
+		var out := {}
+		for x in drawn:
+			if int(x[0]) > from and int(x[0]) <= to:
+				out[Defs.RES_IDS[x[1]]] = int(out.get(Defs.RES_IDS[x[1]], 0)) + int(x[2])
+		return out
+
+	func placed(s, d: int, kind: String, id: int) -> void:
+		if not on:
+			return
+		var c = s.colony
+		_homes(s, c)
+		var b = c.building(id) if id != 0 else null
+		var need := []
+		if b != null:
+			var cost: Array = Defs.cost_of(b)
+			for r in cost.size():
+				if int(cost[r]) > 0:
+					need.append("%s=%d/%d" % [Defs.RES_IDS[r], int(cost[r]), int(c.cit.pub[r])])
+		var grown := since(c.cit._stats, "homes_grown")
+		var got := reached(int(s.tick) - 5 * DAY, int(s.tick))
+		var x := {"kind": kind, "id": id, "d": d, "tick": int(s.tick), "goods": -1, "done": -1, "gone": id == 0, "wait": {},
+			"grown": grown, "got": got, "real": full_store and grown > 0 and not got.is_empty()}
+		late.append(x)
+		print("HC BEFORE %s d=%d %s #%d full_store=%s homes_grown=%d growing_now=%d reached_homes_5d=%s need/store %s exercised=%s" % [tag, d,
+			kind, id, full_store, grown, rising.size(), str(got).replace(" ", ""), " ".join(need), x.real])
+
+	## The --late buildings: when the goods were in, when it stood, which good neither lay on site, was on its way nor was in the store.
+	func _late(s, c) -> void:
+		for x in late:
+			if x.gone or int(x.done) >= 0:
+				continue
+			var b = c.building(int(x.id))
+			if b == null:
+				x.gone = true
+				continue
+			if b.done:
+				x.done = int(s.tick)
+				if int(x.goods) < 0:
+					x.goods = int(s.tick)
+				continue
+			var cost: Array = Defs.cost_of(b)
+			var all := true
+			for r in mini(cost.size(), Defs.RES_COUNT):
+				var left: int = int(cost[r]) - int(b.delivered[r])
+				all = all and left <= 0
+				if left - int(b.incoming[r]) > int(c.cit.pub[r]):
+					var k: String = Defs.RES_IDS[r]
+					x.wait[k] = int(x.wait.get(k, 0)) + LOOK
+			if all and int(x.goods) < 0:
+				x.goods = int(s.tick)
+
+	func late_end(s) -> void:
+		var n := 0
+		for x in late:
+			n += 1
+			var to: int = int(x.done) if int(x.done) >= 0 else int(s.tick)
+			var waits := []
+			for k in x.wait:
+				waits.append("%s:%.3f" % [k, float(x.wait[k]) / DAY])
+			print("HC LATE %s n=%d %s #%d placed=%d state=%s done=%.3f days=%.3f goods_in=%.3f waited=%s grown_before=%d reached_5d=%s reached_meanwhile=%s exercised=%s" % [
+				tag, n, x.kind, x.id, x.d, "gone" if x.gone else ("done" if int(x.done) >= 0 else "open"), float(to - signed) / DAY,
+				float(to - int(x.tick)) / DAY, float((int(x.goods) if int(x.goods) >= 0 else to) - int(x.tick)) / DAY,
+				"none" if waits.is_empty() else ",".join(waits), x.grown, str(x.got).replace(" ", ""),
+				str(reached(int(x.tick), to)).replace(" ", ""), x.real])
 
 	## Treasury, building materials and public sites, once an hour. Reads only.
 	func _town(s, c) -> void:
@@ -158,6 +400,7 @@ class Watch:
 		var e = c.econ
 		days += 1
 		var n_all: int = c.population()
+		_planks(e, c)
 		var cap: bool = h.cit_at_cap()
 		var allowed: int = (n_all + Growth.PER - 1) / Growth.PER
 		var running: int = h.cit_upgrades_running()
@@ -333,6 +576,12 @@ class Watch:
 				c.cit.pub[Defs.Res.PLANKS], str(stock_low.values()), built.size(),
 				float(hours) / 24.0 / maxi(1, built.size()), float(0 if built.is_empty() else built.max()) / 24.0, open.size(),
 				str(waiting), c.idle_count()])
+			late_end(s)
+			firms_end(s, c)
+			var kinds := {}
+			for k in jobs:
+				kinds[jobs[k][0]] = int(kinds.get(jobs[k][0], 0)) + 1
+			print("HC COMPANY %s sites %s by_kind=%s planks to_sites=%d %s" % [tag, str(company()).replace(" ", ""), str(kinds).replace(" ", ""), sites_got, str(moved).replace(" ", "")])
 		print("HC HASH %s tick=%d hash=%d" % [tag, s.tick, s.state_hash()])
 
 ## bricks_town.gd's scripted player with the watch around every step.
@@ -365,6 +614,7 @@ func _initialize() -> void:
 	Sim.prof_on = false
 	w.on = _arg("probe", "1") == "1"
 	w.tag = _arg("tag", "run")
+	w.firms_only = _arg("mode", "") == "firms"
 	w.keep_floor = _arg("keep", "state") == "floor"
 	var wall := int(_arg("wall", "4000"))
 	if _arg("town", "play") == "bricks":
@@ -374,7 +624,7 @@ func _initialize() -> void:
 		p.raising = 3
 		p.stuck_min = 40
 		p.trace_min = 1440
-		p.births_days = 1
+		p.set("births_days", 1)       # v0.3.1's player has no such count
 		var end: String = p.play_chain(200.0, wall)
 		w.end(p.s, "done" if end == "log" else end, _errs.count)
 	else:
@@ -429,6 +679,10 @@ func _play(days: int, wall: int) -> void:
 		for r in homes:
 			T._send(s, CE.set_reserve(s.tick, String(Defs.RES_IDS[r]), int(_arg("reserve", "0"))))
 	var sites := {2: "barracks", 10: "warehouse", 20: "weaver"} if _arg("sites", "0") == "1" else {}
+	var late := {}
+	var kinds := ["barracks", "warehouse", "weaver"]
+	for x in _arg("late", "").split(",", false):
+		late[int(x)] = kinds[late.size() % 3]
 	var d := 0
 	while d < days and Time.get_ticks_msec() < wall * 1000:
 		d += 1
@@ -442,4 +696,7 @@ func _play(days: int, wall: int) -> void:
 		if sites.has(d):
 			var sp: Vector2i = Sandbox._spot(s, sites[d], c.home)
 			print("HC PLACED %s d=%d %s #%d" % [w.tag, d, sites[d], c.place_checked(sites[d], sp.x, sp.y)])
+		if late.has(d):
+			var lp: Vector2i = Sandbox._spot(s, late[d], c.home)
+			w.placed(s, d, late[d], c.place_checked(late[d], lp.x, lp.y))
 	w.end(s, "done" if d >= days else "wall", _errs.count)
