@@ -34,6 +34,15 @@ func _calm(m, scr) -> void:
 		if strip != null and strip.has_method(&"look"):
 			strip.look()                       # with real frames the lists call it when they are laid out
 
+## No news on the screen and none waiting (clear_news leaves the one that is up), and the mouse on nothing: the
+## Research page says more about a card under the mouse, which takes a line.
+func _quiet(m, scr) -> void:
+	m.hud.clear_news()
+	for news: String in [UL.SHORT, UL.LONG]:
+		m.hud.drop_toast(news)
+	_mouse(m, Vector2.ZERO)
+	_calm(m, scr)
+
 func _mouse(m, at: Vector2, btn := MOUSE_BUTTON_NONE, down := false) -> void:
 	var e: InputEventMouse
 	if btn == MOUSE_BUTTON_NONE:
@@ -48,23 +57,23 @@ func _mouse(m, at: Vector2, btn := MOUSE_BUTTON_NONE, down := false) -> void:
 
 func scene_test_news_view_research_is_all_there_with_news_open(t) -> void:
 	var keep: int = GameTheme.ui_scale
+	var stood := 0
 	for vp: Vector2i in VIEWS:
 		var m = ph._game(t, vp)
 		ph._calm(m)
 		var scr = m.tech_screen
 		var ts: ScrollContainer = scr.tree_scroll
 		scr.open(m.sim)
-		m.hud.clear_news()
-		_calm(m, scr)
+		_quiet(m, scr)
 		var panel_was: Rect2 = scr.panel.get_global_rect()
 		var h_was := ts.size.y
 		for news: String in [UL.SHORT, UL.LONG]:
 			var who := "%s %s" % [vp, "long" if news == UL.LONG else "short"]
-			m.hud.clear_news()
-			_calm(m, scr)
+			_quiet(m, scr)
 			m.hud.toast(news, [], 600000)
 			_calm(m, scr)
-			t.check(m.hud.toast_over and m.hud.toast_box.is_visible_in_tree(), "%s: the news stands on the page" % who)
+			t.check(m.hud.toast_box.is_visible_in_tree(), "%s: the news is up" % who)
+			stood += int(m.hud.toast_over)            # else it found room beside the page
 			t.check(scr.panel.get_global_rect() == panel_was, "%s: the page keeps its place: %s, was %s" % [who, scr.panel.get_global_rect(), panel_was])
 			var bar := ts.get_h_scroll_bar()
 			t.check(bar.is_visible_in_tree() and _whole(bar), "%s: the sideways bar is in view: %s of %s" % [who, _seen(bar), bar.get_global_rect()])
@@ -84,16 +93,16 @@ func scene_test_news_view_research_is_all_there_with_news_open(t) -> void:
 				var on: Control = m.get_viewport().gui_get_hovered_control()
 				if on == null or not (on == card or card.is_ancestor_of(on)):
 					missed.append(id)
-			print("SAY news-view %s: list %d high (%d without news), bar %s, missed %s, cut %s" % [who, ts.size.y, h_was, bar.get_global_rect(), missed.size(), cut.size()])
+			print("SAY news-view %s: on the page %s, list %d high (%d without news), bar %s, missed %s, cut %s" % [who, m.hud.toast_over, ts.size.y, h_was, bar.get_global_rect(), missed.size(), cut.size()])
 			t.check(missed.is_empty(), "%s: %d cards can not be clicked: %s" % [who, missed.size(), missed.slice(0, 5)])
 			t.check(cut.is_empty(), "%s: %d cards never show whole: %s" % [who, cut.size(), cut.slice(0, 5)])
 			ts.scroll_horizontal = 0
 			ts.scroll_vertical = 0
-		m.hud.clear_news()
-		_calm(m, scr)
+		_quiet(m, scr)
 		t.check(ts.size.y == h_was, "%s: the list has its height back: %s, was %s" % [vp, ts.size.y, h_was])
 		scr.close()
 		m.get_parent().queue_free()
+	t.check(stood >= 2, "news stood on the page %d times" % stood)
 	GameTheme.ui_scale = keep
 
 ## The lowest whole button in a part of the page that gives up height.
@@ -120,8 +129,7 @@ func scene_test_news_view_a_held_button_stays_in_view(t) -> void:
 			var scr = pg[1]
 			for let_go: bool in [false, true]:
 				(pg[2] as Callable).call()
-				m.hud.clear_news()
-				_calm(m, scr)
+				_quiet(m, scr)
 				var b := _lowest(scr)
 				var who := "%s %s %s" % [vp, pg[0], "pressed" if let_go else "held"]
 				if b == null:
