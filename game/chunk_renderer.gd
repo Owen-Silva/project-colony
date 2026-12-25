@@ -94,6 +94,7 @@ const FAR_GLIDE_TILES := 3       # new tiles a frame under a camera glide where 
 const FAR_LATE_HZ := 180.0      # and a second once the glide has ended: a slow machine catches up in fewer frames
 const FAR_LATE_MAX := 9          # (never more than this in one)
 const FAR_BACK_MAX := 96         # earlier tiles kept at most, a small one = a quarter (a fast wheel changes the glide's end again and again)
+const FAR_LET_GO := 2             # hidden tiles over the pool's limit let go a frame (_far_trim)
 const FAR_LAP := 1.0 / 16.0       # px a tile reaches over its right and lower neighbour while the camera scales it (_far_soft)
 const FAR_REFRESH_FRAMES := 3
 const FAR_MAX_HZ := 15.0
@@ -619,6 +620,7 @@ func update_view(center_x: float, center_y: float, view: Vector2) -> void:
 		_fhold.visible = visible                   # a hidden terrain node (bench A/B) hides its tiles too
 		if visible:
 			_far_update(center_x, center_y, view)
+	_far_trim(view)
 
 func _set_offscreen(on: bool) -> void:
 	if on == offscreen or not is_inside_tree():
@@ -734,6 +736,34 @@ func _far_behind() -> void:
 	while over > 0 and _fback.size() > n:
 		over -= _fback[0].px * _fback[0].px
 		_far_pool(_fback.pop_front())
+
+## Hidden tiles keep their pictures for the next glide. Kept: one screen and the earlier tiles of a wheel (all a glide out
+## and back again needs, so it makes none anew); the oldest of the rest go, a few a frame, while the camera stands.
+func _far_trim(view: Vector2) -> void:
+	if _glide_n >= 0 or not _fback.is_empty() or _fpool.is_empty():
+		return
+	var side := 2.0 * (FAR_MARGIN + FAR_TILE)
+	var one := int((view.x * zoom + side) * (view.y * zoom + side))
+	var over := -one - maxi(one, FAR_BACK_MAX * FAR_TILE * FAR_TILE)
+	for ft: FarTile in _fpool:
+		over += ft.px * ft.px
+	for i in FAR_LET_GO:
+		if over <= 0:
+			return
+		over -= _fpool[0].px * _fpool[0].px
+		_far_let_go(_fpool.pop_front())
+
+func _far_let_go(ft: FarTile) -> void:
+	if ft == _first:
+		_first = null
+	ft.spr.queue_free()                            # (its viewport is its child)
+
+## Back at the title: no picture of the world is kept.
+func far_close() -> void:
+	_far_drop()
+	for ft: FarTile in _fpool:
+		_far_let_go(ft)
+	_fpool.clear()
 
 func _far_back_px() -> int:
 	return _fback.reduce(func(sum: int, ft: FarTile) -> int: return sum + ft.px * ft.px, 0)

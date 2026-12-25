@@ -2084,6 +2084,7 @@ func quit_to_title() -> void:
 		if scr.is_open():
 			scr.close()
 	_army_ui_attach(null, false)   # army-ui: back at the title: no squads, no tool, no screen
+	chunks.far_close()
 	title.open()
 
 func _auto_path(i: int) -> String:
@@ -3100,6 +3101,7 @@ func _host_back_to_title() -> void:
 	playing = false
 	world_id = ""
 	_unlock_world()   # lane sm2-lock
+	chunks.far_close()
 	title.open()
 	title.show_page("multiplayer")
 

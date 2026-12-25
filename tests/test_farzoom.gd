@@ -374,3 +374,73 @@ func scene_test_farzoom_a_new_world_shows_no_old_ground(t) -> void:
 	t.check(r._fback.is_empty() and shown == r._ftiles.size(), "%d of %d earlier tiles are still shown" % [r._fback.size(), old.size()])
 	t.check(r.far_renders - n0 == r._ftiles.size(), "%d tiles drawn, %d shown" % [r.far_renders - n0, r._ftiles.size()])
 	r.get_parent().queue_free()
+
+## Lane small-8: hidden tiles were kept for good. The wheel out and back again makes none anew, on a small and on a wide
+## screen; what is over the limit goes, two a frame while the camera stands; at the title none is left.
+func scene_test_farzoom_hidden_tiles_have_a_limit(t) -> void:
+	for size: Vector2 in [Vector2(1280, 720), Vector2(1920, 1080)]:
+		var r = _make(t)
+		r.far_fps_fixed = 60.0
+		r.far_period_fixed = 1000000
+		var wheel := func(a: float, b: float) -> void:
+			for i in range(1, 120):
+				_glide_frame(r, b if i >= 11 else lerpf(a, b, i / 11.0), b, size)
+				r.drain_async()
+		r.set_zoom(1.0)
+		wheel.call(1.0, 0.5)
+		for i in 2:
+			wheel.call(0.5, 0.25)
+			wheel.call(0.25, 0.5)
+		wheel.call(0.5, 1.0)
+		var made: Dictionary = {}
+		for s in r._fhold.get_children():
+			made[s] = true
+		var was: int = made.size()
+		wheel.call(1.0, 0.5)
+		wheel.call(0.5, 0.25)
+		wheel.call(0.25, 0.5)
+		wheel.call(0.5, 1.0)
+		var anew: int = r._fhold.get_children().filter(func(s): return not made.has(s)).size()
+		print("  farzoom %s: %d tiles kept for a glide out and back, %d made anew" % [size, was, anew])
+		t.check(was > 0 and anew == 0, "%s: %d tiles made anew by the same glide" % [size, anew])
+		# more than any glide leaves behind
+		var px := func() -> int: return r._fpool.reduce(func(n: int, ft) -> int: return n + ft.px * ft.px, 0)
+		r.set_zoom(0.5)
+		_glide_frame(r, 0.5, 0.5, size)
+		for i in 400:
+			r._far_new(Vector2i(1000 + i, 0))
+		r._far_drop()
+		var n0: int = r._fpool.size()
+		var kept: Array = r._fpool.duplicate()
+		var px0: int = px.call()
+		_glide_frame(r, 0.5, 0.5, size)
+		var n1: int = r._fpool.size() + r._ftiles.size()
+		t.check(n1 >= n0 - ChunkRenderer.FAR_LET_GO and n1 < n0, "%s: %d of %d let go in one frame" % [size, n0 - n1, n0])
+		for i in 300:
+			_glide_frame(r, 0.5, 0.5, size)
+		var side := 2 * (ChunkRenderer.FAR_MARGIN + ChunkRenderer.FAR_TILE)
+		var one: float = (size.x + side) * (size.y + side)
+		t.check(px.call() <= one + maxf(one, ChunkRenderer.FAR_BACK_MAX * ChunkRenderer.FAR_TILE * ChunkRenderer.FAR_TILE) and px.call() > one, "%s: %d px of %d stay hidden" % [size, px.call(), px0])
+		t.check(kept.filter(func(ft): return is_instance_valid(ft.spr) and not ft.spr.is_queued_for_deletion()).size() == r._fpool.size() + r._ftiles.size(), "%s: a tile was dropped without its picture" % size)
+		r.far_close()
+		t.check(r._fpool.is_empty() and r._ftiles.is_empty() and r._fhold.get_children().all(func(s): return s.is_queued_for_deletion()), "%s: pictures are left at the title" % size)
+		_glide_frame(r, 0.5, 0.5, size)
+		t.check(r._ftiles.size() > 0 and r._ftiles.values().all(func(ft): return ft.last >= 0), "%s: the next world has its far view" % size)
+		r.get_parent().queue_free()
+
+## Both ways back to the title let the pictures go.
+func scene_test_farzoom_the_title_keeps_no_pictures(t) -> void:
+	for way in ["quit_to_title", "_host_back_to_title"]:
+		var m = load("res://game/main.gd").new()
+		m.show_title = false
+		m.save_dir = t.tmp_dir + "farzoom_saves_%s/" % way
+		m.worlds_dir = t.tmp_dir + "farzoom_worlds_%s/" % way
+		t.root.add_child(m)
+		m.settings.path = t.tmp_dir + "farzoom_%s.cfg" % way
+		m._set_zoom(0.5)
+		m._process(0.016)
+		m._process(0.016)
+		t.check(m.chunks._ftiles.size() > 0, way + ": no far tiles, this proves nothing")
+		m.call(way)
+		t.check(m.chunks._ftiles.is_empty() and m.chunks._fpool.is_empty() and m.chunks._fback.is_empty(), way + ": %d + %d tiles are kept" % [m.chunks._ftiles.size(), m.chunks._fpool.size()])
+		m.queue_free()

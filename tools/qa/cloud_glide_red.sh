@@ -29,6 +29,10 @@ one $R 's/^\t\t\t\t_fnew\[k\] = 0$/\t\t\t\tpass/' test_farzoom scene_test_farzoo
 one $R 's/^\t\t_fnew\[k\] = 1 .*$/\t\tpass/' test_farzoom scene_test_farzoom_changed_ground_is_drawn_next
 one $R 's/return a\[0\] < b\[0\] or .*$/return a[1] < b[1])/' test_farzoom scene_test_farzoom_changed_ground_is_drawn_next
 one $R 's/^\t_far_drop()  *# the earlier zoom.*$/\tpass/' test_farzoom scene_test_farzoom_a_new_world_shows_no_old_ground
+one $R 's/^\t_far_trim(view)$/\tpass/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
+one $R 's/^\tvar over := -one - .*$/\tvar over := -one \/ 2/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
+one $R 's/^const FAR_LET_GO := .*$/const FAR_LET_GO := 1000/' test_farzoom scene_test_farzoom_hidden_tiles_have_a_limit
+one game/main.gd 's/^\tchunks.far_close()$/\tpass/' test_farzoom scene_test_farzoom_the_title_keeps_no_pictures
 one game/command_mode.gd 's/_set_zoom(z1, _z_to)/_set_zoom(z1)/' test_command_view scene_test_opening_tells_the_glides_end
 one game/command_mode.gd 's/_restore_zoom, e), _restore_zoom)/_restore_zoom, e))/' test_command_view scene_test_opening_tells_the_glides_end
 echo "GLIDE RED PROOFS red=$red of $n"
