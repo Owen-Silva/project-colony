@@ -244,6 +244,9 @@ func _fit_width(vp: Vector2) -> void:
 	var room := w * GameTheme.ui_scale - (sb.get_minimum_size().x if sb != null else 0.0)
 	EconPhone.settle(_tabs_row, room)
 	sb = (scroll.get_parent().get_parent() as Control).get_theme_stylebox(&"panel")
+	var picks := body.find_child("PickRow", false, false) as Control
+	if picks != null:
+		EconPhone.fingers(EconPhone.parts(picks))
 	EconPhone.settle(body, room - (sb.get_minimum_size().x if sb != null else 0.0) - (Inventory.SCROLLBAR_W + 1) * GameTheme.ui_scale)
 
 ## The rows' own room for the bar (_scroll_gap) goes on to the next line where a row wraps: the narrow list has a margin instead.
