@@ -19,6 +19,7 @@ extends RefCounted
 ## half again on the loaded copy.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const CA = preload("res://sim/army/commands_army.gd")
@@ -720,6 +721,9 @@ func test_presence(t) -> void:
 # --- 8. Events ----------------------------------------------------------------------------------------------------
 
 func test_event_recipients(t) -> void:
+	Sky.both(func(live): _event_recipients(t, live))
+
+func _event_recipients(t, live: bool) -> void:
 	var r := _duo(t, SEED_B)
 	if r.is_empty():
 		return
@@ -755,7 +759,7 @@ func test_event_recipients(t) -> void:
 	for i in s.events.size():
 		if String(s.events[i]).begins_with("The storm has passed"):
 			w = i
-	t.check(w >= 0, "no weather message")
+	t.check(w >= 0 or live, "no weather message")      # the live weather speaks through the clock card, not through the news
 	if w >= 0 and w < s.event_to.size():
 		t.check(int(s.event_to[w]) == -1, "the weather message went to %d (want -1)" % s.event_to[w])
 	for i in s.event_to.size():

@@ -5,6 +5,7 @@ extends RefCounted
 ## and the message ring buffer. Prints one example between WORLD SNAPSHOT EXAMPLE BEGIN / END.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -128,6 +129,9 @@ func test_world_snapshot_is_read_only_mp(t) -> void:
 # --- Sections -------------------------------------------------------------------------------------------------------------
 
 func test_world_snapshot_sections(t) -> void:
+	Sky.both(func(_live): _world_snapshot_sections(t))
+
+func _world_snapshot_sections(t) -> void:
 	var r := _solo()
 	var s = r[0]
 	var wid := int(r[1])
@@ -138,7 +142,7 @@ func test_world_snapshot_sections(t) -> void:
 	ev.feed(s, 0)
 	s.events.clear()
 	s.event_to.clear()
-	var when := SurvivalHud.clock_text(3, Defs.DAY_TICKS / 2)
+	var when := SurvivalHud.clock_then(s, 3, Defs.DAY_TICKS / 2, s.hero_tile().x)     # the clock my HUD shows
 	var text := WorldSnapshot.new().build_ctx(_ctx(s, 0, {"events": ev, "selected_id": wid,
 		"cam": s.colony.home, "half": Vector2i(30, 20), "zoom": 2.0}))
 	t.check(text.begins_with("== Game"), "header not first: %s" % text.substr(0, 80))
@@ -228,6 +232,9 @@ func test_world_snapshot_mp_privacy(t) -> void:
 # --- The ring buffer ------------------------------------------------------------------------------------------------------
 
 func test_world_snapshot_events_ring(t) -> void:
+	Sky.both(func(_live): _world_snapshot_events_ring(t))
+
+func _world_snapshot_events_ring(t) -> void:
 	var s = Sim.new()
 	s.new_game(SEED)
 	var ev = WorldSnapshot.Events.new()
@@ -244,7 +251,9 @@ func test_world_snapshot_events_ring(t) -> void:
 	var items: Array = ev.items()
 	t.check(items.size() == WorldSnapshot.EVENTS_MAX, "ring holds %d" % items.size())
 	t.check(String(items[items.size() - 1][2]) == "m59" and String(items[0][2]) == "m20", "order: %s .. %s" % [items[0], items[items.size() - 1]])
-	t.check(int(items[0][0]) == int(s.day) and int(items[0][1]) == int(s.day_time), "day/time not stored")
+	var hx: int = s.hero_tile().x
+	var on_clock := SurvivalHud.clock_text(int(items[0][0]), int(items[0][1]))
+	t.check(on_clock == SurvivalHud.clock_at(s, hx) and int(items[0][1]) == Sky.hour(s, hx), "day/time not stored: %s, my clock %s" % [on_clock, SurvivalHud.clock_at(s, hx)])
 	s.event("left alone")
 	ev.feed(s, 0)
 	t.check(s.events.size() == 1 and s.events[0] == "left alone", "feed touched sim.events")

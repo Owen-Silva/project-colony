@@ -7,6 +7,7 @@ extends RefCounted
 ## my_colony / _my_crew) and selection_layer (ids / selectable). Light stand-ins only: no main scene.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Orders = preload("res://sim/orders.gd")
 const ViewApi = preload("res://sim/citizens/view_api.gd")
@@ -152,6 +153,9 @@ func test_mpviewc_qolwp_ko_auto_once_and_mine(t) -> void:
 # --- sleep: refused in a shared world -----------------------------------------------------------------
 
 func test_mpviewc_sleep_refused_in_shared_world(t) -> void:
+	Sky.both(func(_live): _mpviewc_sleep_refused_in_shared_world(t))
+
+func _mpviewc_sleep_refused_in_shared_world(t) -> void:
 	var s = _sim()
 	var hud := FakeHud.new()
 	var m := FakeMain.new()
@@ -159,7 +163,7 @@ func test_mpviewc_sleep_refused_in_shared_world(t) -> void:
 	m.hud = hud
 	var sl = Sleep.new()
 	sl.main = m
-	s.day_time = Defs.NIGHT_START
+	Sky.clock(s, Defs.NIGHT_START)
 	t.check(s.is_night(), "setup: not night at NIGHT_START")
 	# N=1 control: no MP refusal toast (single player sleeps on its own rules).
 	if not Sleep.can_sleep(s):
@@ -174,7 +178,7 @@ func test_mpviewc_sleep_refused_in_shared_world(t) -> void:
 	t.check(hud.toasts.has(Sleep.MP_BLOCKED), "Z at night in a shared world did not say why: %s" % [hud.toasts])
 	# By day: still refused, no toast.
 	hud.toasts.clear()
-	s.day_time = 0
+	Sky.clock(s, 0)
 	t.check(not sl.request() and hud.toasts.is_empty(), "by day: request() or a toast in a 2-player world")
 	sl.free()
 

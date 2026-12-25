@@ -839,10 +839,13 @@ func _stage3_colony(t):
 	return s
 
 func test_s3_save_roundtrip(t) -> void:
+	Sky.both(func(live): _s3_save_roundtrip(t, live))
+
+func _s3_save_roundtrip(t, live: bool) -> void:
 	var a = _stage3_colony(t)
 	var path: String = t.tmp_dir + "s3_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(_has_version(FileAccess.get_file_as_string(path)), "not a current-version save")
+	t.check(_has_version(FileAccess.get_file_as_string(path), Sky.save_version(live)), "not a current-version save")
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(not a.fx.is_empty() and b.fx.is_empty(), "fx should not be saved")
@@ -859,6 +862,9 @@ func test_s3_save_roundtrip(t) -> void:
 
 ## A v4 save (stage 2: 11 resources, no stage 3 keys) loads with stage 3 defaults and re-saves at the current version.
 func test_s3_migrates_v4_saves(t) -> void:
+	Sky.under(false, func(_live): _s3_migrates_v4_saves(t))   # such a save is older than the sun and the weather
+
+func _s3_migrates_v4_saves(t) -> void:
 	var s = _sim(D.CHILL)
 	_build(t, s, "storage")
 	var saw := _build(t, s, "sawmill")
@@ -932,6 +938,6 @@ func test_s3_determinism(t) -> void:
 
 ## Lane sun-a (perf-late P1, compact saves): the save text names the current version as its last key (sorted keys),
 ## pretty-printed ("version": N) or compact JSON. Same check as test_stage2._has_version.
-static func _has_version(text: String) -> bool:
+static func _has_version(text: String, v: int = SaveSystem.SAVE_VERSION) -> bool:
 	var tail := text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "")
-	return tail.ends_with("\"version\":%d}" % SaveSystem.SAVE_VERSION)
+	return tail.ends_with("\"version\":%d}" % v)

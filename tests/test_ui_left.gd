@@ -3,6 +3,7 @@ extends RefCounted
 ## dock and the resource box, the Diplomacy desk and the clock card, news and the desk, the map's ARMY panel and an open
 ## building panel, the Players window and the screen.
 
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -72,6 +73,9 @@ static func _inside(r: Rect2, vp: Vector2i) -> bool:
 	return r.has_area() and Rect2(Vector2.ZERO, Vector2(vp)).encloses(r)
 
 func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
+	Sky.both(func(_live): _ui_left_dock_clear_of_the_resource_box(t))
+
+func _ui_left_dock_clear_of_the_resource_box(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
 		var m = _main_at(t, vp)
@@ -87,8 +91,7 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 		var calm_top := 0.0
 		var calm_height := 0.0
 		for storm in [false, true, false]:
-			m.sim.storm_t = 0
-			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			_storm_at(m, storm)
 			_settle(m, [panel])
 			m.build_mode.camera_px(Vector2.ZERO, 1.0)
 			_sort(panel)
@@ -130,6 +133,9 @@ func scene_test_ui_left_dock_clear_of_the_resource_box(t) -> void:
 ## A storm warning opens (the clock card grows, the dock's list gets shorter) and closes again: the rows stay where they
 ## are with the list at the top, in the middle and at its very end, and the list comes back to where it was.
 func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
+	Sky.both(func(_live): _ui_left_dock_rows_still_at_top_middle_end(t))
+
+func _ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
 		var m = _main_at(t, vp)
@@ -182,6 +188,9 @@ func scene_test_ui_left_dock_rows_still_at_top_middle_end(t) -> void:
 ## Lane click-1222: the pointer rests on a chip while the clock card changes. The dock stays under it, so the click hits
 ## the chip aimed at, and follows the card once the pointer leaves or has rested for build_mode.AIM_S.
 func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
+	Sky.both(func(_live): _ui_left_dock_waits_for_the_pointer(t))
+
+func _ui_left_dock_waits_for_the_pointer(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
 		var m = _main_at(t, vp)
@@ -216,8 +225,10 @@ func scene_test_ui_left_dock_waits_for_the_pointer(t) -> void:
 	GameTheme.ui_scale = keep
 
 static func _storm_at(m, on: bool) -> void:
-	m.sim.storm_t = 0
-	m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on else Defs.STORM_WARN * 4)
+	if on:
+		Sky.storm_due(m.sim, Defs.STORM_WARN / 2)
+	else:
+		Sky.calm(m.sim, Defs.STORM_WARN * 4)
 
 func _storm(m, panel, on: bool) -> void:
 	_storm_at(m, on)
@@ -296,6 +307,9 @@ func _reopen(m, desk) -> void:
 ## join-wait: what stands over the open desk went, the desk moved, and a click landed beside its button (the two-player
 ## test, STORAGE FULL). An open desk stays; it is placed when it is opened and when the game window changes size.
 func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
+	Sky.both(func(_live): _open_desk_stays_when_the_banner_or_the_storm_goes(t))
+
+func _open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var counts := {"STORAGE FULL": 0, "storm": 0}    # sizes where it changes the place a desk opened now would get
 	for vp: Vector2i in SIZES + [Vector2i(393, 852), Vector2i(320, 640)]:
@@ -310,8 +324,7 @@ func scene_test_open_desk_stays_when_the_banner_or_the_storm_goes(t) -> void:
 			var was := Rect2()
 			var btn := Vector2.ZERO
 			for on in [true, false, true]:
-				m.sim.storm_t = 0
-				m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if on and what == "storm" else Defs.STORM_WARN * 4)
+				_storm_at(m, on and what == "storm")
 				m.sim.colony.stock[Defs.Res.LOGS] = logs
 				if on and what == "STORAGE FULL":
 					_fill(m.sim.colony)
@@ -380,6 +393,9 @@ func scene_test_open_desk_stays_when_a_notice_comes_or_goes(t) -> void:
 	GameTheme.ui_scale = keep
 
 func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
+	Sky.both(func(_live): _ui_left_desk_clear_of_card_and_news(t))
+
+func _ui_left_desk_clear_of_card_and_news(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	for vp: Vector2i in SIZES:
 		var m = _main_at(t, vp)
@@ -392,8 +408,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 			continue
 		var plain := 0.0
 		for storm in [false, true]:
-			m.sim.storm_t = 0
-			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			_storm_at(m, storm)
 			t.check((m.sim.storm_warning() >= 0) == storm, "%s: the sim warns of a storm: %s" % [vp, storm])
 			_reopen(m, desk)
 			for msg in [SHORT, LONG]:
@@ -429,8 +444,7 @@ func scene_test_ui_left_desk_clear_of_card_and_news(t) -> void:
 		# the storage is full too: no half banner sticks out over the desk, short news stands off the desk
 		_fill(m.sim.colony)
 		for storm in [false, true]:
-			m.sim.storm_t = 0
-			m.sim.storm_next = m.sim.tick + (Defs.STORM_WARN / 2 if storm else Defs.STORM_WARN * 4)
+			_storm_at(m, storm)
 			_reopen(m, desk)
 			for msg in [SHORT, LONG]:
 				m.hud.toast(msg)

@@ -13,6 +13,7 @@ extends RefCounted
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
 const World = preload("res://sim/world.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Gate = preload("res://tests/test_perf_gate.gd")
@@ -287,6 +288,9 @@ func test_biomes_gen2_landing(t) -> void:
 	t.check(Sim.gen_new_worlds == 1, "switch restored")
 
 func test_biomes_gen2_save(t) -> void:
+	Sky.both(func(live): _biomes_gen2_save(t, live))
+
+func _biomes_gen2_save(t, live: bool) -> void:
 	var was: int = Sim.gen_new_worlds
 	Sim.gen_new_worlds = 2
 	var s = Sim.new()
@@ -296,7 +300,7 @@ func test_biomes_gen2_save(t) -> void:
 	var hy: int = s.hero_y / Defs.SUB
 	var txt := SaveSystem.to_json(s, 1)
 	var d: Dictionary = JSON.parse_string(txt)
-	t.check(int(d["version"]) == SaveSystem.SAVE_VERSION and SaveSystem.SAVE_VERSION == 7, "save version 7")
+	t.check(int(d["version"]) == Sky.save_version(live) and SaveSystem.SAVE_VERSION == 7, "save version %d" % int(d["version"]))
 	t.check(int(d["sim"].get("gen", 0)) == 2, "a gen 2 save carries gen 2")
 	var s2 = Sim.new()
 	var err := SaveSystem.from_json(txt, s2)

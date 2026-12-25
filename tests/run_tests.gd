@@ -544,10 +544,18 @@ func test_save_load_roundtrip() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 func test_save_rejects_future_version() -> void:
+	Sky.both(func(live): _save_rejects_future_version(live))
+
+func _save_rejects_future_version(live: bool) -> void:
 	var s = Sim.new(); s.new_game(SEED)
 	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
-	d["version"] = SaveSystem.SAVE_VERSION + 1
+	check(int(d["version"]) == Sky.save_version(live), "save version %d" % int(d["version"]))
+	d["version"] = SaveSystem.WEATHER_SAVE_VERSION + 1      # newer than every version this build writes
 	check(SaveSystem.from_json(JSON.stringify(d), Sim.new()) != "", "future version accepted")
+	if not live:      # a world without sun and weather in it is never a version 8 or 9 one
+		for v in [SaveSystem.SUN_SAVE_VERSION, SaveSystem.WEATHER_SAVE_VERSION]:
+			d["version"] = v
+			check(SaveSystem.from_json(JSON.stringify(d), Sim.new()) != "", "version %d without its sky accepted" % v)
 	check(SaveSystem.from_json("{}", Sim.new()) != "", "empty object accepted")
 
 # --- Collision ------------------------------------------------------------------
@@ -1194,34 +1202,40 @@ func _sim_on(diff: int):
 	s.step()
 	return s
 
-func _cycle_run() -> Array:
+func _cycle_run(live: bool) -> Array:
 	var s = _sim_on(Defs.Difficulty.HARD)
 	var h: Vector2i = s.colony.home
 	_build(s, "shelter", h, true)
 	_build(s, "campfire", h, true)
-	s.day_time = Defs.NIGHT_START - 1500      # late afternoon: dusk, a whole night, then dawn
+	Sky.clock(s, Defs.NIGHT_START - 1500)     # late afternoon: dusk, a whole night, then dawn
 	s.storm_next = s.tick + 600               # and a storm (its length comes from the seeded RNG)
 	s.enqueue(Commands.move(s.tick + 100, 1, 0))
 	s.enqueue(Commands.move(s.tick + 400, 0, 0))
 	s.enqueue(Commands.attack(s.tick + 2000, true))
 	var seen := {"night": false, "storm": false, "grazer": false, "stalker": false, "dawn": false}
+	var day0 := Sky.day(s)
 	for i in 8400:
+		if live and i == 600:
+			Sky.storm(s, 1800)
 		s.step()
 		seen.night = seen.night or s.is_night()
-		seen.storm = seen.storm or s.storm_t > 0
+		seen.storm = seen.storm or Sky.stormy(s)
 		seen.grazer = seen.grazer or s.creatures.count(GRAZER) > 0
 		seen.stalker = seen.stalker or s.creatures.count(STALKER) > 0
 		seen.dawn = seen.dawn or (seen.night and not s.is_night())
-	return [s.state_hash(), seen, s.creatures.count(STALKER), s.day]
+	return [s.state_hash(), seen, s.creatures.count(STALKER), Sky.day(s) - day0]
 
 func test_daynight_cycle_determinism() -> void:
-	var a := _cycle_run()
-	var b := _cycle_run()
+	Sky.both(func(live): _daynight_cycle_determinism(live))
+
+func _daynight_cycle_determinism(live: bool) -> void:
+	var a := _cycle_run(live)
+	var b := _cycle_run(live)
 	check(a[0] == b[0], "same seed + commands gave different state after a day/night cycle")
 	for k in a[1]:
 		check(a[1][k], "the run never had: %s" % k)
 	check(a[2] == 0, "night stalkers still around after dawn: %d" % a[2])
-	check(a[3] == 2, "day counter did not roll over (day %d)" % a[3])
+	check(a[3] == 1, "day counter did not roll over once (%d)" % a[3])
 
 ## A colony at dusk with `shelters` shelters, `fires` campfires and 7 colonists.
 func _night_colony(diff: int, shelters: int, fires: int):
@@ -1402,21 +1416,27 @@ func test_game_over_only_on_hard() -> void:
 			check(not s.game_over, "%s: game over" % Defs.DIFFICULTY_NAMES[diff])
 
 func test_save_v3_roundtrip() -> void:
+	Sky.both(func(live): _save_v3_roundtrip(live))
+
+func _save_v3_roundtrip(live: bool) -> void:
 	var a = _sim_on(Defs.Difficulty.HARD)
 	var h: Vector2i = a.colony.home
 	_build(a, "shelter", h, true)
 	_build(a, "campfire", h, true)
-	a.day_time = Defs.NIGHT_START - 300
-	a.storm_next = a.tick + 200
+	Sky.clock(a, Defs.NIGHT_START - 300)
+	if live:
+		Sky.storm(a, 2000)                         # over the load, ends in the run after it
+	else:
+		a.storm_next = a.tick + 200
 	_steps(a, 900)                                 # night, a storm, creatures about
 	a.hurt_hero(30, "a test")
 	a.enqueue(Commands.attack(a.tick + 20, true))
 	a.enqueue(Commands.move(a.tick + 40, -1, 0))   # still queued when saved
-	check(a.storm_t > 0 and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
+	check(Sky.stormy(a) and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
 	var path := tmp_dir + "test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
-	check(text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "").ends_with("\"version\":%d}" % SaveSystem.SAVE_VERSION), "not a current-version save")   # stage 2: v4 (the last key; pretty or compact JSON)
+	check(text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "").ends_with("\"version\":%d}" % Sky.save_version(live)), "not a current-version save")   # stage 2: v4 (the last key; pretty or compact JSON)
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
 	check(err == "", "load failed: " + err)

@@ -6,6 +6,7 @@ extends RefCounted
 ## world.prev.json is never silent and never loses the newer file.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
@@ -120,12 +121,15 @@ func test_savefix_corrupt_latest_is_reported_and_kept(t) -> void:
 	WorldStore._remove_tree(ROOT)
 
 func test_savefix_wrong_version_latest_is_kept(t) -> void:
+	Sky.both(func(_live): _savefix_wrong_version_latest_is_kept(t))
+
+func _savefix_wrong_version_latest_is_kept(t) -> void:
 	# A save from a newer build: never thrown away by an older build that falls back.
 	var st = _fresh(ROOT)
 	var r := _two_saves(st, "Newer")
 	var dir: String = st.world_dir(r[0])
 	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(dir + "world.json"))
-	d["version"] = SaveSystem.SAVE_VERSION + 1
+	d["version"] = SaveSystem.WEATHER_SAVE_VERSION + 1      # newer than every version this build writes
 	var text := JSON.stringify(d)
 	var f := FileAccess.open(dir + "world.json", FileAccess.WRITE)
 	f.store_string(text)

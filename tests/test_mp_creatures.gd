@@ -12,6 +12,7 @@ extends RefCounted
 ## 7. no floats in the creatures' save.
 
 const Defs = preload("res://sim/defs.gd")
+const Sky = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Raids = preload("res://sim/army/raids.gd")   # army H12 (lane army-raids-wire)
@@ -256,7 +257,7 @@ func _night_run(t, seed: int, save_at: int):
 	# Army Decision 2: the Sim attaches its raids to creatures, so a new colony is creature-shielded for its first 2
 	# days. This night run tests creatures alone (no raid shields), as before the army wiring.
 	s.creatures.raids = null
-	s.day_time = Defs.NIGHT_START - 600
+	Sky.clock(s, Defs.NIGHT_START - 600)
 	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
 	var seen := {}
 	var st := {"near0": false, "near1": false, "stalkers": 0, "bad_spawn": [], "bad_tg": [], "offline_hurt": 0,
@@ -295,17 +296,21 @@ func _night_run(t, seed: int, save_at: int):
 				st.bad_tg.append([c.id, tg])
 	return [s.state_hash(), st, s]
 
-var _main = null      # the SEED run with a save at the half (tests 5, 6, 7 share it)
+var _main := {}      # the SEED run with a save at the half (tests 5, 6, 7 share it)
 
 func _half() -> int:
 	return (Defs.DAY_TICKS - Defs.NIGHT_START + 1800) / 2
 
 func _main_run(t):
-	if _main == null:
-		_main = _night_run(t, SEED, _half())
-	return _main
+	var live: bool = Sim.sun_new_worlds      # one run for each sky
+	if not _main.has(live):
+		_main[live] = _night_run(t, SEED, _half())
+	return _main[live]
 
 func test_night_two_colonies(t) -> void:
+	Sky.both(func(_live): _night_two_colonies(t))
+
+func _night_two_colonies(t) -> void:
 	var a = _main_run(t)
 	if a == null:
 		return
@@ -371,7 +376,7 @@ func _shield_run(t, seed: int, mode: int):
 			var h: Vector2i = pl.colony.home
 			rd.set_colony(pl.pid, h.x, h.y, 0, 0, int(s.tick) if (mode == 2 and pl.pid == 1) else -10 * Defs.DAY_TICKS, false)
 		s.creatures.raids = rd
-	s.day_time = Defs.NIGHT_START - 600
+	Sky.clock(s, Defs.NIGHT_START - 600)
 	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
 	var seen := {}
 	var near := [0, 0]
@@ -388,6 +393,9 @@ func _shield_run(t, seed: int, mode: int):
 	return [s.state_hash(), near[1], near[0]]
 
 func test_creature_packs_respect_raid_shields(t) -> void:
+	Sky.both(func(_live): _creature_packs_respect_raid_shields(t))
+
+func _creature_packs_respect_raid_shields(t) -> void:
 	var a = _shield_run(t, SEED, 0)
 	var b = _shield_run(t, SEED, 1)
 	var c = _shield_run(t, SEED, 2)
