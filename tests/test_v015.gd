@@ -3,7 +3,7 @@ extends RefCounted
 ## rule behind the sleep offer (only colonists with a bed go inside, so "everyone sheltered" needs a bed each).
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SleepNode = preload("res://game/sleep.gd")
 const GameTheme = preload("res://ui/game_theme.gd")
@@ -27,7 +27,7 @@ func _one_shelter(s) -> bool:
 ## The real game: 5 colonists, one shelter (4 beds), a whole night of ticks. Never more than 4 inside, so the sleep
 ## offer never shows while the card warns "shelter places 4" (the qol shot forced all 5 inside: a staged state).
 func test_v015_inside_never_exceeds_beds(t) -> void:
-	Sky.both(func(_live): _v015_inside_never_exceeds_beds(t))
+	Skies.both(func(_live): _v015_inside_never_exceeds_beds(t))
 
 func _v015_inside_never_exceeds_beds(t) -> void:
 	var s = Sim.new(); s.new_game(5150)
@@ -35,7 +35,7 @@ func _v015_inside_never_exceeds_beds(t) -> void:
 	t.check(_one_shelter(s), "test setup: no shelter spot by the hero")
 	var cap: int = c.shelter_capacity()
 	t.check(c.population() > cap, "test setup: %d colonists, %d places (a new game lands 5)" % [c.population(), cap])
-	Sky.clock(s, Defs.NIGHT_START + 1)
+	Skies.clock(s, Defs.NIGHT_START + 1)
 	var most := 0
 	var offered := false
 	for i in 1500:
@@ -83,7 +83,7 @@ func _settle(m) -> void:
 ## Worst case at each size: every good in the resource bar (its widest), coordinates on, the night shelter warning
 ## plus a storm line, and a two-alert toast. Card clear of the bar, toast clear of the card, lines not cut.
 func scene_test_v015_clock_card_clear(t) -> void:
-	Sky.both(func(live): _v015_clock_card_clear(t, live))
+	Skies.both(func(live): _v015_clock_card_clear(t, live))
 
 func _v015_clock_card_clear(t, live: bool) -> void:
 	var keep: int = GameTheme.ui_scale
@@ -95,8 +95,8 @@ func _v015_clock_card_clear(t, live: bool) -> void:
 		c.tech.unlock_all()
 		for r in Defs.RES_COUNT:
 			c.stock[r] = 10000
-		Sky.clock(s, Defs.NIGHT_START + 60)
-		Sky.storm(s, 40 * Defs.TICK_RATE)
+		Skies.clock(s, Defs.NIGHT_START + 60)
+		Skies.storm(s, 40 * Defs.TICK_RATE)
 		for i in 3:
 			m._process(0.3)
 		m.hud_survival.set_coords(QolWp.line(Vector2i(18732, 5954), Vector2i(18732, 5954)))   # after main's frames (qol_wp clears it before Surveying)
@@ -115,8 +115,8 @@ func _v015_clock_card_clear(t, live: bool) -> void:
 			var lw: float = SurvivalHud._text_w(l)
 			t.check(l.global_position.x + lw <= card.end.x + 0.5, "%s: '%s' (%.0f px) past the card's right edge %.0f" % [vp, l.text.replace("\n", " / "), lw, card.end.x])
 		# a long day line goes away: the card shrinks back
-		Sky.calm(s, Defs.DAY_TICKS)
-		Sky.clock(s, Defs.NIGHT_START / 2)
+		Skies.calm(s, Defs.DAY_TICKS)
+		Skies.clock(s, Defs.NIGHT_START / 2)
 		for i in 2:
 			m._process(0.3)
 		_settle(m)

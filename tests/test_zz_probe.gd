@@ -4,12 +4,12 @@ const Defs = preload("res://sim/defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
 const Weather = preload("res://sim/weather.gd")
 const TownFight = preload("res://sim/civs/town_fight.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const TT = preload("res://tests/test_town_fight.gd")
 
 func test_probe_defenders(t) -> void:
 	for mode in ["old", "old night", "live", "live day calm", "live night calm", "live day storm"]:
-		Sky.under(mode.begins_with("live"), func(_l): _defenders(t, mode))
+		Skies.under(mode.begins_with("live"), func(_l): _defenders(t, mode))
 
 func _defenders(t, mode: String) -> void:
 	var w: Array = TT._walled(t)
@@ -19,9 +19,9 @@ func _defenders(t, mode: String) -> void:
 	var c := TownFight._plaza_mid(lay)
 	s.civs.life.civ[w[1]].ad = 4000000
 	if mode.contains("night"):
-		Sky.clock(s, Defs.NIGHT_START, c[0])
+		Skies.clock(s, Defs.NIGHT_START, c[0])
 	elif mode.contains("day"):
-		Sky.clock(s, 1800, c[0])
+		Skies.clock(s, 1800, c[0])
 	if mode.contains("calm"):
 		Weather.force(s, Weather.CLEAR, c[0], c[1], 100000, 0)
 	if mode.contains("storm"):
@@ -63,7 +63,7 @@ func _defenders(t, mode: String) -> void:
 
 func test_probe_charter(_t) -> void:
 	for live in [false, true]:
-		Sky.under(live, _charter)
+		Skies.under(live, _charter)
 
 func _charter(live: bool) -> void:
 	var s = load("res://tests/test_citizens_charter.gd")._town(31)
@@ -74,6 +74,6 @@ func _charter(live: bool) -> void:
 			var n := 0
 			for a in c.agents:
 				n += int(int(a.b) != 0)
-			line += " | t%d hour %d wx %d storm %s call %s: %d of %d" % [s.tick, Sky.hour(s), c.wx_cell & 31, c.storm_now, c.night_call, n, c.agents.size()]
+			line += " | t%d hour %d wx %d storm %s call %s: %d of %d" % [s.tick, Skies.hour(s), c.wx_cell & 31, c.storm_now, c.night_call, n, c.agents.size()]
 		s.step()
 	print("PROBE charter live=%s planet %d%s" % [live, s.day_time, line])

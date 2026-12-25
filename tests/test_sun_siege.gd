@@ -11,13 +11,13 @@ const Lockstep = preload("res://net/lockstep.gd")
 const Weather = preload("res://sim/weather.gd")
 const WD = preload("res://sim/weather_defs.gd")
 const AD = preload("res://sim/army/army_defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const FT = preload("res://tests/test_first_turn.gd")
 
 const TICKS := 2000
 
 func test_sun_siege_a_joiner_plays_the_same(t) -> void:
-	Sky.under(true, _siege_run.bind(t))
+	Skies.under(true, _siege_run.bind(t))
 
 func _siege_run(_live: bool, t) -> void:
 	var tt = load("res://tests/test_town_fight.gd")
@@ -31,7 +31,7 @@ func _siege_run(_live: bool, t) -> void:
 	h.civs.life.civ[w[1]].ad = 4000000
 	var mine: Array = tt._troops(h, 48, x, y)
 	h._raids_rebuild()
-	Sky.clock(h, Defs.NIGHT_START + 100, x)
+	Skies.clock(h, Defs.NIGHT_START + 100, x)
 	Weather.force(h, Weather.RAIN, x, y, TICKS * 3, WD.STORM_LEVEL)
 	tt._steps(h, 200)
 	while h.tick % WD.REFRESH != 0:

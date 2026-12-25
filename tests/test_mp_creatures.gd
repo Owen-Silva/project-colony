@@ -12,7 +12,7 @@ extends RefCounted
 ## 7. no floats in the creatures' save.
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
 const Raids = preload("res://sim/army/raids.gd")   # army H12 (lane army-raids-wire)
@@ -257,7 +257,7 @@ func _night_run(t, seed: int, save_at: int):
 	# Army Decision 2: the Sim attaches its raids to creatures, so a new colony is creature-shielded for its first 2
 	# days. This night run tests creatures alone (no raid shields), as before the army wiring.
 	s.creatures.raids = null
-	Sky.clock(s, Defs.NIGHT_START - 600)
+	Skies.clock(s, Defs.NIGHT_START - 600)
 	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
 	var seen := {}
 	var st := {"near0": false, "near1": false, "stalkers": 0, "bad_spawn": [], "bad_tg": [], "offline_hurt": 0,
@@ -308,7 +308,7 @@ func _main_run(t):
 	return _main[live]
 
 func test_night_two_colonies(t) -> void:
-	Sky.both(func(_live): _night_two_colonies(t))
+	Skies.both(func(_live): _night_two_colonies(t))
 
 func _night_two_colonies(t) -> void:
 	var a = _main_run(t)
@@ -376,7 +376,7 @@ func _shield_run(t, seed: int, mode: int):
 			var h: Vector2i = pl.colony.home
 			rd.set_colony(pl.pid, h.x, h.y, 0, 0, int(s.tick) if (mode == 2 and pl.pid == 1) else -10 * Defs.DAY_TICKS, false)
 		s.creatures.raids = rd
-	Sky.clock(s, Defs.NIGHT_START - 600)
+	Skies.clock(s, Defs.NIGHT_START - 600)
 	var n: int = Defs.DAY_TICKS - Defs.NIGHT_START + 1800
 	var seen := {}
 	var near := [0, 0]
@@ -393,7 +393,7 @@ func _shield_run(t, seed: int, mode: int):
 	return [s.state_hash(), near[1], near[0]]
 
 func test_creature_packs_respect_raid_shields(t) -> void:
-	Sky.both(func(_live): _creature_packs_respect_raid_shields(t))
+	Skies.both(func(_live): _creature_packs_respect_raid_shields(t))
 
 func _creature_packs_respect_raid_shields(t) -> void:
 	var a = _shield_run(t, SEED, 0)

@@ -5,7 +5,7 @@ extends RefCounted
 ## and the message ring buffer. Prints one example between WORLD SNAPSHOT EXAMPLE BEGIN / END.
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Sandbox = preload("res://sim/sandbox.gd")
 const Contract = preload("res://ui/contract.gd")
@@ -129,7 +129,7 @@ func test_world_snapshot_is_read_only_mp(t) -> void:
 # --- Sections -------------------------------------------------------------------------------------------------------------
 
 func test_world_snapshot_sections(t) -> void:
-	Sky.both(func(_live): _world_snapshot_sections(t))
+	Skies.both(func(_live): _world_snapshot_sections(t))
 
 func _world_snapshot_sections(t) -> void:
 	var r := _solo()
@@ -232,7 +232,7 @@ func test_world_snapshot_mp_privacy(t) -> void:
 # --- The ring buffer ------------------------------------------------------------------------------------------------------
 
 func test_world_snapshot_events_ring(t) -> void:
-	Sky.both(func(_live): _world_snapshot_events_ring(t))
+	Skies.both(func(_live): _world_snapshot_events_ring(t))
 
 func _world_snapshot_events_ring(t) -> void:
 	var s = Sim.new()
@@ -253,7 +253,7 @@ func _world_snapshot_events_ring(t) -> void:
 	t.check(String(items[items.size() - 1][2]) == "m59" and String(items[0][2]) == "m20", "order: %s .. %s" % [items[0], items[items.size() - 1]])
 	var hx: int = s.hero_tile().x
 	var on_clock := SurvivalHud.clock_text(int(items[0][0]), int(items[0][1]))
-	t.check(on_clock == SurvivalHud.clock_at(s, hx) and int(items[0][1]) == Sky.hour(s, hx), "day/time not stored: %s, my clock %s" % [on_clock, SurvivalHud.clock_at(s, hx)])
+	t.check(on_clock == SurvivalHud.clock_at(s, hx) and int(items[0][1]) == Skies.hour(s, hx), "day/time not stored: %s, my clock %s" % [on_clock, SurvivalHud.clock_at(s, hx)])
 	s.event("left alone")
 	ev.feed(s, 0)
 	t.check(s.events.size() == 1 and s.events[0] == "left alone", "feed touched sim.events")

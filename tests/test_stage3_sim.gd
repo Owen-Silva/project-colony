@@ -5,7 +5,7 @@ extends RefCounted
 ## v5 saves (+ v4 migration) and determinism. Pure sim (no scene). Files: t.tmp_dir only.
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Weather = preload("res://sim/weather.gd")
 const Sim = preload("res://sim/sim.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -389,7 +389,7 @@ func test_s3_wind_follows_the_weather(t) -> void:
 		var a: int = Power.wind_pct_at(tk, false)
 		t.check(a >= Defs.WIND_PCT[0] and a <= Defs.WIND_PCT[1], "wind %d out of range at %d" % [a, tk])
 		t.check(Power.wind_pct_at(tk, true) == 2 * a, "storm should double the wind at %d" % tk)
-	Sky.both(func(live): _wind_storm(t, live))
+	Skies.both(func(live): _wind_storm(t, live))
 
 ## The storm that turns the wheels twice as fast: any storm of the old clock, a severe gale on Hard under the live sky
 ## (WeatherDefs.GALE_ON, GALE_WIND_PCT; rain brings no wind there).
@@ -397,7 +397,7 @@ func _wind_storm(t, live: bool) -> void:
 	var s = _sim(D.HARD if live else D.PEACEFUL, POWER_TECH + ["wind_power"])
 	var c = s.colony
 	if live:
-		Sky.calm(s, 3000)
+		Skies.calm(s, 3000)
 		s.step()
 	var p := _area(s, 3, 1)
 	var tb := _put(t, s, "wind_turbine", p.x, p.y)
@@ -839,13 +839,13 @@ func _stage3_colony(t):
 	return s
 
 func test_s3_save_roundtrip(t) -> void:
-	Sky.both(func(live): _s3_save_roundtrip(t, live))
+	Skies.both(func(live): _s3_save_roundtrip(t, live))
 
 func _s3_save_roundtrip(t, live: bool) -> void:
 	var a = _stage3_colony(t)
 	var path: String = t.tmp_dir + "s3_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(_has_version(FileAccess.get_file_as_string(path), Sky.save_version(live)), "not a current-version save")
+	t.check(_has_version(FileAccess.get_file_as_string(path), Skies.save_version(live)), "not a current-version save")
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(not a.fx.is_empty() and b.fx.is_empty(), "fx should not be saved")
@@ -862,7 +862,7 @@ func _s3_save_roundtrip(t, live: bool) -> void:
 
 ## A v4 save (stage 2: 11 resources, no stage 3 keys) loads with stage 3 defaults and re-saves at the current version.
 func test_s3_migrates_v4_saves(t) -> void:
-	Sky.under(false, func(_live): _s3_migrates_v4_saves(t))   # such a save is older than the sun and the weather
+	Skies.under(false, func(_live): _s3_migrates_v4_saves(t))   # such a save is older than the sun and the weather
 
 func _s3_migrates_v4_saves(t) -> void:
 	var s = _sim(D.CHILL)

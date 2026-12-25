@@ -4,7 +4,7 @@ extends RefCounted
 ## farthest world zoom into the map (and back). Sub-lanes have their own files (test_qol_alerts / _zones / _wp).
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SleepNode = preload("res://game/sleep.gd")
 const MapView = preload("res://game/map_view.gd")
@@ -137,13 +137,13 @@ func scene_test_qol_off_hand(t) -> void:
 # --- 3. sleep -----------------------------------------------------------------------------------------------
 
 func test_qol_sleep_query(t) -> void:
-	Sky.both(func(_live): _qol_sleep_query(t))
+	Skies.both(func(_live): _qol_sleep_query(t))
 
 func _qol_sleep_query(t) -> void:
 	var s = Sim.new(); s.new_game(5150)
-	Sky.clock(s, Defs.NIGHT_START / 2)
+	Skies.clock(s, Defs.NIGHT_START / 2)
 	t.check(not SleepNode.can_sleep(s), "can sleep in the day")
-	Sky.clock(s, Defs.NIGHT_START + 30)
+	Skies.clock(s, Defs.NIGHT_START + 30)
 	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
 	for a in s.colony.agents:
 		a.inside = false
@@ -157,7 +157,7 @@ func _qol_sleep_query(t) -> void:
 	s.hero_down = 10
 	t.check(not SleepNode.can_sleep(s), "can sleep while knocked out")
 	s.hero_down = 0
-	Sky.clock(s, 5)
+	Skies.clock(s, 5)
 	t.check(SleepNode.wake_reason(s, s.hero_hp) == "Good morning.", "dawn does not wake")
 
 ## first-hour job 5: with no Sleep card the game says why and what to do, once a night; Z says it again.
@@ -165,7 +165,7 @@ func _qol_sleep_query(t) -> void:
 ## Red without game/sleep.gd `_process` calling `_tell_once` (nothing is said), its `_told` line (said twice) and its
 ## `n >= TELL_NIGHTS` line (night 4 speaks).
 func scene_test_qol_sleep_says_why_not(t) -> void:
-	Sky.both(func(_live): _qol_sleep_says_why_not(t))
+	Skies.both(func(_live): _qol_sleep_says_why_not(t))
 
 func _qol_sleep_says_why_not(t) -> void:
 	var m = t._new_main()
@@ -178,9 +178,9 @@ func _qol_sleep_says_why_not(t) -> void:
 		m.sleep._check_t = 0.0
 		m.sleep._process(0.0)
 		return m.hud.toast_text()
-	Sky.clock(s, Defs.NIGHT_START / 2)
+	Skies.clock(s, Defs.NIGHT_START / 2)
 	t.check(look.call() == "", "a hint by day: " + m.hud.toast_text())
-	Sky.clock(s, Defs.NIGHT_START + 30)
+	Skies.clock(s, Defs.NIGHT_START + 30)
 	t.check(look.call() == SleepNode.HINT_BUILD, "first night, no home: '%s'" % m.hud.toast_text())
 	t.check(look.call() == "", "said twice in one night: " + m.hud.toast_text())
 	_tap(m, KEY_Z)
@@ -194,15 +194,15 @@ func _qol_sleep_says_why_not(t) -> void:
 	var by: Vector2i = s.hero_tile()
 	s.hero_x = Defs.wrap_x(by.x + Defs.SHELTER_WARM_RADIUS * 3) * Defs.SUB
 	t.check(not s.hero_near_shelter(), "test setup: the hero is still by the shelter")
-	Sky.clock(s, 5)
+	Skies.clock(s, 5)
 	look.call()
-	Sky.clock(s, Defs.NIGHT_START + 30)
+	Skies.clock(s, Defs.NIGHT_START + 30)
 	t.check(look.call() == SleepNode.HINT_NEAR, "the next night, away from home: '%s'" % m.hud.toast_text())
 	var night := func(day: int):
 		s.day = day
-		Sky.clock(s, 5)
+		Skies.clock(s, 5)
 		look.call()
-		Sky.clock(s, Defs.NIGHT_START + 30)
+		Skies.clock(s, Defs.NIGHT_START + 30)
 		return look.call()
 	t.check(night.call(3) == SleepNode.HINT_NEAR, "night 3 still tells: '%s'" % m.hud.toast_text())
 	t.check(night.call(4) == "", "night 4 speaks by itself: " + m.hud.toast_text())
@@ -231,7 +231,7 @@ func test_qol_sleep_setup_any_seed(t) -> void:
 func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	var m = t._new_main()
 	var s = m.sim
-	Sky.clock(s, Defs.NIGHT_START + 30)
+	Skies.clock(s, Defs.NIGHT_START + 30)
 	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
 	for a in s.colony.agents:
 		a.inside = true
@@ -281,7 +281,7 @@ func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 	else:
 		t.check(m.sleep.woke_reason != "", "woke without a reason")
 	# Daytime: forced asleep, the first chunk wakes with "Good morning." and stops the fast steps.
-	Sky.clock(s, 10)
+	Skies.clock(s, 10)
 	m.sleep.sleeping = true
 	m.sleep._hp0 = s.hero_hp
 	t0 = s.tick
@@ -294,12 +294,12 @@ func scene_test_qol_sleep_runs_fast_and_exact(t) -> void:
 ## (to "Good morning.") = the identical state hash to the same ticks stepped plainly; fully dark hides the world and
 ## the HUD (nothing drawn under the opaque dim) and the first awake frame shows them again.
 func scene_test_qol2_night_slept_exact(t) -> void:
-	Sky.both(func(_live): _qol2_night_slept_exact(t))
+	Skies.both(func(_live): _qol2_night_slept_exact(t))
 
 func _qol2_night_slept_exact(t) -> void:
 	var m = t._new_main()
 	var s = m.sim
-	Sky.clock(s, Defs.NIGHT_START + 30)
+	Skies.clock(s, Defs.NIGHT_START + 30)
 	t.check(_shelter_by_hero(s), "test setup: no shelter spot by the hero")
 	_beds_for_all(s)
 	s.hero_guard = Defs.DAY_TICKS                    # no night stalker / cold wakes the hero: this test is the clean night
@@ -327,7 +327,7 @@ func _qol2_night_slept_exact(t) -> void:
 	t.check(not s.is_night() and m.sleep.woke_reason == "Good morning.", "slept but no dawn: night %s woke '%s' after %d ticks" % [s.is_night(), m.sleep.woke_reason, night_ticks])
 	t.check(not m.sleep.sleeping and not m.sleep.world_hidden(), "still asleep after dawn")
 	t.check(m.world_root.visible and m.hud_colony.visible, "the first awake frame does not show the world (%s) and HUD (%s)" % [m.world_root.visible, m.hud_colony.visible])
-	t.check(Sky.hour(s) <= 1, "woke %d ticks past dawn (batched past it)" % Sky.hour(s))
+	t.check(Skies.hour(s) <= 1, "woke %d ticks past dawn (batched past it)" % Skies.hour(s))
 	# lane v021-ownerflags: the first frame after the sleep is the dawn: the HUD refreshed on the wake frame (not up to
 	# 0.25 s stale, "05:33 Night"), and the dark stays opaque that one frame while the world redraws under it.
 	t.check(not m.hud_survival.clock_label.text.contains("Night"), "the wake frame kept a stale night HUD: '%s'" % m.hud_survival.clock_label.text)

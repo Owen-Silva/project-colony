@@ -5,7 +5,7 @@ extends RefCounted
 ## population of 60. Pure sim (no scene). Files: user://test_stage2_*.json only.
 
 const Defs = preload("res://sim/defs.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Colony = preload("res://sim/colony.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -449,7 +449,7 @@ func _total(s, r: int, id: int) -> int:
 # --- Cheats ---------------------------------------------------------------------------------------
 
 func test_stage2_cheats(t) -> void:
-	Sky.both(func(live): _stage2_cheats(t, live))
+	Skies.both(func(live): _stage2_cheats(t, live))
 
 func _stage2_cheats(t, live: bool) -> void:
 	var s = _sim(Defs.Difficulty.CHILL)
@@ -457,13 +457,13 @@ func _stage2_cheats(t, live: bool) -> void:
 	_cheat(s, "time_set", ["night"])
 	t.check(s.is_night(), "time_set night")
 	_cheat(s, "time_set", ["day"])
-	t.check(not s.is_night() and Sky.hour(s) <= Defs.START_DAY_TIME + 1, "time_set day: %d" % Sky.hour(s))
+	t.check(not s.is_night() and Skies.hour(s) <= Defs.START_DAY_TIME + 1, "time_set day: %d" % Skies.hour(s))
 	_cheat(s, "time_set", [3000.0])               # JSON-style float arg
-	t.check(Sky.hour(s) == 3001, "time_set ticks: %d" % Sky.hour(s))
+	t.check(Skies.hour(s) == 3001, "time_set ticks: %d" % Skies.hour(s))
 	_cheat(s, "weather", ["storm", 20])
-	t.check(Sky.stormy(s) and (live or s.storm_t <= 20 * Defs.TICK_RATE), "weather storm: %d" % s.storm_t)
+	t.check(Skies.stormy(s) and (live or s.storm_t <= 20 * Defs.TICK_RATE), "weather storm: %d" % s.storm_t)
 	_cheat(s, "weather", ["clear"])
-	t.check(not Sky.stormy(s) and (live or s.storm_next > s.tick), "weather clear")
+	t.check(not Skies.stormy(s) and (live or s.storm_next > s.tick), "weather clear")
 	var w0: int = c.stock[R.WOOL]
 	_cheat(s, "give", ["wool", 12])
 	t.check(c.stock[R.WOOL] == w0 + 12, "give wool: %d" % c.stock[R.WOOL])
@@ -515,13 +515,13 @@ func _stage2_colony(t):
 	return s
 
 func test_stage2_save_roundtrip(t) -> void:
-	Sky.both(func(live): _stage2_save_roundtrip(t, live))
+	Skies.both(func(live): _stage2_save_roundtrip(t, live))
 
 func _stage2_save_roundtrip(t, live: bool) -> void:
 	var a = _stage2_colony(t)
 	var path := "user://test_stage2_save.json"
 	t.check(SaveSystem.save_file(path, a, 1) == "", "save failed")
-	t.check(_has_version(FileAccess.get_file_as_string(path), Sky.save_version(live)), "not a current-version save")   # s3sim: v5
+	t.check(_has_version(FileAccess.get_file_as_string(path), Skies.save_version(live)), "not a current-version save")   # s3sim: v5
 	var b = Sim.new()
 	t.check(SaveSystem.load_file(path, b) == "", "load failed")
 	t.check(a.state_hash() == b.state_hash(), "state differs right after load")
@@ -534,7 +534,7 @@ func _stage2_save_roundtrip(t, live: bool) -> void:
 
 ## A v3 save (stage 1B: 4 resources, no pack) loads: arrays padded, pack empty, runs on.
 func test_stage2_migrates_v3_saves(t) -> void:
-	Sky.under(false, func(_live): _stage2_migrates_v3_saves(t))   # such a save is older than the sun and the weather
+	Skies.under(false, func(_live): _stage2_migrates_v3_saves(t))   # such a save is older than the sun and the weather
 
 func _stage2_migrates_v3_saves(t) -> void:
 	var s = _sim(Defs.Difficulty.CHILL)

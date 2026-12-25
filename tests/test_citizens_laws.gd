@@ -7,7 +7,7 @@ extends RefCounted
 ## default canonical untouched; a lockstep pair with JSON copies; save / load; an old save without the new keys; the
 ## host stub taking the new commands. Pure tests on the real Sim with citizens on (and the stub).
 
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const Defs = preload("res://sim/defs.gd")
 const Weather = preload("res://sim/weather.gd")
@@ -216,7 +216,7 @@ func test_fires_with_live_weather(t) -> void:
 		"live weather: works on under a clear sky, not in this colony's storm or its warning (%d wrong, seen %s)" % [bad, seen])
 
 func test_fires_lit_worker_works_unlit_shelters(t) -> void:
-	Sky.both(func(_live): _fires_lit_worker_works_unlit_shelters(t))
+	Skies.both(func(_live): _fires_lit_worker_works_unlit_shelters(t))
 
 func _fires_lit_worker_works_unlit_shelters(t) -> void:
 	var s = _world(SEED, Defs.Difficulty.HARD)
@@ -230,7 +230,7 @@ func _fires_lit_worker_works_unlit_shelters(t) -> void:
 	if fire == 0 or lit == 0 or dark == 0 or ws.size() < 2:
 		t.check(false, "setup: fire %d, lit farm %d, dark farm %d, workers %d" % [fire, lit, dark, ws.size()])
 		return
-	Sky.calm(s, 100000)
+	Skies.calm(s, 100000)
 	var a1 = c.agent(ws[0])
 	var a2 = c.agent(ws[1])
 	a1.b = lit
@@ -251,15 +251,15 @@ func _fires_lit_worker_works_unlit_shelters(t) -> void:
 	nb["b"] = 0
 	t.check(not host.works_late(ch) and not host.works_late(dn) and not host.works_late(sh) and not host.works_late(nb),
 		"never a child, the downed, someone already sheltering or someone with no workplace")
-	Sky.storm(s, 50)
+	Skies.storm(s, 50)
 	var in_storm: bool = host.works_late(a1)
-	Sky.storm_due(s, Defs.STORM_CALL)
+	Skies.storm_due(s, Defs.STORM_CALL)
 	var warned: bool = host.works_late(a1)
-	Sky.storm_due(s, Defs.STORM_CALL + 1)
+	Skies.storm_due(s, Defs.STORM_CALL + 1)
 	var before_warn: bool = host.works_late(a1)
 	t.check(not in_storm and not warned and before_warn, "never in a storm or its warning (storm %s, warned %s, before %s)"
 		% [in_storm, warned, before_warn])
-	Sky.calm(s, 100000)
+	Skies.calm(s, 100000)
 	# the dusk call itself (Colony._tick_agent)
 	c.night_call = true
 	a1.wait = 5
@@ -269,11 +269,11 @@ func _fires_lit_worker_works_unlit_shelters(t) -> void:
 	t.check(String(a1.task.get("k", "")) == "build" and String(a2.task.get("k", "")) == "shelter",
 		"at the dusk call the lit worker works on (%s), the unlit one shelters (%s)" % [a1.task.get("k", ""),
 		a2.task.get("k", "")])
-	Sky.storm(s, 50)
+	Skies.storm(s, 50)
 	a1.wait = 5
 	c._tick_agent(a1)
 	t.check(String(a1.task.get("k", "")) == "shelter", "a storm sends the lit worker in too")
-	Sky.calm(s, 100000)
+	Skies.calm(s, 100000)
 	t.check(_law(s, "night_work", "home") == "", "night work back home")
 	a1.task = {"k": "build", "s": "go", "b": lit}
 	a1.wait = 5

@@ -12,7 +12,7 @@ extends SceneTree
 const Defs = preload("res://sim/defs.gd")
 const WorldGen = preload("res://sim/world_gen.gd")
 const World = preload("res://sim/world.gd")
-const Sky = preload("res://tests/sky.gd")
+const Skies = preload("res://tests/sky.gd")
 const Sim = preload("res://sim/sim.gd")
 const SimClock = preload("res://sim/sim_clock.gd")
 const Commands = preload("res://sim/commands.gd")
@@ -544,12 +544,12 @@ func test_save_load_roundtrip() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 func test_save_rejects_future_version() -> void:
-	Sky.both(func(live): _save_rejects_future_version(live))
+	Skies.both(func(live): _save_rejects_future_version(live))
 
 func _save_rejects_future_version(live: bool) -> void:
 	var s = Sim.new(); s.new_game(SEED)
 	var d: Dictionary = JSON.parse_string(SaveSystem.to_json(s, 1))
-	check(int(d["version"]) == Sky.save_version(live), "save version %d" % int(d["version"]))
+	check(int(d["version"]) == Skies.save_version(live), "save version %d" % int(d["version"]))
 	d["version"] = SaveSystem.WEATHER_SAVE_VERSION + 1      # newer than every version this build writes
 	check(SaveSystem.from_json(JSON.stringify(d), Sim.new()) != "", "future version accepted")
 	if not live:      # a world without sun and weather in it is never a version 8 or 9 one
@@ -1207,26 +1207,26 @@ func _cycle_run(live: bool) -> Array:
 	var h: Vector2i = s.colony.home
 	_build(s, "shelter", h, true)
 	_build(s, "campfire", h, true)
-	Sky.clock(s, Defs.NIGHT_START - 1500)     # late afternoon: dusk, a whole night, then dawn
+	Skies.clock(s, Defs.NIGHT_START - 1500)     # late afternoon: dusk, a whole night, then dawn
 	s.storm_next = s.tick + 600               # and a storm (its length comes from the seeded RNG)
 	s.enqueue(Commands.move(s.tick + 100, 1, 0))
 	s.enqueue(Commands.move(s.tick + 400, 0, 0))
 	s.enqueue(Commands.attack(s.tick + 2000, true))
 	var seen := {"night": false, "storm": false, "grazer": false, "stalker": false, "dawn": false}
-	var day0 := Sky.day(s)
+	var day0 := Skies.day(s)
 	for i in 8400:
 		if live and i == 600:
-			Sky.storm(s, 1800)
+			Skies.storm(s, 1800)
 		s.step()
 		seen.night = seen.night or s.is_night()
-		seen.storm = seen.storm or Sky.stormy(s)
+		seen.storm = seen.storm or Skies.stormy(s)
 		seen.grazer = seen.grazer or s.creatures.count(GRAZER) > 0
 		seen.stalker = seen.stalker or s.creatures.count(STALKER) > 0
 		seen.dawn = seen.dawn or (seen.night and not s.is_night())
-	return [s.state_hash(), seen, s.creatures.count(STALKER), Sky.day(s) - day0]
+	return [s.state_hash(), seen, s.creatures.count(STALKER), Skies.day(s) - day0]
 
 func test_daynight_cycle_determinism() -> void:
-	Sky.both(func(live): _daynight_cycle_determinism(live))
+	Skies.both(func(live): _daynight_cycle_determinism(live))
 
 func _daynight_cycle_determinism(live: bool) -> void:
 	var a := _cycle_run(live)
@@ -1246,8 +1246,8 @@ func _night_colony(diff: int, shelters: int, fires: int):
 	for i in fires:
 		_build(s, "campfire", h, true)
 	s.colony.add_colonists(7 - s.colony.population())
-	Sky.clock(s, Defs.NIGHT_START - Defs.DUSK_CALL - 30)
-	Sky.calm(s, Defs.DAY_TICKS)                   # the night's cold alone, no storm
+	Skies.clock(s, Defs.NIGHT_START - Defs.DUSK_CALL - 30)
+	Skies.calm(s, Defs.DAY_TICKS)                   # the night's cold alone, no storm
 	return s
 
 ## Steps without creatures, so only the cold acts.
@@ -1257,7 +1257,7 @@ func _cold_steps(s, n: int) -> void:
 		s.step()
 
 func test_cold_shelter_campfire_difficulty() -> void:
-	Sky.both(func(_live): _cold_shelter_campfire_difficulty())
+	Skies.both(func(_live): _cold_shelter_campfire_difficulty())
 
 func _cold_shelter_campfire_difficulty() -> void:
 	var into_night := Defs.DUSK_CALL + 30 + 30 * 100      # 100 s after nightfall
@@ -1295,7 +1295,7 @@ func _cold_shelter_campfire_difficulty() -> void:
 	check(s.colony.population() == int(Defs.bdef("shelter")["beds"]), "Hard: %d alive, want %d" % [s.colony.population(), int(Defs.bdef("shelter")["beds"])])
 
 func test_stalkers_night_only_avoid_light_leave_at_dawn() -> void:
-	Sky.both(func(_live): _stalkers_night_only_avoid_light_leave_at_dawn())
+	Skies.both(func(_live): _stalkers_night_only_avoid_light_leave_at_dawn())
 
 func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	var s = _sim_on(Defs.Difficulty.HARD)
@@ -1310,14 +1310,14 @@ func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 		break
 	s.hero_x = spot.x * Defs.SUB + Defs.SUB / 2
 	s.hero_y = spot.y * Defs.SUB + Defs.SUB / 2
-	Sky.calm(s, Defs.DAY_TICKS)
-	Sky.clock(s, 30 * 60)
+	Skies.calm(s, Defs.DAY_TICKS)
+	Skies.clock(s, 30 * 60)
 	for i in 1500:
 		s.step()
 		check(s.creatures.count(STALKER) == 0, "a night stalker in daylight")
 		if s.creatures.count(STALKER) > 0:
 			return
-	Sky.clock(s, Defs.NIGHT_START - 30)
+	Skies.clock(s, Defs.NIGHT_START - 30)
 	var seen := {}
 	var closest := 1 << 30
 	var bad := 0
@@ -1340,12 +1340,12 @@ func _stalkers_night_only_avoid_light_leave_at_dawn() -> void:
 	check(bad == 0, "stalkers stood in campfire light %d times" % bad)
 	check(closest <= Defs.LIGHT_RADIUS + 3, "stalkers never came near the lit hero (closest %d tiles)" % closest)
 	check(s.hero_hp == Defs.HERO_HP and s.hero_down == 0, "hero hurt while standing in the light (hp %d)" % s.hero_hp)
-	Sky.clock(s, Defs.DAY_TICKS - 60)
+	Skies.clock(s, Defs.DAY_TICKS - 60)
 	_steps(s, 60 + Defs.DAWN_LEAVE_TICKS + 5)
 	check(s.creatures.count(STALKER) == 0, "%d stalkers still here after dawn" % s.creatures.count(STALKER))
 	# Peaceful: never any.
 	var p = _sim_on(Defs.Difficulty.PEACEFUL)
-	Sky.clock(p, Defs.NIGHT_START - 30)
+	Skies.clock(p, Defs.NIGHT_START - 30)
 	for i in 3000:
 		p.step()
 		if p.creatures.count(STALKER) > 0:
@@ -1416,27 +1416,27 @@ func test_game_over_only_on_hard() -> void:
 			check(not s.game_over, "%s: game over" % Defs.DIFFICULTY_NAMES[diff])
 
 func test_save_v3_roundtrip() -> void:
-	Sky.both(func(live): _save_v3_roundtrip(live))
+	Skies.both(func(live): _save_v3_roundtrip(live))
 
 func _save_v3_roundtrip(live: bool) -> void:
 	var a = _sim_on(Defs.Difficulty.HARD)
 	var h: Vector2i = a.colony.home
 	_build(a, "shelter", h, true)
 	_build(a, "campfire", h, true)
-	Sky.clock(a, Defs.NIGHT_START - 300)
+	Skies.clock(a, Defs.NIGHT_START - 300)
 	if live:
-		Sky.storm(a, 2000)                         # over the load, ends in the run after it
+		Skies.storm(a, 2000)                         # over the load, ends in the run after it
 	else:
 		a.storm_next = a.tick + 200
 	_steps(a, 900)                                 # night, a storm, creatures about
 	a.hurt_hero(30, "a test")
 	a.enqueue(Commands.attack(a.tick + 20, true))
 	a.enqueue(Commands.move(a.tick + 40, -1, 0))   # still queued when saved
-	check(Sky.stormy(a) and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
+	check(Skies.stormy(a) and a.is_night() and a.creatures.list.size() > 0, "setup: storm %d night %s creatures %d" % [a.storm_t, a.is_night(), a.creatures.list.size()])
 	var path := tmp_dir + "test_save_v3.json"
 	check(SaveSystem.save_file(path, a, 1) == "", "save failed")
 	var text := FileAccess.get_file_as_string(path)
-	check(text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "").ends_with("\"version\":%d}" % Sky.save_version(live)), "not a current-version save")   # stage 2: v4 (the last key; pretty or compact JSON)
+	check(text.strip_edges().right(48).replace("\n", "").replace("\t", "").replace(" ", "").ends_with("\"version\":%d}" % Skies.save_version(live)), "not a current-version save")   # stage 2: v4 (the last key; pretty or compact JSON)
 	var b = Sim.new()
 	var err := SaveSystem.load_file(path, b)
 	check(err == "", "load failed: " + err)
