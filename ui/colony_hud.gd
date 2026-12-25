@@ -1465,6 +1465,7 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 	# the pack box by 14 px at 1920x1080). Not when even the shortest details can't clear it (the minimap showing).
 	var bottom := _hotbar_rect()
 	var gap := GameTheme.px(2)
+	var tight := false                   # over the bar, and the details alone can't clear it
 	if bottom.has_area() and x < bottom.end.x + gap and x + sz.x > bottom.position.x - gap:   # panel_spot's own test
 		var above := floorf(bottom.position.y - gap - top - rest)
 		if above >= _info_least(full):
@@ -1473,11 +1474,16 @@ func _fit_info(x: float, sz: Vector2, tops: Array) -> bool:
 			# small-screens: on a low window (568x320) a farm's card fits the screen's height, so it lay over the hotbar
 			# and the menu bar. The whole middle part scrolls above them, as it does for a card taller than the screen.
 			return _scroll_mid(top + pinned, x, sz, bottom, on)
+		else:
+			tight = true
 	# small-9: the reason line above takes room, so the hint gives some before the details scroll: its first sentence stays.
-	if _info.visible and full > room and _hint.visible and _hint.text == HINT_STORE:
+	if (tight or _info.visible and full > room) and _hint.visible and _hint.text == HINT_STORE:
 		_hint.text = HINT_REMOVE
 		_fit_info(x, sz, tops)
 		return true
+	# v034-join: too few details left to scroll (the smelter's card lay over the pack box): the whole middle part scrolls.
+	if tight and floorf(bottom.position.y - gap - top - pinned) >= GameTheme.px(MID_CLEAR):
+		return _scroll_mid(top + pinned, x, sz, bottom, on)
 	# panel-1222: even the shortest details leave it past the screen (a crew, automation and level details together):
 	# the whole middle part scrolls instead, and the title, the red lines and the action buttons stay.
 	if room < (_info_least(full) if _info.visible else 0.0):
