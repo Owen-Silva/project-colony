@@ -991,13 +991,11 @@ func _staff_step(tick: int) -> void:
 	elif short and free > 0:
 		free = _food_fill(free)
 	var keep := staff_keep()
-	var bits := 0
-	if keep > 0:
-		bits = _goods_missing()
-		if bits != 0:
-			free = _first_hands(free, bits, _staff_floor(keep))
-			if free <= _staff_floor(keep):
-				_take_turns(bits)
+	var bits := _goods_missing()      # lane way-words: with nothing to build too (a power plant that is out of coal)
+	if bits != 0:
+		free = _first_hands(free, bits, _staff_floor(keep))
+		if free <= _staff_floor(keep):
+			_take_turns(bits)
 	if free < keep:
 		# A public site is open and every crew member is at a job: the busiest public building (the newer on a tie)
 		# gives one back, so someone fetches, gathers and builds for the site (the old auto-assign's site priority).

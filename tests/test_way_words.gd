@@ -254,6 +254,16 @@ func test_a_what_stays_as_it_was(t) -> void:
 	_staff(w)
 	t.check(_at(w, "mill") == pinned and pinned == 2, "a pin stays: %d" % _at(w, "mill"))
 
+func test_a_with_nothing_to_build_the_missing_good_comes_first_too(t) -> void:
+	var w := _crew_town(t, 1, 0)
+	w.c.debug_complete(w.mason)                      # it needs stone to work, and nothing is left to build
+	w.c.set_workers(w.mason, 0)
+	w.c.cit.pub[R.STONE] = 0
+	w.h._need_tick = -1
+	t.check(w.h.staff_keep() == 0 and _free(w) == 1, "one free, nobody kept: %d, %d" % [_free(w), w.h.staff_keep()])
+	_staff(w)
+	t.check(_at(w, "quarry") == 1 and _at(w, "mill") == 0, "he digs the stone, not at the older woodcutter: %d, %d" % [_at(w, "quarry"), _at(w, "mill")])
+
 func test_a_the_panel_does_not_say_wait_for_a_building(t) -> void:
 	var w := _crew_town(t, 4, 2)
 	t.check(w.h.pub_staff_why(w.quarry) == "", "its first hand comes at once: '%s'" % w.h.pub_staff_why(w.quarry))
