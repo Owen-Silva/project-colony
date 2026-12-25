@@ -523,9 +523,10 @@ func test_flights_a_lost_rocket_says_what_is_left(t) -> void:
 			t.check(u.where(0) == 0 and _here(u, 0) == [0] and Census.diff(was, _count(u)).is_empty(), "%s: nobody and nothing is lost: %s" % [n, Census.diff(was, _count(u))])
 			t.check(u.ship(id).get("goods", []) == ([[Defs.Res.BREAD, 33]] if full else []), "%s: aboard: %s" % [n, u.ship(id)])
 			if full:
+				var bread: int = c.stock[Defs.Res.BREAD]
 				c.stock[Defs.Res.STONE] = 0
 				_do(u, Commands.space_unload(0, -id))
-				t.check(u.fleet.rows.is_empty() and Census.diff(was, _count(u)).keys().all(func(k): return str(k) != str(Defs.Res.BREAD)), "%s: unloaded when there is room: %s" % [n, u.fleet.rows])
+				t.check(u.fleet.rows.is_empty() and c.stock[Defs.Res.BREAD] == bread + 33, "%s: unloaded when there is room: %s" % [n, u.fleet.rows])
 			Flights.fly(u)
 			t.check(u.home.events.count(want) == 1, "%s: told once" % n)
 
