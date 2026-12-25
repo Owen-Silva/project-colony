@@ -80,6 +80,7 @@ func _ahead(s, towns: Array) -> void:
 		var other := 0
 		var top := 0
 		var top_ask := 0
+		var top_ground := 0                  # a tick that made a chunk ready: as every look before
 		var most := 0
 		var known := 0
 		for c in towns:
@@ -97,7 +98,11 @@ func _ahead(s, towns: Array) -> void:
 					c.tick += 1
 					var t0 := Time.get_ticks_usec()
 					var st: int = c._ahead_way(p, z, 240)
-					top = maxi(top, Time.get_ticks_usec() - t0)
+					t0 = Time.get_ticks_usec() - t0
+					if c.world.way_ahead.get("warmed") == c.tick:
+						top_ground = maxi(top_ground, t0)
+					else:
+						top = maxi(top, t0)
 					if st != OPEN:
 						break
 				most = maxi(most, k)
@@ -108,7 +113,7 @@ func _ahead(s, towns: Array) -> void:
 				known += c.world.way_ahead.stats[0] - was
 				c.world.way_ahead.jobs.clear()
 				other += int(got != c._site_way(p, z))
-		print("CB ahead %d tiles off: asked=%d known=%d different=%d most_ticks=%d dearest_piece_ms=%.2f dearest_question_ms=%.2f" % [d, n, known, other, most, top / 1000.0, top_ask / 1000.0])
+		print("CB ahead %d tiles off: asked=%d known=%d different=%d most_ticks=%d dearest_piece_ms=%.2f dearest_ground_ms=%.2f dearest_question_ms=%.2f" % [d, n, known, other, most, top / 1000.0, top_ground / 1000.0, top_ask / 1000.0])
 
 ## The dearest single question "does one get there" of a look farther out, beside the search that judges a site there.
 func _site_ways(towns: Array) -> void:

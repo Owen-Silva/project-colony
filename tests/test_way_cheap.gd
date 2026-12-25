@@ -283,6 +283,39 @@ static func _look_alone(s) -> Vector2i:
 			floods += Pathfind.reach_calls - calls
 	return Vector2i(floods, asks)
 
+## The look for coal: the ticks that ask about the mine and the outpost's place work nothing out themselves.
+func test_a_mines_questions_are_ready(t) -> void:
+	var w := CW._town(t, 500)
+	var s = w.s
+	var c = w.c
+	CW._show(s, c.OUT_R)
+	c.ways = {}
+	c._way_start(R.COAL, {"say": 1})
+	c._reach_memo.clear()
+	var asks := 0
+	var worked := 0
+	var both := 0
+	for n in 6000:
+		var l: Array = CW._note(c).get("look", [])
+		if l.is_empty():
+			break
+		var far: bool = int(l[0]) == Colony.WAY_OUT and int(l[4]) + int(l[5]) > 0
+		var ask: bool = far and (int(l[2]) == 1 or int(l[2]) < 0)
+		var st: PackedInt64Array = c.reach_stats.duplicate()
+		c.tick += 1
+		s.look_tick = -1
+		s.ahead_tick = -1
+		c._tick_way()
+		var did: int = c.reach_stats[1] + c.reach_stats[2] - st[1] - st[2]
+		if ask:
+			asks += 1
+			worked += did
+		elif far and did > 0 and s.world.way_ahead.warmed == c.tick:
+			both += 1
+	t.check(int(CW._note(c).get("out", -1)) == 1 and asks >= 3, "a place, after %d ticks that ask: %s" % [asks, c.ways])
+	t.check(worked == 0, "%d answers worked out in the ticks that ask" % worked)
+	t.check(both == 0, "%d worked out in a tick that made ground ready" % both)
+
 ## A second look comes to the place of the first one: it works everything out again, the old answers are gone.
 func test_a_second_look_is_ready_too(t) -> void:
 	var s = SD._dry_town(t, 0).s

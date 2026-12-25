@@ -101,6 +101,12 @@ func _drop(k) -> void:
 		_leave(jobs[k])
 	jobs.erase(k)
 
+## Nobody will ask for the way to aim.
+func forget(aim: Vector2i) -> void:
+	for k in jobs.keys():
+		if jobs[k].aim == aim:
+			_drop(k)
+
 ## The search of j is given up; its arrays are free.
 func _leave(j: Job) -> void:
 	if is_same(j, _on):

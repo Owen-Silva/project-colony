@@ -1347,7 +1347,7 @@ func ship_migrants(n: int, tile: Vector2i, nc: int = 0, ne: int = 0) -> int:
 func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	if buildings.is_empty():
 		return false
-	var key := -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+	var key := _cut_key(x, y, size)
 	var e = _reach_memo.get(key)
 	if e != null and _still(e, 2):
 		if reach_verify and _cut_off_calc(x, y, size)[0] != e[0]:
@@ -1358,6 +1358,14 @@ func _cut_off(x: int, y: int, size: Vector2i) -> bool:
 	var got := _cut_off_calc(x, y, size)
 	_reach_memo[key] = [got[0], _chg_base + _chg.size(), world.pass_ver, got[1], Rect2i(x - 1, y - 1, size.x + 2, size.y + 2)]
 	return got[0]
+
+static func _cut_key(x: int, y: int, size: Vector2i) -> int:
+	return -(Defs.tkey(x, y) * 16 + size.x * 4 + size.y) - 1
+
+## Is _cut_off's answer there and still good (it costs next to nothing to ask)?
+func _cut_known(x: int, y: int, size: Vector2i) -> bool:
+	var e = _reach_memo.get(_cut_key(x, y, size))
+	return e != null and _still(e, 2)
 
 ## [cut off?, the region (tiles) Pathfind.connected floods for it (size 0: the answer reads no ground)].
 func _cut_off_calc(x: int, y: int, size: Vector2i) -> Array:
@@ -3743,11 +3751,21 @@ func _ahead_rock(p: Vector2i, s: Vector2i, left: int, ex, l: Array, k0: int, i0:
 func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 	var size: Vector2i = def(WAYS[r].kind).size
 	var os: Vector2i = Defs.bdef(Outp.KIND).size
+	var known := buildings.is_empty() or _cut_known(m.x, m.y, size)
+	if known and _cut_off(m.x, m.y, size):       # the look asks that first, and goes on
+		if world.way_ahead != null:
+			world.way_ahead.forget(center({"x": m.x, "y": m.y, "w": size.x, "h": size.y}))
+		_ahead_work()
+		return
 	var got := _ahead_way(m, size, left / 2, false)   # (the way to the outpost's place comes after it)
+	if not known:
+		if world.way_ahead.warmed != tick and _ahead_turn():   # its ground is ready
+			_cut_off(m.x, m.y, size)
+		return
 	var ops: Dictionary = world.way_ahead.ops if world.way_ahead != null else {}
 	var e: Array = ops.get([pid, r], [])
 	if e.is_empty() or got != WayAhead.YES or e[0] != m.x or e[1] != m.y:
-		e = [m.x, m.y, 0, -1, 0]
+		e = [m.x, m.y, 0, -1, 0, false]
 		ops[[pid, r]] = e
 	if got != WayAhead.YES or e[4] >= OUT_PLACES or (e[3] < 0 and e[2] >= 144):
 		_ahead_work()
@@ -3758,22 +3776,28 @@ func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
 			e[3] = -1
 			e[4] += 1
 		return
-	if not _ahead_turn():
+	if world.way_ahead.warmed == tick or not _ahead_turn():
 		return
 	for step in LOOK_TRIES:
 		if e[2] >= 144:
 			return
 		var p := _way_op(m, e[2])
+		if not e[5]:
+			e[5] = _op_near(p, m) and _out_error(p) == ""
+			if e[5]:
+				return                           # its other questions in a tick of their own
+			e[2] += 1
+			continue
+		e[5] = false
 		e[2] += 1
-		if _op_near(p, m) and _out_error(p) == "":
-			if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
-				if not _cut_off(p.x, p.y, os):
-					e[3] = e[2] - 1
-				elif CrewSail.home_ports(self).is_empty():
-					e[4] += 1                    # refused without a search
-				else:
-					e[4] = OUT_PLACES            # a boat's way: nothing to work out ahead
-			return
+		if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
+			if not _cut_off(p.x, p.y, os):
+				e[3] = e[2] - 1
+			elif CrewSail.home_ports(self).is_empty():
+				e[4] += 1                        # refused without a search
+			else:
+				e[4] = OUT_PLACES                # a boat's way: nothing to work out ahead
+		return
 
 ## One more place the look farther out may name, with what there is to dig; true = enough to look no further.
 ## note.best = [x, y, units] of each.
