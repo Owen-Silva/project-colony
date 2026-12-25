@@ -66,7 +66,7 @@ func test_probe_charter(_t) -> void:
 		Sky.under(live, _charter)
 
 func _charter(live: bool) -> void:
-	var s = load("res://tests/test_citizens_charter.gd")._town(424242)
+	var s = load("res://tests/test_citizens_charter.gd")._town(31)
 	var c = s.colony
 	var line := ""
 	for i in Defs.DAY_TICKS + 1:
