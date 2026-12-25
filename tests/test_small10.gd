@@ -250,11 +250,13 @@ func _read_page(ts, s) -> void:
 func scene_test_small10_research_card_words_once(t) -> void:
 	var keep: int = GameTheme.ui_scale
 	var s = Fit._sim(0)
+	s.colony.tech.levels_on = true
 	var r := _research(t, Vector2i(1280, 720), s)
 	var ts = r[0]
 	var looked := 0
-	for page: int in [3, 4, 5, 6, 7]:
+	for page: int in [3, 4, 6, 8]:
 		ts.show_stage(page)
+		t.check(ts.page == page, "page %d opens" % page)
 		_read_page(ts, s)
 		for id: String in ts.cards:
 			looked += 1
@@ -277,6 +279,7 @@ func scene_test_small10_research_line_is_whole(t) -> void:
 			var what := "%s %s" % [vp, case]
 			var s = Fit._sim(12 if case == "queue" else 0)
 			var tech = s.colony.tech
+			tech.levels_on = true
 			if case == "done":
 				for n in tech.nodes():
 					if tech.node_stage(String(n.id)) == 3:
@@ -287,6 +290,8 @@ func scene_test_small10_research_line_is_whole(t) -> void:
 			ts.show_stage(6 if case == "later" else 3)
 			_read_page(ts, s)
 			var l: Label = ts.status
+			if case == "later":
+				t.check(l.text.contains("aren't open yet"), "%s: '%s'" % [what, l.text])
 			if case == "done":
 				t.check(l.text.begins_with("Every card on this page is done"), "%s: '%s'" % [what, l.text])
 			var f := l.get_theme_font(&"font")
