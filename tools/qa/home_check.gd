@@ -8,6 +8,9 @@ extends SceneTree
 ## --town=play = the charter test's town with play-1224's fair set-up (charter_life.gd --fair=1), signed on day 8.
 ## --town=bricks = an ordinary town of bricks_town.gd's scripted player, --days after ITS charter.
 ## --reserve=0 = the state's reserve of the goods a home grows with is set to 0 right after signing (econ_set_reserve).
+## --keep=floor = the rule since lane home-keep: held back is the reserve or one building's worth, the smaller (GOODS lines).
+## --seed=N with --town=play = the same town on another map. --sites=1 = the player places a barracks, a warehouse and a
+## weaver on days 2, 10 and 20 after signing. SITE = one public building (or level up): days from placing to done.
 ## --probe=0 = nothing is read: the HASH must be the same as with 1, or the probe changes the town.
 
 const Defs = preload("res://sim/defs.gd")
@@ -54,6 +57,12 @@ class Watch:
 	var by_state := {}            # good -> such days on which it would have been enough without the state's reserve
 	var go_last := 0
 	var lots := {}
+	var keep_floor := false
+	var gold_low := -1            # the least the treasury held at any full hour
+	var gold0 := 0
+	var stock_low := {}           # building material -> the least the public store held at any full hour
+	var open := {}                # public building id * 16 + the level it grows to (0 = being built) -> tick first seen
+	var built: Array[int] = []    # hours each finished one took
 
 	func before(s) -> void:
 		var c = s.colony
@@ -80,6 +89,8 @@ class Watch:
 			c.forget_tick()
 
 	func after(s) -> void:
+		if on and signed >= 0 and int(s.tick) % 750 == 0:
+			_town(s, s.colony)
 		if not due:
 			return
 		due = false
@@ -90,6 +101,45 @@ class Watch:
 			int(c.families.births_total) - born0, c.population(), c.idle_count(), c.families.pending_births()])
 		if on:
 			c.forget_tick()
+
+	## Treasury, building materials and public sites, once an hour. Reads only.
+	func _town(s, c) -> void:
+		var gold: int = int(c.econ.ledger.bal(DE.ACC_GOV))
+		if gold_low < 0:
+			gold0 = gold
+		gold_low = gold if gold_low < 0 else mini(gold_low, gold)
+		for r in [Defs.Res.LOGS, Defs.Res.STONE, Defs.Res.PLANKS]:
+			stock_low[r] = mini(int(stock_low.get(r, 1 << 40)), int(c.cit.pub[r]))
+		var now := {}
+		var kinds := {}
+		for b in c.buildings:
+			if int(b.get("own", 0)) != 0 or int(b.get("eo", 0)) > 0:
+				continue
+			if not b.done or (b.has("up") and int(b.get("up_by", 0)) == 0):
+				var k: int = int(b.id) * 16 + (int(b.up) if b.done else 0)
+				now[k] = true
+				kinds[k] = b.kind
+				if not open.has(k):
+					open[k] = int(s.tick)
+		for k in open.keys():
+			if now.has(k):
+				continue
+			var b = c.building(k / 16)
+			var hours: int = (int(s.tick) - int(open[k])) / 750
+			var done: bool = b != null and (b.done if k % 16 == 0 else Levels.lv(b) >= k % 16)
+			if done:
+				built.append(hours)
+			print("HC SITE %s #%d %s%s placed=%.2f %s=%.2f days=%.2f" % [tag, k / 16, "?" if b == null else str(b.kind),
+				"" if k % 16 == 0 else " to level %d" % (k % 16), float(int(open[k]) - signed) / DAY,
+				"done" if done else "gone", float(int(s.tick) - signed) / DAY, float(int(s.tick) - int(open[k])) / DAY])
+			open.erase(k)
+		if int(s.tick) % DAY == 0:
+			var waits := []
+			for k in open:
+				waits.append("#%d %s %.1fd" % [k / 16, kinds[k], float(int(s.tick) - int(open[k])) / DAY])
+			print("HC TOWN %s day=%.1f treasury=%d low=%d logs=%d stone=%d planks=%d sites_open=%d %s" % [tag,
+				float(int(s.tick) - signed) / DAY, gold, gold_low, c.cit.pub[Defs.Res.LOGS], c.cit.pub[Defs.Res.STONE],
+				c.cit.pub[Defs.Res.PLANKS], open.size(), " ; ".join(waits)])
 
 	func since(st: Dictionary, k: String) -> int:
 		return int(st.get(k, 0)) - int(base.get(k, 0))
@@ -126,7 +176,7 @@ class Watch:
 		for r in goods:
 			held[r] = int(c.cit.held(0, r))
 			site[r] = int(h._site_need(0, r))
-			state[r] = int(h._state_keep(r))
+			state[r] = mini(int(h._state_keep(r)), int(h._build_floor(r))) if keep_floor else int(h._state_keep(r))
 			co[r] = 0
 			own[r] = 0
 		h._less_company_sites(e, co)
@@ -271,6 +321,18 @@ class Watch:
 			tag, why, float(signed) / DAY, days, pop0, c.population(), since(st, "homes_grown"), since(st, "weddings"),
 			int(c.families.births_total) - born0, " ".join(STOPS.map(func(k): return "%s=%d" % [k, int(sum.get(k, 0))])),
 			days_full, days_go, str(short).replace(" ", ""), str(by_state).replace(" ", ""), str(lots), Time.get_ticks_msec() / 1000, errors])
+		if on and c.econ != null and signed >= 0:
+			var waiting := []
+			for k in open:
+				waiting.append("%.1f" % (float(int(s.tick) - int(open[k])) / DAY))
+			var hours := 0
+			for v in built:
+				hours += v
+			print("HC SITES %s treasury=%d->%d low=%d | store logs=%d stone=%d planks=%d lows=%s | public built=%d mean_days=%.2f longest=%.2f still_open=%d waiting_days=%s | idle=%d" % [
+				tag, gold0, int(c.econ.ledger.bal(DE.ACC_GOV)), gold_low, c.cit.pub[Defs.Res.LOGS], c.cit.pub[Defs.Res.STONE],
+				c.cit.pub[Defs.Res.PLANKS], str(stock_low.values()), built.size(),
+				float(hours) / 24.0 / maxi(1, built.size()), float(0 if built.is_empty() else built.max()) / 24.0, open.size(),
+				str(waiting), c.idle_count()])
 		print("HC HASH %s tick=%d hash=%d" % [tag, s.tick, s.state_hash()])
 
 ## bricks_town.gd's scripted player with the watch around every step.
@@ -303,6 +365,7 @@ func _initialize() -> void:
 	Sim.prof_on = false
 	w.on = _arg("probe", "1") == "1"
 	w.tag = _arg("tag", "run")
+	w.keep_floor = _arg("keep", "state") == "floor"
 	var wall := int(_arg("wall", "4000"))
 	if _arg("town", "play") == "bricks":
 		var p := Town.new(int(_arg("seed", "1")), Defs.Difficulty.CHILL)
@@ -332,7 +395,7 @@ func _feed(c) -> void:
 ## charter_life.gd's _go with --fair=1, without the window and the pictures.
 func _play(days: int, wall: int) -> void:
 	HostColony.jobs_new_worlds = _arg("jobs", "0") == "1"
-	var s = T._town(T.SEED)
+	var s = T._town(int(_arg("seed", str(T.SEED))))
 	HostColony.jobs_new_worlds = false
 	var c = s.colony
 	for i in 12:
@@ -365,6 +428,7 @@ func _play(days: int, wall: int) -> void:
 	if _arg("reserve", "") != "":
 		for r in homes:
 			T._send(s, CE.set_reserve(s.tick, String(Defs.RES_IDS[r]), int(_arg("reserve", "0"))))
+	var sites := {2: "barracks", 10: "warehouse", 20: "weaver"} if _arg("sites", "0") == "1" else {}
 	var d := 0
 	while d < days and Time.get_ticks_msec() < wall * 1000:
 		d += 1
@@ -375,4 +439,7 @@ func _play(days: int, wall: int) -> void:
 			var fresh: int = c.place_checked("farm", at.x, at.y)
 			if fresh != 0:
 				c.debug_complete(fresh)
+		if sites.has(d):
+			var sp: Vector2i = Sandbox._spot(s, sites[d], c.home)
+			print("HC PLACED %s d=%d %s #%d" % [w.tag, d, sites[d], c.place_checked(sites[d], sp.x, sp.y)])
 	w.end(s, "done" if d >= days else "wall", _errs.count)
