@@ -410,7 +410,7 @@ func test_light_first_wires_as_all_against_all(t) -> void:
 			roll = (roll * 1103515245 + 12345) % 2147483648
 			var kind: String = ["power_pole", "machine_shop", "coal_generator", "machine_shop", "wind_turbine"][(roll >> 8) % 5]
 			roll = (roll * 1103515245 + 12345) % 2147483648
-			var px: int = x0 + (roll >> 8) % 60
+			var px: int = x0 + (roll >> 8) % 100      # wide enough for more than one network
 			roll = (roll * 1103515245 + 12345) % 2147483648
 			var b: Dictionary = c._new_building(kind, posmod(px, Defs.WORLD_W), 40 + (roll >> 8) % 60)
 			b["id"] = 100000 + i
