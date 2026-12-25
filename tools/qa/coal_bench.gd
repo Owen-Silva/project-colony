@@ -2,6 +2,8 @@ extends SceneTree
 ## Lane coal-way: six towns that look for coal and for rock on the same ticks. The dearest tick must stay under 3 ms with
 ## the kept paths ("warm"); "cold" is the first look after a load. Lines: "CB <paths> <case> ticks=n max_ms= over_3ms=";
 ## the last is "CB DONE". Iron ore's look and the card's question (Colony.way_card, asked four times a second while a card is open) too.
+## searches= is how many ways the looks of all towns asked the walk's search for (_site_way); "CB day" counts them in a game
+## that really runs, per good and day.
 ## Run: tools/qa/cloud_coal_bench.sh
 const Defs = preload("res://sim/defs.gd")
 const Sim = preload("res://sim/sim.gd")
@@ -40,6 +42,7 @@ func _initialize() -> void:
 		print("CB answer %s | %s" % [c.way_out(R.COAL), c.way_out(R.IRON_ORE)])
 	if towns[0].has_method("_site_way"):
 		_site_ways(towns)
+		_days(s, towns, 2)
 	print("CB DONE")
 	quit()
 
@@ -72,6 +75,53 @@ func _site_ways(towns: Array) -> void:
 				top_full = maxi(top_full, Time.get_ticks_usec() - t2)
 				top = maxi(top, t1 - t0)
 		print("CB way %d tiles off: asked=%d yes=%d site_rule_yes=%d max_ms=%.2f nodes=%d site_rule_max_ms=%.2f" % [d, n, yes, full, top / 1000.0, nodes, top_full / 1000.0])
+
+## Game days as they are played, in towns without rock, coal or iron ore near home: how often a look asks for a whole way.
+func _days(s, towns: Array, days: int) -> void:
+	for c in towns:
+		var r: int = Defs.COLONY_RADIUS + 16
+		for y in range(maxi(c.home.y - r, 0), mini(c.home.y + r, Defs.WORLD_H - 1) + 1):
+			for x in range(c.home.x - r, c.home.x + r + 1):
+				if s.world.tile(x, y) in [Defs.Terrain.ROCK, Defs.Terrain.BOULDER]:
+					s.world.set_tile(posmod(x, Defs.WORLD_W), y, Defs.Terrain.GRAVEL)
+		c._reach_memo.clear()
+		c.ways = {}
+		c.rock = {"low": 1, "none": 1, "told": 1, "ops": 0}
+	var asked := {}                                  # good -> ways asked for
+	var most := {}                                   # good -> the most of one town
+	var top := 0
+	var top_else := 0
+	for i in days * Defs.DAY_TICKS:
+		var was: Array = []
+		for c in towns:
+			for e in _asking(c):
+				was.append([c, e[0], e[1], e[1].duplicate()])
+		var t0 := Time.get_ticks_usec()
+		s.step()
+		var dt := Time.get_ticks_usec() - t0
+		var n := 0
+		for w in was:
+			if w[2] != w[3] or not _asking(w[0]).any(func(e): return is_same(e[1], w[2])):
+				n += 1
+				asked[w[1]] = int(asked.get(w[1], 0)) + 1
+				var k := "%s %d" % [w[1], w[0].pid]
+				most[k] = int(most.get(k, 0)) + 1
+		if n > 0:
+			top = maxi(top, dt)
+		else:
+			top_else = maxi(top_else, dt)
+	print("CB day days=%d towns=%d asked=%s by_town=%s dearest_step_with_ms=%.2f dearest_step_without_ms=%.2f" % [days, towns.size(), asked, most, top / 1000.0, top_else / 1000.0])
+
+## The looks of a town whose next tick asks for a way: [good, look] of each.
+func _asking(c) -> Array:
+	var out: Array = []
+	if c.rock.has("look") and int(c.rock.look[0]) == c.LOOK_OUT and int(c.rock.look[3]) == -1:
+		out.append(["rock", c.rock.look])
+	for k in c.ways:
+		var l: Array = c.ways[k].get("look", [])
+		if l.size() >= 6 and int(l[0]) == c.WAY_OUT and (int(l[2]) < 0 or (int(l[2]) == 1 and int(l[3]) == -1)):
+			out.append([k, l])
+	return out
 
 ## One open card's question in the town where it is dearest: right after a building went up ("cold") and then again and again.
 func _cards(s, towns: Array, r: int) -> void:
@@ -109,6 +159,7 @@ func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) 
 		var top := 0
 		var top_way := 0
 		var over := 0
+		var calls: int = Pathfind.calls
 		while n < 20000 and towns.any(func(c): return c.rock.has("look") or c.ways.values().any(func(w): return w.has("look"))):
 			s.look_tick = -1                         # a new tick
 			var all := 0
@@ -126,4 +177,4 @@ func _go(s, towns: Array, name: String, rock: bool, r := R.COAL, both := false) 
 			top = maxi(top, all)
 			over += int(all > 3000)
 			n += 1
-		print("CB %s %s ticks=%d max_ms=%.2f look_alone_ms=%.2f over_3ms=%d" % [paths, name, n, top / 1000.0, top_way / 1000.0, over])
+		print("CB %s %s ticks=%d max_ms=%.2f look_alone_ms=%.2f over_3ms=%d searches=%d" % [paths, name, n, top / 1000.0, top_way / 1000.0, over, Pathfind.calls - calls])
