@@ -205,6 +205,7 @@ static func _why_of(s, b: Dictionary) -> String:
 func test_small9_fuel_line_is_true(t) -> void:
 	var s = _new_world()
 	var c = s.colony
+	c.tech.unlock_all()     # a new town must research it first ("locked: research ... first" at every tile)
 	var p: Vector2i = preload("res://tests/test_simfix2.gd").new()._spot(s, "coal_generator", c.home)
 	t.check(p.x != -1, "a spot for a power station")
 	if p.x == -1:
