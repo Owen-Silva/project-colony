@@ -86,6 +86,7 @@ const LAND_FAR := 13              # ... and mipmapped
 var map_frames := 0
 var cover: CanvasLayer = null
 var _f0 := 0                      # Engine.get_frames_drawn() when the current stage was set up
+var _s0 := 0                      # ... and Time.get_ticks_msec() then
 var _build_root: Control = null   # build_mode.ui's root while this node shows it (no real Build mode: fallback)
 var _own_build := false           # this node entered Build mode (and has not left it yet)
 var _map := false                 # this node opened map_view
@@ -139,7 +140,11 @@ func start() -> void:
 		_begin()
 	else:                            # (only the land is left from an earlier world)
 		stage = WAIT if _waited else LAND_HERO
-		_f0 = Engine.get_frames_drawn()
+		_mark()
+
+func _mark() -> void:
+	_f0 = Engine.get_frames_drawn()
+	_s0 = Time.get_ticks_msec()
 
 ## A landing's loading cover is up and stays (the bake is out, or the screen's trees are not in yet).
 func _landing() -> bool:
@@ -154,9 +159,12 @@ func _baking() -> bool:
 	var r = main.get("chunks")
 	return r != null and is_instance_valid(r) and r.has_method("bake_pending") and r.bake_pending()
 
-## The landing cover's time is up and the land is not in: the world is shown as it is, and he plays. (finish() leaves
-## ground_done false: the land's stages run when the next world opens.)
+## The landing cover's time is up and the land is not in: the world is shown as it is, and he plays. (The land's stages
+## run when the next world opens; Build and the map again too if this comes earlier.)
 func _let_go() -> void:
+	if stage < WAIT:
+		done = false
+	ground_done = false
 	finish()
 	queue_free()
 
@@ -190,7 +198,7 @@ func _begin() -> void:
 			if bm.has_method("_layout"):
 				bm._layout()            # (refreshes the dock's rows for this sim: the first open draws the same)
 	stage = 0
-	_f0 = Engine.get_frames_drawn()
+	_mark()
 
 ## A still of the last drawn frame, on top of everything (no still, e.g. no renderer: the window's clear colour).
 func _put_cover() -> void:
@@ -268,10 +276,7 @@ func _process(_d: float) -> void:
 		_put_label()
 	if _waited:
 		if main.get("playing") == false:
-			if stage < WAIT:
-				done = false             # back at the title before all was warm (the host left): the next world warms
-			finish()
-			queue_free()
+			_let_go()                    # back at the title before all was warm (the host left): the next world warms
 			return
 		_sync_bar()
 		if _land_off:
@@ -284,9 +289,11 @@ func _process(_d: float) -> void:
 		else:
 			_draw(true, true)
 			stage = LAND_HERO
-			_f0 = Engine.get_frames_drawn()
+			_mark()
 		return
 	if Engine.get_frames_drawn() <= _f0:
+		if Time.get_ticks_msec() - _s0 >= LandingCover.cap_ms:
+			_let_go()                # ... and nothing is drawn at all: the cover would eat every key for as long
 		return                       # the current stage has not been drawn yet
 	step()
 	if stage == DONE_STAGE:
@@ -294,7 +301,7 @@ func _process(_d: float) -> void:
 
 ## Advance one stage (the last one was drawn). Tests call it by hand (no frames are drawn headless).
 func step() -> void:
-	_f0 = Engine.get_frames_drawn()
+	_mark()
 	match stage:
 		0 when not _waited:
 			_zoom_to(MID_ZOOM)

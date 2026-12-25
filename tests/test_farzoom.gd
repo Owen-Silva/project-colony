@@ -382,10 +382,15 @@ func scene_test_farzoom_hidden_tiles_have_a_limit(t) -> void:
 		var r = _make(t)
 		r.far_fps_fixed = 60.0
 		r.far_period_fixed = 1000000
-		var wheel := func(a: float, b: float) -> void:
-			for i in range(1, 120):
-				_glide_frame(r, b if i >= 11 else lerpf(a, b, i / 11.0), b, size)
+		var stand := func(n: int) -> void:
+			for i in n:
+				r.update_view(10.5 * ChunkRenderer.CHUNK_PX, 6.5 * ChunkRenderer.CHUNK_PX, size / r.zoom)
 				r.drain_async()
+		var wheel := func(a: float, b: float) -> void:
+			for i in range(1, 12):
+				_glide_frame(r, b if i == 11 else lerpf(a, b, i / 11.0), b, size)
+			stand.call(120)
+			t.check(r._glide_n < 0 and r._fback.is_empty(), "%s: the glide to %sx has not ended" % [size, b])
 		r.set_zoom(1.0)
 		wheel.call(1.0, 0.5)
 		for i in 2:
@@ -406,25 +411,24 @@ func scene_test_farzoom_hidden_tiles_have_a_limit(t) -> void:
 		# more than any glide leaves behind
 		var px := func() -> int: return r._fpool.reduce(func(n: int, ft) -> int: return n + ft.px * ft.px, 0)
 		r.set_zoom(0.5)
-		_glide_frame(r, 0.5, 0.5, size)
+		stand.call(1)
 		for i in 400:
 			r._far_new(Vector2i(1000 + i, 0))
 		r._far_drop()
 		var n0: int = r._fpool.size()
 		var kept: Array = r._fpool.duplicate()
 		var px0: int = px.call()
-		_glide_frame(r, 0.5, 0.5, size)
+		stand.call(1)
 		var n1: int = r._fpool.size() + r._ftiles.size()
 		t.check(n1 >= n0 - ChunkRenderer.FAR_LET_GO and n1 < n0, "%s: %d of %d let go in one frame" % [size, n0 - n1, n0])
-		for i in 300:
-			_glide_frame(r, 0.5, 0.5, size)
+		stand.call(300)
 		var side := 2 * (ChunkRenderer.FAR_MARGIN + ChunkRenderer.FAR_TILE)
 		var one: float = (size.x + side) * (size.y + side)
 		t.check(px.call() <= one + maxf(one, ChunkRenderer.FAR_BACK_MAX * ChunkRenderer.FAR_TILE * ChunkRenderer.FAR_TILE) and px.call() > one, "%s: %d px of %d stay hidden" % [size, px.call(), px0])
 		t.check(kept.filter(func(ft): return is_instance_valid(ft.spr) and not ft.spr.is_queued_for_deletion()).size() == r._fpool.size() + r._ftiles.size(), "%s: a tile was dropped without its picture" % size)
 		r.far_close()
 		t.check(r._fpool.is_empty() and r._ftiles.is_empty() and r._fhold.get_children().all(func(s): return s.is_queued_for_deletion()), "%s: pictures are left at the title" % size)
-		_glide_frame(r, 0.5, 0.5, size)
+		stand.call(1)
 		t.check(r._ftiles.size() > 0 and r._ftiles.values().all(func(ft): return ft.last >= 0), "%s: the next world has its far view" % size)
 		r.get_parent().queue_free()
 
