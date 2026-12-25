@@ -79,6 +79,8 @@ func _row(s, state: String) -> void:
 		var dt := Time.get_ticks_usec() - t0
 		while c.rock.has("look"):
 			c.port_host.look_tick = -1             # (by hand: the clock stands still)
+			if "ahead_tick" in c.port_host:
+				c.port_host.ahead_tick = -1
 			var t2 := Time.get_ticks_usec()
 			c._tick_look()
 			look_top = maxi(look_top, Time.get_ticks_usec() - t2)
@@ -113,6 +115,8 @@ func _out(s, state: String) -> void:
 		var top_at := 0
 		while c.rock.has("look"):
 			s.look_tick = -1
+			if "ahead_tick" in s:
+				s.ahead_tick = -1
 			var t0 := Time.get_ticks_usec()
 			c._tick_look()
 			var dt := Time.get_ticks_usec() - t0
@@ -188,6 +192,8 @@ func _six() -> void:
 			while going and n < 20000:
 				going = false
 				s.look_tick = -1             # a new tick
+				if "ahead_tick" in s:
+					s.ahead_tick = -1
 				var t0 := Time.get_ticks_usec()
 				for c in towns:
 					if c.rock.has("look"):

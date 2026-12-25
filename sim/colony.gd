@@ -15,6 +15,7 @@ extends RefCounted
 
 const Defs = preload("res://sim/defs.gd")
 const Pathfind = preload("res://sim/pathfind.gd")
+const WayAhead = preload("res://sim/way_ahead.gd")   # way-cheap: a look's ways, worked out while it waits
 const CrewSail = preload("res://sim/crew_sail.gd")   # v0.2.3 crew boats (lane v023-crewsail)
 const T = Defs.Terrain
 const R = Defs.Res
@@ -3484,7 +3485,7 @@ func _tick_way() -> void:
 					_way_answer(r, n)
 		elif int(l[0]) == WAY_OUT and int(l[2]) > 1:
 			l[2] = int(l[2]) - 1
-			_warm_way(Vector2i(int(l[4]), int(l[5])), def(WAYS[r].kind).size)
+			_ahead_mine(r, Vector2i(int(l[4]), int(l[5])), int(l[2]))
 		elif _my_turn():
 			if _way_near(r, n, l) if int(l[0]) == WAY_NEAR else _way_far(r, n, l):
 				_way_answer(r, n)
@@ -3608,8 +3609,76 @@ func _site_way(p: Vector2i, s: Vector2i) -> bool:
 	for k in _ring_goals(buildings[0]):
 		var start := Defs.key_tile(k)
 		var fw := _far_weight(start, center(b))
-		return Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
+		var goals := _ring_goals(b)
+		if world.way_ahead != null:              # the same answer, worked out in the ticks before
+			var known: int = world.way_ahead.answer(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw)
+			if known >= 0:
+				return known == 1
+		return Pathfind.find(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw, false, false) != null
 	return true
+
+## A look will ask in `left` ticks whether one gets to a site of size s at p (_site_way): its ground is made ready, a chunk
+## a tick, and then the way is worked out in pieces, one a tick over all goods and towns. The question's state so far
+## (WayAhead.OPEN, YES, NO, LOST). Read-only and kept outside the save and the hash: it only makes the answer cheap.
+func _ahead_way(p: Vector2i, s: Vector2i, left: int) -> int:
+	if buildings.is_empty():
+		return WayAhead.LOST
+	if world.way_ahead == null:
+		world.way_ahead = WayAhead.new()
+	var b := {"x": p.x, "y": p.y, "w": s.x, "h": s.y}
+	for k in _ring_goals(buildings[0]):
+		var start := Defs.key_tile(k)
+		var goals := _ring_goals(b)
+		if goals.is_empty():
+			break
+		var j = world.way_ahead.want(start, goals, center(b), Pathfind.MAX_EXPAND * _far_weight(start, center(b)), tick + left, tick)
+		if world.way_ahead.ready(world, j, goals, tick) and _ahead_turn():
+			world.way_ahead.work(world, tick)
+		return j.state
+	return WayAhead.LOST
+
+func _ahead_turn() -> bool:
+	if port_host != null:
+		if port_host.ahead_tick == tick:
+			return false
+		port_host.ahead_tick = tick
+	return true
+
+## The same for a mine at m, and once one gets there for the place for an outpost the look will come to (_way_far): the
+## first one that may stand there, and after a refused one the next. A wrong guess only costs the whole search later.
+func _ahead_mine(r: int, m: Vector2i, left: int) -> void:
+	var size: Vector2i = def(WAYS[r].kind).size
+	var os: Vector2i = Defs.bdef(Outp.KIND).size
+	var got := _ahead_way(m, size, left)
+	var ops: Dictionary = world.way_ahead.ops if world.way_ahead != null else {}
+	var e: Array = ops.get([pid, r], [])
+	if e.is_empty() or got != WayAhead.YES or e[0] != m.x or e[1] != m.y:
+		e = [m.x, m.y, 0, -1, 0]
+		ops[[pid, r]] = e
+	if got != WayAhead.YES or e[4] >= OUT_PLACES:
+		return
+	if e[3] >= 0:
+		var p := _way_op(m, e[3])
+		if _ahead_way(p, os, left) == WayAhead.NO:
+			e[3] = -1
+			e[4] += 1
+		return
+	if e[2] >= 144 or not _ahead_turn():
+		return
+	for step in LOOK_TRIES:
+		if e[2] >= 144:
+			return
+		var p := _way_op(m, e[2])
+		e[2] += 1
+		if _op_near(p, m) and _out_error(p) == "":
+			if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
+				if not _cut_off(p.x, p.y, os):
+					e[3] = e[2] - 1
+				elif CrewSail.home_ports(self).is_empty():
+					e[4] += 1                    # refused without a search
+				else:
+					e[4] = OUT_PLACES            # a boat's way: nothing to work out ahead
+			return
 
 ## One more place the look farther out may name, with what there is to dig; true = enough to look no further.
 ## note.best = [x, y, units] of each.
@@ -3767,11 +3836,15 @@ func _way_far(r: int, n: Dictionary, l: Array) -> bool:
 		var p := _way_op(m, i)
 		i += 1
 		l[3] = i
-		if Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= WAY_REACH * WAY_REACH and _out_error(p) == "":
+		if _op_near(p, m) and _out_error(p) == "":
 			if Outp.site_reach_error(self, Outp.KIND, p.x, p.y, os) == "":
 				l[2] = -1
 			return false
 	return false
+
+## Does an outpost at p reach as far as a mine at m?
+static func _op_near(p: Vector2i, m: Vector2i) -> bool:
+	return Vector2i(Defs.wrap_dx(p.x + 1, m.x), p.y + 1 - m.y).length_squared() <= WAY_REACH * WAY_REACH
 
 ## The i-th place for an outpost round a mine at m.
 func _way_op(m: Vector2i, i: int) -> Vector2i:
@@ -4127,7 +4200,7 @@ func _out_tick(l: Array) -> bool:
 		var at := int(l[3])
 		l[3] = at - 1
 		if at > 1:
-			_warm_way(p, s)
+			_ahead_way(p, s, at)
 			return false
 		if at == 1:
 			if _out_error(p) == "":

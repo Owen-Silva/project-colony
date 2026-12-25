@@ -7,6 +7,7 @@ import os, re, subprocess, sys
 
 C, P, S, D = "sim/colony.gd", "sim/citizens/host_colony.gd", "ui/survival_hud.gd", "ui/build_dock.gd"
 T = "test_stone_dry"
+A = "sim/way_ahead.gd"
 OLD = [
     ("1", "an empty quarry is said without a crew", C, "\t\t\t_check_exhausted(b)\n\t\t\tif int(b.get(\"dry\", 0)) != 0 and", "\t\t\tif int(b.get(\"dry\", 0)) != 0 and", T, "test_empty_quarry_without_a_crew_says_so_once"),
     ("2", "no 'another one' without a place", C, "\t\t_dry_line(b, _dry_end(found))", "\t\t_dry_line(b, _dry_end(true))", T, "test_empty_quarry_with_no_rock_near_home"),
@@ -98,8 +99,16 @@ OLD = [
     ("W12", "a mine too long a way off", C, "\t\tif _cut_off(m.x, m.y, size) if i == -2 else not _site_way(m, size):\n", "\t\tif _cut_off(m.x, m.y, size):\n", "test_way_out", "test_coal_behind_too_long_a_way_is_not_named"),
     ("W13", "a refused place is forgotten", C, "\tif int(n.get(\"ox\", -1)) == x and int(n.get(\"oy\", -1)) == y:\n", "\tif false:\n", "test_way_out", "test_a_named_place_that_is_refused_is_forgotten"),
     ("W14", "coal: all land seen", C, "\t\tn[\"look\"] = [WAY_EDGE, 0, 0, 0, 0, 0]\n\t\treturn false\n", "\t\treturn true\n", "test_way_out", "test_all_land_seen_and_no_coal_left"),
-    ("W17", "the look takes no walk from the people", C, "\t\treturn Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null", "\t\t_paths_left = maxi(0, _paths_left - fw)\n\t\treturn Pathfind.find(world, start, _ring_goals(b), center(b), Pathfind.MAX_EXPAND * fw, false, false) != null", "test_way_out", "test_a_look_takes_no_walk_from_the_people"),
+    ("W17", "the look takes no walk from the people", C, "\t\treturn Pathfind.find(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw, false, false) != null", "\t\t_paths_left = maxi(0, _paths_left - fw)\n\t\treturn Pathfind.find(world, start, goals, center(b), Pathfind.MAX_EXPAND * fw, false, false) != null", "test_way_out", "test_a_look_takes_no_walk_from_the_people"),
     ("W18", "one look's search a tick over all goods", C, "\t\tif port_host.look_tick == tick:\n\t\t\treturn false\n", "", "test_way_out", "test_a_look_takes_no_walk_from_the_people"),
+    ("X1", "way ahead: the ground is compared", A, "\t\tif now != j.raw[ck] and not _same_walk(now, j.raw[ck]):\n\t\t\treturn false\n", "", "test_way_cheap", "test_the_map_changes_while_it_waits"),
+    ("X2", "way ahead: the buildings are compared", A, "\t\tif blk.get(ck, none) != j.blk[ck]:\n\t\t\treturn false\n", "", "test_way_cheap", "test_the_map_changes_while_it_waits"),
+    ("X3", "way ahead: the count of nodes ends it", A, "\t\tif expanded > most:\n", "\t\tif expanded > most + 40:\n", "test_way_cheap", "test_the_same_answer_everywhere"),
+    ("X4", "way ahead: no way between two corners", A, "\t\t\t\tif not (open[i & 1] and open[2 + (i - 4 >> 1)]):\n", "\t\t\t\tif not (open[i & 1] or open[2 + (i - 4 >> 1)]):\n", "test_way_cheap", "test_the_same_answer_everywhere"),
+    ("X5", "way ahead: the area it stays in", A, "\tif reg.size.x == 0 or x0 < lo", "\tif true or x0 < lo", "test_way_cheap", "test_the_same_answer_everywhere"),
+    ("X6", "way ahead: one piece a tick", C, "\t\tif port_host.ahead_tick == tick:\n\t\t\treturn false\n", "", "test_way_cheap", "test_towns_that_look_at_once"),
+    ("X7", "way ahead: the place for the outpost too", C, "\t\t\t\t\te[3] = e[2] - 1\n", "\t\t\t\t\tpass\n", "test_way_cheap", "test_the_same_game_without_it_coal"),
+    ("X8", "way ahead: a wrong answer changes the game", C, "\t\t\t\treturn known == 1\n", "\t\t\t\treturn known == 0\n", "test_way_cheap", "test_the_same_game_without_it_rock"),
 ]
 
 

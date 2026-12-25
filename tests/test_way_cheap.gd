@@ -1,0 +1,221 @@
+extends RefCounted
+## Lane way-cheap: the look farther out works a way out ahead, a piece a tick (sim/way_ahead.gd). What it knows is always
+## what the whole search (Pathfind.find) says in that very tick, on every map and whatever changed since; and a computer
+## that has nothing worked out plays the same game.
+
+const Defs = preload("res://sim/defs.gd")
+const Pathfind = preload("res://sim/pathfind.gd")
+const WayAhead = preload("res://sim/way_ahead.gd")
+const Sim = preload("res://sim/sim.gd")
+const SD = preload("res://tests/test_stone_dry.gd")
+const CW = preload("res://tests/test_coal_way.gd")
+const WO = preload("res://tests/test_way_out.gd")
+const T := Defs.Terrain
+const R := Defs.Res
+const Z := Vector2i(2, 2)
+const SIDE := 200                  # half the side of a made-up map
+
+static func _ring(world, p: Vector2i) -> Dictionary:
+	var out := {}
+	for y in range(p.y - 1, p.y + 3):
+		for x in range(p.x - 1, p.x + 3):
+			if (x < p.x or x > p.x + 1 or y < p.y or y > p.y + 1) and y >= 0 and y < Defs.WORLD_H and world.passable(x, y):
+				out[Defs.tkey(x, y)] = true
+	return out
+
+## Works everything out that has been asked for; the pieces it took.
+static func _work(wa, world) -> int:
+	var n := 0
+	while n < 5000 and wa.jobs.values().any(func(j): return j.state == WayAhead.OPEN):
+		wa.work(world, n)
+		n += 1
+	return n
+
+## A piece of the world with walls after rule `kind`; every tile round `mid` is written.
+static func _map(world, mid: Vector2i, kind: int, rng: RandomNumberGenerator) -> void:
+	for y in range(maxi(mid.y - SIDE, 0), mini(mid.y + SIDE, Defs.WORLD_H)):
+		for x in range(mid.x - SIDE, mid.x + SIDE):
+			var wall := false
+			match kind:
+				0: wall = rng.randi() % 100 < 33                                  # scattered
+				1: wall = y % 9 == 0 and posmod(x, 97) != (0 if y % 2 == 0 else 60)   # long halls
+				2: wall = (x % 12 == 0 and y % 12 != 5) or (y % 12 == 0 and x % 12 != 7) # rooms, all joined
+				3: wall = (x % 12 == 0 and (y % 12 != 5 or rng.randi() % 100 < 30)) or (y % 12 == 0 and (x % 12 != 7 or rng.randi() % 100 < 30))
+			world.set_tile(posmod(x, Defs.WORLD_W), y, T.MOUNTAIN if wall else T.GRAVEL)
+
+func test_the_same_answer_everywhere(t) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1225
+	var s = Sim.new()
+	s.new_game(1)
+	var world = s.world
+	var asked := 0
+	var known := 0
+	var bad := 0
+	var yes := 0
+	var no := 0
+	# Natural land, four made-up maps; the date line and the top edge of the world lie in two of them.
+	var mids := [s.colony.home, Vector2i(3000, 2000), Vector2i(20, 5000), Vector2i(9000, 60), Vector2i(12000, 4000)]
+	for m in mids.size():
+		var mid: Vector2i = mids[m]
+		if m > 0:
+			_map(world, mid, m - 1, rng)
+		for i in 220:
+			var at := func(r: int) -> Vector2i:
+				return Vector2i(posmod(mid.x + rng.randi_range(-r, r), Defs.WORLD_W), clampi(mid.y + rng.randi_range(-r, r), 2, Defs.WORLD_H - 4))
+			var from: Vector2i = at.call(20 if i % 3 > 0 else 90)
+			var to: Vector2i = at.call([15, 60, 110, 175][i % 4])
+			var goals := _ring(world, to)
+			if goals.is_empty() or goals.has(Defs.tkey(from.x, from.y)) or not world.passable(from.x, from.y):
+				continue
+			if i % 5 == 0:                       # a building or two in the way: their tiles alone, nothing logged
+				for w in 12:
+					var q := Vector2i(posmod(to.x - 6 + w, Defs.WORLD_W), to.y + 3)
+					if world.passable(q.x, q.y) and not goals.has(Defs.tkey(q.x, q.y)) and q != from:
+						world.blocked[Defs.tkey(q.x, q.y)] = 1
+			var most: int = [300, 6000, 24000][rng.randi() % 3]
+			var wa = WayAhead.new()
+			wa.want(from, goals, to + Vector2i.ONE, most, 0, 0).ready = 0
+			var whole := i % 2 == 0
+			if whole:
+				_work(wa, world)
+			else:                                # asked in the middle of it
+				for n in rng.randi() % 20:
+					wa.work(world, n)
+			var got: int = wa.answer(world, from, goals, to + Vector2i.ONE, most)
+			var want := int(Pathfind.find(world, from, goals, to + Vector2i.ONE, most, false, false) != null)
+			asked += 1
+			known += int(got >= 0)
+			if got >= 0 and got != want:
+				bad += 1
+				t.check(false, "map %d: %s to %s, %d nodes: %d, the whole search says %d" % [m, from, to, most, got, want])
+			if got >= 0 and got == want and wa._expanded != Pathfind.last_expanded:
+				bad += 1
+				t.check(false, "map %d: %s to %s: %d nodes opened, the whole search %d" % [m, from, to, wa._expanded, Pathfind.last_expanded])
+			yes += want
+			no += 1 - want
+	print("way_cheap: asked=%d known=%d yes=%d no=%d different=%d" % [asked, known, yes, no, bad])
+	t.check(asked >= 700 and known * 100 >= asked * 85, "%d places asked, %d known" % [asked, known])
+	t.check(yes >= 150 and no >= 150, "both answers are there often: %d yes, %d no" % [yes, no])
+	t.check(bad == 0, "%d answers differ" % bad)
+
+## An open field with one place in it, behind a wall with one gap. The gap shuts or opens at every stage of the search, by
+## the ground or by a building nobody logs.
+func test_the_map_changes_while_it_waits(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	var world = s.world
+	var from := Vector2i(3000, 2000)
+	var to := Vector2i(3050, 2000)
+	SD._fill(s, 2960, 1960, 3090, 2040, T.MOUNTAIN)
+	SD._fill(s, 2980, 1980, 3070, 2020, T.GRAVEL)
+	SD._fill(s, 3030, 1980, 3030, 2020, T.MOUNTAIN)
+	var gap := Vector2i(3030, 1985)
+	var gk := Defs.tkey(gap.x, gap.y)
+	var goals := _ring(world, to)
+	var ways := [0, 0]
+	for house in [false, true]:
+		for open_first in [true, false]:
+			for before in [0, 3, 6, 200]:            # pieces done when it changes
+				for after in [0, 2, 200]:            # and until it is asked
+					for back in [false, true]:       # changed, and changed back again
+						world.set_tile(gap.x, gap.y, T.GRAVEL)
+						world.blocked.erase(gk)
+						var open: bool = open_first
+						var turn := func(o: bool) -> void:
+							if house and o:
+								world.blocked.erase(gk)
+							elif house:
+								world.blocked[gk] = 1
+							else:
+								world.set_tile(gap.x, gap.y, T.GRAVEL if o else T.MOUNTAIN)
+						turn.call(open)
+						var wa = WayAhead.new()
+						wa.want(from, goals, to + Vector2i.ONE, 24000, 0, 0).ready = 0
+						for n in before:
+							wa.work(world, n)
+						open = not open
+						turn.call(open)
+						for n in after:
+							wa.work(world, before + n)
+						if back:
+							open = not open
+							turn.call(open)
+						var got: int = wa.answer(world, from, goals, to + Vector2i.ONE, 24000)
+						var want := int(Pathfind.find(world, from, goals, to + Vector2i.ONE, 24000, false, false) != null)
+						t.check(want == int(open), "the gap is what decides")
+						var what := "house %s, open first %s, %d + %d pieces, back %s" % [house, open_first, before, after, back]
+						t.check(got < 0 or got == want, "%s: %d, the whole search says %d" % [what, got, want])
+						if after == 200 and not back:
+							t.check(got == want, "%s: worked out again: %d" % [what, got])
+							ways[want] += 1
+	t.check(ways == [8, 8], "both ways: %s" % [ways])
+
+## Runs s and a twin that has never anything worked out, to the end of the look; the pieces a tick are counted.
+static func _twins(t, s, looks: Callable, what: String, least := 0) -> void:
+	var s2 = WO._loaded(s)
+	var n := 0
+	var most := 0
+	while n < 9000:
+		s2.world.way_ahead = null
+		var wa = s.world.way_ahead
+		var p0: int = wa.pieces if wa != null else 0
+		s.step()
+		s2.step()
+		n += 1
+		if s.world.way_ahead != null:
+			most = maxi(most, s.world.way_ahead.pieces - p0)
+		if n == 150:                             # a third one joins in the middle of the wait
+			var s3 = WO._loaded(s)
+			t.check(s3.world.way_ahead == null and s3.state_hash() == s.state_hash(), what + ": nothing of it is in the save")
+			s2 = s3
+		if s.events != s2.events or (n % 20 == 0 and s.state_hash() != s2.state_hash()):
+			t.check(false, "%s: another game after %d ticks: %s, without it %s" % [what, n, s.events, s2.events])
+			return
+		if n >= least and not looks.call(s):
+			break
+	t.check(n > 240 and n < 9000, "%s: it looked, and the look ended: %d ticks" % [what, n])
+	if s.world.way_ahead == null:
+		t.check(false, what + ": nothing was worked out ahead")
+		return
+	t.check(s.state_hash() == s2.state_hash(), what + ": the same hash at the end")
+	var st: PackedInt64Array = s.world.way_ahead.stats if s.world.way_ahead != null else none
+	print("way_cheap %s: ticks=%d known=%d ended_when_asked=%d not_known=%d begun=%d again=%d" % [what, n, st[0], st[1], st[2], st[3], st[4]])
+	t.check(st[0] > 0 and st[2] == 0 and st[1] == 0, "%s: every way was worked out before it was asked: %s" % [what, st])
+	t.check(most == 1, "%s: %d pieces in one tick" % [what, most])
+
+static func _rock_looks(s) -> bool:
+	return not s.colony.rock.has("out") or s.colony.rock.has("look")
+
+static func _way_looks(s) -> bool:
+	return s.players.any(func(p): return p.colony.ways.values().any(func(w): return w.has("look")))
+
+func test_the_same_game_without_it_rock(t) -> void:
+	var s = SD._dry_town(t, 0).s
+	SD._far(t, s, true)
+	_twins(t, s, _rock_looks, "rock")
+	t.check(int(s.colony.rock.get("out", -1)) == 1, "a place: %s" % [s.colony.rock])
+
+func test_the_same_game_without_it_coal(t) -> void:
+	var w := CW._town(t, 500)
+	CW._show(w.s, w.c.OUT_R)
+	w.s.tick = (w.s.tick / Defs.DAY_TICKS + 1) * Defs.DAY_TICKS - 1
+	_twins(t, w.s, _way_looks, "coal", 370)
+	t.check(int(CW._note(w.c).get("out", -1)) == 1, "a place: %s" % [w.c.ways])
+
+## Towns that look on the same ticks share the one piece a tick, and each has its ways in time.
+func test_towns_that_look_at_once(t) -> void:
+	var s = Sim.new()
+	s.new_game(1)
+	var h: Vector2i = s.colony.home
+	for i in range(1, 4):
+		s.add_player("Town %d" % i, "", i, s.find_landing(posmod(h.x + 400 * i, Defs.WORLD_W), h.y))
+	SD._steps(s, 60)
+	for p in s.players:
+		var c = p.colony
+		p.explore.reveal_disc(s.world, c.home.x, c.home.y, c.OUT_R + 90)
+		c.tech.done["mining"] = true
+		for d in s.world.deposits_in_rect(c.home.x - 80, c.home.y - 80, 161, 161):
+			c.mined[int(d.id)] = int(d.amount)
+		c._way_start(R.COAL, {"say": 1})
+	_twins(t, s, _way_looks, "four towns")

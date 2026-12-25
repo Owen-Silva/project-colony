@@ -137,6 +137,7 @@ func test_a_look_takes_no_walk_from_the_people(t) -> void:
 		s.step()
 		n += 1
 	t.check(n < 9000 and c.port_host == s, "the look for rock is about to ask for the way: %s" % [c.rock])
+	s.world.way_ahead = null                     # a computer that joined just now: nothing worked out in the wait (way-cheap)
 	for k in ["coal", "iron ore"]:
 		c.ways[k] = {"low": 1, "look": [c.WAY_OUT, 0, 1, -1, p.x, p.y]}
 	s.look_tick = -1                             # a new tick (by hand: nobody else asks for a walk in it)

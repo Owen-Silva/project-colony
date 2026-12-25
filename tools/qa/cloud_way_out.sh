@@ -11,7 +11,7 @@ want() { case ",$PARTS," in *",$1,"*) return 0 ;; esac; return 1; }
 PARTS=${2:-tests,base,bench,econ,red}
 bash tools/godot_import.sh "$G" . /tmp/imp.log || { echo "IMPORT BAD"; exit 1; }
 bad=0
-for F in sim/colony.gd tests/test_way_out.gd tests/test_stone_dry.gd tests/test_coal_way.gd tools/qa/rock_bench.gd tools/qa/coal_bench.gd; do
+for F in sim/way_ahead.gd sim/colony.gd tests/test_way_cheap.gd tests/test_way_out.gd tests/test_stone_dry.gd tests/test_coal_way.gd tools/qa/rock_bench.gd tools/qa/coal_bench.gd; do
 	timeout 120 "$G" --headless --path . --check-only -s "$F" >/tmp/check.log 2>&1
 	grep -a -m 4 -A2 "Parse Error" /tmp/check.log && { echo "PARSE BAD $F"; bad=1; }
 done
@@ -21,6 +21,7 @@ mkdir -p shots/tests
 want tests && bash tools/qa/cloud_space_tests.sh "$1"
 if want base || want bench || want econ; then
 	git worktree add -q /tmp/base "$BASE" && bash tools/godot_import.sh "$G" /tmp/base /tmp/imp_base.log || echo "BASE BAD"
+	cp tools/qa/coal_bench.gd tools/qa/rock_bench.gd /tmp/base/tools/qa/        # the same cases on both trees
 fi
 if want base; then
 	cp tests/test_way_out.gd tests/test_stone_dry.gd tests/test_coal_way.gd /tmp/base/tests/
@@ -59,7 +60,7 @@ if want econ; then
 	echo "ECON GATE $([ $ok = 1 ] && echo OK || echo BAD), hashes $(cmp -s /tmp/econ_head.hash /tmp/econ_base.hash && echo as on || echo DIFFER from) BASE"
 fi
 if want red; then
-	for T in ${RED:-test_stone_dry test_coal_way test_ore_way test_way_out}; do
+	for T in ${RED:-test_stone_dry test_coal_way test_ore_way test_way_out test_way_cheap}; do
 		rm -rf "/tmp/red_$T"
 		cp -r . "/tmp/red_$T"
 		(cd "/tmp/red_$T" && HOME=/tmp/home_$T XDG_DATA_HOME=/tmp/home_$T/share python3 tools/stone_findings.py "$G" $T 2>&1 | stdbuf -oL cut -c1-420 | sed -u "s/^/$T /") &
