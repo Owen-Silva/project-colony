@@ -121,36 +121,6 @@ func test_a_a_site_nobody_can_work_on_keeps_nobody_free(t) -> void:
 		w.h._need_tick = -1
 		t.check(w.h.staff_keep() == 0, "%s: nobody is kept for it: %d" % [how, w.h.staff_keep()])
 
-## Water all round building bid, three tiles off it: nobody walks there any more (as with its bridge gone).
-func _ring(t, c, bid: int) -> void:
-	var b: Dictionary = c.building(bid)
-	var size := Vector2i(int(b.w), int(b.h))
-	t.check(not c._cut_off(int(b.x), int(b.y), size), "the crew walks there")
-	for y in range(-3, size.y + 3):
-		for x in range(-3, size.x + 3):
-			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
-				c.world.set_tile(posmod(int(b.x) + x, Defs.WORLD_W), int(b.y) + y, Defs.Terrain.WATER)
-	t.check(c._cut_off(int(b.x), int(b.y), size), "and now nobody does")
-
-func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
-	for how in ["water", "unreach"]:
-		var w := _crew_town(t, 4, 2)
-		if how == "water":
-			_ring(t, w.c, w.quarry)
-		else:
-			w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
-		_staff(w)
-		t.check(_at(w, "quarry") == 0 and _at(w, "mill") == 2, "%s: no first hand for it: quarry %d, woodcutter %d" % [how, _at(w, "quarry"), _at(w, "mill")])
-		t.check(w.h.pub_staff_why(w.quarry) != "", "%s: and the panel promises none" % how)
-		w = _crew_town(t, 2, 1)
-		w.c.set_workers(w.quarry, 1)
-		if how == "water":
-			_ring(t, w.c, w.quarry)
-		else:
-			w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
-		_staff(w)
-		t.check(_at(w, "quarry") == 0 and _at(w, "mill") == 1, "%s: it does not keep the last one: quarry %d, woodcutter %d" % [how, _at(w, "quarry"), _at(w, "mill")])
-
 ## The crew town with its quarry shut by hand and an outpost far off, its quarry on rock, nobody in either.
 func _far_town(t, n: int, mill_n: int) -> Dictionary:
 	var w := _crew_town(t, n, mill_n)
@@ -171,10 +141,50 @@ func _far_town(t, n: int, mill_n: int) -> Dictionary:
 func _lay(w: Dictionary, n: int) -> void:
 	w.c.building(w.op)["ostore"] = {R.STONE: n} if n > 0 else {}
 
+## Water all round building bid, three tiles off it, and rock inside with it: nobody walks there any more (as with its
+## bridge gone), and it is not for want of rock that nobody digs. The bridge that goes is a building change, which is when
+## the colony asks for its ways again; water painted by a test is none, so the kept answers are dropped by hand.
+func _ring(t, c, bid: int) -> void:
+	var b: Dictionary = c.building(bid)
+	var size := Vector2i(int(b.w), int(b.h))
+	t.check(not c._cut_off(int(b.x), int(b.y), size), "the crew walks there")
+	for y in range(-3, size.y + 3):
+		for x in range(-3, size.x + 3):
+			var at := Vector2i(posmod(int(b.x) + x, Defs.WORLD_W), int(b.y) + y)
+			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
+				c.world.set_tile(at.x, at.y, Defs.Terrain.WATER)
+			elif x == -2 and c.world.passable(at.x, at.y):
+				c.world.set_tile(at.x, at.y, Defs.Terrain.ROCK)
+	c._reach_memo.clear()
+	t.check(c._cut_off(int(b.x), int(b.y), size), "and now nobody does")
+	t.check(c.gather_tiles("quarry", int(b.x), int(b.y)) > 0, "with rock left to dig")
+
+func test_a_a_quarry_nobody_gets_to_has_no_claim_on_a_hand(t) -> void:
+	for how in ["water", "unreach"]:                 # an outpost's quarry with water round it; one at home with no way to it
+		for n in [4, 2]:
+			var w := _far_town(t, n, n / 2) if how == "water" else _crew_town(t, n, n / 2)
+			var what := "far" if how == "water" else "quarry"
+			if how == "water":
+				_ring(t, w.c, w.far)
+			else:
+				w.c.building(w.quarry)["unreach"] = int(w.s.tick) + 1000
+			if n == 4:
+				_staff(w)
+				t.check(_at(w, what) == 0 and _at(w, "mill") == 2, "%s: no first hand for it: quarry %d, woodcutter %d" % [how, _at(w, what), _at(w, "mill")])
+				t.check(w.h.pub_staff_why(w[what]) != "", "%s: and the panel promises none" % how)
+			else:
+				w.c.set_workers(w[what], 1)
+				t.check(_at(w, what) == 1 and _free(w) == 0, "%s: one digs there, nobody is free" % how)
+				_staff(w)
+				t.check(_at(w, what) == 0 and _at(w, "mill") == 1, "%s: it does not keep the last one: quarry %d, woodcutter %d" % [how, _at(w, what), _at(w, "mill")])
+
 func test_a_the_outposts_porter_comes_with_its_digger_and_stays(t) -> void:
 	for mill_n in [0, 2]:
 		var w := _far_town(t, 4, mill_n)
-		for i in 3:
+		_staff(w)
+		if mill_n == 0:
+			t.check(_at(w, "far") == 1 and _at(w, "op") == 1, "hands enough: both at once: %d, %d" % [_at(w, "far"), _at(w, "op")])
+		for i in 2:
 			_staff(w)
 		for i in 6:
 			t.check(_at(w, "far") == 1 and _at(w, "op") == 1, "%d at the woodcutter, step %d: one digs, one brings it home: %d, %d" % [mill_n, i, _at(w, "far"), _at(w, "op")])

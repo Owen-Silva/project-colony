@@ -92,6 +92,7 @@ func _posts(s) -> void:
 		for x in range(-3, size.x + 3):
 			if x == -3 or y == -3 or x == size.x + 2 or y == size.y + 2:
 				s.world.set_tile(posmod(int(last.x) + x, Defs.WORLD_W), int(last.y) + y, Defs.Terrain.WATER)
+	c._reach_memo.clear()                      # painted water is no building change: the kept ways go by hand
 	print("STAFF outposts=%d cut_off=%s" % [n, c._cut_off(int(last.x), int(last.y), size)])
 	c.cit.pub[Defs.Res.STONE] = 0
 	c.cit.pub[Defs.Res.COAL] = 0
