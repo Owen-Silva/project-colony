@@ -513,6 +513,19 @@ static func palette_of(p) -> Image:
 			_palette_row(b, planet_row(p, b), im)
 	return im
 
+## For palette_of(p) without a stop: works out the colours of one landscape nobody asked for yet (all of them at once took
+## 110 ms in the cloud, the first time). The recipes are loaded. True = none is left.
+static func palette_ahead(p) -> bool:
+	for b: int in p.biomes:
+		var row := _row_in(p, b)
+		if row <= 0 or b <= 0 or b >= Biomes.COUNT or p.row_pal[row] == 0:
+			continue
+		var key: int = b | p.row_pal[row] << 8
+		if not _pal_known.has(key) and not BiomeBake._tints.has(key) and BiomeBake.recipe_for(b) != null:
+			planet_row(p, b)
+			return false
+	return true
+
 ## One look of a planet that is not on the screen is measured, once its pictures are painted (BiomeBake.painted). `work`
 ## is the caller's, empty at first. True = palette_of(plan) has no fallback colours any more.
 static func measure_ahead(plan, work: Array) -> bool:
