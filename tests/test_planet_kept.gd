@@ -233,10 +233,12 @@ func scene_test_no_long_frame_after_the_turn(t) -> void:
 	r.clear()
 	r.setup(w)
 	r.cover_landing()
+	t.check(r.cover != null and r.cover.covering(), "setup: a cover is up")   # (looked at before: a fast machine is done in one frame)
 	r._view_t = Time.get_ticks_usec() - 400000
 	var c0: int = r.built_total
 	r.update_view(at.x, at.y, VIEW)
-	t.check(r.cover != null and (r.built_total - c0 > 1 or r.objects.given > 8000), "under a cover a slow machine still makes more in a frame")
+	print("  under a cover: %d squares and %d us for the trees in one frame" % [r.built_total - c0, r.objects.given])
+	t.check(r.built_total - c0 > 1 or r.objects.given > 8000, "under a cover a slow machine still makes more in a frame")
 	r.drain_bake()
 	r.clear()
 	r.objects.ysort.queue_free()
