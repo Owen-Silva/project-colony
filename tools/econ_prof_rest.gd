@@ -174,8 +174,8 @@ class TConstructionD extends TConstruction:
 		var t := Time.get_ticks_usec(); super(e, h, pc); P.add("k._stall_scan", Time.get_ticks_usec() - t)
 	func _finish(e, p: Dictionary, h: int) -> void:
 		var t := Time.get_ticks_usec(); super(e, p, h); P.add("k._finish", Time.get_ticks_usec() - t)
-	func _materials(e, p: Dictionary, py: int, h: int) -> bool:
-		var t := Time.get_ticks_usec(); var r := super(e, p, py, h); P.add("k._materials", Time.get_ticks_usec() - t); return r
+	func _materials(e, p: Dictionary, py: int, h: int, made := {}) -> bool:
+		var t := Time.get_ticks_usec(); var r := super(e, p, py, h, made); P.add("k._materials", Time.get_ticks_usec() - t); return r
 	func _reindex() -> void:
 		var t := Time.get_ticks_usec(); super(); P.add("k._reindex", Time.get_ticks_usec() - t)
 class TGovD extends TGov:

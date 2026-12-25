@@ -56,7 +56,7 @@ func test_firmgone_contract_fails_at_once(t) -> void:
 	var own: int = e.ledger.bal(OWNERS)
 	var cash: int = e.ledger.bal(py)
 	t.check(owed > 0, "setup: the state owes it the advance (%d)" % owed)
-	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
 	t.check(e.firms.status_of(fid) == DE.FS_LIQUIDATING, "setup: it closes")
 	t.check(String(it.state) == "failed", "the contract fails at the bankruptcy: %s" % it.state)
 	t.check(String(p.state) == "cancelled", "its site ends with it: %s" % p.state)
@@ -79,7 +79,7 @@ func test_firmgone_replacement_pays_nothing(t) -> void:
 		e.hour(host)
 		n += 1
 	t.check(e.firms.status_of(fid) == DE.FS_ACTIVE and String(it.state) == "awarded", "setup: at work")
-	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
 	n = 0
 	while n < 24 and e.firms.status_of(fid) != DE.FS_FREE:
 		e.hour(host)
@@ -110,7 +110,7 @@ func test_firmgone_late_pay(t) -> void:
 	var e = a[0]
 	var fid: int = a[2]
 	var it: Dictionary = a[3]
-	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
 	e.firms._finish_liq(e, fid)
 	var now := q._firm(e, "tavern", a[1], 10)
 	t.check(now == fid, "setup: the next company has its number")
@@ -202,7 +202,7 @@ func test_firmgone_inputs_and_open_bids(t) -> void:
 	e.market.clear_b2b_hour(e.h)
 	e.market.bid(acct, g, 50, DE.CAT_INPUT)
 	t.check(int(e.market.supply(g)) == 188, "setup: 12 bought, 50 more asked for")
-	e.firms.building_gone(e, LOT, DE.Cause.SHOCK)
+	e.firms.building_gone(e, LOT, DE.Cause.FIRE)
 	t.check(int(e.market.offered(acct, g)) == 12 and int(e.market.supply(g)) == 200, "the 12 are on sale again: %d, %d in all" % [e.market.offered(acct, g), e.market.supply(g)])
 	e.market.clear_b2b_hour(e.h)
 	t.check(int(e.market.supply(g)) == 200 and int(e.market.take_filled(acct, g)) == 0, "the 50 are not bought any more: %d on sale" % e.market.supply(g))
