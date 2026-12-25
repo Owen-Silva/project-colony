@@ -413,12 +413,27 @@ func work_hour(h: int) -> void:
 ## I2 (cash < 0 only in DISTRESS): the firm payers of last hour's bids (cleared in slot 2) that the fills overdrew enter
 ## distress at once. The market caps each queued bid at the buyer's whole cash, bid by bid, so a payer with two bids
 ## for one good in one clear (its project's materials and its own daily inputs, or two contract builds) can be sold
-## more than it holds.
+## more than it holds. Lane bid-order: it looks at what from_dict would rebuild and nothing else, in that order: live sites
+## with builder hours out, then live sites with goods out, both by number. line_up adds a site at the end of _bidders and
+## may leave another with nothing; a computer that loaded this hour knows neither, and the news and the hash must be one.
 func _overdrawn(e) -> void:
-	for py in _cb_py:
-		_distress_if_short(e, py)
-	for key in _bidders:
-		_distress_if_short(e, key % PY_SPAN)
+	for i in _cb_pid.size():
+		var p = _by_pid.get(_cb_pid[i])
+		if p != null and _live(p):
+			_distress_if_short(e, _cb_py[i])
+	var ids := _bidders.duplicate()
+	ids.sort()
+	for key in ids:
+		var p = _by_pid.get(key / PY_SPAN)
+		if p != null and _live(p) and _goods_out(p):
+			_distress_if_short(e, key % PY_SPAN)
+
+## True while goods the site bid for, or won in the line, are not taken in yet.
+func _goods_out(p: Dictionary) -> bool:
+	for mt in p.mats:
+		if int(mt[3]) > 0:
+			return true
+	return false
 
 func _distress_if_short(e, py: int) -> void:
 	if py < DE.ACC_FIRM or e.ledger.bal(py) >= 0:
@@ -802,10 +817,7 @@ func from_dict(d: Dictionary) -> void:
 				_cb_pid.append(int(p.pid))
 				_cb_py.append(_payer(p))
 				_cb_q.append(int(p.bid_c))
-			var out := false
-			for mt in p.mats:
-				out = out or int(mt[3]) > 0
-			if out:
+			if _goods_out(p):
 				bids.append(int(p.pid) * PY_SPAN + _payer(p))
 	_bidders = bids
 	_dirty = true
