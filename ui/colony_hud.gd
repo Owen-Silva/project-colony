@@ -1428,7 +1428,7 @@ func _place_panel() -> void:
 		sz.x = maxf(panel.get_combined_minimum_size().x, minf(sz.x, floorf(root.size.x - GameTheme.px(7) - bar.end.x)))
 	# The right column, top down: minimap (when shown), the speed/zoom badge's line, the panel. The badge used to
 	# move left of the panel, where it floated over the world under the resource bar.
-	var tops: Array = [_res_bar.get_global_rect(), badge_rect()]
+	var tops: Array = [_res_bar.get_global_rect()] + badge_rects()
 	if mm_on:
 		tops.append(_extra.get_global_rect())
 	var cluster := _hotbar_rect()
@@ -1570,10 +1570,11 @@ func status_spot() -> Vector2:
 ## reaches the badge's line ("Speed 3x Zoom 1x" was printed over its title and close button).
 func badge_right() -> float:
 	var x := status_spot().x
-	if x < 0.0:
+	var card: Control = panel if panel.is_visible_in_tree() else _ship_card()
+	if card == null:
 		return x
-	var pr := panel.get_global_rect()
-	return pr.position.x - 4.0 * _view_k() if pr.intersects(badge_rect()) else x
+	var pr := card.get_global_rect()
+	return pr.position.x - 4.0 * _view_k() if badge_rects().any(func(r: Rect2) -> bool: return r.has_area() and pr.intersects(r)) else x
 
 ## Top of the badge's line as main passes it to hud.set_status_below (the label sits 2 art px lower).
 func _badge_y() -> float:
@@ -1588,6 +1589,19 @@ func badge_rect() -> Rect2:
 	var k := _view_k()
 	var w := 112.0 * k
 	return Rect2(root.size.x - 4.0 * k - w, _badge_y(), w, (2 + BADGE_ART) * k)
+
+## space-small-3: the Letters button and the players badge of a shared world hang under the speed line. Their own place in the
+## right column, like badge_rect(): not where they are now, or a card and the badges would keep moving out of each other's way.
+func chip_rect() -> Rect2:
+	var p := get_parent()
+	var h = p.get("hud") if p != null else null
+	if h == null or not is_instance_valid(h) or not h.has_method("chip_row"):
+		return Rect2()
+	return h.chip_row(root.size.x - 4.0 * _view_k(), _badge_y())
+
+## All that hangs in the top right corner under the minimap: a card there starts below it.
+func badge_rects() -> Array:
+	return [badge_rect(), chip_rect()]
 
 ## The ui scale of the viewport this HUD is in (GameTheme.scale_for of its size; in the game = GameTheme.ui_scale).
 func _view_k() -> float:
@@ -1629,10 +1643,15 @@ func side_rects() -> Array:
 		out.append(panel.get_global_rect())
 	if _extra != null and _extra.is_visible_in_tree():
 		out.append(_extra.get_global_rect())
-	var ship_card := root.get_node_or_null("ShipCard") as Control   # SPACE: a ship in the open has the panel's place
-	if ship_card != null and ship_card.is_visible_in_tree():
+	var ship_card := _ship_card()
+	if ship_card != null:
 		out.append(ship_card.get_global_rect())
 	return out
+
+## SPACE: the card of a ship in the open has the panel's place (null = not up).
+func _ship_card() -> Control:
+	var c := root.get_node_or_null("ShipCard") as Control
+	return c if c != null and c.is_visible_in_tree() else null
 
 func show_building(sim, id: int) -> void:
 	var c = Contract.colony(sim)

@@ -224,8 +224,8 @@ func _hud_keeps() -> Array:
 	var out: Array = [hc.top_rect()]
 	if hc.has_method("side_rects"):
 		out.append_array(hc.side_rects())
-	if hc.has_method("badge_rect"):
-		out.append(hc.badge_rect())
+	if hc.has_method("badge_rects"):
+		out.append_array(hc.badge_rects())
 	return out
 
 ## The nearest spot to `p` (summed x + y move) where a card of size `sz` stays on the `view` and clear of every

@@ -1190,8 +1190,8 @@ func _keep_outs() -> Array:
 	elif hc != null:
 		if hc.has_method("side_rects"):
 			out.append_array(hc.side_rects())
-		if hc.has_method("badge_rect"):
-			out.append(hc.badge_rect())
+		if hc.has_method("badge_rects"):
+			out.append_array(hc.badge_rects())
 	return out
 
 ## A phone's window, where the minimap gives way to the bars (smaller than 320 = a test window, which keeps its layout).

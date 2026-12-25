@@ -1021,10 +1021,10 @@ func _banner_inputs() -> Array:
 			for r: Rect2 in hc.side_rects():
 				if r.has_area():
 					offs.append(r)
-		if hc.has_method("badge_rect"):
-			var b: Rect2 = hc.badge_rect()
-			if b.has_area():
-				offs.append(b)
+		if hc.has_method("badge_rects"):
+			for b: Rect2 in hc.badge_rects():
+				if b.has_area():
+					offs.append(b)
 	# Lane v021-names: in multiplayer the session chip ("Hosting: invite code ...") sits in a strip under the bar; the HUD's
 	# _bars().x counts it (ui/hud.gd _place_session_line). Start below that strip. Single player (no line) is unchanged.
 	var mh = get_parent().get("hud") if get_parent() != null else null

@@ -1832,13 +1832,30 @@ func _place_chip() -> void:
 	var sz: Vector2 = players_chip.get_combined_minimum_size()
 	var right_x: float = (_view().x - 4.0 * k) if _status_right < 0.0 else _status_right
 	var top := 3.0 * k if _status_below < 0.0 else _status_below + 2.0 * k
-	players_chip.position = Vector2(right_x - sz.x, top + float(status_label.get_line_height()) + 2.0 * k)
+	players_chip.position = Vector2(right_x - sz.x, _chip_y(top))
 	players_chip.size = sz
 	if letters_button != null and letters_button.visible:  # lane letters-ui: same row, just left of the chip, same height
 		var lsz: Vector2 = letters_button.get_combined_minimum_size()
 		lsz.y = maxf(lsz.y, sz.y)
 		letters_button.position = Vector2(players_chip.position.x - 3.0 * k - lsz.x, players_chip.position.y)
 		letters_button.size = lsz
+
+## Top of the badges' row for a speed line that starts at `top`.
+func _chip_y(top: float) -> float:
+	return top + float(status_label.get_line_height()) + 2.0 * GameTheme.ui_scale
+
+## space-small-3: the place of the Letters button and the players badge when the speed line ends at `right_x` and hangs under
+## `below` (as _place_chip lays them out). No area = they are not shown (a game alone). The cards of the right column stand
+## under it (ui/colony_hud.gd chip_rect).
+func chip_row(right_x: float, below: float) -> Rect2:
+	if players_chip == null or not players_chip.visible:
+		return Rect2()
+	var k := GameTheme.ui_scale
+	var sz: Vector2 = players_chip.get_combined_minimum_size()
+	if letters_button != null and letters_button.visible:
+		var lsz: Vector2 = letters_button.get_combined_minimum_size()
+		sz = Vector2(sz.x + 3.0 * k + lsz.x, maxf(sz.y, lsz.y))
+	return Rect2(Vector2(right_x - sz.x, _chip_y(below + 2.0 * k)), sz)
 
 ## lane letters-ui: the letters controller hands its button over on joining a world (null on leaving). Shown with the
 ## players chip; the controller wires its click and badge.
