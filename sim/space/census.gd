@@ -174,7 +174,7 @@ static func _in_task(d: Dictionary, c, a: Dictionary) -> void:
 				return
 			if b.kind == Pad.KIND:                # a pad has no recipe of its own: the bundle of the step its rocket is in
 				if Pad.state(b) != Pad.EMPTY and Pad.state(b) != Pad.READY:
-					for e in Pad.STEPS[int(b.rk.s)]["in"]:
+					for e in Pad.steps_of(b)[int(b.rk.s)]["in"]:
 						_good(d, int(e[0]), int(e[1]))
 				return
 			if t.has("rc"):
