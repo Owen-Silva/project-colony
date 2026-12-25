@@ -1093,6 +1093,9 @@ func test_routes_a_town_falls_after_a_save(t) -> void:
 		F._hash(u)
 		SaveSystem.to_json(u, 1)                 # this one saves, the other does not
 	t.check(_stock(u, to)[R.LOGS] == logs + 40 and _stock(v, to)[R.LOGS] == logs + 40, "the logs are in both towns")
+	# (looked at before the town falls: its rows go with it, Rest._ended, and the hashes at the end are the same either way)
+	var books: Dictionary = u.awake_rows[to].diary.to_save()
+	t.check(books.has("out") and str(books) == str(v.awake_rows[to].diary.to_save()), "one diary: %s" % [books.get("out")])
 	for w in [u, v]:
 		var p = w.bodies[to].player(0)
 		w.bodies[to]._town_gone(p, p.colony)
