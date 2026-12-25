@@ -605,6 +605,17 @@ func set_reserve(r: int, n: int, cause: int = DE.Cause.PLAYER) -> void:
 			reserve_own.erase(r)
 		_policy(News.POL_RESERVE, cause, old, reserve[r], r)
 
+## small-5: reserve r is the town's own number again, by the charter's rule (Colony.econ_reserve_auto): reserve_kept
+## counts it like the charter's, and a player's number no longer stands for good.
+func auto_reserve(r: int, cause: int = DE.Cause.PLAYER) -> void:
+	if r < 0 or r >= reserve.size():
+		return
+	var hst = econ().host()
+	var old: int = reserve[r]
+	reserve_own.erase(r)
+	reserve[r] = maxi(0, int(hst.econ_reserve_auto(r, _is_bres(r)))) if hst != null and hst.has_method("econ_reserve_auto") else 0
+	_policy(News.POL_RESERVE, cause, old, reserve[r], r)
+
 ## Lane reserve-cap (space-032 seeds 5 and 7: the charter's reserve of a building material is all the public store held
 ## that day, workshops and research huts never went under it, and two towns of twelve stood still for good): what counts of
 ## good r's reserve. One the player set himself: all of it. The charter's: at most one building's worth (host
@@ -1632,7 +1643,7 @@ func snapshot_part() -> Dictionary:
 	return {"tax": {"income": tax[0], "profit": tax[1], "sales": tax[2], "land": tax[3], "income_cls": tax_cls.duplicate()},
 		"benefit": benefit, "min_wage": min_wage, "pub_wage": pub_wage.duplicate(),
 		"cash": e.ledger.bal(DE.ACC_GOV), "debt": e.ledger.loan(DE.ACC_GOV), "payroll_day": public_payroll_day(),
-		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "subsidy": subsidy.duplicate(),
+		"budget": budget(), "why": why_treasury(), "reserve": reserve.duplicate(), "reserve_own": _own_list(), "subsidy": subsidy.duplicate(),
 		"pub_jobs": pub_jobs.duplicate(true)}
 
 # --- Cross-lane interface (econrest IFACE, raised to the lead as a contract addition). L4 bodies.

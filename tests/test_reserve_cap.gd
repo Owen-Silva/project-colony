@@ -8,6 +8,7 @@ const DE = preload("res://sim/econ/defs_econ.gd")
 const CE = preload("res://sim/econ/commands_econ.gd")
 const Sim = preload("res://sim/sim.gd")
 const SaveSystem = preload("res://sim/save_system.gd")
+const CmdCheck = preload("res://sim/cmd_check.gd")
 const BrickT = preload("res://tests/test_bricks.gd")
 const FirstT = preload("res://tests/test_brick_first.gd")
 const R = Defs.Res
@@ -199,3 +200,51 @@ static func _find_gov(d: Dictionary) -> Dictionary:
 func test_rescap_no_new_field_untouched(t) -> void:
 	var s = BrickT._asking()
 	t.check(not _find_gov(s.to_dict()).has("reserve_own"), "no reserve set by the player, no new field")
+
+## small-5: "Auto" gives a reserve back to the town. A number the player set stood for good: 0 left workshops the last
+## plank, 5000 stopped them, and no lever led back to the town's own rule.
+func test_rescap_auto_again(t) -> void:
+	var s = BrickT._asking()
+	var c = s.colony
+	var r: int = R.PLANKS
+	_room(c)
+	FirstT._hold(c, r, 40)
+	s.enqueue(CE.set_reserve(s.tick, "planks", 333))
+	for i in 700:
+		s.step()
+	t.check(int(c.cit_host._state_keep(r)) == 333 and c.econ.gov.reserve_own.has(r), "setup: 333 planks of the player's own count in full")
+	t.check((c.econ.gov.snapshot_part().reserve_own as Array).has(r), "the panel is told it is the player's own")
+	var auto := {"type": "econ_set_reserve", "tick": s.tick, "good": "planks", "n": -1}
+	t.check(CE.validate(auto) == "" and CmdCheck.refusal(JSON.parse_string(JSON.stringify(auto))) == "", "the order for automatic is a good one, also off the wire")
+	t.check(CE.validate(CE.set_reserve(0, "planks", -2)) != "", "-2 is not")
+	var g: Dictionary = c.econ.gov.to_dict()
+	s.enqueue(auto)
+	for i in 700:
+		s.step()
+	var one: int = c.cit_host._build_floor(r)
+	t.check(not c.econ.gov.reserve_own.has(r) and not c.econ.gov.to_dict().has("reserve_own"), "after Auto it is the town's again, in the save too")
+	t.check(str(c.econ.gov.to_dict()) != str(g), "and the state of the town says so")
+	t.check(one > 0 and int(c.econ.gov.reserve[r]) >= one and int(c.cit_host._state_keep(r)) == one, "%d of %d count: one building's worth is %d" % [c.cit_host._state_keep(r), c.econ.gov.reserve[r], one])
+	var s2 = Sim.new()
+	t.check(SaveSystem.from_json(SaveSystem.to_json(s, 1), s2) == "" and s2.state_hash() == s.state_hash(), "it loads to the same hash")
+	for i in 3000:
+		s.step()
+		s2.step()
+	t.check(s2.state_hash() == s.state_hash(), "and stays the same for 3000 ticks")
+
+## Every good goes back to the number the charter would give it: food two a person, a building material what the store
+## holds and one building's worth at least, anything else nothing.
+func test_rescap_auto_numbers(t) -> void:
+	var s = BrickT._asking()
+	var c = s.colony
+	var gov = c.econ.gov
+	for r: int in [R.BREAD, R.WHEAT, R.PLANKS]:
+		_player(t, c, r, 7)
+		_player(t, c, r, -1)
+		var want := 0
+		if r == R.BREAD:
+			want = c.agents.size() * 2
+		elif r == R.PLANKS:
+			want = maxi(int(c.cit.public_stock(r)), int(c.cit_host._build_floor(r)))
+		t.check(int(gov.reserve[r]) == want and not gov.reserve_own.has(r), "%s: %d, the charter's rule says %d" % [Defs.RES_IDS[r], gov.reserve[r], want])
+	t.check(gov.reserve_own.is_empty(), "nothing is the player's own any more")

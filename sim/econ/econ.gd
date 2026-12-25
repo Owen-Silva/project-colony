@@ -556,7 +556,11 @@ func apply_command(cmd: Dictionary, p_sim) -> String:
 	if c.has("by") and r == "":
 		news.log(DE.NewsKind.OFFICIAL_DECISION, int(c.by), DE.Cause.OFFICIAL, 0, CE.TYPES.find(ty), 0)
 	if over >= 0 and r == "":
-		officials.overruled(over, c)
+		if ty == "econ_set_reserve" and int(c.n) < 0:      # automatic again: nothing overruled, and nothing held any more
+			if officials.is_held(over, officials.setting_key(c)):
+				officials.hand_back(over, officials.setting_key(c))
+		else:
+			officials.overruled(over, c)
 	return r
 
 ## An official pulls a lever it owns (same validate + dispatch path as the player). Called from officials.day/quarter.
@@ -615,7 +619,10 @@ func _dispatch(ty: String, c: Dictionary) -> String:
 		"econ_set_directive":
 			return exchange.set_directive(int(c.fid), c.d)
 		"econ_set_reserve":
-			gov.set_reserve(Defs.RES_IDS.find(String(c.good)), int(c.n), _by(c))
+			if int(c.n) < 0:
+				gov.auto_reserve(Defs.RES_IDS.find(String(c.good)), _by(c))
+			else:
+				gov.set_reserve(Defs.RES_IDS.find(String(c.good)), int(c.n), _by(c))
 		"econ_set_subsidy":
 			gov.set_subsidy(DE.good(String(c.good)), int(c.bp), _by(c))
 		"econ_hire_official":

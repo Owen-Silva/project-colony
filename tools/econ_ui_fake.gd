@@ -343,7 +343,7 @@ static func _gov(c: Dictionary) -> Dictionary:
 		"budget": {"rev": rev, "spend": spend, "rev_prev": rp, "spend_prev": sp, "balance": int(c.treasury) * M, "debt": debt,
 			"interest": debt * int(c.rate) / 10000, "borrowed": debt / 3, "repaid": 0, "other": 0, "arrears": 0,
 			"in_arrears": String(c.shape) == "crash"},
-		"why": [], "reserve": reserve, "subsidy": subsidy, "pub_jobs": pub_jobs}
+		"why": [], "reserve": reserve, "reserve_own": [3], "subsidy": subsidy, "pub_jobs": pub_jobs}
 
 static func _contracts(c: Dictionary, firms: Dictionary) -> Dictionary:
 	var items: Array = []

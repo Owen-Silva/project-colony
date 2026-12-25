@@ -83,6 +83,10 @@ static func set_directive(t: int, fid: int, d: Dictionary) -> Dictionary:
 static func set_reserve(t: int, good: String, n: int) -> Dictionary:
 	return {"type": "econ_set_reserve", "tick": t, "good": good, "n": n}
 
+## small-5: the town sets this reserve itself again (n -1), as it did when the charter was signed.
+static func set_reserve_auto(t: int, good: String) -> Dictionary:
+	return set_reserve(t, good, -1)
+
 static func set_subsidy(t: int, good: String, bp: int) -> Dictionary:
 	return {"type": "econ_set_subsidy", "tick": t, "good": good, "bp": bp}
 
@@ -295,7 +299,7 @@ static func validate(c: Dictionary) -> String:
 		"econ_set_reserve":
 			if not _str(c, "good") or Defs.RES_IDS.find(String(c.good)) < 0:
 				return "Unknown good."
-			if not _range(c, "n", 0, 1 << 40):
+			if not _range(c, "n", -1, 1 << 40):     # -1: automatic again
 				return "Bad amount."
 		"econ_set_subsidy":
 			if not _str(c, "good") or DE.good(String(c.good)) < 0:

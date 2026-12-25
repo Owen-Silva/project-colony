@@ -43,6 +43,7 @@ var fx_a: Label
 var fx_b: Label
 var auto_btn: Button
 var pick_buttons: Array = []
+var auto_res: Button          # small-5: "Auto" beside the reserve's Apply, while the number is the player's own
 var picked := 6              # DE good index shown in the subsidy / reserve rows (bread)
 var sub_title: Label
 var res_title: Label
@@ -348,6 +349,13 @@ func _build_goods(body: VBoxContainer) -> void:
 	_lever(right, "reserve", "Reserve", "econ_set_reserve", func(v): return EUI.num(v), RES_STEP, 0, RES_HI,
 		func(v): return CE.set_reserve(tick(), String(DE.GOOD_IDS[picked]), v), _fx_reserve,
 		"The state office sells only what is above this. Workshops and families leave a number you set yourself alone.")
+	var ap: Button = lv.reserve.ap
+	auto_res = EUI.button(ap.get_parent(), "Auto", 15)       # small-5: the way back from a number of your own
+	auto_res.name = "AutoReserve"
+	auto_res.tooltip_text = "The town sets this number itself again, as it did when the charter was signed."
+	auto_res.visible = false
+	ap.get_parent().move_child(auto_res, ap.get_index() + 1)
+	auto_res.pressed.connect(_auto_reserve)
 
 func _build_effect() -> void:
 	var c := EUI.card(self)
@@ -883,7 +891,23 @@ func _update_goods() -> void:
 	if rr < 0:
 		lv.reserve.st.set_disabled(true)
 		lv.reserve.ap.disabled = true
+	auto_res.visible = rr >= 0 and _own_reserve(gov, rr)
 	res_title.text = ("%s in stock: the state keeps a reserve" % nm) if rr >= 0 else ("%s is a service: no stock to reserve" % nm)
+
+## Did the player set the reserve of resource r himself? (JSON may bring the list as floats.)
+static func _own_reserve(gov: Dictionary, r: int) -> bool:
+	for q in gov.get("reserve_own", []):
+		if int(q) == r:
+			return true
+	return false
+
+func _auto_reserve() -> void:
+	lv.reserve.dirty = false
+	lv.reserve.st.set_value(int(lv.reserve.cur))
+	_mark(lv.reserve)
+	auto_res.visible = false                    # the next snapshot shows it again if the order was refused
+	send(CE.set_reserve_auto(tick(), String(DE.GOOD_IDS[picked])))
+	status("Sent: the town sets the %s reserve again. It takes effect within the hour." % String(DE.GOOD_NAMES[picked]).to_lower())
 
 # --- Snapshot reads -----------------------------------------------------------------------------------------------
 
@@ -1119,6 +1143,11 @@ func test_actions() -> Array:
 			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
 			step.call("reserve"),
 			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": 30}]},
+		{"name": "reserve planks automatic again", "scenario": "early", "do": func():
+			(pick_buttons[DE.good("planks")] as Button).pressed.emit()
+			if auto_res.visible:
+				auto_res.pressed.emit(),
+			"expect": [{"type": "econ_set_reserve", "good": "planks", "n": -1}]},
 		{"name": "borrow 10k", "scenario": "early", "do": func(): (bw.borrow as Button).pressed.emit(),
 			"expect": [{"type": "econ_gov_borrow", "n": 10000 * DE.MILLS}]},
 		{"name": "pay back 25k", "scenario": "crash", "do": func():
