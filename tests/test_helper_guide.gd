@@ -51,6 +51,17 @@ func test_helper_guide_names_every_building_tech_resource_difficulty(t) -> void:
 			missing.append("difficulty " + String(d))
 	t.check(missing.is_empty(), "missing from the guide: %s" % ", ".join(missing))
 
+func test_helper_guide_tells_of_cargo_routes(t) -> void:
+	var trip := _guide().get_slice("## Your first trip", 1).get_slice("\n## ", 0)
+	for words: String in ["\"Cargo route\"", "\"Start the route\"", "\"Stop the route\"", "\"Keep in town\"", "up to %d kinds" % GuideText.Routes.KINDS,
+			"at most %d in all each way" % GuideText.Manifest.MAX_GOODS, "(up to %d)" % GuideText.Routes.DAYS_MAX]:
+		t.check(trip.contains(words), "the space part says: %s" % words)
+
+func test_helper_guide_tells_who_stays_behind(t) -> void:
+	var trip := _guide().get_slice("## Your first trip", 1).get_slice("\n## ", 0)
+	for words: String in ["your last ship with fuel there", "without your hero, the game asks first", "Another rocket then has to come and get your hero"]:
+		t.check(trip.contains(words), "the space part says: %s" % words)
+
 func test_helper_guide_js_module_parses(t) -> void:
 	var text := _guide()
 	var js := GuideText.js_module(text)

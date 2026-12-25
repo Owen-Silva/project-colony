@@ -138,6 +138,7 @@ func scene_test_bio_flash_cover_waits_for_the_map_colours(t) -> void:
 		if _bare(m) > 0:
 			MapView._pal_planet = null
 			MapView._pal_avg.clear()
+			MapView._pal_known.clear()
 			resets += 1
 		_frame(m)
 		n += 1

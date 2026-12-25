@@ -282,6 +282,64 @@ static func ready(p: Planet) -> bool:
 static func progress(p: Planet) -> float:
 	return p.batch.share() if p != null and p.batch != null else -1.0
 
+## The table of a world's ground (which row a biome has, in which palette) with nothing painted: for the colours of a
+## planet that is not on the screen (ui/landing_picker.gd).
+static func plan_for(world) -> Planet:
+	var biomes: PackedByteArray = world.biome_set()
+	if biomes.is_empty():
+		biomes = PackedByteArray([0])
+	var pv: PackedByteArray = world.planet_pal().duplicate()
+	if pv.size() < biomes.size():
+		pv.resize(biomes.size())
+	return _plan(biomes, pv)
+
+## The planet with the ground of `plan` if its pictures are there, on the screen or only painted ahead; else null.
+## Installs nothing.
+static func painted(plan: Planet) -> Planet:
+	for p: Planet in [_current, _pending] + _orphans:
+		if p != null and p.biomes == plan.biomes and p.pal == plan.pal:
+			return p if p == _current or p.task < 0 or WorkerThreadPool.is_group_task_completed(p.task) else null
+	return null
+
+## What row `row` of a painted planet looks like: [its ground picture per Biomes.Kind (null = none), its first three
+## trees' pictures]. The same pictures before and after finish(p); a name of the base set wins, as in set_extras.
+static func looks(p: Planet, row: int) -> Array:
+	var set = Art.get_set()
+	var job: SlotJob = null
+	for j: SlotJob in p.jobs:
+		if j.row == row:
+			job = j
+	var pics: Dictionary = set.images
+	var names: Array = set.ground_names
+	var layers: Array = set.ground_images
+	var trees: Array = p.species[row].get("tree", []) if row < p.species.size() else []
+	if job != null:
+		var snap: Dictionary = set.base_snapshot()
+		pics = snap.names
+		names = snap.gnames
+		layers = snap.gimages
+		trees = slot_species(job.part, job.key, base_species(set)).tree
+	var grounds: Array = []
+	for k in Biomes.Kind.SPARE:
+		var mt: int = p.mat(row, TM.KIND_REP[k])
+		var nm: String = p.rows[mt][0] if mt < p.rows.size() else ""
+		if job != null:
+			var e = job.grounds.get(k)
+			if e is Array and e.size() >= 5 and job.part.ground_layer(e[0]) >= 0:
+				nm = e[0]
+		var i := names.find(nm)
+		var im = layers[i] if i >= 0 and i < layers.size() else null
+		if im == null and job != null and job.part.ground_layer(nm) >= 0:
+			im = job.part.ground_images[job.part.ground_layer(nm)]
+		grounds.append(im)
+	var tree_pics: Array = []
+	for nm in trees.slice(0, 3):
+		var im = pics.get(nm, pics.get(String(nm) + "#0"))
+		if im == null and job != null:
+			im = job.part.images.get(nm, job.part.images.get(String(nm) + "#0"))
+		tree_pics.append(im)
+	return [grounds, tree_pics]
+
 ## Install a planet (main thread): waits for its tasks if still running, puts its sprites and ground layers on
 ## the shared ArtSet (set_extras: with a threaded bake the atlas and layer images were already packed and
 ## mipmapped by the last row job, so only the uploads run here), fills its material rows and species, and makes

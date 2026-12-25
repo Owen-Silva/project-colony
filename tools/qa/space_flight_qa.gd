@@ -64,9 +64,29 @@ func _press(name: String) -> bool:
 		return false
 	if not Rect2(Vector2.ZERO, Vector2(root.size)).encloses(QA.rect_of(b)):
 		await qa.scroll_into_view(b)
+	if not await _in_list(b):
+		return check("'%s' can be scrolled to" % name, false, str(QA.rect_of(b)))
 	await qa.click(b)
 	await qa.wait(0.4)
 	return true
+
+## A button in a list that scrolls: turn the wheel over the list, as a player does, until the whole button shows. What is
+## cut off by the list can still be inside the window, and a click there lands on whatever is drawn below the list.
+func _in_list(c: Control) -> bool:
+	var sc: Node = c.get_parent()
+	while sc != null and not sc is ScrollContainer:
+		sc = sc.get_parent()
+	if sc == null:
+		return true
+	var view := Rect2()
+	for i in 40:
+		view = QA.rect_of(sc as Control).intersection(Rect2(Vector2.ZERO, Vector2(root.size)))
+		var r: Rect2 = QA.rect_of(c)
+		if r.position.y >= view.position.y - 1.0 and r.end.y <= view.end.y + 1.0:
+			return true
+		await qa.wheel(view.get_center(), r.position.y < view.position.y, 1)
+		await qa.frames(2)
+	return view.has_point(QA.center_of(c))
 
 ## Every visible word and button of a screen lies on the screen and inside `panel`, and no words are cut off.
 func _fits(what: String, scr: Node, panel: Control) -> void:
@@ -75,6 +95,8 @@ func _fits(what: String, scr: Node, panel: Control) -> void:
 	for n in scr.find_children("*", "Control", true, false):
 		var c := n as Control
 		if not c.is_visible_in_tree() or not (c is Label or c is Button) or c.size.x < 1.0:
+			continue
+		if c.get_window() != scr.get_window():     # the words of a tooltip: a window of its own, over the panel
 			continue
 		var in_list := false
 		var p := c.get_parent()
@@ -294,9 +316,13 @@ func _rec_shot(name: String) -> void:
 func _rec_off(what: String, most := 0.0) -> float:
 	var r: Dictionary = _rec.stop(what)
 	print("FLYQA note " + r.line)
+	if r.has("count"):
+		print("FLYCOUNT " + JSON.stringify({"what": what, "n": r.n, "mid": r.mid, "count": r.count}))
 	if most > 0.0:
 		var top := maxf(most, _idle_ms * 1.5)
 		check("no frame of the %s takes over %d ms" % [what, int(top)], r.top <= top, "%.1f, idle %.1f" % [r.top, _idle_ms])
+	if what == OS.get_environment("FLY_STOP"):    # cloud_space_frames_count.sh: nothing after this part is needed
+		_end()
 	return r.top
 
 ## The whole ship stands between the top bar and the bottom bar.

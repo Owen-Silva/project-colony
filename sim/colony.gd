@@ -939,7 +939,8 @@ func deposit_goods(r: int, n: int) -> int:
 
 ## SPACE: what was carried out of this town less what was carried in, by resource (people: key RES_COUNT), since the
 ## diary of its planet last looked (sim/space/books.gd): a town that sleeps does not use or make it every day. Never
-## noted at home, where nobody keeps a diary. Not saved: the diary takes it over before every save and hash.
+## noted at home, where nobody keeps a diary. Not saved: the diary takes it over at the end of every tick and of every
+## turn's orders (sim/space/universe.gd), so it is empty at every save and hash.
 var moved := {}
 
 func note_moved(r: int, n: int) -> void:

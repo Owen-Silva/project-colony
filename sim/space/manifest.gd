@@ -40,7 +40,7 @@ const NEAR := Defs.COLONY_RADIUS       # tiles from the crate a later landing ma
 
 const E_PLAYER := "There is nobody to send."
 const E_NOTHING := "Nothing was picked."
-const E_HERO := "You are not on this planet."
+const E_HERO := "You are not on this planet. Fly there first, or leave your hero off."
 const E_HERO_ABOARD := "You are already aboard."
 const E_DOWN := "You are knocked out: wait until you are back on your feet."
 const E_NO_TOWN := "You have no town here."
@@ -61,12 +61,12 @@ const E_BAD := "That can't be loaded."
 const E_NOT_YOURS := "That ship is not yours."
 const E_ELSEWHERE := "That ship is not on this planet."
 
-const E_EMPTY := "The ship is empty."
+const E_EMPTY := "The ship is empty. Add people or goods."
 const E_PICK := "Pick a place to land."
 const E_FULL := "There is no room for another player on that planet."
 const E_THERE := "You are already on that planet."
 const E_FOUND := "Bring at least one grown colonist to start a town there."
-const E_POP := "The town there is full: no more people fit."
+const E_POP := "The town there is full: no more people fit. Take people off the ship."
 const E_FAR := "Land closer to your town: within %d tiles of the crate."
 const E_CUT := "Nobody could walk from there to your town."
 
@@ -407,9 +407,11 @@ const SURE := 1
 const ROOM := 2
 const QUIET := 4
 
-## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none.
-static func pad_at(sim, pid: int) -> Vector2i:
+## The player's own landing pad with room for a ship, as the tile the ship stands on; (-1, -1) = none. `skip`: not these.
+static func pad_at(sim, pid: int, skip := []) -> Vector2i:
 	for id: int in Pad.of(sim, pid):
+		if id in skip:
+			continue
 		var b: Dictionary = sim.player(pid).colony.building(id)
 		if Pad.can_put(sim, b) == "":
 			return middle(b)
@@ -482,12 +484,18 @@ static func near_town(sim, pid: int, load_: Dictionary, how := 0) -> Vector2i:
 	if p == null or p.colony == null:
 		return Vector2i(-1, -1)
 	var no := {}                           # 4 by 4 blocks that already answered no: their neighbours say the same
+	# put_error() asks this last, after counting the room round the tile, which takes seconds for a town walled off from
+	# all the clear ground. The same tiles say no either way.
+	var walk: bool = how & SURE == 0 and (load_.has("people") or load_.has("squads") or load_.has("goods"))
 	for d in NEAR + 1:
 		for oy in range(-d, d + 1):
 			for ox in range(-d, d + 1, 1 if absi(oy) == d or d == 0 else 2 * d):
 				var q := Vector2i(posmod(p.colony.home.x + ox, Defs.WORLD_W), p.colony.home.y + oy)
 				var k := Vector2i(q.x >> 2, q.y >> 2)
 				if no.has(k) or not Landing._clear5(sim.world, q.x, q.y):
+					continue
+				if walk and not p.colony.crate_reach(q, NEAR):
+					no[k] = true
 					continue
 				var why := put_error(sim, pid, load_, q, how)
 				if why == "":

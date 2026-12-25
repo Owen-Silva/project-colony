@@ -1,6 +1,6 @@
 extends CanvasLayer
 ## SPACE: "Load the ship", opened from the launch pad's panel. Left: who goes (the hero yes or no, settlers 0 to 8), what a
-## first base needs and one button that packs for it. Right: the goods free in storage with minus and plus, and how much
+## first base needs and one button that packs for it. Right: my squads, each with a button (a squad goes whole), the goods free in storage with minus and plus, and how much
 ## still fits. Nothing leaves the town until "Load the ship" is pressed: the numbers here are a plan, started from what
 ## is already on the ship. More than that is sent as one load; less goes back first (the sim only takes all of it back)
 ## and the plan is sent as soon as the ship is empty. game/space_ui.gd owns it and calls refresh() four times a second.
@@ -14,16 +14,18 @@ const GT = preload("res://ui/game_theme.gd")
 const C = preload("res://ui/contract.gd")
 const Inventory = preload("res://ui/inventory.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
+const EconPhone = preload("res://ui/econ/econ_phone.gd")
 const Commands = preload("res://sim/commands.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const Families = preload("res://sim/families.gd")
 const Flights = preload("res://sim/space/flights.gd")
 const Ships = preload("res://sim/space/ship.gd")
 const Pad = preload("res://sim/space/pad.gd")
+const AD = preload("res://sim/army/army_defs.gd")
 const R = Defs.Res
 
 const WHY_RED := Color(0.62, 0.12, 0.08)
-const LEFT_W := 158                  # art px
+const LEFT_W := 144                  # art px
 const FIT_MARGIN := 4
 const MIN_ROWS := 40
 const STEPS := [-10, -1, 1, 10]
@@ -36,7 +38,16 @@ const BASE_GOODS := [[R.LOGS, 80], [R.STONE, 20], [R.PLANKS, 30]]
 const BASE_FOOD := 100
 const FOODS := [R.BREAD, R.MEAT, R.FOOD]
 const BASE_LINE := "A first base needs at least 1 grown settler. Bring food, logs and stone too: nobody there has any. It has room for %d goods."
+const NO_TOWN := C.NO_COLONY + "."
+const NO_GOODS := "There are no free goods in storage."
 const SHORT_LINE := "Not enough in town. %s."
+const NO_SOLDIERS := "You have no soldiers here. Train some at a Barracks."
+const SOLDIERS_H := 56               # art px: the squads' own list scrolls when it is longer, so the goods keep their room
+const RIGHT_W := 238
+const PANEL_W := 502                 # art px: the desktop page, both columns side by side
+const GOOD_COLS := 8                 # icon, name, in town, -10, -1, number, +1, +10
+const LOW_H := 360                   # art px: a window lower than this (a phone on its side) scrolls the page too
+const PAGE_BAR := Inventory.SCROLLBAR_W + 1
 const OVER_LINE := "The new base has room for %d of these %d goods. %d will wait on the ship."
 const NO_PILOT := "Pick your hero as the pilot."
 
@@ -62,8 +73,14 @@ var load_btn: Button
 var scroll: ScrollContainer
 var goods_box: Control               # the whole right side
 var rows: Array = []                 # per good: {cells, have, n, btns}
+var men_head: Control
+var men_lbl: Label
+var men_none: Label
+var men_scroll: ScrollContainer
+var men_list: VBoxContainer
+var men_rows: Array = []             # per squad: {box, lbl, btn, why, id}; id -1 = the soldiers who are on the ship
 var pad := -1
-var plan := {"hero": false, "people": 0, "goods": {}}
+var plan := nobody()                 # "soldiers": aboard already and staying there, "squads": ids of my squads that go too, "men": both
 var _uni = null
 var _sim = null
 var _me := 0
@@ -72,7 +89,17 @@ var _open := false
 var _can: Array = []                 # ids of the colonists who can go, eldest first
 var _wait := 0                       # ms: the ship is being emptied for a smaller plan (0 = no)
 var _fit_key := ""
+var _before: Array = []              # my squads just before the ship was emptied: who gets off is a new squad
 var _short := ""                     # its words, until the plan is changed by hand
+var _col: VBoxContainer
+var _cols: BoxContainer              # who goes | soldiers and goods; in `page` on a phone, one under the other when it is narrow
+var _grid: GridContainer
+var _side: HBoxContainer             # the grid and the room for the scroll bar
+var _bar_room: Control
+var _two := false                    # each good on two lines: a phone too narrow for the table
+var page: ScrollContainer            # the phone's one scroll: title, note and "Load the ship" stay in sight
+var _page_pad: MarginContainer
+var _phone := Vector3.ZERO           # the phone layout in use: (width in art px or 0, low window, ui_scale); ZERO = desktop
 
 func _init() -> void:
 	layer = 8
@@ -97,6 +124,7 @@ func _init() -> void:
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	center.add_child(panel)
 	var col := VBoxContainer.new()
+	_col = col
 	GT.set_sep(col, 5)
 	panel.add_child(col)
 	var top := HBoxContainer.new()
@@ -104,15 +132,24 @@ func _init() -> void:
 	title = _label(top, "Load the ship", "LoadTitle", 2)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_label(top, "Esc to close", "LoadEsc").modulate = Color(1, 1, 1, 0.7)
-	var cols := HBoxContainer.new()
-	GT.set_sep(cols, 6)
-	col.add_child(cols)
-	var who := _box(cols)
+	_cols = BoxContainer.new()
+	GT.set_sep(_cols, 6)
+	_cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(_cols)
+	var who := _box(_cols)
 	who.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL       # a fighter's screen has only this side
 	_left(who)
-	var goods := _box(cols)
+	var goods := _box(_cols)
 	goods_box = goods.get_parent()
 	_right(goods)
+	page = ScrollContainer.new()
+	page.name = "LoadPage"
+	page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	page.visible = false
+	col.add_child(page)
+	_page_pad = MarginContainer.new()
+	_page_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_child(_page_pad)
 	note = _label(col, "", "LoadNote")
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	GT.set_min(note, Vector2(300, 9))
@@ -129,6 +166,7 @@ func _ready() -> void:
 func _box(parent: Control) -> VBoxContainer:
 	var b := PanelContainer.new()
 	b.theme_type_variation = &"ResourceBar"
+	b.mouse_filter = Control.MOUSE_FILTER_PASS   # a finger on it moves the phone's page
 	parent.add_child(b)
 	var v := VBoxContainer.new()
 	GT.set_sep(v, 3)
@@ -170,10 +208,52 @@ func _left(v: VBoxContainer) -> void:
 	clear_btn = _button(v, "Take everything off", "ClearLoad")
 	clear_btn.pressed.connect(func():
 		_short = ""
-		plan = {"hero": false, "people": 0, "goods": {}}
+		plan = nobody()
 		refresh(_uni, _sim))
 
+## The squads of mine on this planet. A squad goes whole or not at all.
+func _soldiers(v: VBoxContainer) -> void:
+	men_head = HBoxContainer.new()
+	v.add_child(men_head)
+	var hd := _head(men_head, "Soldiers")
+	hd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	men_lbl = _label(men_head, "", "SoldierLine")
+	men_none = _label(v, NO_SOLDIERS, "NoSoldiers")
+	_wrap(men_none)
+	GT.set_min(men_none, Vector2(RIGHT_W, 0))
+	men_scroll = ScrollContainer.new()
+	men_scroll.name = "SoldierScroll"
+	men_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(men_scroll)
+	men_list = VBoxContainer.new()
+	GT.set_sep(men_list, 2)
+	men_scroll.add_child(men_list)
+
+func _men_row(i: int) -> Dictionary:
+	while men_rows.size() <= i:
+		var box := VBoxContainer.new()
+		GT.set_sep(box, 0)
+		men_list.add_child(box)
+		var h := HBoxContainer.new()
+		box.add_child(h)
+		var w := {"box": box, "id": -1}
+		w["lbl"] = _label(h, "", "Squad")
+		w.lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		w["btn"] = _button(h, "", "SquadGoes")
+		GT.set_min(w.btn, Vector2(52, 0))   # "Go along" and "Stay here" are one width: the buttons stand in a column
+		w.btn.pressed.connect(func(): _squad(int(w.id)))
+		var room := Control.new()        # the scroll bar stands beside the buttons, not on them
+		GT.set_min(room, Vector2(9, 0))
+		h.add_child(room)
+		w["why"] = _label(box, "", "SquadWhy")
+		w.why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		GT.set_min(w.why, Vector2(RIGHT_W - 9, 0))
+		w.why.add_theme_color_override("font_color", WHY_RED)
+		men_rows.append(w)
+	return men_rows[i]
+
 func _right(v: VBoxContainer) -> void:
+	_soldiers(v)
 	var h := HBoxContainer.new()
 	v.add_child(h)
 	var hd := _head(h, "Goods")
@@ -183,22 +263,24 @@ func _right(v: VBoxContainer) -> void:
 	room_bar.name = "RoomBar"
 	room_bar.show_percentage = false
 	room_bar.max_value = Manifest.MAX_GOODS
-	GT.set_min(room_bar, Vector2(238, 6))
+	GT.set_min(room_bar, Vector2(RIGHT_W, 6))
 	v.add_child(room_bar)
-	none_lbl = _label(v, "There are no free goods in storage.", "NoGoods")
+	none_lbl = _label(v, NO_GOODS, "NoGoods")
 	scroll = ScrollContainer.new()
 	scroll.name = "LoadScroll"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	var grid := GridContainer.new()
-	grid.columns = 8
+	_grid = grid
+	grid.columns = GOOD_COLS
 	GT.set_sep(grid, 3)
 	var side := HBoxContainer.new()      # the scroll bar stands beside the last buttons, not on them
+	_side = side
 	GT.set_sep(side, 0)
 	side.add_child(grid)
-	var bar_room := Control.new()
-	GT.set_min(bar_room, Vector2(9, 0))
-	side.add_child(bar_room)
+	_bar_room = Control.new()
+	GT.set_min(_bar_room, Vector2(9, 0))
+	side.add_child(_bar_room)
 	scroll.add_child(side)
 	for r in Defs.RES_COUNT:
 		var id: String = Defs.RES_IDS[r]
@@ -269,6 +351,7 @@ func open(uni, sim, me: int, p_pad: int, to: int) -> void:
 	plan = aboard()
 	root.visible = true
 	scroll.scroll_vertical = 0
+	page.scroll_vertical = 0
 	refresh(uni, sim)
 
 func close() -> void:
@@ -286,13 +369,17 @@ func is_open() -> bool:
 
 # --- The plan ----------------------------------------------------------------------------------
 
+static func nobody() -> Dictionary:
+	return {"hero": false, "people": 0, "goods": {}, "soldiers": 0, "squads": [], "men": 0}
+
 ## What is on this pad's ship now, in the plan's own shape.
 func aboard() -> Dictionary:
 	var s := ship_on(_uni, _sim, _me, pad)
 	var g := {}
 	for e in s.get("goods", []):
 		g[int(e[0])] = int(g.get(int(e[0]), 0)) + int(e[1])
-	return {"hero": bool(s.get("hero", false)), "people": int(s.get("people", 0)), "goods": g}
+	var men := int(s.get("soldiers", 0))
+	return {"hero": bool(s.get("hero", false)), "people": int(s.get("people", 0)), "goods": g, "soldiers": men, "squads": [], "men": men}
 
 ## The ship being loaded on this pad ({} = none yet).
 static func ship_on(uni, sim, me: int, p_pad: int) -> Dictionary:
@@ -316,6 +403,72 @@ func _crew(by: int) -> void:
 	_short = ""
 	plan.people = clampi(int(plan.people) + by, 0, _crew_max(aboard()))
 	refresh(_uni, _sim)
+
+## My squads on this planet, in id order.
+func _my_squads() -> Array:
+	var A = _sim.army
+	if A == null or _town() == null:
+		return []
+	return range(A.squads.n).filter(func(s): return A.squads.is_live(s) and A.squads.size(s) > 0 and int(A.squads.faction[s]) == AD.player_faction(_me) \
+			and _squad_error(s) != Manifest.E_SQUAD)
+
+## "" or the sim's reason why this squad can't step aboard, whatever else goes.
+func _squad_error(id: int) -> String:
+	return Manifest._squads_error(_sim, _town(), _me, [id], {})
+
+func _squad(id: int) -> void:
+	_short = ""
+	if id < 0:
+		plan.soldiers = 0 if int(plan.soldiers) > 0 else int(aboard().soldiers)
+	elif plan.squads.has(id):
+		plan.squads.erase(id)
+	else:
+		plan.squads.append(id)
+	refresh(_uni, _sim)
+
+## The soldiers who stay aboard and those of the squads that go. A squad that is gone or can't go any more is dropped.
+func _muster() -> void:
+	plan.squads = plan.squads.filter(func(id): return _squad_error(id) == "")
+	plan.men = int(plan.soldiers)
+	for id in plan.squads:
+		plan.men += int(_sim.army.squads.size(id))
+
+## The ship was emptied for a smaller plan: the soldiers who were to stay aboard are new squads in town now. They go again.
+func _again() -> void:
+	for id in _my_squads():
+		if int(plan.soldiers) > 0 and not _before.has(id) and not plan.squads.has(id) and _squad_error(id) == "":
+			plan.squads.append(id)
+	plan.soldiers = 0
+
+func _show_soldiers(on: Dictionary) -> void:
+	var has_town: bool = _town() != null
+	var ids := _my_squads()
+	if int(on.soldiers) > 0:
+		ids.push_front(-1)
+	_show(men_head, has_town or not ids.is_empty())
+	_show(men_none, has_town and ids.is_empty())
+	_show(men_scroll, not ids.is_empty())
+	_text(men_lbl, "%d of %d" % [plan.men, Manifest.MAX_SOLDIERS])
+	for i in maxi(ids.size(), men_rows.size()):
+		var w := _men_row(i)
+		_show(w.box, i < ids.size())
+		if i >= ids.size():
+			continue
+		var id := int(ids[i])
+		var n := int(on.soldiers) if id < 0 else int(_sim.army.squads.size(id))
+		var goes: bool = int(plan.soldiers) > 0 if id < 0 else plan.squads.has(id)
+		var why := ""
+		if not goes:
+			why = _squad_error(id) if id >= 0 else ""
+			if why == "" and int(plan.men) + n > Manifest.MAX_SOLDIERS:
+				why = Manifest.E_SOLDIERS % Manifest.MAX_SOLDIERS
+		w.id = id
+		var who := "On the ship" if id < 0 else "Squad %d" % (id + 1)      # its number in the army window
+		_text(w.lbl, "%s: %d soldier%s" % [who, n, "" if n == 1 else "s"])
+		_text(w.btn, "Stay here" if goes else "Go along")
+		_off(w.btn, why)
+		_text(w.why, why)
+		_show(w.why, why != "")
 
 func _good(r: int, by: int) -> void:
 	var n := int(plan.goods.get(r, 0))
@@ -360,7 +513,13 @@ static func over_line(p: Dictionary) -> String:
 
 ## What could be on the ship of this good: free in storage, and what is aboard already.
 func _have(r: int, on: Dictionary) -> int:
-	return Manifest.free_goods(_sim.colony, r) + int(on.goods.get(r, 0))
+	var c = _town()
+	return (Manifest.free_goods(c, r) if c != null else 0) + int(on.goods.get(r, 0))
+
+## MY colony on the planet of this ship, null = I have none there. Never `sim.colony`: that is player 0's.
+func _town():
+	var p = _sim.player(_me)
+	return p.colony if p != null else null
 
 func _crew_max(on: Dictionary) -> int:
 	return mini(Manifest.MAX_PEOPLE, int(on.people) + _can.size())
@@ -368,7 +527,8 @@ func _crew_max(on: Dictionary) -> int:
 ## Hero, a crew and goods for a first base, as far as the town has them. The hero only if he can go.
 func pack_base() -> void:
 	var on := aboard()
-	plan = {"hero": on.hero or hero_why() == "", "people": mini(BASE_PEOPLE, _crew_max(on)), "goods": {}}
+	plan = {"hero": on.hero or hero_why() == "", "people": mini(BASE_PEOPLE, _crew_max(on)), "goods": {},
+		"soldiers": plan.soldiers, "squads": plan.squads, "men": plan.men}
 	for e in BASE_GOODS:
 		_set_good(e[0], mini(int(e[1]), _have(e[0], on)))
 	var food := BASE_FOOD
@@ -402,6 +562,15 @@ func hero_why() -> String:
 		return Manifest.E_HERO
 	return Manifest.E_DOWN if int(p.hero.down) > 0 else ""
 
+## Who is not here can't stay here: where he is instead (as game/planet_view.gd hero_line says it), or that he is down.
+func _hero_line(aboard_now: bool) -> String:
+	if plan.hero:
+		return "Your hero goes along."
+	var at: int = _uni.where(_me)
+	if not aboard_now and at != _uni.id_of(_sim):
+		return "Your hero is on %s." % _uni.body_name(at) if at >= 0 else "Your hero is on a ship."
+	return "Your hero is knocked out." if hero_why() == Manifest.E_DOWN else "Your hero stays here."
+
 ## Ids of the grown colonists the sim lets go, one always staying behind to run the town.
 func _who_can(c) -> Array:
 	var out: Array = []
@@ -418,7 +587,7 @@ func _who_can(c) -> Array:
 
 ## Plan minus ship. {} = the plan is smaller somewhere: the ship has to be emptied first.
 func _more(on: Dictionary) -> Dictionary:
-	if (on.hero and not plan.hero) or int(plan.people) < int(on.people):
+	if (on.hero and not plan.hero) or int(plan.people) < int(on.people) or int(plan.soldiers) < int(on.soldiers):
 		return {}
 	for r in on.goods:
 		if int(plan.goods.get(r, 0)) < int(on.goods[r]):
@@ -429,6 +598,8 @@ func _more(on: Dictionary) -> Dictionary:
 	var n := int(plan.people) - int(on.people)
 	if n > 0:
 		want["people"] = _can.slice(0, n)
+	if not plan.squads.is_empty():
+		want["squads"] = plan.squads.duplicate()
 	var g: Array = []
 	for r in plan.goods:
 		var d := int(plan.goods[r]) - int(on.goods.get(r, 0))
@@ -441,13 +612,15 @@ func _more(on: Dictionary) -> Dictionary:
 static func same(a: Dictionary, b: Dictionary) -> bool:
 	if a.hero != b.hero or int(a.people) != int(b.people) or a.goods.size() != b.goods.size():
 		return false
+	if int(a.soldiers) != int(b.soldiers) or a.squads != b.squads:
+		return false
 	for r in a.goods:
 		if int(b.goods.get(r, 0)) != int(a.goods[r]):
 			return false
 	return true
 
 static func empty(p: Dictionary) -> bool:
-	return not p.hero and int(p.people) == 0 and p.goods.is_empty()
+	return not p.hero and int(p.people) == 0 and p.goods.is_empty() and int(p.men) == 0
 
 func send() -> void:
 	if not _open or _wait > 0 or load_btn.disabled:
@@ -460,6 +633,7 @@ func send() -> void:
 			close()
 			return
 		_wait = Time.get_ticks_msec()
+		_before = _my_squads()
 		refresh(_uni, _sim)
 		return
 	command.emit(Commands.space_load(_sim.tick, pad, want))
@@ -468,23 +642,28 @@ func send() -> void:
 # --- Drawing -----------------------------------------------------------------------------------
 
 func refresh(uni, sim) -> void:
-	if not _open or uni == null or sim == null or sim.colony == null:
+	if not _open or uni == null or sim == null:
 		return
 	_uni = uni
 	_sim = sim
-	_can = _who_can(sim.colony)
+	var town = _town()
+	_can = _who_can(town) if town != null else []
 	var pilot := kind_on(uni, sim, _me, pad) == Ships.Kind.FIGHTER
 	if pilot:
-		plan = {"hero": plan.hero, "people": 0, "goods": {}}
+		var hero = plan.hero
+		plan = nobody()
+		plan.hero = hero
 		_short = ""
 	for n in [crew_lbl, crew_row, base_btn, goods_box]:
 		_show(n, not pilot)
 	var on := aboard()
 	if _wait > 0:
 		if empty(on):                       # everything is back in town: now the smaller plan
+			_again()
 			var want := _more(on)
 			_wait = 0
-			command.emit(Commands.space_load(sim.tick, pad, want))
+			if not want.is_empty():
+				command.emit(Commands.space_load(sim.tick, pad, want))
 			close()
 			return
 		if Time.get_ticks_msec() - _wait > BACK_WAIT_MS:
@@ -493,7 +672,7 @@ func refresh(uni, sim) -> void:
 	var hw := hero_why()
 	if hw != "" and not on.hero and plan.hero:
 		plan.hero = false
-	_text(hero_lbl, "Your hero goes along." if plan.hero else "Your hero stays here.")
+	_text(hero_lbl, _hero_line(on.hero))
 	_text(hero_btn, "Stay here" if plan.hero else "Go along")
 	_off(hero_btn, "" if plan.hero or on.hero else hw)
 	var top := _crew_max(on)
@@ -501,8 +680,11 @@ func refresh(uni, sim) -> void:
 	_text(crew_lbl, "Settlers: %d of %d" % [plan.people, Manifest.MAX_PEOPLE])
 	_off(crew_minus, "" if int(plan.people) > 0 else "Nobody is picked yet.")
 	var full := "The ship has room for %d settlers." % Manifest.MAX_PEOPLE
-	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town.")
-	_text(crew_note, Flights.E_FIGHTER if pilot else "%d grown colonists can leave the town." % (_can.size() + int(on.people)))
+	_off(crew_plus, "" if int(plan.people) < top else full if top >= Manifest.MAX_PEOPLE else "Nobody else can leave the town." if town != null else NO_TOWN)
+	_text(crew_note, Flights.E_FIGHTER if pilot else "%d grown colonists can leave the town." % (_can.size() + int(on.people)) if town != null else NO_TOWN)
+	plan.soldiers = mini(int(plan.soldiers), int(on.soldiers)) if _wait == 0 else int(plan.soldiers)
+	_muster()
+	_show_soldiers(on)
 	var fresh: bool = _to >= 0 and not uni.planets_of(_me).has(_to)
 	_show(base_line, fresh and not pilot)
 	_text(short_lbl, _short)
@@ -520,6 +702,8 @@ func refresh(uni, sim) -> void:
 		any = any or see
 		for cell in w.cells:
 			_show(cell, see)
+		if _two:
+			_show(w.two, see)
 		if not see:
 			continue
 		_text(w.have, "%d in town" % (have - n))
@@ -533,6 +717,7 @@ func refresh(uni, sim) -> void:
 			elif n >= have:
 				e = "All of it is on the ship."
 			_off(w.btns[i], e)
+	_text(none_lbl, NO_GOODS if town != null else NO_TOWN)
 	_show(none_lbl, not any)
 	_show(scroll, any)
 	var why := why_not(on)
@@ -556,13 +741,15 @@ func why_not(on: Dictionary) -> String:
 		return "All of this is on the ship."
 	return ""
 
-## "Your hero, 4 settlers and 120 goods."
+## "Your hero, 4 settlers, 12 soldiers and 120 goods."
 static func load_line(p: Dictionary) -> String:
 	var out: Array = []
 	if p.hero:
 		out.append("your hero")
 	if int(p.people) > 0:
 		out.append("%d settler%s" % [p.people, "" if int(p.people) == 1 else "s"])
+	if int(p.men) > 0:
+		out.append("%d soldier%s" % [p.men, "" if int(p.men) == 1 else "s"])
 	var n := _count(p)
 	if n > 0:
 		out.append("%d goods" % n)
@@ -592,17 +779,113 @@ func _fit() -> void:
 		return
 	var vp := root.get_viewport().get_visible_rect().size
 	var k := float(GT.scale_for(vp))
+	if _fit_phone(vp):
+		return
+	var men := minf(men_list.get_combined_minimum_size().y, SOLDIERS_H * k)
+	if men_scroll.custom_minimum_size.y != men:
+		men_scroll.custom_minimum_size = Vector2(0, men)
+		men_scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
 	var want := (scroll.get_child(0) as Control).get_combined_minimum_size().y
 	var other := panel.get_combined_minimum_size().y - (scroll.custom_minimum_size.y if scroll.is_visible_in_tree() else 0.0)
-	var key := "%s|%d|%d" % [vp, int(want), int(other)]
+	var head := scroll.position.y + 8.0 * k if scroll.is_visible_in_tree() else 0.0          # the goods column's own head: the left column may be the taller one
+	var key := "%s|%d|%d|%d" % [vp, int(want), int(other), int(head)]
 	if key == _fit_key:
 		return
 	_fit_key = key
 	var reserve := GameMenuBar.reserve_px(vp)
 	root.offset_bottom = -reserve
-	var head := scroll.position.y + 8.0 * k          # the goods column's own head: the left column may be the taller one
 	var room := vp.y - reserve - 2.0 * FIT_MARGIN * k
 	var fixed := title.get_combined_minimum_size().y + note.get_combined_minimum_size().y + load_btn.get_combined_minimum_size().y + 40.0 * k
 	var h := floorf(clampf(room - fixed - head, minf(want, MIN_ROWS * k), want))
 	scroll.custom_minimum_size = Vector2(0, h)
 	scroll.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * k
+
+## A window too narrow or too low for the desktop page: the columns move into one page that scrolls (narrow: one under the
+## other), the lists in it are as long as they are, and the buttons are big enough for a thumb. False = the desktop page.
+func _fit_phone(vp: Vector2) -> bool:
+	var k := float(GT.ui_scale)
+	var low := vp.x >= 320.0 and vp.y < LOW_H * float(GT.scale_for(vp))
+	var w := EconPhone.narrow(vp, PANEL_W + (PAGE_BAR if low else 0), FIT_MARGIN)
+	var now := Vector3(w, 1.0 if low else 0.0, k) if low or w > 0.0 else Vector3.ZERO
+	if now != _phone:
+		_lay_out(now)
+	if now == Vector3.ZERO:
+		return false
+	var free := (w if w > 0.0 else floorf(vp.x / k) - 2.0 * FIT_MARGIN) * k - panel.get_theme_stylebox(&"panel").get_minimum_size().x
+	var box := scroll.get_parent().get_parent() as PanelContainer
+	if w > 0.0 and not _two and _grid.get_combined_minimum_size().x > free - PAGE_BAR * k - box.get_theme_stylebox(&"panel").get_minimum_size().x:
+		_two_lines(true)
+	EconPhone.settle(_cols, free - PAGE_BAR * k)
+	EconPhone.settle(note, free)
+	EconPhone.settle(load_btn, free)
+	var reserve := GameMenuBar.reserve_px(vp)
+	root.offset_bottom = -reserve
+	var want := _page_pad.get_combined_minimum_size().y
+	var other := panel.get_combined_minimum_size().y - page.custom_minimum_size.y
+	var h := floorf(clampf(vp.y - reserve - 2.0 * FIT_MARGIN * k - other, minf(want, MIN_ROWS * k), want))
+	if page.custom_minimum_size.y != h:
+		page.custom_minimum_size = Vector2(0, h)
+	return true
+
+## Each good on two lines (icon, name, "in town" | the buttons and the number, over the whole width), or back in the table.
+func _two_lines(on: bool) -> void:
+	if on == _two:
+		return
+	_two = on
+	_grid.columns = 1 if on else GOOD_COLS
+	GT.set_sep(_grid, 8 if on else 3)
+	for w: Dictionary in rows:
+		var lines: Array = [_grid, _grid]
+		if on:
+			var two := VBoxContainer.new()
+			two.name = "Two_" + String(w.n.name).trim_prefix("Goes_")
+			two.visible = w.n.visible
+			two.size_flags_horizontal = Control.SIZE_EXPAND_FILL   # else the buttons stop where "in town" stops
+			GT.set_sep(two, 2)
+			lines = [HBoxContainer.new(), HBoxContainer.new()]
+			for h: HBoxContainer in lines:
+				GT.set_sep(h, 3)
+				two.add_child(h)
+			_grid.add_child(two)
+			w["two"] = two
+		for i in w.cells.size():
+			var c: Control = w.cells[i]
+			c.get_parent().remove_child(c)
+			lines[0 if i < 3 else 1].add_child(c)
+			if i == 1 or i > 2:              # "in town" is set in _lay_out
+				c.size_flags_horizontal = Control.SIZE_EXPAND_FILL if on else Control.SIZE_FILL
+		if not on:
+			_grid.remove_child(w.two)
+			w.two.queue_free()
+			w.erase("two")
+
+func _lay_out(now: Vector3) -> void:
+	var was_phone := _phone != Vector3.ZERO
+	var phone := now != Vector3.ZERO
+	var thin := now.x > 0.0
+	_phone = now
+	_fit_key = ""
+	for c: Control in [_cols, note, load_btn]:
+		EconPhone.restore(c)
+	_two_lines(false)
+	if phone != was_phone:
+		_cols.get_parent().remove_child(_cols)
+		if phone:
+			_page_pad.add_child(_cols)
+		else:
+			_col.add_child(_cols)
+			_col.move_child(_cols, 1)
+	page.visible = phone
+	_cols.vertical = thin
+	_page_pad.add_theme_constant_override(&"margin_right", PAGE_BAR * GT.ui_scale)
+	page.get_v_scroll_bar().custom_minimum_size.x = Inventory.SCROLLBAR_W * GT.ui_scale
+	GT.set_min(panel, Vector2(now.x, 0))
+	if phone:                                # the lists in the page do not scroll on their own
+		scroll.custom_minimum_size = Vector2.ZERO
+		men_scroll.custom_minimum_size = Vector2.ZERO
+	_bar_room.visible = not thin
+	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL
+	_side.size_flags_horizontal = _grid.size_flags_horizontal   # else the goods take no more than they need
+	for w: Dictionary in rows:               # "1200 in town" takes a second line where the row has no room for it
+		w.have.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if thin else TextServer.AUTOWRAP_OFF
+		w.have.size_flags_horizontal = Control.SIZE_EXPAND_FILL if thin else Control.SIZE_FILL

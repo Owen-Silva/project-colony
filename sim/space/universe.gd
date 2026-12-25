@@ -39,11 +39,11 @@ const Relations = preload("res://sim/army/relations.gd")
 
 const HOME := 0
 const STARTS := 5           # round a planet: from each good_spots() looks for one place
-const HOME_ONLY := ["pause", "speed"]
+const HOME_ONLY := ["pause", "speed", "pact"]   # (a pact is between two players: home's table, wherever they stand)
 const EVERYWHERE := ["player_online", "player_offline", "player_names", "player_banned", "world_opened", "difficulty", "pvp",
 	"towns_home"]          # each awake planet takes these
 const PAD_ORDERS := ["space_load", "space_unload", "space_launch", "orbit_go"]   # those of them that need their planet awake
-const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name",   # not one planet's: flights.gd
+const SHIP_ORDERS := ["space_load", "space_unload", "space_launch", "space_land", "space_name", "space_route",   # not one planet's: flights.gd
 	"orbit_go", "orbit_task", "orbit_drop", "orbit_fire", "orbit_lift"]                      # orbit.gd
 const AWAY_PER_PLAYER := 1   # awake towns away from home one player may have
 const AWAY_PER_WORLD := 4    # and the whole game
@@ -71,6 +71,8 @@ var _known_of := PackedInt64Array()
 var _known := {}         # pid -> what _share_research last saw: derived, never saved or hashed
 var _part := {}          # a load on its way (load_step): {out, at: the row of space.bodies, -1 = home, sim, i: its next part}
 var _gal = null          # the galaxy, made from home's seed when first asked for: derived, never saved or hashed
+const NOT_YET := -2
+var _goal := NOT_YET      # target() of that galaxy
 
 func _init(p_home = null) -> void:
 	home = p_home if p_home != null else Sim.new()
@@ -255,6 +257,10 @@ func _catch_up_rules(s, since := -1) -> void:
 		s._set_difficulty(home.difficulty)
 	if s.relations != null and home.relations != null and s.relations.pvp_setting != home.relations.pvp_setting:
 		s.relations.set_pvp(home.relations.pvp_setting, 0, s.tick)
+	if s.relations != null and home.relations != null:        # one day of notice for everybody: what is left of home's
+		var left: int = home.relations.notice_left(home.tick)
+		if s.relations.notice_left(s.tick) != left:
+			s.relations.armed_at = s.tick + left
 
 ## How long he has really been away: this planet's clock stood still while it slept, home's never does. Without this his
 ## grace of OFFLINE_GRACE_TICKS would start again at every waking. Home may have let him off the grace (relations.gd
@@ -423,6 +429,84 @@ func _follow() -> void:
 		if id != HOME:
 			bodies[id].paused = home.paused
 			bodies[id].speed = home.speed
+	_lead()
+
+## Pacts: every other planet asks home's table (relations.gd `lead`), and its soldiers and turrets know of a pact made or
+## over at once, as they do after a load.
+func _lead() -> void:
+	if home.relations == null:
+		return
+	var bits: int = home.relations.pact_bits()
+	for id: int in ids:
+		var s = bodies[id]
+		if id == HOME or s.relations == null:
+			continue
+		if s.relations.lead != home:
+			s.relations.follow(home)
+		if s.relations.told != bits:
+			s.relations.told = bits
+			if s.army != null:
+				s._rel_sync()
+
+## Home learns who has a town on another planet, awake or asleep, and whose soldiers from orbit are down there: he may deal,
+## and his pacts live on without a town at home. Of him who has neither anywhere they end. Read anew each time, so a machine
+## that has just joined knows the same.
+func _know_towns(act := true) -> void:
+	var r = home.relations
+	if r == null:
+		return
+	var there := 0
+	var pairs := 0                       # who is down against whom on the planets awake (Relations.came)
+	var men := 0
+	for id: int in ids:
+		if id != HOME:
+			for p in bodies[id].players:
+				if p.colony != null:
+					there |= 1 << p.pid
+			if bodies[id].relations != null:
+				pairs |= bodies[id].relations.came
+	for id: int in naps:
+		var here := 0
+		for town: Dictionary in naps[id].books.get("towns", []):
+			here |= 1 << int(town.pid)
+		for pid: int in naps[id].war:       # in its list of wars and no town there: his soldiers are (Drops.wake_for)
+			if (here >> pid) & 1 == 0:
+				men |= 1 << pid
+		there |= here
+	r.towns_away = there
+	r.came_away = pairs
+	r.men_away = men | r.came_pids(pairs)
+	r.made.clear()
+	r.away_off = 0
+	for pid in home.players.size():
+		if r._elsewhere(pid) and not r.live(pid) and not online(pid):
+			r.away_off |= 1 << pid
+	if not act or r.pacts.is_empty():
+		return
+	var bits: int = r.pact_bits()
+	for pid in home.players.size():
+		if not r.live(pid):
+			if not r._elsewhere(pid) and not r.came_any(pid):
+				r.clear_pacts(pid)
+			else:
+				r._rest_offers(pid, online(pid), home.tick)
+	if r.pact_bits() != bits and home.army != null:
+		home._rel_sync()
+
+## A pact made at home just now: squads on the other planets stop attacking too.
+func _stand_down() -> void:
+	var r = home.relations
+	if r == null or r.made.is_empty():
+		return
+	for e: Array in r.made:
+		for id: int in ids:
+			var s = bodies[id]
+			if id != HOME and s.relations != null and s.army != null:
+				s.relations._stand_down(s, e[0], e[1])
+				s.relations._stand_down(s, e[1], e[0])
+		for id: int in Rest.nap_ids(self):
+			Rest.pact_made(self, naps[id], e[0], e[1])
+	r.made.clear()
 
 # --- The step ----------------------------------------------------------------------------
 
@@ -443,6 +527,7 @@ func _step() -> void:
 		home.step()
 		return
 	_sync_afar()
+	_know_towns()
 	home.step()
 	_settle()
 	for id: int in ids:
@@ -456,6 +541,8 @@ func _step() -> void:
 	if not left.is_empty():
 		Flights.remind(self)
 	_share_research()
+	Rest.gather(self)
+	_know_towns()
 
 ## Commands that are due, with the tick standing still (paused, or a turn's start).
 func apply_due() -> void:
@@ -470,6 +557,7 @@ func _apply_due() -> void:
 		_run_orders()
 		return
 	_sync_afar()
+	_know_towns()
 	home.apply_due()
 	_settle()
 	for id: int in ids:
@@ -480,6 +568,8 @@ func _apply_due() -> void:
 		for id: int in Rest.nap_ids(self):
 			if int(naps[id].wake) >= 0:
 				Rest.wake(self, id)
+	Rest.gather(self)
+	_know_towns()
 
 ## Ship orders come after the planets' own of the same turn, in the order they were given.
 func _run_orders() -> void:
@@ -512,6 +602,7 @@ func _needs(cmd: Dictionary) -> int:
 ## Home has moved: the other planets take over its pause and speed, its new players and who is where.
 func _settle() -> void:
 	_follow()
+	_stand_down()
 	_roster()
 	_sync_afar()
 
@@ -591,6 +682,7 @@ func _tell_all(cmd: Dictionary) -> void:
 	if ty == "towns_home":
 		Rest.towns_home(self, pid)
 		Orbit.removed(self, pid)
+		Rest.Routes.stop_all(self, pid)
 	for id: int in ids:
 		var c := _bare(cmd).duplicate()
 		if ty == "player_online" and where(pid) != id:
@@ -738,6 +830,35 @@ func _load_space(sp: Dictionary) -> void:
 		left[int(e[0])] = int(e[1])
 	ids = bodies.keys()
 	ids.sort()
+	_one_table()
+	_lead()
+	_know_towns(false)
+
+## A save from when every planet had pacts of its own: home's table takes them over, awake planets first (relations.gd
+## take_over). A sleeping one still has them in its text, so it is marked and read once.
+func _one_table() -> void:
+	if home.relations == null:
+		return
+	var old := false
+	for id: int in ids:
+		var s = bodies[id]
+		if id != HOME and s.relations != null and not s.relations.pacts.is_empty():
+			home.relations.take_over(s.relations._pact_flat(), s.tick, home.tick)
+			old = true
+	for id: int in Rest.nap_ids(self):
+		var n: Dictionary = naps[id]
+		if not n.has("led"):
+			var rel: Dictionary = Rest.old_pacts(n)
+			if not rel.is_empty():
+				home.relations.take_over(rel.rows, rel.tick, home.tick)
+				n["led"] = true
+				old = true
+	if old:                          # that build wrote down nothing for the planets that sleep in such a peace
+		for a in home.players.size():
+			for b in range(a + 1, home.players.size()):
+				if home.relations.pact_of(a, b) != 0:
+					for id: int in Rest.nap_ids(self):
+						Rest.pact_made(self, naps[id], a, b, true)
 
 # --- What the screens ask (handoffs/space-wire-api.md, frozen) ----------------------------------------------------------
 # Every call here is a look: it changes nothing a step reads.
@@ -745,14 +866,19 @@ func _load_space(sp: Dictionary) -> void:
 func gal():
 	if _gal == null or _gal.world_seed != home.seed:
 		_gal = Galaxy.new(home.seed)
+		_goal = NOT_YET
 	return _gal
 
 ## The one planet a ship can go to in the first release: the first solid planet of the home system. -1 = none.
 func target() -> int:
-	for id: int in gal().body_ids(Galaxy.system_of(HOME)):
-		if id != HOME and bool(gal().body(id).get("landable", false)):
-			return id
-	return -1
+	var g = gal()
+	if _goal == NOT_YET:               # every ship on a route asks, and it is the same as long as the galaxy is
+		_goal = -1
+		for id: int in g.body_ids(Galaxy.system_of(HOME)):
+			if id != HOME and bool(g.body(id).get("landable", false)):
+				_goal = id
+				break
+	return _goal
 
 func body_name(id: int) -> String:
 	return gal().body_name(id)
@@ -782,6 +908,7 @@ func _ship_row(r: Dictionary) -> Dictionary:
 		"soldiers": Manifest.soldiers_in(l), "goods": goods,
 		"kind": kind, "hp": int(r.get("hp", Ships.HP_MAX[kind])), "hp_max": int(Ships.HP_MAX[kind]),
 		"task": int(r.get("task", 0)) if ph == Ships.Ph.ORBIT else -1, "shots": int(Ships.SHOTS[kind]) - int(r.get("sh", 0)),
+		"route": r.get("route", {}),
 		"load_max": {"people": Manifest.MAX_PEOPLE, "soldiers": Manifest.MAX_SOLDIERS, "goods": Manifest.MAX_GOODS}}
 
 func planets_of(pid: int) -> Array:
@@ -939,13 +1066,13 @@ func orbit_alarms(pid: int) -> Array:
 func can_order(pid: int, body: int, type: String) -> String:
 	var kind := OrderTable.of(type)
 	if kind == "":
-		return "That is not an order you can give from another planet." if where(pid) != body else ""
+		return "That is not an order you can give from another planet. Go there to do it." if where(pid) != body else ""
 	var s = bodies.get(body)
 	if s == null and not asleep(body):
 		return "You have not been to %s yet." % body_name(body)
 	if kind == OrderTable.HERO:
 		if where(pid) < 0:
-			return "Your hero is on a ship."
+			return "Your hero is on a ship. You can do that again once it has landed."
 		return "" if where(pid) == body else "Your hero has to be on %s for that." % body_name(body)
 	if where(pid) != body and not planets_of(pid).has(body):
 		return "You have no town on %s." % body_name(body)

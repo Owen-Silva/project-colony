@@ -40,6 +40,10 @@ extends Node
 ## Nothing of it is ever seen (the cover is on top, and it is gone before the cover goes). COLONY_PREWARM_SWATCH=0
 ## turns it off (perf A/B only); a string of part letters keeps only those parts (probe attribution; SWATCH_PARTS
 ## lists them; unset = all). COLONY_PREWARM_LOG=1 prints what the swatch put and its build ms (the probe sets it).
+## Lane space-left (part f): the see-through fade of tall art (tall_fade.gdshader) is on no screen at load; its first use
+## was the first landing (llvmpipe: ~100 ms in that picture) or, at home, the first walk behind a tall building. Those
+## are drawn at >= 1x, so this one piece takes the nearest filter although stage 1's world is mipmapped.
+## Part g: dusk can be the first time the night pass reads an L8 mask instead of the default white texture.
 
 const FAR_ZOOM := 0.5          # = command_mode.ENTER_ZOOM (every zoom < 1 shares its draw state)
 const MAP_MIN := 2             # map frames at least ...
@@ -54,7 +58,8 @@ const CitArt = preload("res://game/art/citizens_art.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const SWATCH_PX := 6.0         # world px per swatch piece (3 screen px at FAR_ZOOM)
 const SWATCH_ALPHA := 0.05     # near-transparent as well as under the cover (0 would be culled: no draw, no compile)
-const SWATCH_PARTS := "toswlb"        # world: t tunic, o objects, s sash, w draws; labels: l draws, b banner
+const TALL_FADE = preload("res://game/art/tall_fade.gdshader")
+const SWATCH_PARTS := "toswflbg"      # world: t tunic, o objects, s sash, w draws, f tall fade; labels: l draws, b banner; g night grade
 
 static var done := false          # this process has prewarmed (tests reset it)
 static var force := false         # tests: prewarm on the headless display too
@@ -73,7 +78,7 @@ var _floor0 := -1.0               # main._zoom_floor_at then (the overscroll bea
 var _over := false
 var _t0 := 0                      # Time.get_ticks_msec() when the cover went up
 var label: Label = null           # the cover's "Loading world..." (made once the cover is LABEL_MS old)
-var _swatch: Array = []           # stage 1's swatch roots (the world one, the labels one); freed after that frame
+var _swatch: Array = []           # stage 1's swatch roots, freed after that frame
 static var _sash_tex: ImageTexture = null   # the swatch's NPOT mipmapped strip stand-in (made once)
 
 ## One swatch piece that draws as the labels layer does (citizen_view._draw: tag boxes, leader lines, the two pixel
@@ -296,6 +301,10 @@ func _put_swatch() -> void:
 		wd.icon = icon
 		wd.position = Vector2(3, 0) * SWATCH_PX
 		w.add_child(wd)
+	if parts.contains("f"):   # (pad and rocket textures: mipmapped, not a power of two, as the strip)
+		var fade := ShaderMaterial.new()
+		fade.shader = TALL_FADE
+		_swatch_sprite(w, _sash_strip(), fade, 3, CanvasItem.TEXTURE_FILTER_NEAREST)
 	main.world_root.add_child(w)
 	_swatch.append(w)
 	# the citizen labels layer (its own filter, synced above): tags, bubbles, a banner at the parent filter
@@ -310,11 +319,33 @@ func _put_swatch() -> void:
 			_swatch_sprite(l, CitArt.banner(1), null, 1)
 		cv.add_child(l)
 		_swatch.append(l)
+	if parts.contains("g") and main.get("night") != null:
+		var g := _swatch_root("PrewarmGrade", Vector2.ZERO)
+		var patch := ColorRect.new()
+		patch.size = Vector2.ONE * SWATCH_PX
+		patch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		patch.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		patch.material = _dusk_material(main.night.mat.shader)
+		g.add_child(patch)
+		main.night.add_child(g)   # share the night pass's screen copy; the cover hides even its opaque output
+		_swatch.append(g)
 	if OS.get_environment("COLONY_PREWARM_LOG") == "1":
 		var n := 0
 		for r in _swatch:
 			n += r.get_child_count()
 		print("SWATCH parts=%s pieces=%d build_ms=%.2f" % [parts, n, (Time.get_ticks_usec() - t0) / 1000.0])
+
+## KeyMask at 1280x720 and 2x is 256x160 (power-of-two width only). Leave the live pass alone.
+static func _dusk_material(shader: Shader) -> ShaderMaterial:
+	var im := Image.create_empty(8, 6, false, Image.FORMAT_L8)
+	im.fill(Color.WHITE)
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("key_mask", ImageTexture.create_from_image(im))
+	mat.set_shader_parameter("keyed_on", 1)
+	mat.set_shader_parameter("darkness", 0.1)
+	mat.set_shader_parameter("key_inv", Vector2.ONE / SWATCH_PX)
+	return mat
 
 func _swatch_root(nm: String, at: Vector2) -> Node2D:
 	var r := Node2D.new()
@@ -323,13 +354,14 @@ func _swatch_root(nm: String, at: Vector2) -> Node2D:
 	r.position = at   # (world_root and the follow-viewport labels layer: world px = their canvas px)
 	return r
 
-func _swatch_sprite(parent: Node2D, tex: Texture2D, mat: Material, slot: int) -> void:
+func _swatch_sprite(parent: Node2D, tex: Texture2D, mat: Material, slot: int, filt := CanvasItem.TEXTURE_FILTER_PARENT_NODE) -> void:
 	if tex == null:
 		return
 	var sp := Sprite2D.new()
 	sp.texture = tex
 	sp.centered = false
 	sp.material = mat
+	sp.texture_filter = filt
 	sp.position = Vector2(slot, 1) * SWATCH_PX
 	sp.scale = Vector2.ONE * (SWATCH_PX / maxf(1.0, float(tex.get_width())))
 	parent.add_child(sp)

@@ -527,6 +527,7 @@ func _found_colony(p, spot: Vector2i) -> void:
 	colony.tick = maxi(0, tick - 1)   # lane first-turn: a step's clock between two steps (founded while paused: orders come first). After the landing: its people keep their "born"
 	_enter_player(players[was])
 	_wire_others()
+	_rel_key = 1 if _rel_key > 0 else -1   # the new town's walls have no masks yet: the next _rel_sync sets them, whatever its key (1 is no real key; > 0 = tables are up)
 
 ## Every colony's `others`: the other colonies, pid order.
 func _wire_others() -> void:
@@ -1241,7 +1242,7 @@ const COLONY_CHEATS := ["give", "unlock_tech", "research", "start_fire", "wear",
 const NO_COLONY_OK := ["move", "gather", "attack", "waypoint", "letter_read", "pause", "speed", "difficulty", "cheat",
 	"army_spawn", "pvp", "player_join", "player_online", "player_offline", "player_names", "player_banned",
 	"world_opened", "towns_home",
-	"pact"]                 # (may_deal() in relations.gd says who may: also a player who has only soldiers here)
+	"pact"]                 # (may_deal() in relations.gd says who may: also one whose town is on another planet, or with only soldiers there)
 const SOLDIER_CMDS := ["army_order", "army_focus", "squad_set"]   # ... and these while soldiers of his stand here (orbit-3)
 
 ## Has player `pid` a living squad on this planet?
@@ -1775,7 +1776,7 @@ func _step_multi() -> void:
 	if tick >= ne:
 		_raids_event()   # raids.gd H2/H3: one int compare on every tick that is not a raid event
 	_flush_hero()       # creatures may have hurt player 0's hero
-	if relations != null and (relations.active() or _rel_key > 0 or _rel_came != 0 or _dip_moved()):
+	if relations != null and (relations.active() or _rel_key > 0 or _rel_came != 0 or _dip_moved() or relations.has_pacts()):
 		if not relations.pacts.is_empty(): relations.pact_step(self)   # pacts-a1: offers and notices that end now
 		_rel_sync()     # relations.gd H3 + walls shield (wire-b): 2+ colonies (or the last war tables to undo)
 	var live: int = army.live
@@ -3465,7 +3466,14 @@ func state_array() -> Array:
 		a.append(["land_rules", JSON.stringify(land_rules, "", true)])   # only in a world begun by new_world
 	if not joining.is_empty():
 		a.append(_joining_state())   # fix13: only while a colony is on its way (older hashes unchanged)
+	if ids_kept() > 0:
+		a.append(["ids", ids_kept()])   # SPACE: only on a planet whose last town is gone (all others unchanged)
 	return a
+
+## SPACE: the world's id counter while no colony is there to carry it into the save and the hash: the last town here is
+## gone, and the next one goes on counting where that one stopped. 0 = a colony carries it, or nothing was ever counted.
+func ids_kept() -> int:
+	return world.next_id if world.next_id > 1 and rules_colony() == null else 0
 
 ## fix13 (rc-review-player #2): the hashed part of the join queue: each colony on its way and how far its landing
 ## search has got (the counters every machine reaches on the same tick: steps, units, memo / flood memo / seen
@@ -3603,6 +3611,8 @@ func to_dict(lend := false) -> Dictionary:
 		d["goals"] = pd["goals"]   # lane goal-cards: player 0's goals at the top level (optional; from_dict reads it)
 	if not land_rules.is_empty():
 		d["land_rules"] = land_rules.duplicate()   # optional: only in a world begun by new_world
+	if ids_kept() > 0:
+		d["ids"] = ids_kept()   # SPACE: optional, only on a planet whose last town is gone
 	if mp_world():   # MP-CORE (net/MP_CONTRACT.md 5): optional; a single-player save never has it
 		var pl: Array = [_player_id(players[0])]
 		for i in range(1, players.size()):
@@ -3753,6 +3763,7 @@ func _load_world(d: Dictionary) -> void:
 		colony.from_dict(d["colony"])
 	elif typeof(d.get("land_rules")) == TYPE_DICTIONARY:
 		colony = null   # begun by new_world: player 0 has no colony here
+		world.next_id = maxi(1, int(d.get("ids", 1)))   # (a colony of another player brings its own: from_dict)
 	else:
 		colony.land(hero_tile())   # v1 save (no colony yet): a fresh landing where the hero stood
 	if typeof(d.get("land_rules")) == TYPE_DICTIONARY:

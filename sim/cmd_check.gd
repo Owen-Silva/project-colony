@@ -76,9 +76,9 @@ const FIELDS := {
 	"econ_gov_borrow": "n:N", "econ_gov_repay": "n:N", "econ_set_freight_cap": "n:N", "econ_freight_cover": "on:F",
 	"econ_freight_nationalize": "co:N", "econ_freight_privatize": "line:N",
 	"held_town": "",             # (its three fields: below)
-	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean.
+	# SPACE: "body" (which planet an order is for) is read by Universe.body_of; what is aboard ("want") by Flights.clean, a route by Routes.clean.
 	"space_rocket": "pad:N on:F kind:N", "space_load": "pad:N want:D", "space_unload": "pad:N", "space_launch": "pad:N to:N x:X y:X",
-	"space_land": "ship:N x:X y:X", "space_name": "ship:N name:T",
+	"space_land": "ship:N x:X y:X", "space_name": "ship:N name:T", "space_route": "ship:N pad:N route:D",
 	"orbit_go": "ship:N pad:N to:N", "orbit_task": "ships:L task:N foe:N aim:N",   # (their shape: _orbit_ok)
 	"orbit_drop": "ship:N x:X y:X", "orbit_fire": "ship:N x:X y:X", "orbit_lift": "ship:N row:N",
 }
@@ -138,6 +138,10 @@ static func refusal(cmd: Dictionary) -> String:
 			var d = cmd.get("d")
 			if d is Dictionary and not (text(d.get("kind", ""), MAX_SHORT) and num(d.get("arg", 0))):
 				return "Bad directive."
+		"space_route":          # ({} clears it; the ranges are the sim's own)
+			var rt = cmd.get("route")
+			if not (rt is Dictionary and rt.is_empty()) and load("res://sim/space/routes.gd").clean(rt) == null:
+				return T_BROKEN
 		"held_town":
 			if not (cmd.get("op") is String):
 				return "Can't do that: unknown choice."

@@ -90,6 +90,7 @@ func launch(id: int, to: int, now: int, ticks: int) -> String:
 	r.t1 = now + clampi(ticks, TRIP_MIN, TRIP_MAX)
 	r.ph = Ph.WAY
 	_leave_orbit(r)
+	r.erase("gnd")
 	return ""
 
 ## The landing tile, picked on the way or over the planet; again to change it. (-1, -1) takes it back.
@@ -110,6 +111,7 @@ func choose(id: int, at: Vector2i, now := -1) -> String:
 	r.at = [at.x, at.y] if at.x >= 0 else []
 	if at.x < 0 and r.has("down"):
 		back_up(r)
+	r.erase("gnd")                           # routes.gd: it looks for ground by itself at once again
 	return ""
 
 ## It was on its way down out of orbit and has no place to land: up there it stays.
@@ -139,6 +141,7 @@ func turn_round(id: int, now: int) -> String:
 	r.t1 = now
 	r.at = []
 	r.ph = Ph.LOADING
+	r.erase("gnd")
 	return ""
 
 ## Take an EMPTY ship off the list (landed for good, or lost and told). False while it still carries anything.
@@ -188,6 +191,10 @@ func from_dict(d: Dictionary) -> void:
 	next_id = int(d.get("next", 1))
 	rows = ints(sorted(d.get("rows", [])))
 	rows.sort_custom(func(a, b): return int(a.id) < int(b.id))
+	for r: Dictionary in rows:               # routes.gd ground(); anything else there is no wait
+		var g = r.get("gnd", [])
+		if r.has("gnd") and not (g is Array and g.size() == 2 and g[0] is int and g[1] is int and g[0] > 0):
+			r.erase("gnd")
 
 var _seen: Array = []     # the rows as canonical() last saw them, and what it made of them: never saved, never hashed
 var _sorted: Array = []

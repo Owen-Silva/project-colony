@@ -472,7 +472,7 @@ func _signature() -> int:
 				h = _mix(h, int(rel.pvp_on()) + 2 * int(rel.war(t)))
 				h = _mix(h, t / (AD.TPS * 10))
 				for p in sim.players.size():
-					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t))
+					h = _mix(h, int(rel.live(p)) + 2 * rel.shield_state(p, t) + 64 * int(rel.has_town(p)))
 					h = _mix(h, rel.pact_of(me, p) + 4 * int(rel.pact_left(me, p, t) > 0) + 8 * int(rel.may_deal(me, p)))
 		T_DEFENCES:
 			for row in defence_rows():
@@ -1386,7 +1386,7 @@ func _build_relations() -> void:
 			continue
 		n += 1
 		var bits := PackedStringArray([MeView.label(sim, p)])
-		if not rel.live(p) and not rel.may_deal(me, p):
+		if not rel.has_town(p) and not rel.may_deal(me, p):
 			bits.append("gone")
 		else:
 			if not rel.live(p):
@@ -1396,7 +1396,7 @@ func _build_relations() -> void:
 				bits.append("Allies" if pact == 2 else "Peace")
 				if rel.pact_left(me, p, t) > 0:
 					bits.append("ends in %s" % _fmt_ticks(rel.pact_left(me, p, t)))
-			else:
+			elif rel.live(p) or rel.came_pair(me, p):      # (soldiers from orbit fight without a town)
 				bits.append("HOSTILE" if rel.hostile(AD.player_faction(me), AD.player_faction(p), t) else "at peace")
 			var pt: int = rel.protected_left(p, t)
 			if pt > 0:

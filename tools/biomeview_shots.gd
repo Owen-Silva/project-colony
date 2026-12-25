@@ -157,6 +157,7 @@ func _bench(sim, h: Vector2i) -> void:
 			_tag, budget, k, times[times.size() / 2], times[times.size() * 9 / 10], worst, over])
 	MapView._pal_planet = null
 	MapView._pal_avg.clear()
+	MapView._pal_known.clear()
 	var pw := 0
 	var pc := 0
 	var ptot := 0

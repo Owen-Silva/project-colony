@@ -4,11 +4,14 @@ extends "res://tools/qa/mp_real.gd"
 ## Both machines must stay in step the whole way: one reload ("Your world fell out of step") and the check fails.
 ##   host : loads, picks a place, flies there and back with real presses.
 ##   late : stands beside the pad: sees the launch and the landing in the world, and in the player list where he is.
+##          Then she packs settlers and goods of HER town and launches too. That town is made while she is out for a moment
+##          (she joins, leaves, joins again): a town made on one machine during the game would be a world out of step.
 ## Same MPQA CHECK / NOTE / SHOT lines as mp_real.gd.
 
 const Rig = preload("res://tools/qa/space_rig.gd")
 const Commands = preload("res://sim/commands.gd")
 const FrameRec = preload("res://tools/qa/frame_rec.gd")
+const LandProbe = preload("res://tools/qa/land_probe.gd")     # LAND_PROBE=1: what is in the longest picture of the first landing
 
 const TARGET_MS := 100.0
 var rec                               # the time of every frame (frame_rec.gd)
@@ -39,8 +42,8 @@ func _tap(name: String) -> bool:
 	await qa.wait(0.5)
 	return true
 
-func _ship() -> Dictionary:
-	var l: Array = main.uni.ships(0)
+func _ship(pid := 0) -> Dictionary:
+	var l: Array = main.uni.ships(pid)
 	return l[0] if not l.is_empty() else {}
 
 func rec_on() -> void:
@@ -79,8 +82,8 @@ func shot(name: String) -> void:
 func _until_tick(at: int, sec: float) -> bool:
 	return await until(func(): return main.uni.tick >= at, sec)
 
-func _phase(ph: int, sec: float) -> bool:
-	return await until(func(): return int(_ship().get("phase", -1)) == ph, sec)
+func _phase(ph: int, sec: float, pid := 0) -> bool:
+	return await until(func(): return int(_ship(pid).get("phase", -1)) == ph, sec)
 
 ## What the player list says beside this player.
 func _place_of(pid: int) -> String:
@@ -119,6 +122,13 @@ func _sp_host() -> void:
 	main.set_hand("")
 	flag("code", code)
 	flag("late_go")
+	var first := await wait_flag("late_out", 600.0)      # she was here and left again: now her town can be made
+	if first != "":
+		var she: int = first.to_int()
+		check("my friend has left", "not here", str(main.sim.players[she].present), await until(func(): return not main.sim.players[she].present, 20.0))
+		var hers: Dictionary = Rig.town(main.sim, she, 2)
+		check("room for her town", "a spot", str(hers.keys()), not hers.is_empty())
+		flag("late_town", "0" if hers.is_empty() else str(int(hers.pad.id)))
 	var lp := await wait_flag("late_in", 600.0)
 	if not check("the friend is in the world", "her number", lp, lp != ""):
 		return
@@ -171,6 +181,7 @@ func _sp_host() -> void:
 	main.select_building(int(pad.id))
 	await qa.wait(0.6)
 	flag("launching")
+	var probe = LandProbe.attach(main) if OS.get_environment("LAND_PROBE") == "1" else null
 	rec_on()
 	if not await _tap("FlightLaunch"):
 		return
@@ -187,13 +198,19 @@ func _sp_host() -> void:
 	var end := int(_ship().end)
 	await _until_tick(end - 270, 420.0)
 	rec_off("flight there")
+	main.autosave()                      # a save on one machine only, with the ship on its way: the hashes must stay the same
+	await qa.wait(1.0)
 	rec_on()
+	if probe != null:
+		probe.start(end)
 	for at in [-75, 60, 120]:            # no picture near the landing itself: its frames are what is measured
 		await _until_tick(end + at, 30.0)
 		await shot("sp_down_%s%d" % ["m" if at < 0 else "p", absi(at)])
 	check("my hero landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0))
 	await qa.wait(5.0)
 	rec_off("first landing")
+	if probe != null:
+		await probe.finish_window()
 	await shot("sp_landed")
 	check("the name top left is this planet's", main.uni.body_name(to), main.hud_survival.planet_label.text, main.hud_survival.planet_label.text == main.uni.body_name(to))
 	_steady("host, over there")
@@ -239,7 +256,11 @@ func _sp_host() -> void:
 	await shot("sp_home")
 	check("I see my town at home", "0", str(main.space_ui.here()), main.space_ui.here() == 0)
 	_steady("host, home")
-	await wait_flag("late_done", 60.0)
+	var she: int = lp.to_int()
+	check("I see my friend's ship leave too", "phase 1", "", await _phase(1, 400.0, she))
+	flag("host_saw_her")
+	await wait_flag("late_done", 90.0)
+	_steady("host, at the end")
 
 func _sp_late() -> void:
 	var code := await wait_code(600.0)
@@ -249,6 +270,14 @@ func _sp_late() -> void:
 	if r == "names":
 		r = await names_continue("Lata")
 	if not check("the friend plays", "playing", r, await until(func(): return main.playing, 90.0)):
+		return
+	await qa.wait(3.0)
+	var pid := my_pid()
+	await leave_game("the friend leaves for a moment")
+	flag("late_out", str(pid))
+	var my_pad := (await wait_flag("late_town", 120.0)).to_int()
+	r = await ui_join(code, 60.0)
+	if not check("she is back as the same player", "playing, %d" % pid, "%s, %d" % [r, my_pid()], await until(func(): return main.playing, 90.0) and my_pid() == pid):
 		return
 	await qa.wait(3.0)
 	flag("late_in", str(my_pid()))
@@ -269,6 +298,7 @@ func _sp_late() -> void:
 	flag("late_quiet")
 	await _busy("the friend")
 	await wait_flag("launching", 300.0)
+	var probe = LandProbe.attach(main) if OS.get_environment("LAND_PROBE") == "1" else null
 	rec_on()
 	if not check("I see his ship leave", "phase 1", str(_ship()), await _phase(1, 60.0)):
 		return
@@ -284,12 +314,17 @@ func _sp_late() -> void:
 	await shot("sp_list_ship")
 	await clear_ui()
 	var to: int = main.uni.target()
-	await _until_tick(int(_ship().end) - 270, 420.0)
+	var landing := int(_ship().end)
+	await _until_tick(landing - 270, 420.0)
 	rec_on()
+	if probe != null:
+		probe.start(landing)
 	if not check("he landed", "planet %d" % to, str(main.uni.where(0)), await until(func(): return main.uni.where(0) == to, 420.0)):
 		return
 	await qa.wait(5.0)
 	rec_off("his first landing, seen by the friend")
+	if probe != null:
+		await probe.finish_window()
 	said = await _place_of(0)
 	check("the list names his planet", "On " + main.uni.body_name(to), said, said.contains("On " + main.uni.body_name(to)))
 	await shot("sp_list_planet")
@@ -310,4 +345,52 @@ func _sp_late() -> void:
 	said = await _place_of(0)
 	check("the list says Online again", "Online", said, said.contains("Online"))
 	_steady("friend, he is home")
+	await clear_ui()
+	await _her_ship(pid, my_pad)
 	flag("late_done")
+
+## The friend's own flight: settlers and goods out of HER town, never the host's.
+func _her_ship(pid: int, pad: int) -> void:
+	var mine = main.sim.players[pid].colony
+	var ls = main.space_ui.load_screen
+	main.select_building(pad)
+	await qa.wait(0.6)
+	if not await _tap("FlightLoad"):
+		await shot("sp_her_no_panel")
+		return
+	var logs: int = ls.Manifest.free_goods(mine, DefsQ.Res.LOGS)
+	check("the window shows my own logs", str(logs), str(ls._have(DefsQ.Res.LOGS, ls.aboard())), absi(ls._have(DefsQ.Res.LOGS, ls.aboard()) - logs) <= 5)
+	await _tap("PackBase")
+	await shot("sp_her_load")
+	var want: Dictionary = ls.plan.duplicate(true)
+	var had: int = mine.agents.size()
+	var his: int = main.sim.players[0].colony.agents.size()
+	await _tap("LoadShip")
+	await _phase(0, 10.0, pid)
+	var ship := _ship(pid)
+	check("4 settlers of mine are aboard, with my hero", "4 and my hero", str(ship), int(want.people) == 4 and int(ship.get("people", 0)) == 4 and bool(ship.get("hero", false)))
+	check("they left my town, not his", "%d and %d" % [had - 4, his], "%d and %d" % [mine.agents.size(), main.sim.players[0].colony.agents.size()],
+		mine.agents.size() == had - 4 and main.sim.players[0].colony.agents.size() >= his)
+	await qa.wait(1.0)
+	if ls.is_open():
+		await qa.tap(KEY_ESCAPE)
+	main.select_building(pad)
+	await qa.wait(0.6)
+	await _tap("FlightWhere")
+	await qa.click(main.space_ui.space_map.screen_pos(main.uni.target()))
+	await qa.wait(0.4)
+	await _tap("TravelGo")
+	await until(func(): return main.space_ui.picker.is_open(), 12.0)
+	await until(func(): return not main.space_ui.picker.looking(), 12.0)
+	await qa.wait(1.0)
+	await shot("sp_her_picker")
+	await _tap("Place1")
+	await _tap("LandHere")
+	main.select_building(pad)
+	await qa.wait(0.6)
+	await _tap("FlightLaunch")
+	check("my ship is on its way", "phase 1", str(_ship(pid)), await _phase(1, 10.0, pid))
+	check("my own flight screen opens", "open", "", await until(func(): return main.space_ui.flight.is_open(), 30.0))
+	await shot("sp_her_flight")
+	await wait_flag("host_saw_her", 60.0)
+	_steady("friend, on my own ship")

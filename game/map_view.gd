@@ -355,7 +355,8 @@ static var _palette_tex: ImageTexture
 static var _palette_img: Image
 static var _pal_planet = null                   # the BiomeBake planet the palette rows follow (null: fallbacks)
 static var _pal_todo: Array = []                # biome ids whose rows wait for their baked looks
-static var _pal_work: Array = []                # [biome, next kind, colours so far] of the row being measured
+static var _pal_work: Array = []                # the row being measured (_measure)
+static var _pal_known := {}                     # biome | palette << 8 -> its measured row, of every planet seen or painted ahead
 static var _pal_drawn := PackedByteArray()      # biome id -> the palette value its row was last painted for (PlanetParams.pal)
 static var _pal_avg := {}                       # ground image instance id / tree image ids -> mean Color
 
@@ -458,19 +459,88 @@ static func _row_from_kinds(by_kind: Array) -> Array:
 			out[t] = by_kind[k]
 	return out
 
-static func _palette_row(b: int, cols: Array) -> void:
+static func _palette_row(b: int, cols: Array, im: Image = _palette_img) -> void:
 	for i in cols.size():
-		_palette_img.set_pixel(i, b, cols[i])
+		im.set_pixel(i, b, cols[i])
 	for i in DEP_COLORS.size():
-		_palette_img.set_pixel(DEP_ID + i, b, DEP_COLORS[i])
-	_palette_img.set_pixel(DEP_NONE, b, Color(0, 0, 0, 0))
-	_palette_img.set_pixel(OCEAN_DEEP, b, P.WATER[0].lerp(P.WATER[1], 0.35))
-	_palette_img.set_pixel(255, b, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
+		im.set_pixel(DEP_ID + i, b, DEP_COLORS[i])
+	im.set_pixel(DEP_NONE, b, Color(0, 0, 0, 0))
+	im.set_pixel(OCEAN_DEEP, b, P.WATER[0].lerp(P.WATER[1], 0.35))
+	im.set_pixel(255, b, Color(0, 0, 0, 0))       # never blitted: transparent (the fog pass covers it)
+
+## Biome b's row on planet p (a BiomeBake.Planet, painted or only planned; null = gen 1): the one word on what colour a
+## tile has on any map. Measured from the planet's own ground once that was painted, until then its fallback in its own
+## palette. A biome without a recipe draws row 0's looks in the world, so its map row is MAP_COLORS too.
+static func planet_row(p, b: int) -> Array:
+	var row := _row_in(p, b)
+	if row <= 0:
+		return palette_row_fallback(b)
+	if BiomeBake.recipes_ready() and BiomeBake.recipe_for(b) == null:
+		return MAP_COLORS
+	var pv: int = p.row_pal[row]
+	return _pal_known[b | pv << 8] if _pal_known.has(b | pv << 8) else palette_row_fallback(b, pv)
+
+static func _row_in(p, b: int) -> int:
+	if p == null or p.gen1 or b >= 256:
+		return 0
+	var row: int = p.row_of[b]
+	return row if row < p.row_pal.size() else 0
+
+## The palette of a planet that is not on the screen, as palette_texture's picture (the picker of a landing place).
+static func palette_of(p) -> Image:
+	var im := Image.create_empty(256, PAL_ROWS, false, Image.FORMAT_RGBA8)
+	im.fill(UNEXPLORED)
+	for b in PAL_ROWS:
+		if b == 0 or p.biomes.has(b):
+			_palette_row(b, planet_row(p, b), im)
+	return im
+
+## One look of a planet that is not on the screen is measured, once its pictures are painted (BiomeBake.painted). `work`
+## is the caller's, empty at first. True = palette_of(plan) has no fallback colours any more.
+static func measure_ahead(plan, work: Array) -> bool:
+	if not BiomeBake.recipes_ready():
+		return false
+	if work.is_empty():
+		for b: int in plan.row_biome:
+			var row := _row_in(plan, b)
+			if row > 0 and not _pal_known.has(b | plan.row_pal[row] << 8) and BiomeBake.recipe_for(b) != null:
+				work.append_array([b, 0, [], []])
+				break
+		if work.is_empty():
+			return true
+	var p = BiomeBake.painted(plan)
+	if p != null and _measure(p, work):
+		work.clear()
+	return false
+
+## The next look of the row `work` = [biome, next Biomes.Kind, colour per kind, BiomeBake.looks]; true = the row is known.
+static func _measure(p, work: Array) -> bool:
+	var b: int = work[0]
+	var k: int = work[1]
+	var cols: Array = work[2]
+	var row: int = p.row_of[b]
+	if k == 0:
+		work[3] = BiomeBake.looks(p, row)
+	var ground := _image_avg(work[3][0][k])
+	if ground.a <= 0.0:
+		ground = palette_row_fallback(b, p.row_pal[row])[TM.KIND_REP[k]]
+	if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
+		var tree := _trees_avg(work[3][1])
+		if tree.a > 0.0:
+			ground = tree.lerp(ground, 0.15)
+		else:
+			ground = ground.darkened(0.3)
+	cols.append(ground)
+	work[1] = k + 1
+	if k + 1 < Biomes.Kind.SPARE:
+		return false
+	cols.append(cols[Biomes.Kind.OPEN])
+	_pal_known[b | p.row_pal[row] << 8] = _row_from_kinds(cols)
+	return true
 
 ## Follow the planet's baked looks (main thread; the map and the minimap call it before Regions.update). A new
-## planet resets every row to its fallback and queues its biome rows; then each call measures at most
-## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome
-## whose material row was not baked draws row 0's looks in the world, so its map row is MAP_COLORS too. A biome in
+## planet resets every row to planet_row and queues the biome rows not measured yet; then each call measures at most
+## PAL_STEPS_PER_FRAME ground layers / tree lists (cached by image) and uploads a row once it is complete. A biome in
 ## another palette than its row was painted in (planet-look) gets the shifted fallback at once, not the last planet's.
 ## budget_usec > 0 (under the landing cover): more steps, for about that long. One a frame shows a joiner the fallback
 ## colours (an orange autumn plain) for a second and more after the cover is gone.
@@ -486,48 +556,24 @@ static func refresh_palette(budget_usec := 0) -> void:
 		if _pal_drawn.is_empty():
 			_pal_drawn.resize(PAL_ROWS)
 		for b in PAL_ROWS:
-			var row: int = p.row_of[b] if p != null and not p.gen1 and b < 256 else 0
-			if row > 0 and row < p.baked.size():
-				var pv: int = p.row_pal[row]
-				if p.baked[row]:
-					_pal_todo.append(b)
-					if pv != _pal_drawn[b]:
-						_palette_row(b, palette_row_fallback(b, pv))
-						dirty = true
-				else:
-					_palette_row(b, MAP_COLORS)
-					dirty = true
-				_pal_drawn[b] = pv
-			else:
-				_palette_row(b, palette_row_fallback(b))
-				_pal_drawn[b] = 0
-				dirty = true
+			var row := _row_in(p, b)
+			var pv: int = p.row_pal[row] if row > 0 else 0
+			if row > 0 and p.baked[row] and not _pal_known.has(b | pv << 8):
+				_pal_todo.append(b)
+				if pv == _pal_drawn[b]:
+					continue
+			_palette_row(b, planet_row(p, b))
+			_pal_drawn[b] = pv
+			dirty = true
 		if dirty:
 			_palette_tex.update(_palette_img)
 	var steps := 0
-	while (steps < PAL_STEPS_PER_FRAME or Time.get_ticks_usec() - t0 < budget_usec) and (not _pal_todo.is_empty() or not _pal_work.is_empty()):
+	while (steps < PAL_STEPS_PER_FRAME or Time.get_ticks_usec() - t0 < budget_usec) and palette_waits():
 		if _pal_work.is_empty():
-			_pal_work = [_pal_todo.pop_front(), 0, []]          # biome, next Biomes.Kind, colour per kind
-		var b: int = _pal_work[0]
-		var k: int = _pal_work[1]
-		var row: int = p.row_of[b]
-		var cols: Array = _pal_work[2]
-		var mt: int = p.mat(row, TM.KIND_REP[k])
-		var ground: Color = _layer_avg(p.rows[mt][0] if mt < p.rows.size() else "")
-		if ground.a <= 0.0:
-			ground = palette_row_fallback(b, p.row_pal[row])[TM.KIND_REP[k]]
-		if k == Biomes.Kind.FOREST:                           # trees stand on the forest ground: the trees' colour
-			var tree := _trees_avg(p.species[row].get("tree", []) if row < p.species.size() else [])
-			if tree.a > 0.0:
-				ground = tree.lerp(ground, 0.15)
-			else:
-				ground = ground.darkened(0.3)
-		cols.append(ground)
+			_pal_work = [_pal_todo.pop_front(), 0, [], []]
 		steps += 1
-		_pal_work[1] = k + 1
-		if k + 1 >= Biomes.Kind.SPARE:
-			cols.append(cols[Biomes.Kind.OPEN])
-			_palette_row(b, _row_from_kinds(cols))
+		if _measure(p, _pal_work):
+			_palette_row(_pal_work[0], planet_row(p, _pal_work[0]))
 			_palette_tex.update(_palette_img)
 			_pal_work = []
 
@@ -543,13 +589,17 @@ static func _layer_avg(name: String) -> Color:
 	var li: int = set.ground_layer(name)
 	if li < 0 or li >= set.ground_images.size():
 		return Color(0, 0, 0, 0)
-	var im: Image = set.ground_images[li]
-	var key := im.get_instance_id()
+	return _image_avg(set.ground_images[li])
+
+static func _image_avg(im) -> Color:
+	if im == null:
+		return Color(0, 0, 0, 0)
+	var key: int = im.get_instance_id()
 	if _pal_avg.has(key):
 		return _pal_avg[key]
 	var c := Color(0, 0, 0, 0)
 	if not im.is_compressed() and im.get_width() > 0:
-		var d := im.duplicate() as Image
+		var d := (im as Image).duplicate() as Image
 		if d.get_format() != Image.FORMAT_RGBA8:
 			d.convert(Image.FORMAT_RGBA8)
 		if not d.has_mipmaps():
@@ -571,17 +621,11 @@ static func _sum(a: PackedFloat32Array) -> float:
 
 ## Mean colour of the opaque pixels of up to 3 tree sprites (~1k samples each), cached by the images (two
 ## planets draw the same names in different palettes); alpha 0 = none.
-static func _trees_avg(names: Array) -> Color:
-	if names.is_empty():
+static func _trees_avg(ims: Array) -> Color:
+	if ims.is_empty():
 		return Color(0, 0, 0, 0)
-	var set = Art.get_set()
-	var ims: Array = []
 	var key := ""
-	for nm in names.slice(0, 3):
-		var im = set.images.get(nm)
-		if im == null:
-			im = set.images.get(String(nm) + "#0")
-		ims.append(im)
+	for im in ims:
 		key += "%d," % (im.get_instance_id() if im is Image else 0)
 	if _pal_avg.has(key):
 		return _pal_avg[key]

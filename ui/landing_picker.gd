@@ -8,12 +8,14 @@ extends CanvasLayer
 ##   explore  my sim/explore.gd there, or null: only what somebody has seen is shown, plus the ground round the spots
 ##   check    (x, y) -> "" or the reason why not (Universe.landing)
 ##   mine     the middles of my towns there (Vector2i)
-## Nothing here changes the world. The ground is drawn from the map's own palette, one chunk of tiles per step.
+## Nothing here changes the world, nor what the screen behind it draws. The ground has the colours that planet's own map
+## has (MapView.planet_row), one chunk of tiles per step.
 
 const Defs = preload("res://sim/defs.gd")
 const Landing = preload("res://sim/space/landing.gd")
 const Biomes = preload("res://sim/biomes/biome_defs.gd")
 const MapView = preload("res://game/map_view.gd")
+const BiomeBake = preload("res://game/art/biome_bake.gd")
 const GT = preload("res://ui/game_theme.gd")
 const PixelFont = preload("res://ui/theme/pixel_font.gd")
 const GameMenuBar = preload("res://ui/menu_bar.gd")
@@ -23,10 +25,11 @@ const P = preload("res://game/art/palette.gd")
 
 signal chosen(body: int, spot: Vector2i, line: String, ship: int)
 signal closed
+signal found_world(world)             # the ground is there: game/space_ui.gd has it painted ahead
 
 const VIEW := Vector2i(330, 214)      # the ground's size, art px
 const TILE := 3                       # art px per tile
-const LIST_W := 178
+const LIST_W := 144
 const SEEN_R := 26                    # tiles shown round a suggested place
 const N := Defs.CHUNK_SIZE
 const BUDGET_USEC := 3000             # a frame's share for drawing ground
@@ -74,6 +77,11 @@ var _mid: BoxContainer
 var _side: VBoxContainer
 var _tip: Label
 var _tex := {}                        # Vector2i chunk (x unwrapped) -> ImageTexture
+var _stale := {}                      # chunks of _tex in the planet's fallback colours: drawn again, shown until then
+var _look = null                      # the planet's BiomeBake.plan_for: its colours, not those of the planet on the screen
+var _pal: Image = null                # MapView.palette_of(_look)
+var _known := false                   # _pal is measured from the planet's own ground
+var _work: Array = []                 # MapView.measure_ahead's
 var _press := Vector2.INF
 var _dragged := false
 var _rows: Array[Button] = []
@@ -228,6 +236,11 @@ func open(what: Dictionary, search, explore, check: Callable, mine: Array) -> vo
 	spots = []
 	lines = []
 	_tex = {}
+	_stale = {}
+	_look = null
+	_pal = null
+	_known = false
+	_work = []
 	_press = Vector2.INF
 	_open = true
 	done = what.get("done", Callable())
@@ -256,7 +269,11 @@ func _look_on() -> void:
 		return
 	_search.step()
 	_done = _search.done
-	_world = _search.world
+	if _world == null and _search.world != null:
+		_world = _search.world
+		_look = BiomeBake.plan_for(_world)
+		_pal = MapView.palette_of(_look)
+		found_world.emit(_world)
 	var had := spots.size()
 	for at: Vector2i in _search.spots.slice(had):
 		spots.append(at)
@@ -289,6 +306,10 @@ func close() -> void:
 	_check = Callable()
 	done = Callable()
 	_tex = {}
+	_stale = {}
+	_look = null
+	_pal = null
+	_work = []
 	closed.emit()
 
 func _make_rows() -> void:
@@ -427,10 +448,16 @@ func _process(_delta: float) -> void:
 	if _world == null:
 		return
 	var t0 := Time.get_ticks_usec()
+	if not _known and MapView.measure_ahead(_look, _work):
+		_known = true
+		_pal = MapView.palette_of(_look)
+		for c: Vector2i in _tex:
+			_stale[c] = true
 	for c: Vector2i in _chunks_in_view():
-		if _tex.has(c):
+		if _tex.has(c) and not _stale.has(c):
 			continue
-		_tex[c] = _chunk(c)
+		_stale.erase(c)
+		_tex[c] = ImageTexture.create_from_image(_chunk(c))
 		ground.queue_redraw()
 		if Time.get_ticks_usec() - t0 > BUDGET_USEC:
 			return
@@ -440,23 +467,27 @@ func _process(_delta: float) -> void:
 		_rows[i].text = "%d. %s" % [i + 1, lines[i]]
 		_say()
 
-## One chunk of ground as a picture, one px per tile: the map's colours where it may be shown, fog elsewhere.
-func _chunk(c: Vector2i) -> ImageTexture:
+## One chunk of ground as a picture, one px per tile: the colours of this planet's own map where it may be shown,
+## fog elsewhere.
+func _chunk(c: Vector2i) -> Image:
 	var im := Image.create_empty(N, N, false, Image.FORMAT_RGB8)
 	im.fill(FOG)
-	var pal: Image = null
+	var deep := PackedByteArray()
 	for y in N:
 		for x in N:
 			var tx := c.x * N + x
 			var ty := c.y * N + y
 			if not shown(tx, ty):
 				continue
-			if pal == null:
-				MapView.palette_texture()
-				pal = MapView._palette_img
 			var wx := posmod(tx, Defs.WORLD_W)
-			im.set_pixel(x, y, pal.get_pixel(_world.tile(wx, ty), clampi(_world.biome(wx, ty), 0, MapView.PAL_ROWS - 1)))
-	return ImageTexture.create_from_image(im)
+			var t: int = _world.tile(wx, ty)
+			if t == Defs.Terrain.WATER:
+				if deep.is_empty():
+					deep = _world.gen.ocean_deep_rect(posmod(c.x * N, Defs.WORLD_W), c.y * N, N, N)
+				if deep[y * N + x] != 0:
+					t = MapView.OCEAN_DEEP
+			im.set_pixel(x, y, _pal.get_pixel(t, clampi(_world.biome(wx, ty), 0, MapView.PAL_ROWS - 1)))
+	return im
 
 func _draw_ground() -> void:
 	var k := _k()

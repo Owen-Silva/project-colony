@@ -174,7 +174,8 @@ static func _space_problem(sp) -> String:
 				or not ["id", "pid", "kind", "from", "to", "t0", "t1", "ph"].all(func(k): return _whole(r.get(k))) \
 				or not _whole(r.get("pad", 0)) or not _whole(r.get("fuel", 0)) or not _whole(r.get("apart", 0)) or r.pid < 0 or r.pid >= MAX_PID \
 				or typeof(r.get("name", "")) != TYPE_STRING or not (_list(r, "at").size() in [0, 2]) or not _list(r, "at").all(_whole) \
-				or r.ph < 0 or r.ph > Ships.Ph.ORBIT or not (["hp", "sh"] + Ships.ORBIT_KEYS).all(func(k): return _whole(r.get(k, 0))):
+				or r.ph < 0 or r.ph > Ships.Ph.ORBIT or not (["hp", "sh"] + Ships.ORBIT_KEYS).all(func(k): return _whole(r.get(k, 0))) \
+				or (r.has("route") and not load("res://sim/space/routes.gd").sound(r.route)):
 			return "bad ships in the save"
 	var no := String(load("res://sim/space/rest.gd").problem(sp, MAX_BODY))   # the planets asleep
 	return no if no != "" else String(load("res://sim/space/orbit.gd").problem(sp))

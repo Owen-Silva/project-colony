@@ -218,6 +218,9 @@ static func _player_cmds(s) -> Array:
 		Commands.return_to_base(0, 0), CA.air_order(0, 0, "strike", h.x, h.y), Commands.recruit(0, id, "militia", 2),
 		Commands.discharge(0, [1]), Commands.space_rocket(0, id, true), Commands.space_rocket(0, id, false),
 		Commands.held_town(0, "tax", 1, 10), Commands.held_town(0, "back", 1), Commands.held_town(0, "keep", 1),
+		Commands.space_route(0, 0, id, {"a": id, "b": 0, "out": [[0, 5, 0]], "back": [], "days": 0, "on": 1}), Commands.space_route(0, 1, 0, {}),
+		Commands.space_load(0, id, {"goods": [[0, 5]]}), Commands.space_unload(0, id), Commands.space_launch(0, id, 1),
+		Commands.space_land(0, 1, h.x, h.y), Commands.space_name(0, 1, "Swift"),
 	]
 	for ty in ["cit_bounty", "cit_crew", "cit_law", "cit_petition", "cit_post", "cit_staff", "cit_store", "cit_zone"] + CE.TYPES:
 		out.append({"type": ty, "tick": 0, "id": id, "bldg": id, "fid": 1, "cid": 1, "n": 1, "name": "ration", "value": 1,

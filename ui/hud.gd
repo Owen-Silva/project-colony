@@ -81,6 +81,7 @@ var _you_shown := 0              # the session id the "You are" card was shown f
 var _colony_hud                  # sibling ui/colony_hud.gd (found under the same parent): its bars' rects
 var _screen_nodes: Array = []    # siblings with a `root` + `panel` (full-screen windows), rescanned on child-count change
 var _screen_scan := -1
+var more_screens: Array = []     # windows that are no siblings: the space screens (game/space_ui.gd). News waits for them
 const TOAST_WAIT_MS := 1500      # a toast held back by a window that fills the screen shows this long after it closes
 # lane mp-ui-s4: multiplayer only. The chip ("<n>/6 online" + colour dots) under the status badge opens the Players
 # panel; join / leave / removed toasts come from roster diffs. Single player: no session, so none of it shows.
@@ -895,6 +896,10 @@ func _place_toast() -> void:
 			pos = _toast_by_bar(screens, keep_off, view, k)
 			sz = toast_box.get_combined_minimum_size()
 		if pos.x < 0.0:
+			if not _toast_news.is_empty() and _space_open():
+				toast_box.visible = false       # news nobody asked for: read once the space screen is closed
+				_hold_toast()
+				return
 			# lane v021-govfix G11: no free spot round the window (the Government / Economy window at 1280x720): the
 			# toast draws over the window's top edge (this layer is above the screens) instead of waiting hidden
 			# until it closes, so a refused press is never a silent no-op on screen.
@@ -1125,6 +1130,7 @@ func open_screen_rects() -> Array:
 		for c in par.get_children():
 			if c != self and c.get("root") is Control and c.get("panel") is Control:
 				_screen_nodes.append(c)
+		_screen_nodes.append_array(more_screens)
 	for c in _screen_nodes:
 		if not is_instance_valid(c):
 			_screen_scan = -1                # a freed window (world swap): rescan next time
@@ -1135,6 +1141,9 @@ func open_screen_rects() -> Array:
 				and p.is_visible_in_tree():
 			out.append(p.get_global_rect())
 	return out
+
+func _space_open() -> bool:
+	return more_screens.any(func(c): return is_instance_valid(c) and c.root.is_visible_in_tree())
 
 ## v024-simp (item 14): the title rows of the open windows (screen rects): a window's `open_header_rect(view)` when
 ## it has one (the Economy window: its rects lag a frame on open), else a visible "Header" row inside its panel, else
@@ -1384,6 +1393,11 @@ func refresh_card() -> void:
 		notice_text = "%s: %s" % [_card.title, line]
 		_notice_line.text = SurvivalHud._wrap(_notice_line, line, GameTheme.px(230))
 
+## Take a card back whose words are no longer true.
+func drop_notice(title: String) -> void:
+	if _notice_until > 0 and _notice_title.text == title:
+		_end_card()
+
 func _end_card() -> void:
 	_card = {}
 	_notice_until = 0
@@ -1490,6 +1504,11 @@ func _tick_notice() -> void:
 func _hold_notice(now: int) -> void:
 	_notice_from = now
 	_notice_until = maxi(_notice_until, now + TOAST_WAIT_MS * 2)
+
+## The red line under the top bar came up, moved or went after the card was placed: the card goes round it at once.
+func notice_off_banner() -> void:
+	if notice_box != null and notice_box.visible:
+		_place_notice()
 
 ## Centred under the resource bar, then pushed down past anything it would cover: the toast, the clock card, the
 ## Controls card, the STORAGE FULL banner, a right-docked panel. A few rect tests, only while the card is up.

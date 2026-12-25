@@ -1009,6 +1009,8 @@ const Pad = preload("res://sim/space/pad.gd")               # space: the rocket'
 const SpaceShip = preload("res://sim/space/ship.gd")
 const Manifest = preload("res://sim/space/manifest.gd")
 const LoadScreen = preload("res://ui/load_screen.gd")
+const Routes = preload("res://sim/space/routes.gd")
+const RouteScreen = preload("res://ui/route_screen.gd")
 const NapCard = preload("res://ui/nap_card.gd")
 const PadPanel = preload("res://ui/pad_panel.gd")
 const OrbitView = preload("res://ui/orbit_view.gd")
@@ -1044,14 +1046,19 @@ static func _first_trip() -> String:
 		for g in st["in"]:
 			goods.append([int(g[0]), int(g[1]) * int(st.n)])
 		steps.append("%s (%s)" % [String(st.name).to_lower(), _amounts(goods)])
-	out.append("- 1. Build the rocket: click the pad and press \"Build a rocket\". Workers of the pad put it together in this order: %s. \"Stop building\" takes it down again; goods already built in are lost." % ", ".join(steps))
-	out.append("- 2. Load it: when the rocket is ready the pad shows \"Load\", \"Where to\" and \"Launch\". On Load you choose if your hero goes, how many settlers go (0 to %d) and which goods (up to %d in all). \"Pack for a new base\" fills in a good first load in one press: %d settlers, %s and %d food. A first base needs at least 1 grown settler, and nobody there has any goods yet." % [
-		Manifest.MAX_PEOPLE, Manifest.MAX_GOODS, LoadScreen.BASE_PEOPLE, _amounts(LoadScreen.BASE_GOODS), LoadScreen.BASE_FOOD])
+	out.append("- 1. Build the rocket: right-click the pad and press \"Build a rocket\". Workers of the pad put it together in this order: %s. \"Stop building\" takes it down again; goods already built in are lost." % ", ".join(steps))
+	out.append("- 2. Load it: when the rocket is ready the pad shows \"Load\", \"Where to\" and \"Launch\". On Load you choose if your hero goes, how many settlers go (0 to %d), which squads of soldiers go (up to %d soldiers, whole squads only) and which goods (up to %d in all). \"Pack for a new base\" fills in a good first load in one press: %d settlers, %s and %d food. A first base needs at least 1 grown settler, and nobody there has any goods yet. \"Unload all\" takes everyone and everything off the ship again." % [
+		Manifest.MAX_PEOPLE, Manifest.MAX_SOLDIERS, Manifest.MAX_GOODS, LoadScreen.BASE_PEOPLE, _amounts(LoadScreen.BASE_GOODS), LoadScreen.BASE_FOOD])
 	out.append("- 3. Say where to: \"Where to\" opens the space map. A planet you can't fly to says \"Not reachable yet\". On the planet's map pick one of the suggested places or click a spot you like; a spot that won't do says why. A later ship to the same town must land within %d tiles of its crate, or on a free launch pad." % Manifest.NEAR)
-	out.append("- 4. Launch: a button that can't be pressed says why. The flight takes %d to %d minutes, longer to planets further out. Your towns go on meanwhile. With your hero aboard you see the flight; \"Look after my towns\" takes you back to them until you land." % [
+	out.append("- 4. Launch: a button that can't be pressed says why. The flight takes %d to %d minutes, longer to planets further out. Your towns go on meanwhile. With your hero aboard you see the flight; \"Look after my towns\" takes you back to them until you land. While a ship is on its way, \"Change place\" on the space map picks another place to land." % [
 		SpaceShip.TRIP_MIN / (60 * Defs.TICK_RATE), SpaceShip.TRIP_MAX / (60 * Defs.TICK_RATE)])
 	out.append("- 5. Land: the ship comes down on the place you picked, and the first landing starts a new town with a crate there. If the place is taken by then, the ship waits above the planet until you pick another one.")
-	out.append("- Going home: the ship has fuel for one flight home. Click the ship to load it and launch it again.")
+	out.append("- Going home: the ship has fuel for one flight home. Right-click the ship to load it and launch it again. A click on the ship's name at the top of its panel gives it another name.")
+	out.append("- Leaving your hero behind: if your hero is on another planet and your last ship with fuel there is about to fly home without your hero, the game asks first. Another rocket then has to come and get your hero.")
+	out.append("- Cargo route: a ship can fly the same trip again and again by itself. Once you have a town on another planet, press \"Cargo route\" on the panel of your launch pad at home (it shows when a rocket stands there). Add up to %d kinds of goods to take there and up to %d to bring home, at most %d in all each way. \"Keep in town\" is how much of a good always stays. Then press \"Start the route\"." % [
+		Routes.KINDS, Routes.KINDS, Manifest.MAX_GOODS])
+	out.append("- On a cargo route the ship loads, flies and unloads by itself. It leaves \"%s\", or every so many days (up to %d) with what is there. Nobody may be aboard, and each flight from home still needs a fuelled rocket. When it has to wait, the launch pad's panel says why, and after a whole day you get a message. To fly the ship yourself, press \"Stop the route\" first." % [
+		RouteScreen.days_line(0), Routes.DAYS_MAX])
 	out.append("- Two planets: once you have two, a button with the planet's name stands by the minimap and changes which one you see. Your hero is on one planet at a time, so things only the hero can do say where the hero is.")
 	out.append("- A town on a planet nobody is on or looks at goes to sleep. When it wakes, what it made and used up in that time is worked out at once. After %s or more a card called \"While you were away\" lists it." % _days(NapCard.MIN_DAYS))
 	return lines(out)

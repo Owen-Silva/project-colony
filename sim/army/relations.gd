@@ -155,6 +155,15 @@ var _restarts := PackedInt32Array()
 var pacts := PackedInt64Array()            # [] = no pact and no offer anywhere (the state of every world without them)
 var _pact_bits := 0                        # derived from pacts: 2 bits per pair, the pact part of matrix_key
 var _pact_due := NEVER                     # derived from pacts: the next tick an offer or a notice runs out
+## SPACE: a pact is between two players, not between two towns, and home alone keeps the table. A planet's relations hold
+## home's Sim here (null on home itself) and ask it: nothing to carry over, to save or to hash there.
+var lead = null
+var told := 0                              # (a planet: home's pact bits its army's tables were last made for, universe.gd _lead)
+var towns_away := 0                        # home: bit pid = he has a town on another planet, awake or asleep (derived, universe.gd)
+var men_away := 0                          # home: bit pid = soldiers of his came down from orbit there, or somebody's against him (derived)
+var came_away := 0                         # home: the `came` of the planets awake, together: who may deal (derived)
+var away_off := 0                          # home: bit pid = one of these is out of the game and has no town at home (derived)
+var made: Array = []                       # home: [a, b] of the pacts made since the planets last heard of it (universe.gd _settle)
 var bdmg := {}                             # H6b: (pid << BLD_SHIFT) | building id -> damage taken; standing buildings only
 var came := 0                              # orbit-3: bit a * PLAYERS + b = soldiers of a came down from orbit against b
 
@@ -245,7 +254,8 @@ func colony_founded(pid: int, t: int) -> void:
 		_p_clear(pid * PLAYERS + q)
 		_p_clear(q * PLAYERS + pid)
 	clear_bld_colony(pid)                        # (and the old colony's building damage)
-	clear_pacts(pid)                             # (a new colony never inherits a pact or an offer)
+	if not _elsewhere(pid):
+		clear_pacts(pid)                         # (a new colony never inherits a pact or an offer)
 	_note_war()
 
 ## Load / join-snapshot rebuild (H13): register pid founded at `founded_tick` unless the save already has it.
@@ -267,7 +277,8 @@ func remove_colony(pid: int) -> void:
 	if came_any(pid):                            # who came down against his town is still here: his clocks go on
 		cols[o + K_ONLINE] = online
 		cols[o + K_OFF_SINCE] = off
-	clear_pacts(pid)
+	if not _elsewhere(pid):
+		clear_pacts(pid)
 
 ## Presence (host-stamped SYS command, H8). Offline: shielded from off + grace. Back online after the shield had
 ## started: still shielded for the return window. A reconnect inside the grace leaves no shield.
@@ -369,6 +380,8 @@ func _came_foe(p: int) -> bool:
 
 ## A slot without a town keeps its clocks only while its player's soldiers are down, or while a pact or an offer of his
 ## stands: an offer made to somebody who is out of the game waits until set_presence says that he is back.
+## (On another planet than home `pacts` is empty, and only the soldiers count there: no treaty is made on it, so nothing
+## would call _came_tidy when one ends.)
 func _came_tidy() -> void:
 	for p in PLAYERS:
 		if cols[p * K_N + K_ON] == 0 and not keeps_clock(p):
@@ -470,7 +483,13 @@ func pair_war(a: int, b: int, t: int) -> bool:
 func at_odds(a: int, b: int, t: int) -> bool:
 	if a == b or not war(t):
 		return false
-	if _pact_bits != 0 and pact_of(a, b) != 0:
+	if pact_bits() != 0 and pact_of(a, b) != 0:
+		return false
+	return feud(a, b, t)
+
+## at_odds but for a pact: would they fight at t without one?
+func feud(a: int, b: int, t: int) -> bool:
+	if a == b or not war(t):
 		return false
 	if came == 0 or (live(a) and live(b)):
 		return live(a) and live(b)
@@ -503,52 +522,99 @@ func retaliating(a: int, b: int, t: int) -> bool:
 ## (accepted, notice served; 30 more bits, so a pact keeps the word non-zero with PvP off too: ally gates): the
 ## wiring rebuilds its HOS table when this differs from the last value. One word, O(PLAYERS), no allocation.
 func matrix_key(t: int) -> int:
+	var bits := pact_bits()
 	if not war(t):
-		return 0 if _pact_bits == 0 else (1 << 30) | _pact_bits
+		return 0 if bits == 0 else (1 << 30) | bits
 	var k := 1
 	for p in PLAYERS:
 		k = (k << 2) | (1 if live(p) and not shielded(p, t) else 0) | (2 if protected(p, t) else 0)
-	return k if _pact_bits == 0 else (k << 30) | _pact_bits
+	return k if bits == 0 else (k << 30) | bits
 
 # --- Pacts ----------------------------------------------------------------------------------------------------
 
 static func _sr(a: int, b: int) -> int:
 	return (mini(a, b) * PLAYERS + maxi(a, b)) * S_N
 
+## A planet away from home: from now on the pacts are the ones in home's table, on home's clock (`t` is not used then).
+func follow(home_sim) -> void:
+	lead = home_sim
+	told = 0
+	pacts = PackedInt64Array()
+	_pact_derive()
+
+func _book() -> PackedInt64Array:
+	return pacts if lead == null else lead.relations.pacts
+
+func _clock(t: int) -> int:
+	return t if lead == null else lead.tick
+
+func pact_bits() -> int:
+	return _pact_bits if lead == null else lead.relations._pact_bits
+
+## Does any pact stand or any offer wait?
+func has_pacts() -> bool:
+	return not _book().is_empty()
+
+## Has pid a town on another planet than home, or soldiers from orbit down there (or somebody's down against him)?
+func _elsewhere(pid: int) -> bool:
+	return _ok(pid) and ((towns_away | men_away) >> pid) & 1 == 1
+
+## The players in a word of pairs like `came`, as bits.
+static func came_pids(word: int) -> int:
+	var m := 0
+	if word != 0:
+		for a in PLAYERS:
+			for b in PLAYERS:
+				if word & _came_bit(a, b) != 0:
+					m |= 1 << a | 1 << b
+	return m
+
+## Is a town of his, on whatever planet, in the game?
+func has_town(pid: int) -> bool:
+	if lead != null:
+		return lead.relations.has_town(pid)
+	return live(pid) or (_ok(pid) and (towns_away >> pid) & 1 == 1)
+
+## Is pid in the game, for the clock of an offer made to him?
+func _hears(pid: int) -> bool:
+	return cols[pid * K_N + K_ONLINE] != 0 if live(pid) or not _elsewhere(pid) else (away_off >> pid) & 1 == 0
+
 ## 0 none, 1 peace, 2 ally. A broken pact still counts until its notice is served.
 func pact_of(a: int, b: int) -> int:
-	if pacts.is_empty() or a == b or not _ok(a) or not _ok(b):
+	var bk := _book()
+	if bk.is_empty() or a == b or not _ok(a) or not _ok(b):
 		return 0
-	return pacts[_sr(a, b) + S_KIND]
+	return bk[_sr(a, b) + S_KIND]
 
 ## Ticks until a broken pact ends (0 = no notice running).
 func pact_left(a: int, b: int, t: int) -> int:
 	if pact_of(a, b) == 0:
 		return 0
-	var e: int = pacts[_sr(a, b) + S_END]
-	return maxi(0, e - t) if e > 0 else 0
+	var e: int = _book()[_sr(a, b) + S_END]
+	return maxi(0, e - _clock(t)) if e > 0 else 0
 
 ## Who broke the pact now on notice (-1 = nobody).
 func pact_breaker(a: int, b: int) -> int:
-	if pact_of(a, b) == 0 or pacts[_sr(a, b) + S_END] == 0:
+	if pact_of(a, b) == 0 or _book()[_sr(a, b) + S_END] == 0:
 		return -1
-	return pacts[_sr(a, b) + S_BY]
+	return _book()[_sr(a, b) + S_BY]
 
 ## The kind of from's open offer to `to` (0 = none).
 func offer_of(from: int, to: int) -> int:
-	if pacts.is_empty() or from == to or not _ok(from) or not _ok(to):
+	var bk := _book()
+	if bk.is_empty() or from == to or not _ok(from) or not _ok(to):
 		return 0
-	return pacts[(from * PLAYERS + to) * S_N + S_OFFER]
+	return bk[(from * PLAYERS + to) * S_N + S_OFFER]
 
 func offer_left(from: int, to: int, t: int) -> int:
 	if offer_of(from, to) == 0:
 		return 0
-	var u: int = pacts[(from * PLAYERS + to) * S_N + S_UNTIL]
-	return maxi(0, u - t) if u >= 0 else -1 - u
+	var u: int = _book()[(from * PLAYERS + to) * S_N + S_UNTIL]
+	return maxi(0, u - _clock(t)) if u >= 0 else -1 - u
 
 ## from's offer to `to` waits until `to` is back.
 func offer_rests(from: int, to: int) -> bool:
-	return offer_of(from, to) != 0 and pacts[(from * PLAYERS + to) * S_N + S_UNTIL] < 0
+	return offer_of(from, to) != 0 and _book()[(from * PLAYERS + to) * S_N + S_UNTIL] < 0
 
 ## Player pid comes or goes: the clocks of the offers made to him go on or stand still.
 func _rest_offers(pid: int, online: bool, t: int) -> void:
@@ -584,6 +650,8 @@ func load_rest(t: int) -> void:
 ## {"did": "offer" | "accept" | "decline" | "withdraw" | "break", "kind": 1 | 2}.
 ## withdraw only ever takes back the sender's own open offer; break only ever gives notice on a pact that stands.
 func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
+	if lead != null:
+		return {"err": "pacts are made at home"}   # (universe.gd HOME_ONLY: no order comes this way)
 	if not _ok(from) or not _ok(to) or from == to or not may_deal(from, to):
 		return {"err": "no such player"}
 	if kind != PACT_PEACE and kind != PACT_ALLY:
@@ -603,7 +671,7 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 			if pacts.is_empty():
 				pacts.resize(PAIRS * S_N)
 				pacts.fill(0)
-			_offer_set(from, to, kind, t + PACT_OFFER_TICKS if cols[to * K_N + K_ONLINE] != 0 else -1 - PACT_OFFER_TICKS)
+			_offer_set(from, to, kind, t + PACT_OFFER_TICKS if _hears(to) else -1 - PACT_OFFER_TICKS)
 			_pact_derive()
 			return {"did": "offer", "kind": kind}
 		"accept":
@@ -637,9 +705,14 @@ func pact(from: int, to: int, op: String, kind: int, t: int) -> Dictionary:
 			return {"did": "break", "kind": kind}
 	return {"err": "unknown pact order"}
 
-## Two towns; or one side has only soldiers from orbit here, and what the two agreed stands after they have gone.
+## May a and b make a pact? Two towns, wherever they are; or soldiers of one came down from orbit against the other, on
+## whatever planet; or something stands between them already. (Home's table decides for every planet, as with the pacts.)
 func may_deal(a: int, b: int) -> bool:
-	if live(a) and live(b):
+	if lead != null:
+		return lead.relations.may_deal(a, b)
+	if has_town(a) and has_town(b):
+		return true
+	if came_away != 0 and _ok(a) and _ok(b) and came_away & (_came_bit(a, b) | _came_bit(b, a)) != 0:
 		return true
 	return came_pair(a, b) or pact_of(a, b) != 0 or offer_of(a, b) != 0 or offer_of(b, a) != 0
 
@@ -668,7 +741,7 @@ func pact_tick(t: int) -> PackedInt32Array:
 		for b in PLAYERS:
 			var o := (a * PLAYERS + b) * S_N
 			if pacts[o + S_OFFER] != 0 and pacts[o + S_UNTIL] >= 0 and t >= pacts[o + S_UNTIL]:
-				if cols[b * K_N + K_ONLINE] == 0:              # (a world from before v0.3.1: he was already away)
+				if not _hears(b):                              # (a world from before v0.3.1: he was already away)
 					pacts[o + S_UNTIL] = -1 - PACT_OFFER_TICKS
 				else:
 					out.append_array(PackedInt32Array([1, a, b, int(pacts[o + S_OFFER])]))
@@ -713,6 +786,8 @@ func pact_cmd(sim, who: int, cmd: Dictionary) -> void:
 		"accept":
 			_stand_down(sim, who, to)
 			_stand_down(sim, to, who)
+			if not made.has([who, to]):
+				made.append([who, to])
 			sim.event(("%s and %s are now allies." if int(r.kind) == PACT_ALLY else "%s and %s made peace.") % [me, you])
 		"break":
 			sim.event("%s broke the %s with %s. It ends in 1 day." % [me, "alliance" if int(r.kind) == PACT_ALLY else "peace", you])
@@ -733,7 +808,7 @@ func pact_step(sim) -> void:
 ## it sends. attack = the target unit's owner; engage, fire_area and an air strike = whose building or wall stands
 ## on the tile. Every other order passes.
 func pact_refusal(sim, who: int, cmd: Dictionary) -> String:
-	if _pact_bits == 0:
+	if pact_bits() == 0:
 		return ""
 	var ty := String(cmd.get("type", ""))
 	var op := String(cmd.get("op", ""))
@@ -797,7 +872,7 @@ func clear_pacts(pid: int) -> void:
 	_pact_derive()
 
 ## The derived words after any change; back to [] when nothing stands (save and hash as if there never was one).
-func _pact_derive() -> void:
+func _pact_derive(tidy := true) -> void:
 	_pact_bits = 0
 	_pact_due = NEVER
 	var used := false
@@ -818,16 +893,50 @@ func _pact_derive() -> void:
 						_pact_due = mini(_pact_due, pacts[o + S_END])
 	if not used:
 		pacts = PackedInt64Array()
-	_came_tidy()                                 # (whose last agreement ended, and he has no town here)
+	if tidy:
+		_came_tidy()                             # (whose last agreement ended, and he has no town here)
 
 ## Bit f set = faction f is a player whose pact with pid is `kind` (walls.gd friend_mask / shut_mask).
 func pact_mask(pid: int, kind: int) -> int:
 	var m := 0
-	if _pact_bits != 0:
+	if pact_bits() != 0:
 		for q in PLAYERS:
 			if pact_of(pid, q) == kind:
 				m |= 1 << AD.player_faction(q)
 	return m
+
+## A save from when every planet kept a table of its own: one planet's rows (_pact_flat), its clock at `there`, home's at
+## `now`. A pact on any planet counts and the strongest wins: one that nobody broke, then an alliance, then the later end.
+## Offers made there are dropped, and so is one at home for no more than what now stands.
+func take_over(rows: Array, there: int, now: int) -> void:
+	for i in range(0, rows.size() - S_N, S_N + 1):
+		var row := int(rows[i])
+		var kind := int(rows[i + 1 + S_KIND])
+		var a := row / PLAYERS
+		var b := row % PLAYERS
+		if kind == PACT_NONE or row < 0 or row >= PAIRS or a >= b:
+			continue
+		var end := int(rows[i + 1 + S_END])
+		end = 0 if end <= 0 else now + maxi(1, end - there)
+		var was := pact_of(a, b)
+		if was != PACT_NONE:
+			var e: int = pacts[_sr(a, b) + S_END]
+			if (e == 0) != (end == 0):
+				if e == 0:
+					continue
+			elif kind < was or (kind == was and end <= e):
+				continue
+		if pacts.is_empty():
+			pacts.resize(PAIRS * S_N)
+			pacts.fill(0)
+		var o := _sr(a, b)
+		pacts[o + S_KIND] = kind
+		pacts[o + S_END] = end
+		pacts[o + S_BY] = int(rows[i + 1 + S_BY]) if end > 0 else 0
+		for e: Array in [[a, b], [b, a]]:
+			if end == 0 and offer_of(e[0], e[1]) != 0 and offer_of(e[0], e[1]) <= kind:
+				_offer_set(e[0], e[1], 0, 0)
+	_pact_derive()
 
 ## The rows in use, ascending: [row, kind, end, by, offer, until, ...] (save and hash).
 func _pact_flat() -> Array:
@@ -967,7 +1076,8 @@ func check_eliminated(pid: int, hq_left: bool, others_left: int, by: int, t: int
 	cols[o + K_KILLER] = by if _ok(by) and by != pid else -1
 	cols[o + K_DEFEATS] += 1
 	_restarts.append(pid)
-	clear_pacts(pid)
+	if not _elsewhere(pid):
+		clear_pacts(pid)
 	return true
 
 func eliminated(pid: int) -> bool:
@@ -1123,7 +1233,7 @@ func from_dict(d: Dictionary) -> void:
 				for f in S_N:
 					pacts[pf[i] * S_N + f] = pf[i + 1 + f]
 	came = int(d.get("came", 0)) & ((1 << PAIRS) - 1)
-	_pact_derive()
+	_pact_derive(false)                            # (cols as they were saved: whoever goes on running has them too)
 	_n_on = 0
 	for p in PLAYERS:
 		_n_on += int(cols[p * K_N + K_ON])

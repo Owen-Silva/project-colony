@@ -922,12 +922,14 @@ func _rebuild_index() -> void:
 	for bid in host.cit_building_ids():
 		_index(bid)
 	_hh_of.fill(0)
-	for aid in host.cit_agent_ids():
-		var h: int = int(host.cit_agent(aid).get("hh", 0))
-		if h > 0:
+	for h in hh.ids():                    # the saved member lists: they also know who is away (soldiers, letter carriers)
+		for aid in hh.members[h]:
 			if aid >= _hh_of.size():
 				_hh_of.resize(aid + 64)
 			_hh_of[aid] = h
+	for aid in host.cit_agent_ids():      # a save from before lane hh-index: somebody came home with an old number
+		if int(host.cit_agent(aid).get("hh", 0)) != household_of(aid):
+			host.cit_set_hh(aid, household_of(aid))
 
 func kind_count(kind: String) -> int:
 	return int(_kind_n.get(kind, 0))

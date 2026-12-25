@@ -219,7 +219,9 @@ func test_second_carried_goods_are_saved(t) -> void:
 	var s = u.bodies[to]
 	Z._steps(u, 3)
 	s.players[0].colony.deposit_goods(PLANKS, 7)
+	u.apply_due()                         # in the game goods only move in a tick or a turn's orders: both end in the diary's look
 	var v = Apart._again(t, u, "goods came in since sunrise")
+	t.check(not u.awake_rows[to].diary._out.is_empty() and v.awake_rows[to].diary._out == u.awake_rows[to].diary._out, "the goods are in the save")
 	for w in [u, v]:
 		w.bodies[to].players[0].colony.stock_take(PLANKS, 5)
 		Z._steps(w, 3)
@@ -474,11 +476,12 @@ static func _offers(s, from: int, to: int) -> Dictionary:
 	s.deals.next_id += 1
 	s.deals.deals.append(d)
 	s.deals._reschedule()
-	var r = s.relations
+	var h = s if s.relations.lead == null else s.relations.lead   # (peace is between two players: home keeps every pact)
+	var r = h.relations
 	if r.pacts.is_empty():
 		r.pacts.resize(Relations.PAIRS * Relations.S_N)
 		r.pacts.fill(0)
-	r._offer_set(from, to, Relations.PACT_PEACE, s.tick + 5000)
+	r._offer_set(from, to, Relations.PACT_PEACE, h.tick + 5000)
 	r._pact_derive()
 	return d
 

@@ -224,7 +224,7 @@ const SCOPE := {
 	"upgrade": PLAYER, "upgrade_cancel": PLAYER,   # v0.2.4 building levels (sim.gd -> sim/levels.gd)
 	"space_rocket": PLAYER,   # SPACE pad (sim/space/pad.gd)
 	"space_load": PLAYER, "space_unload": PLAYER, "space_launch": PLAYER,   # SPACE ships (sim/space/universe.gd)
-	"space_land": PLAYER, "space_name": PLAYER,
+	"space_land": PLAYER, "space_name": PLAYER, "space_route": PLAYER,
 	"orbit_go": PLAYER, "orbit_task": PLAYER, "orbit_drop": PLAYER, "orbit_fire": PLAYER, "orbit_lift": PLAYER,   # ships in orbit (sim/space/orbit.gd)
 	"pause": WORLD, "speed": WORLD, "difficulty": WORLD, "cheat": WORLD, "army_spawn": WORLD, "pvp": WORLD,
 	"towns_home": SYS,   # war-l6: the host banned a player (net/session.gd ban); a client can't even ask for it
@@ -521,3 +521,8 @@ static func orbit_fire(tick: int, ship: int, x: int, y: int) -> Dictionary:
 ## row = which landing, as sim.drops lists them.
 static func orbit_lift(tick: int, ship: int, row: int) -> Dictionary:
 	return {"type": "orbit_lift", "tick": tick, "ship": ship, "row": row}
+
+## A ship that keeps flying the same trip (sim/space/routes.gd). `ship` = its id, or 0 and `pad` = the home pad its rocket
+## stands on. route = {a, b: pads (b 0 = any place), out, back: [[res, n, keep], ...], days, on}, {} = no route any more.
+static func space_route(tick: int, ship: int, pad: int, route: Dictionary) -> Dictionary:
+	return {"type": "space_route", "tick": tick, "ship": ship, "pad": pad, "route": route}
