@@ -391,6 +391,7 @@
 44858 test_planet_look.gd alone
 14923 test_planet_rules.gd
 145376 test_planet_shore.gd
+60000 test_planets_rules.gd
 4000 test_plant_cards.gd
 7823 test_play_fix.gd
 862 test_play_store.gd
