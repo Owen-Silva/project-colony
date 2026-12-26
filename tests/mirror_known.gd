@@ -44,7 +44,7 @@ const KNOWN := [
 		"los.gd": "_ca _cg _ck _gen",
 		"officials.gd": "_dec_left _tc _tc_key",
 		"orders_army.gd": "posted",
-		"power.gd": "_c_ep _g_by networks",
+		"power.gd": "_c_ep _g_by _told networks",
 		"supply.gd": "stamp",
 		"town_solid.gd": "boxes",
 		"trade.gd": "_sites _ver version",

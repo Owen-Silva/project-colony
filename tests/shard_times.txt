@@ -93,6 +93,7 @@
 984 test_bridges.gd
 2280 test_bug14_strand.gd
 14926 test_build_mode.gd
+20851 test_card_bar.gd
 2104 test_charter.gd
 1619 test_charter2.gd
 5717 test_charter_grace.gd

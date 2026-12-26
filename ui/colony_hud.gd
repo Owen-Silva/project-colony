@@ -97,6 +97,7 @@ const DOWN := Color(0.72, 0.14, 0.1) # down; also the pinned shortages (dark red
 const WARN := Color(0.66, 0.12, 0.08) # dark red on the light ResourceBar / parchment
 const RES_COLUMNS := 6               # resource chips per row: all 11 = 2 rows, ~240 art px wide
 const PANEL_WRAP := 150              # art px: the building panel's long lines wrap at its width, at least this
+const TITLE_MIN := 117               # art px: the building panel's title, beside its level badge and the x
 const BADGE_ART := 12               # art px: the speed/zoom badge's line in the right column (main places it)
 const PANEL_MAX := 210               # art px: it widens up to this into the free column right of the resource bar
 const WATCH_META := &"_hud_watch"        # _watch: the on_change a node is already wired to
@@ -1314,13 +1315,13 @@ func _build_panel() -> void:
 	GameTheme.set_sep(v, 2)                      # 2, not 3: the tallest stage 3 panel fits above the pack box at 360 art px
 	panel.add_child(v)
 	var head := HBoxContainer.new()              # title + a small close button (saves the panel a row)
-	GameTheme.set_sep(head, 3)
+	GameTheme.set_sep(head, 2)                   # 2 and TITLE_MIN: the card can stand beside the bar (181 art px)
 	v.add_child(head)
 	_title = _label(head, 18)
 	_title.theme_type_variation = &"PanelTitle"
 	GameTheme.set_font(_title, 2)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_wrap(_title, PANEL_WRAP - 30)
+	_wrap(_title, TITLE_MIN)
 	var x := _button(head, "x")
 	x.tooltip_text = "Close (Esc)"
 	x.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -1416,7 +1417,7 @@ func _set_title(s: String) -> void:
 	if _title.text == s:
 		return
 	_title.text = s
-	var w := PANEL_WRAP - 30
+	var w := TITLE_MIN
 	for word in s.split(" ", false):
 		w = maxi(w, 2 * ceili(PixelFont.text_width(word)) + 2)
 	GameTheme.set_min(_title, Vector2(w, 0))

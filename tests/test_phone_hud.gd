@@ -403,6 +403,11 @@ func scene_test_small9_a_page_wider_than_the_phone(t) -> void:
 	m.inventory.open(m.sim)
 	_page_calm(m, m.inventory)
 	var strip: Control = m.inventory.panel.find_child("NewsRoom", true, false)
+	t.check(strip != null, "%s: the Build page keeps a strip for the card" % vp)
+	if strip == null:
+		m.get_parent().queue_free()
+		GameTheme.ui_scale = keep
+		return
 	(strip.get_parent() as Control).custom_minimum_size.x = 420
 	_page_calm(m, m.inventory)
 	_army_calm(m, box, [m.inventory.root])

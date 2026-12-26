@@ -256,11 +256,19 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 		var ib: ScrollContainer = hc._info_box
 		var hid: float = hc._info.get_combined_minimum_size().y - ib.size.y      # details below the fold
 		print("    details %s px, %d hidden, scroll mode %d" % [ib.size, int(hid), ib.vertical_scroll_mode])
-		t.check(ib.size.y >= 30 * k, "%s: details squeezed to %s" % [vp, ib.size])
+		# v034-join: all of them, or three lines of them in a scroll box. Three whole lines are 29 art px, not 30.
+		t.check(hid <= 0.5 or ib.size.y >= 30 * k, "%s: details squeezed to %s, %d px hidden" % [vp, ib.size, int(hid)])
+		var mid: ScrollContainer = hc._mid_box
+		var rolls: bool = ib.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED or mid.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
+		print("    middle part %d of %d px, scrolls %s, hint '%s'" % [int(mid.size.y), int(hc._mid.size.y), rolls, hc._hint.text])
+		t.check(not rolls or not hc._hint.visible or hc._hint.text != str(hc.get("HINT_STORE")), "%s cut=%s: part of the card scrolls under the long hint" % [vp, cut])
 		if ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED:
 			t.check(hid <= 0.5, "%s: %d px of details cut with no scroll bar" % [vp, int(hid)])
 		else:
-			t.check(cut and hid > 0.0, "%s cut=%s: details scroll with %d px hidden" % [vp, cut, int(hid)])
+			# v034-join: a card narrow enough to stand beside the bar shows its whole middle part, and its details may
+			# scroll there, but only once the card has taken all the height down to the screen's edge.
+			var no_room: bool = pr.end.y >= view.end.y - 8 * k and mid.size.y >= hc._mid.size.y - 0.5
+			t.check(hid > 0.0 and (cut or no_room), "%s cut=%s: details scroll with %d px hidden, card %s" % [vp, cut, int(hid), pr])
 			t.check(ib.get_v_scroll_bar().max_value >= hc._info.get_combined_minimum_size().y - 0.5, "%s: can't scroll to the last line" % vp)
 		for w: Control in [hc._title, hc._alert, hc._hint]:
 			t.check(not w.visible or pr.encloses(w.get_global_rect()), "%s: %s %s outside the panel %s" % [vp, w.name, w.get_global_rect(), pr])
@@ -276,7 +284,13 @@ func scene_test_uifix_hud_panel_keeps_minimap(t) -> void:
 			for i in 2:
 				hc.show_building(s, int(b.id))
 				_settle(m)
-			t.check(ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED, "%s: still scrolling with room again" % vp)
+			# the same rule as above: only the details may scroll, and only once the card has all the height
+			var back: Rect2 = hc.panel.get_global_rect()
+			var whole: bool = mid.size.y >= hc._mid.size.y - 0.5
+			print("    a way again: panel %s, middle part %d of %d px, details %d of %d px, scroll mode %d" % [back, int(mid.size.y), int(hc._mid.size.y),
+				int(ib.size.y), int(hc._info.get_combined_minimum_size().y), ib.vertical_scroll_mode])
+			t.check(whole, "%s: the middle part still scrolls with room again: %d of %d px" % [vp, int(mid.size.y), int(hc._mid.size.y)])
+			t.check(ib.vertical_scroll_mode == ScrollContainer.SCROLL_MODE_DISABLED or back.end.y >= view.end.y - 8 * k, "%s: details still scroll with room again: card %s" % [vp, back])
 		m.deselect()
 		m.get_parent().queue_free()
 	GameTheme.ui_scale = keep

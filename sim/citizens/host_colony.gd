@@ -1387,7 +1387,7 @@ func _light_fill(free: int) -> int:
 	for b in c.buildings:
 		if free <= 0:
 			break
-		if int(b.workers) == 0 and town_station(b) and (not c.cit_jobs or _crew_fits(String(b.kind))) and _light_first(b):
+		if b.kind == "coal_generator" and int(b.workers) == 0 and town_station(b) and (not c.cit_jobs or _crew_fits(String(b.kind))) and _light_first(b):
 			c.set_workers(int(b.id), 1)
 			free -= int(b.workers)
 	return free
@@ -1414,7 +1414,7 @@ func _busiest(skip_food: bool, last_light := false):
 			if skip_food and FOOD_KINDS.has(String(b.kind)):
 				continue
 			var n := int(b.workers) - _pinned_at(int(b.id))
-			if n > 0 and (most == null or n >= most_n) and (last_light or int(b.workers) != 1 or not _light_first(b)):
+			if n > 0 and (most == null or n >= most_n) and (last_light or int(b.workers) != 1 or b.kind != "coal_generator" or not _light_first(b)):
 				most = b
 				most_n = n
 	return most
@@ -1752,18 +1752,23 @@ func avail_for(b: Dictionary, r: int) -> int:
 		# state's build reserve of an input, nor what the open public sites still need of it.
 		if own != 0:
 			keep += _site_need(0, r)
-		keep += _held_back(b, r)
+		if not good_waited_for(b):          # v0.3.1: its stone may be drawn, so it must be carried too
+			keep += _held_back(b, r)
 	return have - keep
 
 ## What the town holds back of input r from its workshop b, past what the open public sites still need. avail_for (what is
-## carried) and input_kept (who stays, and the words) both ask here, so they never differ. Nothing from a kiln, cement
-## works or glassworks whose good is waited for (v0.3.1). Lane power-coal: light for the whole town comes before the
-## reserve, so the town's own coal station burns the reserve's coal too, and what the makers wait for as well while its
-## grid is short without it. SPACE pad: a rocket is the state's own work, so it may use the state's reserve too.
+## carried) and input_kept (who stays, and the words) both ask here, so they never differ; both ask good_waited_for before
+## it (a kiln, cement works or glassworks whose good is waited for keeps nothing back, v0.3.1). Lane power-coal: light for
+## the whole town comes before the reserve, so the town's own coal station burns the reserve's coal too, and what the
+## makers wait for as well while its grid is short without it. SPACE pad: a rocket is the state's own work, so it may use
+## the state's reserve too (asked here, so both callers have it). Every other kind takes the short way: this is asked for
+## each workshop and each idle colonist in every step.
 func _held_back(b: Dictionary, r: int) -> int:
-	if String(b.kind) == "launch_pad" or good_waited_for(b):
+	if b.kind == "coal_generator":
+		return maxi(_reserve_for(b, r), _makers_part(b, r))
+	if b.kind == "launch_pad":
 		return 0
-	return maxi(_reserve_for(b, r), _makers_part(b, r))
+	return maxi(_state_keep(r), _makers_keep(b, r))
 
 ## The state's reserve of input r as far as it binds workshop b.
 func _reserve_for(b: Dictionary, r: int) -> int:
@@ -2053,6 +2058,14 @@ func _may_make(b: Dictionary) -> bool:
 		return false
 	return int(b.workers) > 0 or int(held.get(int(b.id), 1)) > 0
 
+## Everything Automation.target_reached counts once a tick, taken now and in a fixed order: the firms' buildings, what
+## the sites need, what the makers need. Power._missed calls it before it asks its machines, because it remembers which
+## to ask first and a machine that just loaded the game does not: the first one asked must not decide when these are
+## counted. Costs nothing when they were taken this tick.
+func take_counts() -> void:
+	firm_rests({"id": -1, "kind": ""})
+	makers_need(0)                         # counts the sites first
+
 ## The workshop b leaves input r for, "" = the town keeps it for its building anyway (the words on b's card).
 func kept_for(b: Dictionary, r: int) -> String:
 	var kept: int = _reserve_for(b, r) + _site_need(0, r)
@@ -2064,9 +2077,10 @@ func kept_for(b: Dictionary, r: int) -> String:
 func input_kept(b: Dictionary, part: int = 4) -> int:
 	if not cit.chartered:
 		return -1
+	var wanted := good_waited_for(b)
 	for row in Automation.inputs(b):
 		var ri: int = int(row[0])
-		var line: int = _held_back(b, ri) + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
+		var line: int = (0 if wanted else _held_back(b, ri)) + _site_need(0, ri)      # lane brick-first: what open sites need stays at a reserve of 0 too
 		if line > 0 and cit.held(0, ri) * part <= line * 4:
 			return ri
 	return -1
