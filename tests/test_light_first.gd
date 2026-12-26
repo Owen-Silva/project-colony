@@ -491,6 +491,13 @@ func test_light_first_short_as_the_whole_sum(t) -> void:
 ## The dark station's grid with three machine shops, in building order: a company's (it rests), one with the player's stop
 ## line, one of the town's own. Which of them settled the station's question last time is remembered, and not saved.
 ## [host sim, station, own shop]
+## The setup changes the town by hand inside one tick (the firms' rows, workers, a site), after the host has taken its
+## once-a-tick counts: drop them, as a new tick would, so that the host counts the town as it now stands.
+static func _drop_counts(h) -> void:
+	h._fr_tick = -1
+	h._need_tick = -1
+	h._mk_tick = -1
+
 static func _remembered(t) -> Array:
 	var w := _dark(t)
 	var c = w[0]
@@ -520,7 +527,10 @@ static func _remembered(t) -> Array:
 	c.set_workers(int(own.id), 1)
 	h.held.erase(int(own.id))
 	w[2]["workers"] = maxi(1, int(w[2].workers))
+	var at: Vector2i = BrickT._spot(w[3], 3, 3)
+	c._add_building(c._new_building("house", at.x, at.y))   # an open public site, so that goods reach one
 	c.power.refresh(c)
+	_drop_counts(h)
 	t.check(fid >= 0 and h.firm_rests(w[2]) and not h.firm_rests(own) and not h.pub_stocked(own) and int(own.workers) == 1,
 		"setup: the company's shop rests, the town's own works")
 	t.check(c.power.net_of(int(own.id)) == c.power.net_of(int(gen.id)) and c.power.net_of(int(stop.id)) == c.power.net_of(int(gen.id)), "setup: all on one grid")
@@ -537,6 +547,7 @@ func test_light_first_asked_in_any_order(t) -> void:
 	var h = w[0]
 	var l = FT._load(FT.SaveSystem.to_json(h, 1))
 	t.check(l != null and l.colony.power._look == null, "setup: the friend's copy remembers nothing")
+	l.colony.cit.idle_mode = h.colony.cit.idle_mode   # a run setting, not saved (as in test_citizens_schools)
 	var counted := []
 	var left := []
 	for s in [h, l]:
@@ -571,6 +582,8 @@ func test_light_first_loaded_plays_the_same(t) -> void:
 	var text: String = FT.SaveSystem.to_json(h, 1)
 	var l = FT._load(text)
 	var f = FT._load(text)
+	for s in [l, f]:
+		s.colony.cit.idle_mode = h.colony.cit.idle_mode   # a run setting, not saved: _remembered set the host's
 	var d := FT._apart(h, l)
 	t.check(d == "", "setup: the copy is the host's world: %s" % d)
 	var asked := 0
