@@ -3,7 +3,9 @@
 # One file at a time (never commit the result). Needs --fetch-depth 0. $1 = list file (default tools/qa/left_red.txt),
 # lines "file[,file] commit test_file test_name". Judge by "LEFT RED PROOFS red=N of N": a pair counts only if the test
 # is green on the whole tree and fails on a check of its own, with no script error (a fifth word "errors" on the line
-# allows them: the fault is one).
+# allows them: the fault is one). A fifth word "stub:name[,name]" appends `func name() -> void: pass` to each file put
+# back: for a call the tree added later that the old file lacks, so the row runs the OLD logic whole and still has no
+# script error (the stub must stand for nothing the old file did not already do).
 set -u
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo "cloud only: this breaks the tree it runs in"; exit 1; }
 G=$PWD/Godot_v4.7.2-stable_linux.x86_64
@@ -14,7 +16,10 @@ while read -r f b tf x err; do
 	[ -n "$f" ] || continue
 	n=$((n + 1))
 	[ -f "red_whole_$tf.log" ] || run "whole_$tf" "$tf"
-	for one in ${f//,/ }; do git show "$b:$one" > "$one" || echo "no $one at $b"; done
+	for one in ${f//,/ }; do
+		git show "$b:$one" > "$one" || echo "no $one at $b"
+		case "${err:-}" in stub:*) for fn in $(echo "${err#stub:}" | tr ',' ' '); do printf '\n\nfunc %s() -> void:\n\tpass\n' "$fn" >> "$one"; echo "      stub $fn() appended to $one"; done ;; esac
+	done
 	run "$n" "$tf"
 	git checkout -q -- sim net game ui
 	e=$(grep -cE 'SCRIPT ERROR|Parse Error|Error calling method' "red_$n.log")
