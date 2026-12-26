@@ -98,3 +98,36 @@ func test_space_floor_rocket_holds_its_goods(t) -> void:
 	t.check(_need(c, R.FUEL) == int(before[4]), "a full rocket waits for nothing")
 	b.rk = {"s": 0, "n": 0}
 	t.check(Pad.order(c, id, false) == "" and _need(c, R.STEEL) == int(before[0]), "stopped: nothing is held back")
+
+## Lane space-join-9 (v0.3.4 took good_waited_for out of HostColony._held_back into its two callers; the pad's exception
+## stays inside it): a rocket is the state's own work, so its goods go to the pad even below the state's reserve, while a
+## workshop beside it leaves the reserve lying. Both callers (avail_for, input_kept) ask _held_back, so both see it.
+func test_space_floor_pad_draws_under_the_reserve(t) -> void:
+	var got := _town()
+	var s = got[0]
+	var c = s.colony
+	var h = c.cit_host
+	var b: Dictionary = got[1]
+	var r: int = R.STEEL
+	t.check(Pad.order(c, int(b.id), true) == "", "a rocket is ordered")
+	t.check(bool(c.cit.chartered), "setup: a chartered town")
+	var shop: Dictionary = {}
+	for x in c.buildings:
+		if x.done and int(x.get("own", 0)) == 0 and String(x.kind) != "launch_pad" and String(x.kind) != "coal_generator" \
+				and not Defs.TOWN_MAKERS.has(String(x.kind)):
+			shop = x
+			break
+	t.check(not shop.is_empty(), "setup: another public building")
+	c.deposit(R.STEEL, 30)
+	c.econ.gov.set_reserve(r, 0)
+	h._need_tick = -1
+	var pad0: int = h.avail_for(b, r)
+	var shop0: int = h.avail_for(shop, r)
+	var kept0: int = h.input_kept(b)
+	c.econ.gov.set_reserve(r, 1000)          # the player's reserve: counted in full
+	h._need_tick = -1
+	t.check(int(h._state_keep(r)) == 1000, "setup: the state keeps 1000 steel (%d)" % h._state_keep(r))
+	t.check(int(h.avail_for(shop, r)) < shop0, "a workshop leaves the reserve lying: %d, was %d" % [h.avail_for(shop, r), shop0])
+	t.check(int(h._held_back(b, r)) == 0, "the town holds nothing back from the pad: %d" % h._held_back(b, r))
+	t.check(int(h.avail_for(b, r)) == pad0, "the pad may take the rocket's steel below the reserve: %d, was %d" % [h.avail_for(b, r), pad0])
+	t.check(int(h.input_kept(b)) == kept0, "and nobody is kept from the pad for it: %d, was %d" % [h.input_kept(b), kept0])

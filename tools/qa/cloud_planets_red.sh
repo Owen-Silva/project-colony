@@ -32,6 +32,8 @@ CUTS = {
  "hand_name": ("ui/menu_bar.gd", "e.name if lv < 0 else Contract.held_name(hand, lv)", "e.name"),
  "off_name": ("ui/menu_bar.gd", "e.name if recent_lv < 0 else Contract.held_name(id, recent_lv)", "e.name"),
  "placed_name": ("game/main.gd", "(bd.name if build_lv < 0 else Contract.held_name(build_kind, build_lv))", "bd.name"),
+ # space-join-9: the launch pad's exception inside _held_back (v0.3.4 moved good_waited_for out to the callers).
+ "pad_reserve": ("sim/citizens/host_colony.gd", "\tif b.kind == \"launch_pad\":\n\t\treturn 0\n", ""),
 }
 p, a, b = CUTS[sys.argv[1]]
 s = open(p, encoding="utf-8", newline="").read()
@@ -41,7 +43,7 @@ PY
 run() { XDG_DATA_HOME="$PWD/home_$1" COLONY_TEST_LOCK=0 COLONY_TEST_ONLY=$2 timeout 600 "$G" --headless --path . -s tests/run_tests.gd 2>&1 | head -c 20000000 > "red_$1_$2.log"; }
 errors() { grep -aE -A3 "SCRIPT ERROR|Parse Error" "$1" | cut -c1-300 | head -16; }
 mkdir -p shots/red
-for f in test_planets_rules test_small7_age test_levels_place; do
+for f in test_planets_rules test_small7_age test_levels_place test_space_floor; do
 	run whole $f
 	echo "whole tree, $f: $(grep -aE '[0-9]+ passed' red_whole_$f.log | tail -1), $(grep -a '^script errors' red_whole_$f.log | tail -1)"
 	errors red_whole_$f.log
@@ -82,6 +84,7 @@ rest_saved test_small7_age test_small7_a_baby_just_before
 hand_name test_levels_place scene_test_lvplace_the_hands_level_is_named
 off_name test_levels_place scene_test_lvplace_the_hands_level_is_named
 placed_name test_levels_place scene_test_lvplace_the_hands_level_is_named
+pad_reserve test_space_floor test_space_floor_pad_draws_under_the_reserve
 LIST
 for l in red_*.log; do tail -c 200000 "$l" > "shots/red/$l"; done
 echo "PLANETS RED PROOFS red=$red of $n"
