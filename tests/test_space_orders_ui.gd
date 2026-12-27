@@ -920,6 +920,8 @@ func _strip(t, m, s, pad: int) -> void:
 	t.check(over.is_empty() and chips.strip_rects().size() >= 4, "all squads show and none is over the panel: %s over %s" % [over, panel.get_global_rect()])
 
 ## The longest panel of a pad (a ship on it, nobody works, no power) ends above the pack bar, and scrolls to its last line.
+## 1280 wide it is narrow enough to stand beside the bottom cluster (ui/colony_hud.gd _place_panel, the 181 art px card of
+## e3c973e8b); 1024 wide there is no room beside it, and only the middle part's scrolling keeps it off the pack bar.
 func scene_test_space_pad_panel_off_the_pack_bar(t) -> void:
 	_with_town(t, "space_pad_panel/", _pad_panel)
 
@@ -932,6 +934,7 @@ func _pad_panel(t, m, _s, pad: int) -> void:
 	var sizes: Array[Vector2i] = [Vector2i(960, 540)]
 	for i in 9:
 		sizes.append(Vector2i(1280, 720 + 40 * i))
+		sizes.append(Vector2i(1024, 720 + 40 * i))
 	var tight := 0                        # windows where the panel fits on the screen, but only over the pack bar
 	var seen: Array = []
 	for vp in sizes:
@@ -943,9 +946,11 @@ func _pad_panel(t, m, _s, pad: int) -> void:
 		t.check(not panel.intersects(pack) and not panel.intersects(hc._hotbar_rect()), "%s: the panel %s lies on the pack bar %s" % [vp, panel, pack])
 		t.check(Rect2(Vector2.ZERO, Vector2(vp)).encloses(panel) and panel.encloses(hc._hint.get_global_rect()), "%s: all of it on the screen: %s" % [vp, panel])
 		var full: float = hc._mid.get_combined_minimum_size().y
-		if vp.y == 720:
-			var whole: float = panel.end.y - hc._mid_box.size.y + full
+		var whole: float = panel.end.y - hc._mid_box.size.y + full
+		if vp == Vector2i(1024, 720):
 			t.check(whole > pack.position.y and panel.end.x > pack.position.x and panel.position.x < pack.end.x, "setup: all of it would reach the pack bar %s: down to %d: '%s'" % [pack, int(whole), hc._info.text])
+		if vp == Vector2i(1280, 720):
+			t.check(whole > pack.position.y and panel.position.x >= pack.end.x, "%s: all of it would reach down to the pack bar %s, so it stands beside it: %s" % [vp, pack, panel])
 		t.check(hc._mid_box.size.y >= full - 0.5 or (hc._mid_box.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED
 			and hc._mid_box.get_v_scroll_bar().max_value >= full - 0.5), "%s: the middle %s scrolls to its last line (%d)" % [vp, hc._mid_box.size, int(full)])
 		# As short as it gets with only its details scrolled, as ui/colony_hud.gd _fit_info() counts it.
