@@ -78,6 +78,8 @@ func _run() -> void:
 	main.set_hand("")
 	s.add_player("Kai", "", 1)
 	to = uni.target()
+	# Early, so a run that stops later (the drop runs without a frame between) can still be replayed with this world.
+	print("JOINQA note world seed %d, planet %d" % [uni.home.seed, to])
 	check("the pictures are ready", await qa.until(func(): return SpaceView.ready(), 30.0))
 	await _bare(true)
 	await qa.wait(7.0)                                   # the first news is over
