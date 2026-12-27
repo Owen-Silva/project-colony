@@ -1538,6 +1538,7 @@ func _show_notice(title: String, line: String, col: Color, ms: int) -> void:
 	_notice_btn.visible = _notice_btn.text != ""
 	_notice_from = Time.get_ticks_msec()
 	_notice_until = _notice_from + ms
+	_squeezed = false
 	notice_box.visible = false
 	_tick_notice()
 
@@ -1606,8 +1607,16 @@ func _tick_notice() -> void:
 		notice_box.visible = not hold
 	if not hold:
 		_place_notice()
+		if not notice_box.visible:
+			_squeezed = true                  # no room: the goal chooser gives way to its small button (notice_squeezed)
 		if not _card.is_empty() and not notice_box.visible:
 			_hold_notice(now)                 # no room for it yet
+
+## ss1: the notice on screen found no room (320x568 with the goal chooser and the map open: the ship hint never came
+## up). Read by ui/goal_cards.gd, whose chooser then shows the small "Goals" button until this notice is over.
+var _squeezed := false
+func notice_squeezed() -> bool:
+	return _squeezed and _notice_until > 0
 
 func _hold_notice(now: int) -> void:
 	_notice_from = now

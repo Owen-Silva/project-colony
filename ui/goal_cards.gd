@@ -76,6 +76,7 @@ var _command := Rect2()
 var _line := Rect2()                         # the red line under the top bar, likewise (space-small-3)
 var _collapsed := false
 var _folded := false                         # the cards folded by themselves (after day 2, not opened since)
+var _squeeze := false                        # ss1: a notice found no room (ui/hud.gd notice_squeezed): the strip waits as the button
 var _opened: Array = []                      # stands in for main.prefs.goals_open where there are no prefs
 var first_rows: Array = []                   # simp-b: the first-steps card's [text, done] rows while it shows
 var first_hidden := false                    # its x was pressed (this game)
@@ -144,7 +145,15 @@ func _process(delta: float) -> void:
 ## the cards when "Waiting for ..." turned back into "Hosting: invite code ...", for up to REFRESH_S; the Goals button lay
 ## over the first letters of a fresh "No food left ..." as long.)
 func _stale() -> bool:
-	return _view_mask() != _open_views or _chip_rect() != _chip or _command_rect() != _command or _line_rect() != _line
+	return _view_mask() != _open_views or _chip_rect() != _chip or _command_rect() != _command or _line_rect() != _line \
+		or _notice_squeezed() != _squeeze
+
+## ss1: the notice on screen found no room for itself (320x568: the ship hint stayed hidden under the open chooser and
+## the map). The choosing strip then shows the small "Goals" button until that notice is over, as it did before the
+## clock card lost its empty line (90c08f380) and the strip began to fit there.
+func _notice_squeezed() -> bool:
+	var hud = main.get("hud") if main != null else null
+	return hud != null and is_instance_valid(hud) and hud.has_method("notice_squeezed") and bool(hud.notice_squeezed())
 
 # ---- state ----
 
@@ -200,6 +209,7 @@ func refresh() -> void:
 	_chip = _chip_rect()
 	_command = _command_rect()
 	_line = _line_rect()
+	_squeeze = _notice_squeezed()
 	if _hidden_now():
 		_show("")
 		return
@@ -251,7 +261,7 @@ func refresh() -> void:
 			return                               # a held button keeps its card; the next look asks again
 		_sig = sig
 		_build(mode, g, c)
-	_show("wait" if (_collapsed or _folded) and mode in ["strip", "panel"] else mode)
+	_show("wait" if ((_collapsed or _folded) and mode in ["strip", "panel"]) or (_squeeze and mode == "strip") else mode)
 	if mode != "":
 		_place()
 
