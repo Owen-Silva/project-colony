@@ -5,585 +5,615 @@
 # Made from the "file ms:" lines of the suite_<part>.log files of a full 4-part suite of 2026-12-26 (lane v034-join j14,
 # tip aaf63dd90): the 2026-12-24 numbers had drifted (e.g. citizens_jobs_balance 166 s listed, 277 s taken), so one part
 # ran 1292 s beside one of 930 s and a slow runner hit the 30-minute suite watchdog. "built-in" is still the old guess.
-# The files only the space version has (32): kept from the suites of 2026-12-24 (planets on top of v0.3.1).
+# The space version (lane space-join sj12): re-measured the same way from its 4-part suite of 2026-12-26 on 70ff14da3
+# (the "alone" files from the summed PASS lines of suite_alone.log, as the watchdog killed that part after 1774 s of
+# tests; the alone files past test_small9 keep their older number where it was bigger). 25 files that were not listed
+# are listed now; of the space files that read a clock only to print a speed, test_space_ship, test_orbit_craft,
+# test_orbit_drops, test_orbit_ground, test_space_second and test_space_tidy run in the parts. test_space_trips (453 s,
+# no budget either) stays alone so the parts stay near 1540 s each; the alone part comes to about 1443 s.
 20000 built-in
-13922 test_age_away.gd alone
-5050 test_air.gd
-758 test_air_art.gd
-707 test_air_fight.gd
-7209 test_air_ui.gd
-3946 test_arms2_ownership.gd
-2815 test_arms2_pennant.gd
-164 test_arms_market.gd
-3985 test_arms_market_ui.gd
-308 test_arms_public_quote.gd
-55 test_army_arms.gd
-4182 test_army_arrives.gd
-6575 test_army_art.gd
-59 test_army_barracks.gd
-1514 test_army_colony_hooks.gd
-1111 test_army_colony_supply.gd
-824 test_army_combat_modern.gd
-5404 test_army_commands_v021.gd
-952 test_army_core.gd alone
-1941 test_army_dead_target.gd
-281 test_army_defences.gd
-91 test_army_defs_modern.gd
-618 test_army_orders.gd
+11554 test_age_away.gd alone
+4501 test_air.gd
+677 test_air_art.gd
+993 test_air_fight.gd
+6490 test_air_ui.gd
+4094 test_arms2_ownership.gd
+5005 test_arms2_pennant.gd
+143 test_arms_market.gd
+5906 test_arms_market_ui.gd
+276 test_arms_public_quote.gd
+45 test_army_arms.gd
+5470 test_army_arrives.gd
+6087 test_army_art.gd
+50 test_army_barracks.gd
+1429 test_army_colony_hooks.gd
+1033 test_army_colony_supply.gd
+742 test_army_combat_modern.gd
+5297 test_army_commands_v021.gd
+743 test_army_core.gd alone
+2423 test_army_dead_target.gd
+258 test_army_defences.gd
+77 test_army_defs_modern.gd
+558 test_army_orders.gd
 78 test_army_pvp.gd
-110 test_army_raids.gd
-81 test_army_raids_modern.gd
-881 test_army_rider_commands.gd
-150 test_army_rules.gd
-6367 test_army_screen.gd
-407 test_army_stone_gate.gd
-128 test_army_supply.gd
-65 test_army_supply_modern.gd
-1010 test_army_tower_kinds.gd
-3556 test_army_ui_v021.gd
-385 test_army_vehicles.gd
-418 test_army_vehicles_sim.gd
-1966 test_army_walls.gd
-356 test_army_walls_modern.gd
-1730 test_army_wire.gd
-2054 test_army_wire_b.gd
-564 test_army_wire_barracks.gd
-573 test_army_wire_camps.gd
-736 test_army_wire_d.gd
-848 test_army_wire_d3.gd
-4893 test_army_wire_d4.gd
-2335 test_army_wire_d5.gd
-636 test_army_wire_defences.gd
-1465 test_army_wire_defences2.gd
-773 test_army_wire_elim.gd
-20409 test_army_wire_raids.gd
-1262 test_army_wire_restart.gd
-2162 test_army_wire_supply.gd
-1144 test_army_wire_theft.gd
-187 test_army_workshops_art.gd
-6998 test_art.gd alone
-4979 test_art2.gd
-1451 test_art2_ui.gd
-183 test_art_jobs.gd
-9243 test_away.gd
-4227 test_away_book.gd
-5396 test_balance.gd
-71999 test_bar_clear.gd
-442 test_barracks_arms.gd
-1004 test_bed_count.gd
-3553 test_bid_order.gd
-59817 test_bio_flash.gd
-32447 test_bioint_bake.gd
-6540 test_bioint_gen.gd
-56076 test_biomes_art_alien.gd
-31885 test_biomes_art_cold.gd
-26068 test_biomes_art_dry.gd
-20327 test_biomes_art_mild.gd
-19301 test_biomes_art_wet.gd
-7062 test_biomes_core.gd alone
-8245 test_biomes_gen.gd alone
-1692 test_biomes_land.gd
-19955 test_biomes_view.gd alone
-4021 test_biomeview_map.gd
-3856 test_bldg_crew.gd
-7607 test_boats_2.gd alone
-911 test_break_fx.gd alone
-12997 test_brick_first.gd
-28820 test_bricks.gd alone
-1483 test_bridges.gd
-2017 test_bug14_strand.gd
-17605 test_build_mode.gd
-60036 test_card_bar.gd
-2465 test_charter.gd
-2421 test_charter2.gd
-10342 test_charter_grace.gd
-1732 test_chill_night.gd
-3784 test_cit_births_fix.gd alone
-3162 test_cit_child_stops.gd
-1058 test_cit_crew_army.gd
-1330 test_cit_food.gd
-47924 test_cit_grow.gd
-3077 test_cit_herd.gd
-2712 test_cit_home_growth.gd
-1135 test_cit_idle4.gd
-524 test_cit_levels.gd
-1346 test_cit_picker.gd
-14682 test_cit_progress.gd
-2280 test_cit_weddings.gd alone
-14 test_cit_why.gd
-5440 test_citizen_view.gd
-3593 test_citizens_adopt.gd
-3930 test_citizens_answer_a.gd
-603 test_citizens_barter.gd
-24598 test_citizens_charter.gd
-6949 test_citizens_core.gd alone
-10795 test_citizens_crew.gd
-18232 test_citizens_housing.gd
-8221 test_citizens_integ.gd
-3457 test_citizens_jobs.gd
-276576 test_citizens_jobs_balance.gd
-3184 test_citizens_jobs_core.gd
-20965 test_citizens_jobs_host.gd
-3824 test_citizens_laws.gd
-157 test_citizens_levy.gd
-4740 test_citizens_planner.gd
-11163 test_citizens_schools.gd
-4844 test_citizens_storage.gd
-12955 test_civ_desk.gd
-3503 test_civ_diplo.gd
-295400 test_civ_landing.gd
-646 test_civ_life.gd alone
-3122 test_civ_money.gd
-6016 test_civ_siege.gd
-5604 test_civ_war.gd
-1064 test_civlife.gd
-1706 test_civs.gd
-7534 test_civs_view.gd
-3520 test_claim_grow.gd
-14885 test_clicks_bridge.gd
-6836 test_clicks_buildmode.gd
-4520 test_clicks_command.gd
-12275 test_clicks_guest.gd
-86 test_clicks_requests.gd
-3538 test_clicks_rightclick.gd
-9746 test_clicks_roads.gd
-26723 test_clicks_save.gd
-3820 test_clicks_storage.gd
-9489 test_clicks_walls.gd alone
-778 test_clicks_words.gd
-11870 test_closed_in.gd
-11302 test_closed_off.gd
-11209 test_coal_way.gd
-6828 test_command_mode.gd
-11798 test_command_view.gd
-9515 test_controls.gd
-2048 test_controls_home.gd
-1173 test_controls_ui.gd
-6566 test_courier_route.gd alone
-620 test_courier_view.gd
-1594 test_creatureperf.gd
-2623 test_crew_post.gd
-8340 test_crew_refill.gd
-7841 test_crew_sail.gd
-38015 test_crew_sim.gd
-160111 test_crew_wage.gd
-8679 test_cross_fix.gd
-2448 test_dawn.gd
-8168 test_deals.gd alone
-496 test_defs_modern.gd
-112 test_dev_build.gd
-50355 test_dev_city.gd
-5121 test_diplo_screen.gd
-72 test_discord.gd
-2607 test_econ_balance.gd
-8952 test_econ_core.gd
-5944 test_econ_fs4.gd
-1184 test_econ_l3.gd alone
-835 test_econ_l4.gd
-143 test_econ_l4_contracts.gd
-772 test_econ_l5.gd alone
-773 test_econ_l7.gd
-150 test_econ_land.gd
-1090 test_econ_levels.gd
-2462 test_econ_market.gd alone
-78668 test_econ_owed.gd
-12653 test_econ_pay.gd
-738 test_econ_prices.gd
-515 test_econ_taper.gd
-31923 test_econ_ui.gd
-23514 test_edminister.gd
-4168 test_entry_join.gd
-1240 test_estate_fix.gd
-181 test_example.gd
-3571 test_families.gd
-575 test_families_view.gd
-64110 test_farm_day.gd
-1362 test_farm_levels.gd
-7662 test_farzoom.gd
-823 test_fire_safety.gd
-264 test_firm_gone.gd
-547 test_firm_goods.gd
-22830 test_firm_grow.gd
-19954 test_first_hour.gd
-15033 test_first_turn.gd
-3929 test_fix_1222.gd
-427 test_freight_crew.gd
-243 test_freight_fix13.gd
-1151 test_freight_founding.gd
-1523 test_freight_market.gd
-411 test_freight_money.gd
-797 test_freight_wiring.gd
-4336 test_fresh_start.gd
-69674 test_fs_econ.gd
-215 test_fs_final.gd
-6328 test_fs_fix_econ.gd
-209 test_fs_fix_ui.gd
-1423 test_fs_rc.gd
-344 test_fs_sim_crew.gd
-717 test_fs_sim_reach.gd
-1940 test_goals.gd
-552 test_goals_mp.gd
-494 test_gov_borrow.gd
-48137 test_gov_phone.gd
-38508 test_gov_screen.gd
-28 test_haul_stall_n13.gd
-3726 test_hauling.gd
-1095 test_hauling_view.gd alone
-8324 test_held_clicks.gd
-7920 test_held_towns.gd
-1135 test_helper.gd alone
-2118 test_helper_guide.gd
-3734 test_helpfix.gd
-44988 test_hh_index.gd
-950 test_home_from_orbit.gd
-729 test_home_landing_day.gd
-2000 test_home_night_camp.gd
-47159 test_home_planks.gd
-325 test_home_storm_ridge.gd
-391 test_home_timelapse.gd
-68 test_home_valley_dawn.gd
-1705 test_hot_unlock.gd
-1187 test_hot_unlock_save.gd
-1885 test_hudfix2.gd
-42031 test_hudfix2_road.gd
-2112 test_industry_arms.gd
-1634 test_integ2.gd
-2633 test_integ4.gd
-4992 test_jobs_ui.gd
-9118 test_join3.gd
-7886 test_join_fail_fix13.gd
-83479 test_join_fix13.gd
-6465 test_join_spread.gd
-41530 test_kept_answers.gd
-6450 test_kept_input.gd
-1508 test_kept_writers.gd
-2298 test_key_mask.gd
-6872 test_l17_bench.gd
-2130 test_land_card.gd
-9153 test_land_claim.gd
-59643 test_land_spread.gd
-9239 test_landing_laws.gd
-33881 test_landing_perf.gd
-8994 test_landing_water.gd
-6843 test_letters.gd
-3556 test_letters_net.gd
-896 test_letters_send_by.gd
-6434 test_letters_transport.gd
-372 test_letters_ui.gd
-2029 test_level_nums.gd
-178 test_levels.gd
-8501 test_levels_art.gd
-2298 test_levels_b2.gd
-4807 test_levels_place.gd
-1568 test_levels_sim.gd
-2406 test_levels_view.gd alone
-102464 test_light_first.gd
-15244 test_lockstep.gd
-29693 test_lockstep_det.gd
-15103 test_look_fix.gd
-424 test_look_lk1.gd
-466 test_look_lk2.gd
-337 test_look_lk2b.gd
-1041 test_look_lk3.gd
-1348 test_look_lk4.gd
-3400 test_look_lk5.gd
-4210 test_look_lk5b.gd
-144 test_look_lk6.gd
-66709 test_look_pure.gd
-333 test_lvport_meet.gd
-1447 test_map.gd
-5557 test_map_click.gd
-778 test_map_command.gd
-547 test_map_command_ui.gd
-1431 test_map_overlays.gd
-835 test_map_sun.gd
-5604 test_mapfog.gd
-2448 test_mapfog_ui.gd
-1957 test_mapfog_view.gd
-6846 test_menu_bar.gd
-18 test_menu_fit_leak.gd
-18220 test_mirror.gd
-350 test_modern_civ.gd
-5929 test_mp_claim.gd
-38521 test_mp_core.gd
-9865 test_mp_creatures.gd
-12919 test_mp_drop.gd alone
-556 test_mp_handoffs.gd
-4279 test_mp_home.gd
-9787 test_mp_host_new.gd
-1093 test_mp_hud.gd
-2750 test_mp_link.gd
-10004 test_mp_net.gd
-7485 test_mp_quiet.gd
-5723 test_mp_quit.gd
-3685 test_mp_screens.gd
-891 test_mp_title.gd
-208 test_mp_ui.gd
-1554 test_mp_ux.gd
-7274 test_mp_view.gd
-333 test_mp_view_a.gd
-678 test_mp_view_b.gd
-1059 test_mp_view_c.gd
-741 test_mp_view_d.gd
-2662 test_mp_view_fog2.gd
-920 test_mp_view_fogm.gd
-1884 test_mp_view_fogw.gd
-6968 test_mp_view_ui.gd
-1238 test_mp_world.gd
-1526 test_mp_world_army.gd
-5001 test_mplag.gd
-461 test_music.gd alone
-2693 test_navy_cmds.gd
-785 test_navy_combat.gd
-285 test_navy_defence_rows.gd
-120 test_navy_defs.gd
-1521 test_navy_fixes.gd
-915 test_navy_hooks.gd
-789 test_navy_n14.gd
-659 test_navy_ui.gd
-7159 test_net_admin.gd
-8094 test_net_alive.gd alone
-1899 test_net_bounds.gd alone
-913 test_net_fields.gd
-2756 test_net_freed.gd
-1208 test_net_growth.gd
-24965 test_net_guard.gd
-5976 test_net_join_load.gd alone
-14332 test_net_key.gd alone
-1858 test_net_left.gd alone
-855 test_net_pvp_lobby.gd
-4952 test_net_rejoin.gd
-3221 test_net_send.gd
-1307 test_net_slices.gd alone
-21565 test_net_slices_all.gd alone
-15584 test_net_slices_saved.gd alone
-533 test_net_small.gd alone
-7234 test_net_waiting.gd alone
-49 test_net_width.gd
-14090 test_news_said.gd
-86890 test_news_view.gd alone
-160 test_night_tiles.gd
-2898 test_nits_1223.gd
-45531 test_nits_3.gd
-9412 test_no_colony_player.gd
-15526 test_no_colony_screens.gd
-4402 test_nostore.gd
-15555 test_notables.gd
-19124 test_oceans.gd
-104799 test_old_firm_levels.gd
-60919 test_oldsave_pubpay.gd
-15705 test_orders.gd
-4530 test_ore_way.gd
-1692 test_outposts.gd
-968 test_outposts_glue.gd
-2484 test_outposts_port.gd
-7575 test_outposts_work.gd
-1500 test_owen_recs.gd
-13113 test_own_levers.gd alone
-2970 test_owner_panel.gd
-14929 test_pacts.gd
-2939 test_pacts_ui.gd
-24856 test_panel1222.gd
-376 test_perf.gd
-2584 test_perf5.gd
-16527 test_perf5_co.gd
-1145 test_perf_gate.gd alone
-118018 test_phone_hud.gd
-4149 test_phone_hud2.gd
-36397 test_phone_tables.gd
-52 test_ping_list.gd
-44858 test_planet_look.gd alone
-14923 test_planet_rules.gd
-145376 test_planet_shore.gd
-60000 test_planets_rules.gd
-7 test_plant_cards.gd
-13934 test_play_fix.gd
-1003 test_play_store.gd
-4124 test_player_id.gd alone
-11404 test_playfix_1222.gd
-6001 test_polish_1210b.gd
-327 test_polish_1210c.gd
-354 test_polish_1210d.gd
-86 test_polish_1210e.gd
-8 test_polish_b.gd
-46 test_polish_layout.gd
-43983 test_prewarm.gd
-310 test_pub_priv_hud.gd
-564 test_pub_priv_menus.gd
-551 test_pub_priv_stock.gd
-14458 test_qa_rows.gd
-3542 test_qafix.gd
-4072 test_qol.gd
-3994 test_qol2_stumps.gd
-5124 test_qol_alerts.gd
-1501 test_qol_wp.gd
-2166 test_qol_zones.gd
-411 test_radar_mp.gd
-606 test_reach2.gd
-43798 test_reach3.gd alone
-37586 test_reach3_map.gd
-891 test_reach3_vessel.gd
-1407 test_reattach_ground.gd
-3117 test_reattach_map.gd
-3279 test_rel_fix.gd
-43139 test_reserve_cap.gd
-15578 test_rock_path.gd
-1848 test_ruin_art.gd
-2061 test_s3b_chunks.gd alone
-9413 test_s3b_hud.gd
-899 test_s3b_idle.gd
-1470 test_s3b_menu.gd
-4960 test_s3b_view.gd
-207 test_s3view_buildings.gd alone
-172 test_s3view_icons.gd alone
-409 test_s3view_map.gd
-719 test_s3view_ui.gd
-16197 test_sandbox.gd
-9390 test_save_safe.gd
-6198 test_save_thread.gd
-4599 test_savefix.gd
-6135 test_server_app.gd
-2363 test_server_backup.gd alone
-6481 test_server_lock.gd
-7429 test_server_mode.gd
-3653 test_server_net2.gd
-341 test_server_panel.gd
-853 test_sfx.gd
-5473 test_sfx_events.gd
-206 test_sfx_files.gd
-139 test_ship_art.gd
-547 test_ships.gd
-12539 test_ships_1224.gd alone
-1164 test_ships_2.gd
-1565 test_simfix.gd
-4082 test_simfix2.gd
-6045 test_simfix3.gd
-3065 test_simfix4.gd
-3882 test_simfix4_spikes.gd
-612 test_simfix4b.gd
-1023 test_simfollow_family_keeps.gd
-422 test_simp_c.gd
-4010 test_site_crew.gd
-2583 test_site_finish.gd
-740 test_site_queue.gd
-8369 test_small10.gd
-8202 test_small7.gd
-3138 test_small7_age.gd
-6943 test_small7_firms.gd
-15377 test_small9.gd alone
-3383 test_small_rules.gd
-5434 test_small_screens.gd
-2015 test_smallfix.gd
-17 test_smallfix_ui.gd
-5518 test_space_ahead.gd
-21644 test_space_apart.gd
-1143 test_space_art.gd
-26188 test_space_books.gd
-21445 test_space_empty.gd
-12468 test_space_flights.gd
+103 test_army_raids.gd
+77 test_army_raids_modern.gd
+823 test_army_rider_commands.gd
+260 test_army_rules.gd
+921 test_army_screen.gd
+395 test_army_stone_gate.gd
+120 test_army_supply.gd
+58 test_army_supply_modern.gd
+914 test_army_tower_kinds.gd
+3544 test_army_ui_v021.gd
+354 test_army_vehicles.gd
+377 test_army_vehicles_sim.gd
+1724 test_army_walls.gd
+330 test_army_walls_modern.gd
+1614 test_army_wire.gd
+1909 test_army_wire_b.gd
+521 test_army_wire_barracks.gd
+541 test_army_wire_camps.gd
+666 test_army_wire_d.gd
+633 test_army_wire_d3.gd
+5135 test_army_wire_d4.gd
+2076 test_army_wire_d5.gd
+575 test_army_wire_defences.gd
+1286 test_army_wire_defences2.gd
+675 test_army_wire_elim.gd
+18455 test_army_wire_raids.gd
+1128 test_army_wire_restart.gd
+1971 test_army_wire_supply.gd
+1008 test_army_wire_theft.gd
+161 test_army_workshops_art.gd
+5841 test_art.gd alone
+5381 test_art2.gd
+488 test_art2_ui.gd
+172 test_art_jobs.gd
+8654 test_away.gd
+3542 test_away_book.gd
+4724 test_balance.gd
+64118 test_bar_clear.gd
+372 test_barracks_arms.gd
+859 test_bed_count.gd
+3052 test_bid_order.gd
+58031 test_bio_flash.gd
+29640 test_bioint_bake.gd
+9125 test_bioint_gen.gd
+63910 test_biomes_art_alien.gd
+30573 test_biomes_art_cold.gd
+23749 test_biomes_art_dry.gd
+16577 test_biomes_art_mild.gd
+15805 test_biomes_art_wet.gd
+5904 test_biomes_core.gd alone
+7361 test_biomes_gen.gd alone
+1539 test_biomes_land.gd
+19996 test_biomes_view.gd alone
+3508 test_biomeview_map.gd
+3402 test_bldg_crew.gd
+6227 test_boats_2.gd alone
+622 test_break_fx.gd alone
+11469 test_brick_first.gd
+25678 test_bricks.gd alone
+1324 test_bridges.gd
+1958 test_bug14_strand.gd
+14841 test_build_mode.gd
+34265 test_card_bar.gd
+2240 test_charter.gd
+2189 test_charter2.gd
+8757 test_charter_grace.gd
+1492 test_chill_night.gd
+2844 test_cit_births_fix.gd alone
+2552 test_cit_child_stops.gd
+995 test_cit_crew_army.gd
+1201 test_cit_food.gd
+44903 test_cit_grow.gd
+2790 test_cit_herd.gd
+2781 test_cit_home_growth.gd
+1051 test_cit_idle4.gd
+411 test_cit_levels.gd
+1073 test_cit_picker.gd
+12423 test_cit_progress.gd
+2085 test_cit_weddings.gd alone
+9 test_cit_why.gd
+4884 test_citizen_view.gd
+3307 test_citizens_adopt.gd
+3748 test_citizens_answer_a.gd
+559 test_citizens_barter.gd
+24087 test_citizens_charter.gd
+6178 test_citizens_core.gd alone
+9503 test_citizens_crew.gd
+16583 test_citizens_housing.gd
+6977 test_citizens_integ.gd
+3090 test_citizens_jobs.gd
+254898 test_citizens_jobs_balance.gd
+2903 test_citizens_jobs_core.gd
+19847 test_citizens_jobs_host.gd
+3422 test_citizens_laws.gd
+128 test_citizens_levy.gd
+3982 test_citizens_planner.gd
+9697 test_citizens_schools.gd
+4226 test_citizens_storage.gd
+7225 test_civ_desk.gd
+3088 test_civ_diplo.gd
+264296 test_civ_landing.gd
+507 test_civ_life.gd alone
+2730 test_civ_money.gd
+5456 test_civ_siege.gd
+5029 test_civ_war.gd
+964 test_civlife.gd
+1533 test_civs.gd
+3329 test_civs_view.gd
+3232 test_claim_grow.gd
+15569 test_clicks_bridge.gd
+5769 test_clicks_buildmode.gd
+2407 test_clicks_command.gd
+6553 test_clicks_guest.gd
+37 test_clicks_requests.gd
+3675 test_clicks_rightclick.gd
+9562 test_clicks_roads.gd
+14145 test_clicks_save.gd
+3318 test_clicks_storage.gd
+8971 test_clicks_walls.gd alone
+717 test_clicks_words.gd
+10829 test_closed_in.gd
+10783 test_closed_off.gd
+10050 test_coal_way.gd
+6438 test_command_mode.gd
+6605 test_command_view.gd
+7627 test_controls.gd
+1920 test_controls_home.gd
+844 test_controls_ui.gd
+5908 test_courier_route.gd alone
+171 test_courier_view.gd
+1441 test_creatureperf.gd
+2196 test_crew_post.gd
+7721 test_crew_refill.gd
+7104 test_crew_sail.gd
+34524 test_crew_sim.gd
+151140 test_crew_wage.gd
+8112 test_cross_fix.gd
+2188 test_dawn.gd
+8521 test_deals.gd alone
+445 test_defs_modern.gd
+111 test_dev_build.gd
+202962 test_dev_city.gd
+4185 test_diplo_screen.gd
+70 test_discord.gd
+2138 test_econ_balance.gd
+7440 test_econ_core.gd
+4771 test_econ_fs4.gd
+790 test_econ_l3.gd alone
+781 test_econ_l4.gd
+136 test_econ_l4_contracts.gd
+520 test_econ_l5.gd alone
+505 test_econ_l7.gd
+102 test_econ_land.gd
+877 test_econ_levels.gd
+2005 test_econ_market.gd alone
+74382 test_econ_owed.gd
+11268 test_econ_pay.gd
+647 test_econ_prices.gd
+450 test_econ_taper.gd
+28698 test_econ_ui.gd
+21402 test_edminister.gd
+3865 test_entry_join.gd
+1057 test_estate_fix.gd
+163 test_example.gd
+3463 test_families.gd
+228 test_families_view.gd
+59019 test_farm_day.gd
+1430 test_farm_levels.gd
+6410 test_farzoom.gd
+724 test_fire_safety.gd
+266 test_firm_gone.gd
+452 test_firm_goods.gd
+21657 test_firm_grow.gd
+19011 test_first_hour.gd
+13914 test_first_turn.gd
+3342 test_fix_1222.gd
+288 test_freight_crew.gd
+374 test_freight_fix13.gd
+841 test_freight_founding.gd
+1435 test_freight_market.gd
+363 test_freight_money.gd
+816 test_freight_wiring.gd
+3921 test_fresh_start.gd
+64127 test_fs_econ.gd
+126 test_fs_final.gd
+6191 test_fs_fix_econ.gd
+278 test_fs_fix_ui.gd
+1289 test_fs_rc.gd
+309 test_fs_sim_crew.gd
+643 test_fs_sim_reach.gd
+3047 test_goals.gd
+519 test_goals_mp.gd
+472 test_gov_borrow.gd
+40684 test_gov_phone.gd
+40211 test_gov_screen.gd
+23 test_haul_stall_n13.gd
+3333 test_hauling.gd
+971 test_hauling_view.gd alone
+13953 test_held_clicks.gd
+10499 test_held_towns.gd
+871 test_helper.gd alone
+2439 test_helper_guide.gd
+5986 test_helpfix.gd
+42645 test_hh_index.gd
+1202 test_home_from_orbit.gd
+690 test_home_landing_day.gd
+1750 test_home_night_camp.gd
+44723 test_home_planks.gd
+379 test_home_storm_ridge.gd
+326 test_home_timelapse.gd
+142 test_home_valley_dawn.gd
+1512 test_hot_unlock.gd
+2448 test_hot_unlock_save.gd
+3173 test_hudfix2.gd
+38165 test_hudfix2_road.gd
+1813 test_industry_arms.gd
+1449 test_integ2.gd
+2003 test_integ4.gd
+4762 test_jobs_ui.gd
+7195 test_join3.gd
+7320 test_join_fail_fix13.gd
+66309 test_join_fix13.gd
+5936 test_join_spread.gd
+32398 test_kept_answers.gd
+6219 test_kept_input.gd
+1495 test_kept_writers.gd
+2039 test_key_mask.gd
+6410 test_l17_bench.gd
+2335 test_land_card.gd
+8281 test_land_claim.gd
+53637 test_land_spread.gd
+22887 test_landing_laws.gd
+31297 test_landing_perf.gd
+7824 test_landing_water.gd
+3478 test_letters.gd
+1306 test_letters_net.gd
+744 test_letters_send_by.gd
+2802 test_letters_transport.gd
+289 test_letters_ui.gd
+1024 test_level_nums.gd
+120 test_levels.gd
+4255 test_levels_art.gd
+835 test_levels_b2.gd
+5819 test_levels_place.gd
+1347 test_levels_sim.gd
+1953 test_levels_view.gd alone
+45919 test_light_first.gd
+15473 test_lockstep.gd
+27108 test_lockstep_det.gd
+26786 test_look_fix.gd
+389 test_look_lk1.gd
+165 test_look_lk2.gd
+302 test_look_lk2b.gd
+936 test_look_lk3.gd
+456 test_look_lk4.gd
+3137 test_look_lk5.gd
+3946 test_look_lk5b.gd
+219 test_look_lk6.gd
+58869 test_look_pure.gd
+254 test_lvport_meet.gd
+1747 test_map.gd
+9346 test_map_click.gd
+662 test_map_command.gd
+672 test_map_command_ui.gd
+969 test_map_overlays.gd
+279 test_map_sun.gd
+2026 test_mapfog.gd
+5128 test_mapfog_ui.gd
+2310 test_mapfog_view.gd
+11769 test_menu_bar.gd
+8 test_menu_fit_leak.gd
+14832 test_mirror.gd
+492 test_modern_civ.gd
+7457 test_mp_claim.gd
+37393 test_mp_core.gd
+8993 test_mp_creatures.gd
+10075 test_mp_drop.gd alone
+495 test_mp_handoffs.gd
+4171 test_mp_home.gd
+14626 test_mp_host_new.gd
+613 test_mp_hud.gd
+2002 test_mp_link.gd
+9730 test_mp_net.gd
+4588 test_mp_quiet.gd
+5500 test_mp_quit.gd
+1390 test_mp_screens.gd
+796 test_mp_title.gd
+202 test_mp_ui.gd
+1513 test_mp_ux.gd
+6456 test_mp_view.gd
+311 test_mp_view_a.gd
+627 test_mp_view_b.gd
+1026 test_mp_view_c.gd
+652 test_mp_view_d.gd
+1122 test_mp_view_fog2.gd
+877 test_mp_view_fogm.gd
+746 test_mp_view_fogw.gd
+6268 test_mp_view_ui.gd
+587 test_mp_world.gd
+1368 test_mp_world_army.gd
+4351 test_mplag.gd
+394 test_music.gd alone
+2319 test_navy_cmds.gd
+725 test_navy_combat.gd
+270 test_navy_defence_rows.gd
+42 test_navy_defs.gd
+1439 test_navy_fixes.gd
+663 test_navy_hooks.gd
+594 test_navy_n14.gd
+669 test_navy_ui.gd
+9103 test_net_admin.gd
+7948 test_net_alive.gd alone
+1626 test_net_bounds.gd alone
+620 test_net_fields.gd
+4026 test_net_freed.gd
+962 test_net_growth.gd
+17452 test_net_guard.gd
+4517 test_net_join_load.gd alone
+14362 test_net_key.gd alone
+2054 test_net_left.gd alone
+1632 test_net_pvp_lobby.gd
+4600 test_net_rejoin.gd
+2362 test_net_send.gd
+1178 test_net_slices.gd alone
+21716 test_net_slices_all.gd alone
+14897 test_net_slices_saved.gd alone
+555 test_net_small.gd alone
+7657 test_net_waiting.gd alone
+42 test_net_width.gd
+25537 test_news_said.gd
+87512 test_news_view.gd alone
+143 test_night_tiles.gd
+1938 test_nits_1223.gd
+39884 test_nits_3.gd
+12341 test_no_colony_player.gd
+32349 test_no_colony_screens.gd
+4042 test_nostore.gd
+14469 test_notables.gd
+15009 test_oceans.gd
+102841 test_old_firm_levels.gd
+55905 test_oldsave_pubpay.gd
+9587 test_orders.gd
+3998 test_ore_way.gd
+1536 test_outposts.gd
+903 test_outposts_glue.gd
+2247 test_outposts_port.gd
+7354 test_outposts_work.gd
+1182 test_owen_recs.gd
+12026 test_own_levers.gd alone
+3480 test_owner_panel.gd
+11627 test_pacts.gd
+2581 test_pacts_ui.gd
+26847 test_panel1222.gd
+301 test_perf.gd
+2309 test_perf5.gd
+15554 test_perf5_co.gd
+1045 test_perf_gate.gd alone
+188958 test_phone_hud.gd
+5050 test_phone_hud2.gd
+72558 test_phone_tables.gd
+167 test_ping_list.gd
+53930 test_planet_look.gd alone
+20437 test_planet_rules.gd
+208501 test_planet_shore.gd
+15548 test_planets_rules.gd
+21 test_plant_cards.gd
+13910 test_play_fix.gd
+802 test_play_store.gd
+4157 test_player_id.gd alone
+15841 test_playfix_1222.gd
+10169 test_polish_1210b.gd
+459 test_polish_1210c.gd
+632 test_polish_1210d.gd
+91 test_polish_1210e.gd
+17 test_polish_b.gd
+38 test_polish_layout.gd
+51609 test_prewarm.gd
+664 test_pub_priv_hud.gd
+313 test_pub_priv_menus.gd
+821 test_pub_priv_stock.gd
+33893 test_qa_rows.gd
+3361 test_qafix.gd
+5516 test_qol.gd
+2677 test_qol2_stumps.gd
+3066 test_qol_alerts.gd
+1725 test_qol_wp.gd
+1295 test_qol_zones.gd
+356 test_radar_mp.gd
+1355 test_reach2.gd
+39779 test_reach3.gd alone
+38482 test_reach3_map.gd
+598 test_reach3_vessel.gd
+1743 test_reattach_ground.gd
+1780 test_reattach_map.gd
+2371 test_rel_fix.gd
+34776 test_reserve_cap.gd
+14698 test_rock_path.gd
+1598 test_ruin_art.gd
+1833 test_s3b_chunks.gd alone
+12261 test_s3b_hud.gd
+2031 test_s3b_idle.gd
+2065 test_s3b_menu.gd
+2175 test_s3b_view.gd
+132 test_s3view_buildings.gd alone
+140 test_s3view_icons.gd alone
+351 test_s3view_map.gd
+789 test_s3view_ui.gd
+15030 test_sandbox.gd
+7247 test_save_safe.gd
+4793 test_save_thread.gd
+11182 test_savefix.gd
+6490 test_server_app.gd
+1516 test_server_backup.gd alone
+8114 test_server_lock.gd
+6014 test_server_mode.gd
+2591 test_server_net2.gd
+335 test_server_panel.gd
+958 test_sfx.gd
+5873 test_sfx_events.gd
+170 test_sfx_files.gd
+152 test_ship_art.gd
+511 test_ships.gd
+10806 test_ships_1224.gd alone
+815 test_ships_2.gd
+1510 test_simfix.gd
+3855 test_simfix2.gd
+5592 test_simfix3.gd
+2586 test_simfix4.gd
+3579 test_simfix4_spikes.gd
+348 test_simfix4b.gd
+974 test_simfollow_family_keeps.gd
+398 test_simp_c.gd
+3869 test_site_crew.gd
+2453 test_site_finish.gd
+315 test_site_queue.gd
+6618 test_small10.gd
+8839 test_small7.gd
+2920 test_small7_age.gd
+6151 test_small7_firms.gd
+4961 test_small9.gd alone
+3069 test_small_rules.gd
+9919 test_small_screens.gd
+3564 test_smallfix.gd
+15 test_smallfix_ui.gd
+8740 test_space_ahead.gd
+30447 test_space_apart.gd
+1264 test_space_art.gd
+65113 test_space_books.gd
+25257 test_space_empty.gd
+29275 test_space_flights.gd
 1860 test_space_galaxy.gd alone
-22405 test_space_held.gd
-387 test_space_hold.gd
-8431 test_space_join.gd
-26177 test_space_landing.gd
-347 test_space_map.gd
-13147 test_space_net.gd
-1215 test_space_open.gd
-4557 test_space_orders_ui.gd
-5385 test_space_pad.gd
-7074 test_space_plants.gd
-39934 test_space_rest.gd
-305088 test_space_ship.gd alone
-2263 test_space_town.gd
-21777 test_space_tripcheck.gd
-415284 test_space_trips.gd alone
-790 test_space_view.gd
-2993 test_space_wire.gd
-7187 test_space_worldgen.gd
-418 test_squad_chips.gd
-26264 test_stage2.gd
-2772 test_stage3_deposits.gd
-1304 test_stage3_pacing.gd
-8692 test_stage3_sim.gd
-32 test_stage3_tech.gd
-537 test_state_firm.gd
-2684 test_state_goods.gd
+26541 test_space_held.gd
+398 test_space_hold.gd
+15769 test_space_join.gd
+27647 test_space_landing.gd
+14403 test_space_map.gd
+36534 test_space_net.gd
+1217 test_space_open.gd
+49803 test_space_orders_ui.gd
+11350 test_space_pad.gd
+6447 test_space_plants.gd
+63058 test_space_rest.gd
+305088 test_space_ship.gd
+5234 test_space_town.gd
+17013 test_space_tripcheck.gd
+453117 test_space_trips.gd alone
+1625 test_space_view.gd
+5467 test_space_wire.gd
+7961 test_space_worldgen.gd
+992 test_squad_chips.gd
+25966 test_stage2.gd
+2587 test_stage3_deposits.gd
+1394 test_stage3_pacing.gd
+8049 test_stage3_sim.gd
+12 test_stage3_tech.gd
+435 test_state_firm.gd
+2816 test_state_goods.gd
 20830 test_stone_dry.gd alone
-2420 test_storage_ui.gd
-4315 test_store_fix.gd
-775 test_store_sells.gd
-137 test_subsidy_levels.gd
-8485 test_sun.gd
-3068 test_sun_hud.gd
-494 test_sun_view.gd
-882 test_sunqa.gd
-4836 test_swim.gd
-319 test_tech_cards.gd
-33 test_tech_modern.gd
-2083 test_tech_screen_fit.gd
-3449 test_tick730.gd
-1468 test_toast_screens.gd
-817 test_topbar_ticker.gd
-211 test_tower_district.gd
-4599 test_tower_district_ui.gd
-2050 test_towers_art.gd
-255 test_towers_grow.gd
-14183 test_town_fight.gd
-142 test_town_panel.gd
-4488 test_trade.gd
-809 test_trade_public_share.gd
-1799 test_trade_screen.gd
-1653 test_trade_sea.gd
-1241 test_trade_view.gd
-2098 test_tradeperf.gd
+3737 test_storage_ui.gd
+2513 test_store_fix.gd
+593 test_store_sells.gd
+32 test_subsidy_levels.gd
+4058 test_sun.gd
+2616 test_sun_hud.gd
+291 test_sun_view.gd
+431 test_sunqa.gd
+2010 test_swim.gd
+466 test_tech_cards.gd
+18 test_tech_modern.gd
+1864 test_tech_screen_fit.gd
+2311 test_tick730.gd
+1672 test_toast_screens.gd
+756 test_topbar_ticker.gd
+185 test_tower_district.gd
+3274 test_tower_district_ui.gd
+1359 test_towers_art.gd
+173 test_towers_grow.gd
+11928 test_town_fight.gd
+725 test_town_panel.gd
+1695 test_trade.gd
+242 test_trade_public_share.gd
+1228 test_trade_screen.gd
+1483 test_trade_sea.gd
+896 test_trade_view.gd
+1025 test_tradeperf.gd
 827 test_transport.gd alone
-101 test_transport_art.gd
-34 test_transport_freight.gd
-3237 test_transport_hooks.gd
-1060 test_transport_views2.gd
-11708 test_two_worlds.gd
-3980 test_ui_follow.gd
+70 test_transport_art.gd
+36 test_transport_freight.gd
+2038 test_transport_hooks.gd
+942 test_transport_views2.gd
+4774 test_two_worlds.gd
+4002 test_ui_follow.gd
 82402 test_ui_left.gd alone
 4267 test_ui_words.gd alone
-366 test_uifix2.gd
-6170 test_uifix_hud.gd
-1570 test_uifix_map.gd
-2731 test_uifix_screens.gd
-28563 test_universe.gd
-534 test_unlock_all_every.gd
-363 test_updater.gd
-1608 test_v015.gd
-101 test_v0210.gd
-39 test_v0211.gd
-152 test_v023_wording.gd
-40 test_v030.gd
+237 test_uifix2.gd
+6073 test_uifix_hud.gd
+2346 test_uifix_map.gd
+1834 test_uifix_screens.gd
+40648 test_universe.gd
+235 test_unlock_all_every.gd
+109 test_updater.gd
+2262 test_v015.gd
+31 test_v0210.gd
+31 test_v0211.gd
+34 test_v023_wording.gd
+31 test_v030.gd
 850 test_v030_last.gd
-1575 test_v030_last2.gd
-40 test_v031.gd
-192 test_v031_builders.gd
+945 test_v030_last2.gd
+33 test_v031.gd
+151 test_v031_builders.gd
 5022 test_v031_fuzz.gd alone
 42 test_v031_limits.gd alone
-11779 test_v031_orders.gd
-51 test_v032.gd
-79 test_vessel.gd
-265 test_vessel_layer.gd
-1574 test_wall_target.gd
+10843 test_v031_orders.gd
+31 test_v032.gd
+32 test_vessel.gd
+258 test_vessel_layer.gd
+2027 test_wall_target.gd
 8987 test_war_fix.gd alone
-98994 test_war_peace.gd
-5333 test_war_view.gd
-6103 test_water_route.gd
-1425 test_wave_b.gd
-49932 test_way_cheap.gd
-23826 test_way_out.gd
-6798 test_way_words.gd
-52231 test_weather.gd
-3267 test_wire_letters.gd
-490 test_wire_transport.gd
-5780 test_words_1222.gd
-988 test_works_art.gd
-980 test_world_backups.gd
-9235 test_world_fog.gd
-1452 test_world_name.gd
-1716 test_world_snapshot.gd
-1142 test_worldview.gd
+54792 test_war_peace.gd
+5660 test_war_view.gd
+5338 test_water_route.gd
+948 test_wave_b.gd
+49430 test_way_cheap.gd
+22360 test_way_out.gd
+4862 test_way_words.gd
+36359 test_weather.gd
+2097 test_wire_letters.gd
+429 test_wire_transport.gd
+4974 test_words_1222.gd
+1061 test_works_art.gd
+506 test_world_backups.gd
+7509 test_world_fog.gd
+1398 test_world_name.gd
+1697 test_world_snapshot.gd
+1035 test_worldview.gd
 8097 test_zone_tool_ui.gd alone
+29088 test_landing_colours.gd
+8346 test_landing_stop.gd
+2897 test_leave_search.gd alone
+95855 test_one_peace.gd
+267371 test_orbit.gd alone
+701 test_orbit_art.gd
+68948 test_orbit_away.gd
+38714 test_orbit_craft.gd
+49172 test_orbit_drops.gd
+19868 test_orbit_frame.gd
+1092 test_orbit_ground.gd
+74051 test_orbit_joined.gd
+81703 test_orbit_play.gd
+43851 test_orbit_view.gd
+23352 test_planet_kept.gd alone
+2682 test_reattach_windows.gd
+4033 test_space_banner.gd
+1845 test_space_floor.gd
+28310 test_space_line3.gd
+8968 test_space_new_base.gd
+231252 test_space_routes.gd alone
+32346 test_space_second.gd
+5817 test_space_ship_view.gd
+76581 test_space_small3.gd
+1372 test_space_tidy.gd
