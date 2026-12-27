@@ -51,6 +51,11 @@ func _looks() -> Dictionary:
 		"grounds": Array(set.ground_names), "rows": str([p.rows, p.kinds, p.lut, p.row_of]).sha256_text(),
 		"extras": str(p.extras).sha256_text(), "species": str(p.species).sha256_text(), "biomes": p.biomes}
 
+## The atlas picture the planet packed, as the screen holds it: with level sprites drawn, the atlas on the screen is that
+## picture with the level band added under it (game/art/levels_atlas.gd restore), so the picture is the one under the band.
+func _drawn(set) -> Image:
+	return set.levels.below_image(set.atlas_image) if set.levels != null else set.atlas_image
+
 func _differ(a: Dictionary, b: Dictionary) -> String:
 	return ", ".join(PackedStringArray(a.keys().filter(func(k): return a[k] != b[k])))
 
@@ -60,7 +65,7 @@ func test_there_and_back_paints_each_planet_once(t) -> void:
 	t.check(not _go(A) and not _go(B), "two new planets are painted")
 	var b := _looks()
 	var pack = Bake.current().get("packed")
-	t.check(pack is Dictionary and is_same(pack.get("atlas"), Art.get_set().atlas_image), "the planet holds the picture the worker packed")
+	t.check(pack is Dictionary and is_same(pack.get("atlas"), _drawn(Art.get_set())), "the planet holds the picture the worker packed")
 	t.check(_go(A), "back: the looks of the planet before are there at once")
 	var a := _looks()
 	for i in 3:
@@ -68,7 +73,7 @@ func test_there_and_back_paints_each_planet_once(t) -> void:
 		t.check(_go(A) and _differ(a, _looks()) == "", "turn %d back: at once, the same looks (%s)" % [i, _differ(a, _looks())])
 	_go(B)
 	pack = Bake.current().get("packed")
-	t.check(pack is Dictionary and is_same(pack.get("atlas"), Art.get_set().atlas_image), "put back from that picture, not packed again")
+	t.check(pack is Dictionary and is_same(pack.get("atlas"), _drawn(Art.get_set())), "put back from that picture, not packed again")
 	t.check(Bake.bakes == b0 + 2, "ten turns, two planets, two paintings (%d)" % (Bake.bakes - b0))
 	Bake.reset()
 	_go(A)
@@ -85,7 +90,7 @@ func test_one_planet_holds_nothing_big_twice(t) -> void:
 	t.check(pack is Dictionary and pack.has("atlas"), "the planet has the pack the worker made")
 	if not (pack is Dictionary and pack.has("atlas")):
 		return
-	var twice := 0 if is_same(pack.atlas, set.atlas_image) else (pack.atlas as Image).get_data().size()
+	var twice := 0 if is_same(pack.atlas, _drawn(set)) else (pack.atlas as Image).get_data().size()   # the band's own copy is not the planet's
 	for im: Image in pack.layers:
 		twice += im.get_data().size()
 	for j in Bake.current().jobs:
