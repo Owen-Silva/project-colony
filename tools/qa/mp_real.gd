@@ -926,15 +926,30 @@ func _chip_checks(at: String, code: String) -> void:
 	if n == null or n.get("_label") == null:
 		skip("hosting chip (%s)" % at, "no session label")
 		return
-	await until(func(): return status_line().begins_with("Hosting:"), 10.0)   # not a passing "Waiting for ..." note
-	await qa.frames(2)
 	var lab: Label = n._label
-	var r: Rect2 = lab.get_global_rect()
 	var ls = n.get("ls")
-	var cnt: int = ls.roster.size() if ls != null else -1
-	var want := "Hosting: invite code %s  |  %d player%s" % [String(n.code), cnt, "" if cnt == 1 else "s"]
-	check("hosting chip text = session state (%s)" % at, want, lab.text, lab.visible and lab.text == want
+	# sj13: the text and the session state are read in the SAME frame. A player who has just joined holds the world up
+	# on a slow runner (Bob, 600-900 ms frames, stall ~1 s at four_joined), and then the line truthfully says "Waiting
+	# for Bob..." (Session.STALL_NOTICE_MS 1 s) for a moment, again and again, for up to SETTLE_KICK_MS (30 s) after
+	# his load. Reading the text two frames after the "Hosting:" frame, or giving up after 10 s, failed a right game.
+	var got := {"want": "", "seen": "", "other": ""}
+	var same := func() -> bool:
+		var cnt: int = ls.roster.size() if ls != null else -1
+		got.want = "Hosting: invite code %s  |  %d player%s" % [String(n.code), cnt, "" if cnt == 1 else "s"]
+		got.seen = lab.text
+		if not String(got.seen).begins_with("Hosting:"):
+			got.other = got.seen
+		return lab.visible and got.seen == got.want
+	var t0 := Time.get_ticks_msec()
+	await until(same, 35.0)
+	if got.other != "":
+		note("hosting chip (%s): the session state after %d ms; the line said '%s' meanwhile" % [at,
+			Time.get_ticks_msec() - t0, got.other])
+	var want: String = got.want
+	check("hosting chip text = session state (%s)" % at, want, got.seen, lab.visible and got.seen == want
 		and code != "" and String(n.code) == code)
+	await qa.frames(2)
+	var r: Rect2 = lab.get_global_rect()
 	var box: StyleBox = lab.get_theme_stylebox(&"normal")
 	var opaque := box != null and not (box is StyleBoxEmpty) and not (box is StyleBoxFlat
 		and (box as StyleBoxFlat).bg_color.a < 0.99)
