@@ -143,6 +143,18 @@ func test_a_kept_planet_shows_its_own_pictures(t) -> void:
 	Bake.reset()
 	t.check(Bake.painted(a) == null, "reset: not painted any more")
 
+## The same with a band of level sprites in the atlas, as a game that has drawn a level icon has (and as the shared art set
+## is after tests/test_levels_view.gd): the planet still holds its packed picture, and nothing big twice.
+func test_a_kept_planet_under_a_level_band(t) -> void:
+	var set = Art.get_set()
+	if set.levels == null:
+		set.levels = load("res://game/art/levels_atlas.gd").new(set)
+	load("res://ui/inventory.gd").level_icon("woodcutter", 3)   # asks the atlas for the L3 sprite
+	set.levels.flush()
+	t.check(not set.levels.names().is_empty(), "setup: a level band is in the atlas")
+	test_there_and_back_paints_each_planet_once(t)
+	test_one_planet_holds_nothing_big_twice(t)
+
 ## The renderer: no cover and no wait on the second visit, every square in the planet's own material.
 func scene_test_second_visit_stands_at_once(t) -> void:
 	Bake.reset()
