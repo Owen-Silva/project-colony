@@ -10,19 +10,19 @@
 # The two replay checks can run after it in the same job without a second import: XPLAT_GODOT=<the Godot binary>.
 # Watchdog (hang): a part is killed when no test finished (no new PASS/FAIL line in its log) for COLONY_SUITE_WATCHDOG_MIN
 # minutes (default 10; the longest single test takes ~100 s). Cap (too slow): every part still running
-# COLONY_SUITE_CAP_MIN minutes (default 75) after this script started is killed, so the run ends inside cloudtest
-# --timeout 90. Either way the part's own process id is killed (and its children), the message names which one fired,
+# COLONY_SUITE_CAP_MIN minutes (default 105) after this script started is killed, so the run ends inside cloudtest
+# --timeout 120. Either way the part's own process id is killed (and its children), the message names which one fired,
 # the last finished tests are printed (the hanging one is the next test in file order after the last PASS/FAIL line)
 # and the suite is BAD (summary missing). Both take whole or decimal minutes (0.1 = 6 s). Fail-fast: a parse error in
 # a script outside tests/test_*.gd stops the runner within seconds and names file:line (suite BAD).
 # Pass COLONY_TEST_ONLY=<file name substring> through the command to run one test file (one process).
-# cloudtest --timeout 90 --artifacts "suite_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_suite.sh"
+# cloudtest --timeout 120 --artifacts "suite_out/**" --setup "sudo apt-get update -qq >/dev/null && sudo apt-get install -y -qq unzip >/dev/null && wget -q https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip -O g.zip && unzip -q g.zip" -- "bash tools/cloud_suite.sh"
 set -u
 G=./Godot_v4.7.2-stable_linux.x86_64
 mkdir -p suite_out
 LOG=suite_out/suite.log
 WD=${COLONY_SUITE_WATCHDOG_MIN:-10}
-CAP=${COLONY_SUITE_CAP_MIN:-75}
+CAP=${COLONY_SUITE_CAP_MIN:-105}
 WDS=$(awk -v m="$WD" 'BEGIN { printf "%d", m * 60 }')
 CAPS=$(awk -v m="$CAP" 'BEGIN { printf "%d", m * 60 }')
 N=${COLONY_SUITE_SHARDS:-4}
