@@ -1184,6 +1184,16 @@ func _alice() -> void:
 	flag("alice_back2")
 	await wait_flag("end", 600.0)
 
+## A "Loading world..." cover is up: the landing one (chunks.cover) or game/prewarm.gd's (its _input eats key presses).
+func _covered() -> bool:
+	if main.chunks != null and is_instance_valid(main.chunks.cover) and not main.chunks.cover.is_queued_for_deletion():
+		return true
+	for n in main.get_children():
+		if n.get_script() != null and n.get_script().resource_path == "res://game/prewarm.gd" \
+				and not n.is_queued_for_deletion() and is_instance_valid(n.cover) and not n._over:
+			return true
+	return false
+
 ## Lane v021-names: the guest shows the HOST's saved (rerolled) planet name everywhere: the HUD, world_title(), the
 ## pause menu's Planet line, the Tab list's header; never the seed's name.
 func _guest_world_name() -> void:
@@ -1194,6 +1204,12 @@ func _guest_world_name() -> void:
 		"main '%s' world_title '%s' survival HUD '%s'" % [main.planet_name, wt, sp],
 		planet != "" and main.planet_name == planet and wt == planet and sp == planet)
 	var tl = main.hud.tab_list
+	# The guest's "Loading world..." cover (landing bake, at most LandingCover.cap_ms) can outlast "playing" + 3 s on a
+	# slow runner; prewarm's _input eats every key press under it, so the Tab below was lost (lane v034-join j14).
+	var t_cov := Time.get_ticks_msec()
+	var uncovered := await until(func(): return not _covered(), 45.0)
+	await qa.frames(4)
+	note("guest loading cover gone %s after %d ms" % [uncovered, Time.get_ticks_msec() - t_cov])
 	# as mptab_qa: no help card, no open layer, no focused control (a focused button eats Tab as focus-next)
 	if main.hud_survival != null and main.hud_survival.help.is_visible_in_tree():
 		await qa.tap(KEY_ESCAPE)

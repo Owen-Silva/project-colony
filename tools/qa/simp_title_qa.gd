@@ -104,6 +104,18 @@ func _key(k: Key, alt := false) -> void:
 		Input.parse_input_event(e)
 		await qa.frames(2)
 
+## A "Loading world..." cover is up: the landing one (chunks.cover, up until the land is baked, at most
+## LandingCover.cap_ms) or game/prewarm.gd's. While prewarm's is up its _input eats every key press (F11 and Esc
+## too), so a key pressed then is lost; on a slow runner the cover outlasted frames(10) (lane v034-join j14).
+func _covered() -> bool:
+	if main.chunks != null and is_instance_valid(main.chunks.cover) and not main.chunks.cover.is_queued_for_deletion():
+		return true
+	for n in main.get_children():
+		if n.get_script() != null and n.get_script().resource_path == "res://game/prewarm.gd" \
+				and not n.is_queued_for_deletion() and is_instance_valid(n.cover) and not n._over:
+			return true
+	return false
+
 func _in_view(c: Control) -> bool:
 	var r := c.get_global_rect()
 	return Rect2(Vector2.ZERO, Vector2(root.size)).encloses(r.grow(-1))
@@ -262,6 +274,10 @@ func _run() -> void:
 		_end()
 		return
 	await qa.frames(10)
+	var t_cov := Time.get_ticks_msec()
+	var uncovered: bool = await qa.until(func(): return not _covered(), 45.0)
+	await qa.frames(4)
+	check("loading cover gone before any key", uncovered, "after %d ms" % (Time.get_ticks_msec() - t_cov))
 	var col = main.my_colony()
 	var meta: Dictionary = main.world_store.world_meta(main.world_id) if main.world_id != "" else {}
 	check("new world is Chill", int(main.sim.difficulty) == Defs.Difficulty.CHILL, "difficulty %d" % main.sim.difficulty)
@@ -273,7 +289,7 @@ func _run() -> void:
 	# the Landing laws card (new citizens world): Esc keeps the defaults
 	if main.landing_laws != null and main.landing_laws.is_open():
 		await qa.tap(KEY_ESCAPE)
-		await qa.until(func(): return not main.landing_laws.is_open(), 3.0)
+		check("Esc closes the Landing laws card", await qa.until(func(): return not main.landing_laws.is_open(), 3.0))
 	check("still windowed in game", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED, _win())
 	# --- in-game: Esc > Options > Display, F11 / Alt+Enter ---
 	await _key(KEY_F11)
